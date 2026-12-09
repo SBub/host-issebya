@@ -26,6 +26,14 @@ compare the next week.
 | ----------------------------- | ------------------------------ | -------------------------------------- | ----------------------- | ------------------- |
 | Requests and errors per route | Vercel dashboard, Axiom traces | load and failures of our own endpoints | error rate, p95 latency | weekly, alert later |
 
+## Guest message flow
+
+| Signal | Where | Why | Watch for | When |
+|---|---|---|---|---|
+| Guest messages with no reply after N minutes | SQL query or sweeper job log | a lost Inngest event or a failed run leaves a guest waiting | any count above 0 | alert |
+| Reply time (guest message to assistant message) | Axiom traces, or `created_at` difference in `message` | the main user-facing latency | p95 above 30 s | weekly, alert later |
+| Duplicate-blocked inserts (UNIQUE conflicts) | app logs | shows how often retries happen | sudden jumps (a retry storm or a client bug) | weekly |
+
 ## To add as the design grows
 
 - Inngest: backlog, failed runs, retries, concurrency per tenant.

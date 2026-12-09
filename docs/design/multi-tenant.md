@@ -304,6 +304,66 @@ Decisions inside the model:
   not reach another business. Memory across all units of the same tenant is fine.
 - Reviews are in v1.
 
+### D3. Guest message flow (proposed)
+
+```
+Browser                       API (server action)                 Inngest function                     Postgres
+-------                       -------------------                 ----------------                     --------
+press send:
+client_message_id =
+crypto.randomUUID()
+POST {conversation_id,  ───►  1. who is the guest? (auth session)
+  client_message_id, text}    2. load conversation; check it belongs
+                                 to this guest; tenant_id comes from
+                                 the conversation row, never from
+                                 the browser
+                              3. INSERT guest message  ──────────────────────────────────────────►  UNIQUE client_message_id
+                                 ON CONFLICT DO NOTHING                                                (retry = no duplicate)
+                              4. inngest.send({ id: "msg-<message_id>",
+                                 data: { tenant_id, conversation_id,
+                                 message_id } })  ───────────────►  concurrency: 1 per conversation
+◄── 202 { message_id }                                              step: load tenant units, prices,
+                                                                     KB, guest memory (all filtered
+show "typing..."                                                     by tenant_id)
+                                                                    step(s): model call + tools
+                                                                     (results saved by Inngest; a
+                                                                     retry reuses them)
+                                                                    step: save-reply-and-charge  ──►  one Postgres function (RPC),
+                                                                                                       one transaction:
+                                                                                                       INSERT assistant message
+                                                                                                         UNIQUE reply_to_message_id
+                                                                                                       INSERT usage_event
+                                                                                                         UNIQUE message_id
+                                                                                                       UPDATE conversation
+◄── Supabase Realtime: new message row for this conversation ─────────────────────────────────────  (insert is pushed)
+```
+
+Rules:
+- The **browser** creates `client_message_id` when the guest presses send, and reuses it on a
+  retry. A database-generated id would be new on every retry and could not catch duplicates.
+- The guest message is saved **before** any model work, so it is never lost and shows in the
+  thread right away.
+- `tenant_id` is always derived on the server from the conversation, never taken from the request.
+- The event id `msg-<message_id>` makes Inngest drop a duplicate send of the same event.
+- Saving the message and sending the event are two systems (a dual write). If the send fails
+  after the insert, the client retry hits the UNIQUE conflict, finds the existing message and sends
+  the event again with the same id. A sweeper job also re-sends events for guest messages with no
+  reply after a few minutes.
+- The model call is **never** inside a database transaction. The transaction is one short step at
+  the end. supabase-js cannot run BEGIN and COMMIT over HTTP, so the transaction is a Postgres
+  function called with `.rpc()`.
+- What stops what:
+  - a duplicate guest message: UNIQUE `message.client_message_id`
+  - a duplicate run: Inngest event id
+  - a repeated model call inside one run: Inngest saved step results
+  - a duplicate reply or a double charge: UNIQUE `message.reply_to_message_id` and
+    UNIQUE `usage_event.message_id`, checked inside the save transaction
+  - two replies racing in one conversation: Inngest concurrency limit 1 per conversation
+- v1 delivers the whole reply (plus "typing" and tool status like "checking availability") through
+  Supabase Realtime on message inserts. Token-by-token streaming (Inngest Realtime) can come later;
+  it is a display choice and does not change how the reply is saved and charged.
+- Plan limit: before the model call, check the tenant's replies this month against the plan.
+
 ## 7. Open questions
 
 - How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
