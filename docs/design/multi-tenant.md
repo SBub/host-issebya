@@ -455,6 +455,61 @@ Rules:
   tenant's share after check-out). Check Stripe's limits on how long funds may be held before the
   transfer.
 
+Additions after review:
+- Expiring stale holds happens in two places: the sweeper (every minute, also messages the guest)
+  and inside the "Pay" transaction for that unit (an expired hold would otherwise still block the
+  exclusion constraint until the sweeper runs).
+- Bookings are never deleted. Status changes are also written as rows in `booking_event`
+  (`booking_id`, `tenant_id`, `type`, `data`, `created_at`) in the same transaction: link_sent,
+  hold_created, checkout_opened, paid, payment_failed, expired, cancelled, conflict, refunded.
+  This answers "how many holds were never paid, and at which step". Page views and clicks go to
+  product analytics (PostHog), not the database.
+
+### D6. Outbox for side effects (proposed)
+
+- Table `outbox`: `id`, `tenant_id`, `kind` (booking_confirmation_email, guest_message, ...),
+  `payload`, `dedupe_key`, `status` (pending, sent, failed), `attempts`, `last_error`, `sent_at`,
+  `provider_message_id`.
+- The row is inserted in the **same transaction** as the change that causes it (booking
+  confirmed), so "confirmed but no email" cannot happen. No dual write.
+- **UNIQUE `outbox.dedupe_key`** (for example `booking:<id>:confirmation`): one email per booking even
+  if the webhook runs twice.
+- A worker (Inngest function, triggered on insert or every minute) sends pending rows, passing
+  `outbox.id` as the provider's idempotency key when the provider supports one, then marks the row
+  sent with `sent_at` and `provider_message_id`. Failures retry with backoff and are counted in
+  `attempts`.
+- Remaining gap: a crash after sending but before marking sent resends; the provider idempotency
+  key covers it when supported, otherwise a rare duplicate is accepted.
+
+### D7. iCal sync (proposed)
+
+Two directions:
+- **Import:** `blocked_date` is filled **only** by the sync job from Airbnb, Booking.com and VRBO
+  feeds. Our own bookings are never copied into it.
+- **Availability** = `blocked_date` (external) plus `booking` with status hold or confirmed (ours).
+  Two sources, read together (a view), no copying and no CDC.
+- **Export:** `/ical/<ical_export_token>.ics` is built on request from our `booking` rows (confirmed
+  and hold) for the unit. Never re-export imported dates.
+
+Job:
+- `ical_feed.next_sync_at` spreads the 3,000 feeds over the 15 minutes (no spike every 15 minutes).
+- An Inngest cron every minute selects due feeds and sends one event per feed (fan-out).
+- A per-feed function fetches with a 10 s timeout and retries with backoff. Concurrency limits:
+  overall (for example 50) and per source (throttle Airbnb separately), so one slow or failing
+  feed holds one run, not the whole sync (traditional queue behavior, DDIA ch 11).
+- Skip unchanged feeds (ETag or content hash).
+- Save in one transaction: upsert every event by **UNIQUE (`ical_feed_id`, `ical_uid`)** (each iCal
+  event has a stable UID, so a re-sync updates instead of duplicating), then delete this feed's rows
+  not seen in this fetch (cancellations disappear).
+- **Never wipe on a bad fetch:** only replace after a successful parse. A feed that suddenly has
+  zero events is treated as suspicious and not applied without a check. Wiping would free all dates
+  and cause double bookings.
+- Conflict check after each sync: a new block overlapping a confirmed booking creates a
+  `booking_conflict` row and a `booking_event`, and alerts the tenant (dashboard plus email via the
+  outbox). The tenant decides: cancel and refund our guest (compensation) or cancel the other
+  platform's booking.
+- `blocked_date.first_seen_at` vs `booking.created_at` measures the conflict window.
+
 ## 7. Testing plan
 
 ### Tenant isolation test library

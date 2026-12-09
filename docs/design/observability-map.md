@@ -34,6 +34,21 @@ compare the next week.
 | Reply time (guest message to assistant message) | Axiom traces, or `created_at` difference in `message` | the main user-facing latency | p95 above 30 s | weekly, alert later |
 | Duplicate-blocked inserts (UNIQUE conflicts) | app logs | shows how often retries happen | sudden jumps (a retry storm or a client bug) | weekly |
 
+## Bookings, outbox and iCal sync
+
+| Signal | Where | Why | Watch for | When |
+|---|---|---|---|---|
+| Feeds not synced recently | `ical_feed.last_synced_at` | stale calendars cause double bookings | any feed older than 1 hour | alert |
+| Failing feeds | `ical_feed.last_error`, consecutive failures | a broken URL needs the tenant to fix it | 3 failures in a row: tell the tenant | alert |
+| Feeds that suddenly have zero events | sync job log | a bad fetch could free all dates | any | alert |
+| Booking conflicts | `booking_conflict` | the real cost of the iCal delay | any new conflict; trend per month | alert, monthly review |
+| Conflict window | `blocked_date.first_seen_at` vs `booking.created_at` | how fast we learn about outside bookings | growing | monthly |
+| Sync run time and backlog | Inngest dashboard | the 15-minute promise holds | due feeds waiting more than 5 minutes | weekly |
+| Holds never paid, by step | `booking_event` | funnel and lost revenue | drop at one step after a release | weekly |
+| Outbox rows pending too long | `outbox` where status = pending | emails and messages stuck | older than 5 minutes | alert |
+| Outbox failures | `outbox.attempts`, `last_error` | provider problems | rising failures | alert |
+| Stripe webhook failures | Stripe dashboard > Webhooks | payments not recorded | any failed delivery | alert |
+
 ## To add as the design grows
 
 - Inngest: backlog, failed runs, retries, concurrency per tenant.
