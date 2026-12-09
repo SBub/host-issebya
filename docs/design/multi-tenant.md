@@ -396,11 +396,81 @@ Rules:
      `current_setting('app.tenant_id')`.
   Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
   and tests that try to read across tenants and must fail.
+- Views for the frontend (public listing data without secret columns). Supabase views run with
+  the owner's rights and skip RLS unless created `WITH (security_invoker = true)`; always set it.
+- The anon key cannot serve background jobs: anon has no identity, so tenant policies return
+  nothing, and any policy opened to anon is open to the whole internet (the anon key is public).
+  A background job needs an identity (option 1 or 2), or the service role plus strict app filters.
 - Wrap `auth.uid()` as `(select auth.uid())` in policies so Postgres evaluates it once per query,
   and index `tenant_member (user_id)`.
 
 
-## 7. Open questions
+### D5. Booking flow (proposed)
+
+```
+Agent run: guest asks for May 3 to 5
+  check availability from stored data (fast): no blocked_date overlap, no hold/confirmed booking
+  overlap  ──► reply with price and a link to /book/<unit>?from=...&to=...   (no hold yet)
+
+Guest opens the booking page and presses "Pay"  ──► server:
+  1. guest from session; unit row from DB ──► tenant_id, price
+  2. refresh this unit's iCal feeds now (timeout about 3 s; if a feed fails, use the last sync if
+     it is under 30 min old, otherwise refuse and ask to retry)
+  3. one transaction:
+       expire stale holds for this unit (hold_expires_at < now())
+       check blocked_date overlap
+       INSERT booking (status = hold, hold_expires_at = now() + 30 min, price copied)
+         ◄── exclusion constraint: no overlapping hold/confirmed booking for the unit
+  4. create Stripe Checkout session, idempotency key = booking_id, metadata booking_id,
+     expires_at = hold expiry   ◄── Stripe returns the same session on a retry
+  5. INSERT payment (booking_id, stripe_checkout_session_id)   ◄── UNIQUE stripe_checkout_session_id
+  6. redirect to Stripe Checkout
+
+Stripe webhook checkout.session.completed ──► one transaction:
+  INSERT stripe_event   ◄── UNIQUE event_id (redelivery = skip)
+  payment = paid; booking hold ──► confirmed (only if still hold)
+  outbox row: confirmation email   ◄── UNIQUE (booking_id, kind)
+  if the hold already expired and the dates were taken: refund and tell the guest (compensation)
+
+Stripe webhook checkout.session.expired, or sweeper every minute:
+  booking hold ──► expired (dates free again); in-app message to the guest
+
+Daily payout job (after check-out):
+  for confirmed bookings checked out and not yet transferred:
+    Stripe Transfer to tenant.stripe_account_id (amount = total minus platform fee),
+    idempotency key = booking_id   ◄── UNIQUE booking.stripe_transfer_id
+  Stripe pays out to the tenant's bank on its own schedule.
+```
+
+Rules:
+- No overlap inside our system is enforced by the database:
+  `EXCLUDE USING gist (property_unit_id WITH =, daterange(check_in_date, check_out_date, '[)') WITH &&) WHERE (status IN ('hold', 'confirmed'))`
+  (needs the `btree_gist` extension; `'[)'` leaves the check-out day free for the next guest).
+- A hold is created only when the guest presses "Pay", not when the agent mentions dates.
+- Hold length matches the Checkout session expiry (Stripe's minimum is 30 minutes).
+- Stripe idempotency keys are Stripe's own UNIQUE: a retried API call returns the same object.
+- Overlap with iCal blocks cannot be fully prevented (iCal delay); conflicts found by the sync job
+  alert the tenant.
+- Connect type: separate charges and transfers (platform charges the guest, transfers the
+  tenant's share after check-out). Check Stripe's limits on how long funds may be held before the
+  transfer.
+
+## 7. Testing plan
+
+### Tenant isolation test library
+
+- Database tests with pgTAP (`supabase test db`), run in CI. For every tenant table:
+  - as a member of tenant A, selecting tenant B's rows returns 0 rows
+  - as a member of tenant A, inserting or updating a row with tenant B's id fails
+  - as guest X, reading guest Y's conversations and messages returns 0 rows
+  - as anon, reading `kb_document`, `message`, `booking` returns 0 rows
+  - public views expose no secret columns (`ical_export_token`, embeddings, hashes)
+  - views are `security_invoker`
+- App tests (vitest) for the agent's data helpers: a run scoped to tenant A never returns tenant B's
+  units, prices, knowledge base or memory, even when given tenant B's ids.
+- A new table is not done until it has its isolation tests.
+
+## 8. Open questions
 
 - How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
 - Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
