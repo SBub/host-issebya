@@ -1,4 +1,4 @@
-# host-isebya
+# host-issebya
 
 Multi-tenant guest agent for hosts: each host (tenant) runs an AI agent for their own listings,
 with their own knowledge base, calendars and prices. Guests chat in the app and book through it.
