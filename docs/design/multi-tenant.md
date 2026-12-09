@@ -394,6 +394,8 @@ Rules:
   2. A direct Postgres connection (through the pooler) as a restricted role, with
      `SET LOCAL app.tenant_id = ...` inside each transaction; policies check
      `current_setting('app.tenant_id')`.
+  **Decision: agent runs get an identity (option 1 or 2), so the database enforces isolation.**
+  The service role is kept for the few cross-tenant system jobs.
   Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
   and tests that try to read across tenants and must fail.
 - Views for the frontend (public listing data without secret columns). Supabase views run with
