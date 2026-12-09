@@ -512,6 +512,57 @@ Job:
   platform's booking.
 - `blocked_date.first_seen_at` vs `booking.created_at` measures the conflict window.
 
+Sync example for one feed (other feeds are never touched, because every statement is limited to
+`ical_feed_id = <this feed>`):
+
+```sql
+BEGIN;
+-- upsert every event from this fetch
+INSERT INTO blocked_date (tenant_id, property_unit_id, ical_feed_id, ical_uid, start_date, end_date, first_seen_at)
+VALUES (...), (...)
+ON CONFLICT (ical_feed_id, ical_uid)
+DO UPDATE SET start_date = EXCLUDED.start_date, end_date = EXCLUDED.end_date;
+-- remove this feed's events that are no longer in the fetch (cancelled on the other platform)
+DELETE FROM blocked_date
+WHERE ical_feed_id = $feed_id AND ical_uid <> ALL($uids_in_this_fetch);
+COMMIT;
+```
+
+### D8. Model layer (proposed)
+
+Fairness between tenants:
+- Inngest concurrency: a global limit sized to the provider rate limit, plus a per-tenant limit
+  (`key: event.data.tenant_id`, for example 5 turns at once) and a per-tenant throttle. A busy
+  tenant's guests wait a bit longer; other tenants are not slowed.
+- More capacity: OpenRouter fallback models and providers, and asking providers for higher limits.
+  Not several accounts to get around limits (usually against provider terms).
+
+Plan limits:
+- Atomic reservation before the model call (the chapter 7 lost-update fix):
+  `UPDATE tenant_quota SET used = used + 1 WHERE tenant_id = $1 AND used < included RETURNING used`.
+  Two replies finishing at once cannot both take the last reply. Released if the run fails.
+- At 80 percent: tell the tenant. At the limit: soft overage (for example 10 percent) so a guest
+  is not cut off mid-conversation, then auto top-up if the tenant enabled it (business decision).
+- When no reply is possible, the guest never sees silence: "The host will reply personally", plus
+  an `unanswered_question` for the tenant.
+
+Timeouts and failures (DDIA ch 8):
+- Time to first token timeout (about 10 s) detects a stuck provider early; a total timeout (about
+  45 s, set from measured p99) caps a slow answer. Abort the request on timeout.
+- A timed-out step has no saved result, so the retry calls the model again (the first call is
+  wasted cost, recorded in `llm_call`). Retry at most twice with backoff, on a fallback model.
+- If the provider fails broadly, switch everyone to the fallback for a while (circuit breaker).
+- Guest sees "typing", then "taking a bit longer" after about 30 s; if all retries fail, a polite
+  message and an `unanswered_question` for the tenant.
+
+Cost vs billing:
+- `usage_event`: what the tenant is **charged**. One row per reply, UNIQUE `message_id`.
+- `llm_call`: what we **pay**. Every model and embedding call, including retries, timeouts,
+  summaries and re-embeds: `tenant_id`, `run_id`, `purpose`, `model`, tokens, `cost_usd` (OpenRouter
+  returns the cost), `status`. No UNIQUE, duplicates are the point.
+- `tenant_id` on every trace span (Braintrust, Axiom) for cost and latency per tenant.
+- Margin per tenant = plan revenue minus `llm_call` cost.
+
 ## 7. Testing plan
 
 ### Tenant isolation test library

@@ -49,6 +49,18 @@ compare the next week.
 | Outbox failures | `outbox.attempts`, `last_error` | provider problems | rising failures | alert |
 | Stripe webhook failures | Stripe dashboard > Webhooks | payments not recorded | any failed delivery | alert |
 
+## Model layer
+
+| Signal | Where | Why | Watch for | When |
+|---|---|---|---|---|
+| Cost per tenant and margin | `llm_call` vs plan revenue | some tenants may cost more than they pay | negative margin | monthly |
+| Wasted calls (retries, timeouts) | `llm_call` where status is not ok | money spent on nothing | above 5 percent of calls | weekly |
+| Time to first token and total time | traces | provider health, guest wait | p95 rising | weekly, alert later |
+| Rate limit and provider errors | traces, `llm_call.status` | capacity running out | any sustained errors | alert |
+| Fallback model usage | `llm_call.model` | main provider unhealthy | sudden rise | alert |
+| Tenants near or over their plan | `tenant_quota` | upsell, and guests at risk of no reply | 80 percent, 100 percent | daily |
+| Per-tenant queue wait | Inngest concurrency metrics | one tenant hitting its limit | long waits | weekly |
+
 ## To add as the design grows
 
 - Inngest: backlog, failed runs, retries, concurrency per tenant.
