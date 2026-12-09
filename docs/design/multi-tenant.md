@@ -363,6 +363,42 @@ Rules:
   Supabase Realtime on message inserts. Token-by-token streaming (Inngest Realtime) can come later;
   it is a display choice and does not change how the reply is saved and charged.
 - Plan limit: before the model call, check the tenant's replies this month against the plan.
+- First message on a listing: the browser sends `property_unit_id` (from the page) instead of a
+  `conversation_id`. The server loads the unit row and takes `tenant_id` and `property_id` from it,
+  then finds or creates the conversation. **UNIQUE (`guest_id`, `property_id`)** on `conversation`
+  (one thread per guest per property) stops two racing first messages from creating two threads.
+  Later messages send `conversation_id`; RLS lets a guest load only their own conversations.
+
+### D4. Tenant isolation (proposed)
+
+Who sees what:
+
+| Who | Can read | Can write | How |
+|---|---|---|---|
+| Tenant member (dashboard) | all rows of their tenants | same, owners more than staff | RLS: `tenant_id IN (SELECT tenant_id FROM tenant_member WHERE user_id = (select auth.uid()))` |
+| Guest (logged in) | their own conversations and messages, their bookings and reviews | their messages, reviews after a stay | RLS through `guest.user_id = (select auth.uid())` |
+| Anyone (public listing page) | published property, unit, images, reviews | nothing | RLS select policy, public columns only |
+| Agent run (Inngest, no user) | one tenant's data | one tenant's replies, usage, questions | token or session scoped to one tenant (below) |
+| System jobs (billing, sweeper, iCal sync) | across tenants | limited | service role, few and reviewed |
+
+Rules:
+- RLS works on rows, not columns. Secret columns (`ical_export_token`, embeddings, hashes) must
+  not reach public readers: keep them out of the public select with a view or column grants, or
+  move them to a separate table.
+- `kb_document` is read by the agent only, never directly by guests (it can contain things like
+  door codes that only booked guests should get).
+- The service role skips RLS completely. Agent runs must not use it for tenant data. Options:
+  1. Mint a short-lived token for the run with a `tenant_id` claim; policies check
+     `tenant_id = (auth.jwt() ->> 'tenant_id')::uuid`. Check the current Supabase docs on signing
+     your own tokens.
+  2. A direct Postgres connection (through the pooler) as a restricted role, with
+     `SET LOCAL app.tenant_id = ...` inside each transaction; policies check
+     `current_setting('app.tenant_id')`.
+  Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
+  and tests that try to read across tenants and must fail.
+- Wrap `auth.uid()` as `(select auth.uid())` in policies so Postgres evaluates it once per query,
+  and index `tenant_member (user_id)`.
+
 
 ## 7. Open questions
 
