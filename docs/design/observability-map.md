@@ -1,0 +1,35 @@
+# Observability map
+
+What to watch, where to find it, and why it matters. Built up while designing the multi-tenant
+app (see `multi-tenant.md`). Each new component adds its rows here.
+
+## Database (Supabase Postgres)
+
+| Signal                          | Where                                                                                           | Why                                                                       | Watch for                                   | When                           |
+| ------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------ |
+| Total time consumed per query   | Observability > Query Performance, sort by total time                                           | the queries that cost the most overall, often fast ones called very often | the top 5 changing after a release          | weekly, after releases         |
+| Mean and max time per query     | Query Performance, sort by mean or max                                                          | single slow queries that hurt latency                                     | mean above 50 ms, max above 500 ms          | weekly                         |
+| Calls per query vs app requests | Query Performance calls, compared with request counts from Axiom or Vercel over the same period | a query running many times per request means an N+1 loop                  | calls per request much higher than expected | weekly                         |
+| Rows processed vs rows returned | Query Performance, then `EXPLAIN ANALYZE` and Index Advisor                                     | scanning many rows to return few means a missing index                    | large rows processed for small results      | weekly                         |
+| Cache hit rate                  | Query Performance header                                                                        | data read from disk instead of memory slows everything                    | below 99 percent                            | weekly                         |
+| Connections                     | Observability > Database Connections                                                            | Postgres allows only a limited number; serverless spikes can use them up  | close to the plan limit                     | during load tests, alert later |
+| Requests to Supabase APIs       | Observability > API Gateway                                                                     | volume and errors for Data API, Auth, Storage                             | error rate up, sudden volume jumps          | weekly                         |
+| CPU, memory, disk               | Reports > Database                                                                              | capacity planning                                                         | CPU above 70 percent sustained, disk growth | monthly                        |
+
+Filter Query Performance by the app's roles (`authenticator`, `anon`, `authenticated`,
+`service_role`) to hide the dashboard's own catalog queries. Reset the statistics after a fix and
+compare the next week.
+
+## App
+
+| Signal                        | Where                          | Why                                    | Watch for               | When                |
+| ----------------------------- | ------------------------------ | -------------------------------------- | ----------------------- | ------------------- |
+| Requests and errors per route | Vercel dashboard, Axiom traces | load and failures of our own endpoints | error rate, p95 latency | weekly, alert later |
+
+## To add as the design grows
+
+- Inngest: backlog, failed runs, retries, concurrency per tenant.
+- Model: tokens and cost per tenant and per reply, latency, provider errors and rate limits (Braintrust).
+- iCal sync: last successful sync per feed, failing feeds, conflicts found.
+- Stripe: webhook failures and redeliveries, payments stuck in pending, booking holds that expired.
+- Tenant isolation: tests or alerts for cross-tenant access attempts.

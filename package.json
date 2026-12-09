@@ -1,0 +1,39 @@
+{
+  "name": "host-isebya",
+  "private": true,
+  "packageManager": "yarn@4.6.0+sha512.5383cc12567a95f1d668fbe762dfe0075c595b4bfff433be478dbbe24e05251a8e8c3eb992a986667c1d53b6c3a9c85b8398c35a960587fbd9fa3a0915406728",
+  "volta": {
+    "node": "24.14.0",
+    "yarn": "4.6.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "postinstall": "lefthook install",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "start": "turbo run start",
+    "dev:webhook-gateway": "tsx scripts/dev-webhook-gateway.ts",
+    "vercel:prune": "tsx scripts/vercel-prune-previews.ts",
+    "lint": "turbo run lint && prettier --check .",
+    "lint:fix": "turbo run lint:fix && prettier --write .",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "knip": "knip"
+  },
+  "devDependencies": {
+    "eslint": "^9",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-no-secrets": "^2.3.3",
+    "eslint-plugin-security": "^4.0.0",
+    "knip": "^6.27.0",
+    "lefthook": "^2.1.10",
+    "prettier": "^3.8.1",
+    "supabase": "^2.116.0",
+    "tsx": "^4.23.1",
+    "turbo": "^2.10.13",
+    "typescript": "^5.9.3"
+  }
+}

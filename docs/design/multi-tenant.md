@@ -1,0 +1,313 @@
+# Design: multi-tenant guest agent
+
+Status: in progress. Started 2026-12-08.
+
+Goal: turn the single-property guest communication agent (GCA) into a product where many hosts
+(tenants) each run their own agent for their own listings, with their own knowledge base,
+calendars and prices.
+
+Each decision below records the options, the choice, the trade-off, and the DDIA chapter it comes
+from.
+
+## 1. Requirements
+
+### Who uses it
+
+- **Tenant:** a host or small property manager. Mostly small hosts with 1 to 5 units, some
+  managers with 10 to 100.
+- **Listing (unit):** a bookable room or apartment. A tenant has one or more properties, and a
+  property has one or more units.
+- **Guest:** a person asking about or booking a unit. Talks to the tenant's agent. Guests log in
+  (guest account), so every conversation is saved and visible from any device, like an AI
+  assistant thread.
+
+### Functional requirements (v1)
+
+1. A tenant signs up, creates properties and units, and sets a manual nightly price per unit.
+2. A tenant connects iCal feeds (Airbnb, Booking.com, VRBO) per unit for availability.
+3. A tenant builds a knowledge base per property or unit (house rules, Wi-Fi, check-in, parking).
+4. Guests chat with the tenant's agent through an **in-app web chat** on the listing page.
+   WhatsApp (a number per tenant or per unit) comes later.
+5. The agent answers questions (RAG over that tenant's knowledge base), checks availability,
+   quotes the price, and sends a link to a **payment page in our system**. Guests book and pay
+   through our system.
+6. Bookings need **no owner approval**: if the dates are free, the guest can book.
+7. When the agent cannot answer, the question appears in the **tenant dashboard** for that
+   listing. The tenant's answer is delivered to the guest as an in-app message (no email in v1),
+   and is added to the knowledge base.
+8. "Wants human" sends a simple notification to the tenant for that listing.
+9. Tenants pay a monthly plan that includes a number of AI replies.
+10. Email is used only for booking confirmations in v1.
+
+### Must never go wrong
+
+- One tenant sees or retrieves another tenant's data (documents, guests, bookings, messages).
+- A double booking created by our system. With iCal this can only be made rare, detected and
+  alerted, not impossible (see risks).
+- A guest receives a wrong price.
+- A guest receives duplicate messages.
+- A tenant is charged twice for the same AI reply or booking.
+
+### Out of scope for v1
+
+- WhatsApp channels, channel manager APIs, dynamic pricing, multiple regions, owner approval
+  flows over Telegram.
+
+## 2. Estimates
+
+Assumptions: 200 tenants in the first year, 5 units each on average, 20 guest messages per unit
+per day.
+
+| Quantity                              | Calculation                                           | Result                                                   |
+| ------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------- |
+| Units                                 | 200 x 5                                               | 1,000                                                    |
+| Guest messages per day                | 1,000 x 20                                            | 20,000                                                   |
+| Average rate                          | 20,000 / 86,400 s                                     | about 0.25 per second                                    |
+| Peak rate                             | most traffic in 12 hours, then x3 for busy hours      | about 1.5 per second                                     |
+| Concurrent agent turns (Little's law) | 1.5 per second x 20 s per turn                        | about 30                                                 |
+| Model calls per turn                  | 2 to 4 (tool rounds)                                  | 40,000 to 80,000 per day                                 |
+| Input tokens per day                  | 20,000 turns x 3 calls x 8,000 tokens                 | about 480 million                                        |
+| Message storage                       | 40,000 rows per day x about 2 KB (with tool messages) | about 80 MB per day, 30 GB per year                      |
+| Knowledge base vectors                | 1,000 units x 50 chunks                               | 50,000 vectors, about 300 MB                             |
+| iCal feeds                            | 1,000 units x 3 channels                              | 3,000 feeds; every 15 min = about 3.3 fetches per second |
+
+At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurrent turns,
+300 GB of messages per year, 500,000 vectors.
+
+### How the peak and concurrency numbers are derived
+
+- 20,000 messages spread evenly over 86,400 seconds is 0.23 per second. Guests mostly write in
+  about 12 waking hours, so 20,000 / 43,200 s = 0.46 per second. Busy hours are about 3 times the
+  daytime average (an assumption to state out loud), so the peak is about 1.4, rounded to 1.5.
+- Little's law: things in progress = arrival rate x how long each one lasts. 1.5 new turns per
+  second, each lasting about 20 s, means about 30 turns running at any moment.
+
+### Why Postgres is not overloaded (and how to check)
+
+- Work per turn: roughly 20 to 30 small indexed queries (load conversation and memory, vector
+  search, availability, insert messages, update usage). At 1.5 turns per second that is about 45
+  queries per second; at 10x about 450.
+- A small Postgres (2 vCPUs) serves thousands of simple indexed queries per second, so this is a
+  few percent of capacity. 30 GB per year of messages and 300 MB of vectors fit easily; the vector
+  index fits in RAM.
+- The real database risk is **connections**, not CPU: serverless functions each open
+  connections, and Postgres allows only a few hundred. Always go through the pooler (Supavisor).
+- Verify, do not trust the estimate: count queries per turn from the existing traces, watch
+  `pg_stat_statements` (Supabase Query Performance) for p95 query time, CPU, cache hit ratio and
+  connection count, and run a load test at 10x before launch.
+
+### What the numbers say
+
+- **The database is not the bottleneck.** One Postgres handles this load, and 10x of it, with
+  indexes. No sharding, no Kafka.
+- **The model is the bottleneck:** cost (about 480 million input tokens per day at 200 tenants),
+  latency (5 to 30 s per turn) and provider rate limits. Prompt caching, smaller models for simple
+  steps, and per-tenant limits matter more than database tuning.
+- **Correctness risks matter more than throughput:** tenant isolation, double bookings from
+  delayed iCal data, idempotent charging and messaging.
+
+## 3. Risks found while gathering requirements
+
+- **iCal is delayed.** Airbnb and Booking.com update their exported calendars with a delay, and we
+  poll on a schedule. A unit can be booked on Airbnb and on our system for the same dates inside
+  that window. iCal cannot make this impossible, only rarer. Ideas so far: re-fetch the unit's
+  iCal feeds right before checkout, hold the dates in our database during payment, export our
+  bookings as iCal quickly, and detect conflicts after each sync and alert the tenant. Decided in
+  the availability section.
+- **Reaching guests without WhatsApp.** A web chat guest may leave the page before the tenant
+  answers. Guests are logged in and messages are stored, so the answer is waiting in the thread
+  the next time they open the app. v1 sends no email or push for it (email only for booking
+  confirmations), so a guest may not notice the answer quickly. Trade-off to revisit: requiring a
+  login before the first question adds friction for guests who are only browsing.
+- **Model cost per tenant.** One very active tenant can use a large share of the model budget and
+  rate limits. Needs per-tenant limits.
+
+## 4. Single-tenant assumptions in today's code
+
+| Today                                                        | Where                                                                 | Change needed                                                  |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Rooms are `z.enum(["room1","room2"])`                        | `apps/guest-communication-agent/src/agent/tools/pricing.ts`           | units come from the database per tenant                        |
+| One flat price `ROOM_PRICING`                                | `pricing` package                                                     | price per unit in the database                                 |
+| Availability calls `issebya.com/api/availability`            | `tools/availability.ts`                                               | per-unit availability from synced iCal plus our bookings       |
+| One WhatsApp sender `TWILIO_WHATSAPP_FROM`                   | `.env`                                                                | v1: web chat; later a channel per tenant                       |
+| One Telegram chat for the owner                              | `apps/telegram-router`                                                | tenant dashboard plus notifications                            |
+| `documents` has no tenant column and anon can read every row | `supabase/legacy-migrations/20260720150001_create_documents_pgvector.sql`    | tenant and unit columns, no anon read, filtered search         |
+| Conversations and `guest_memory` keyed by phone only         | `supabase/legacy-migrations/20260720150000_create_whatsapp_agent_tables.sql` | keyed by tenant plus guest                                     |
+| Service role everywhere, isolation by `.eq()` filters only   | `ENGINEERING.md` section 9                                            | database-enforced tenant isolation                             |
+| One prompt and one model                                     | `run-agent-turn.ts`                                                   | per-tenant settings (tone, language, rules) on a shared prompt |
+
+## 5. Operations practices
+
+The full list of what to monitor and why lives in `observability-map.md`.
+
+### Database connections
+
+- Calls through supabase-js go over HTTP to the Data API (PostgREST), which keeps its own small
+  pool of Postgres connections. They do not open a connection per function call.
+- Direct Postgres clients (`pg`, Prisma, Drizzle) from serverless functions (Vercel functions,
+  Supabase Edge Functions) open connections per instance. Many instances during a spike can use
+  up the connection limit. Always connect through the pooler (Supavisor, transaction mode).
+- Watch Observability > Database Connections in Supabase.
+
+### Weekly query review (and after every release)
+
+1. Supabase Observability > Query Performance.
+2. Filter out the dashboard's own queries (catalog queries like `pg_catalog`, `pgMeta`,
+   `search_path`): use the Roles filter to keep only the roles the app uses (`authenticator`,
+   `anon`, `authenticated`, `service_role`). App queries through supabase-js show up as
+   `WITH pgrst_source AS ...`.
+3. Sort by **total time consumed**: the queries that cost the most overall (often a fast query
+   called very many times).
+4. Then sort by **mean time** and **max time**: individual slow queries. Rule of thumb for this
+   app: look at anything with mean above 50 ms or max above 500 ms.
+5. Check **calls**: a query with far more calls than requests suggests an N+1 loop in app code.
+6. Check **rows processed** vs rows returned: scanning many rows to return few means a missing
+   index. Use `EXPLAIN ANALYZE` and the Index Advisor.
+7. Keep cache hit rate above 99 percent.
+8. After a fix, reset the statistics and compare the next week.
+
+### Load testing
+
+- Tool: k6 (or Artillery). Script the real flow: guest logs in, sends a message, polls or streams
+  the reply.
+- Run against a staging Supabase project and a preview deployment, never production.
+- Replace the model with a fake endpoint that waits 5 to 30 s and returns a canned reply, so the
+  test measures our system (database, Inngest, connections) and does not burn tokens or hit
+  provider limits.
+- Seed realistic data first (for example 2,000 tenants, 10,000 units, knowledge base chunks).
+- Steps: baseline at the expected peak (1.5 messages per second), then 3x, then 10x (15 per
+  second), each held for 10 to 15 minutes. Also a spike test (sudden jump) and a soak test (a few
+  hours at normal load, to catch leaks).
+- Watch: p95 and p99 reply latency, error rate, database CPU, connections, slow queries, Inngest
+  backlog and concurrency.
+
+## 6. Decisions
+
+(Filled in one by one.)
+
+### D1. Tenancy model: shared tables with `tenant_id` and Row Level Security
+
+Options:
+
+- A. Shared tables, `tenant_id` on every row, isolation by RLS.
+- B. A schema per tenant (separate set of tables per tenant inside one database).
+- C. A database per tenant.
+
+Choice: **A**.
+
+Why not B or C at 200 to 2,000 tenants:
+
+- Every migration runs once per tenant (200 to 2,000 times); a failure halfway leaves tenants on
+  different schema versions.
+- Cross-tenant queries (billing, usage, admin) must visit every schema or database.
+- C needs a connection pool per database; Postgres allows only a few hundred connections per
+  server. B creates thousands of tables in one catalog.
+
+Main risk of A: one query without a tenant filter leaks data. Protection:
+
+- RLS policies on every tenant table, `tenant_id = current tenant`, with the current tenant set per
+  request (JWT claim or `set_config('app.tenant_id', ...)` inside the transaction).
+- App code must stop using the service role (it bypasses RLS) for tenant data; use a role that RLS
+  applies to.
+- `tenant_id` first in every index and in composite foreign keys, so a row can never point to
+  another tenant's row.
+- Vector search always filtered by tenant (and unit); test that a filtered search still returns
+  enough results.
+- Automated tests that try to read across tenants and must fail.
+
+Noisy neighbor: the shared resource that one busy tenant exhausts first is the model and Inngest
+concurrency, not Postgres. Use per-tenant concurrency and rate limits (Inngest concurrency keyed by
+`tenantId`), and measure before isolating anything else.
+
+When to move one tenant to its own database later (hybrid "pool plus silo"): a contract or law
+requires it (data residency, own encryption keys), they need another region, or their load still
+hurts others after limits. Not because of data size: one Postgres holds terabytes. `tenant_id` on
+every row makes the move a copy of `WHERE tenant_id = X`.
+
+DDIA: ch 6 (partitioning by key, hot keys), ch 1 (load parameters), ch 7 (isolation).
+
+### D2. Data model (v1)
+
+Conventions:
+- Table names are **singular** (`property_unit`, `booking`).
+- Every tenant-owned table has `tenant_id` directly, even when it could be found through a parent.
+  RLS policies stay simple and fast. A deliberate denormalization.
+- One-to-many: the foreign key lives on the "many" side only. Many-to-many: a join table
+  (`tenant_member`).
+- Money as integer cents plus a currency code, never decimals.
+- **UNIQUE rule: whenever something must happen at most once per X, put UNIQUE on X.**
+
+Tables:
+
+| Table | Key columns |
+|---|---|
+| `tenant` | `id`, `name`, `plan`, `stripe_account_id`, `created_at` |
+| `tenant_member` | `tenant_id`, `user_id` (FK `auth.users`), `role` (owner, staff) |
+| `property` | `id`, `tenant_id`, `name`, `address`, `timezone` |
+| `property_unit` | `id`, `tenant_id`, `property_id`, `type`, `name`, `description`, `max_guests`, `nightly_price_cents`, `currency`, `check_in_time`, `check_out_time`, `amenities` (list), `house_rules` (text), `cancellation_policy_type`, `cancellation_policy_text`, `ical_export_token`, `content_hash`, `embedded_hash`, `embedding` |
+| `unit_image` | `id`, `tenant_id`, `property_unit_id`, `storage_path`, `position` |
+| `ical_feed` | `id`, `tenant_id`, `property_unit_id`, `source` (airbnb, booking, vrbo), `url`, `last_synced_at`, `last_error` |
+| `blocked_date` | `id`, `tenant_id`, `property_unit_id`, `ical_feed_id`, `ical_uid`, `start_date`, `end_date` |
+| `kb_document` | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source` (tenant, answered_question), `updated_at` |
+| `guest` | `id`, `user_id` (FK `auth.users`), `name` |
+| `guest_memory` | `tenant_id`, `guest_id` (primary key is both), `preferences_summary`, `updated_at` |
+| `conversation` | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional), `status` (open, waiting_for_host, closed), `created_at` |
+| `message` | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content`, `turn_messages`, `client_message_id`, `reply_to_message_id`, `created_at` |
+| `memory_fold` | per-conversation summaries, as today |
+| `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at` |
+| `booking` | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `check_in_date`, `check_out_date`, `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly_price_cents`, `total_cents`, `currency` |
+| `payment` | `id`, `tenant_id`, `booking_id`, `stripe_checkout_session_id`, `amount_cents`, `currency`, `status` |
+| `stripe_event` | `event_id` (primary key), `type`, `stripe_object_id`, `received_at` |
+| `review` | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `booking_id`, `rating`, `body`, `created_at` |
+| `usage_event` | `id`, `tenant_id`, `conversation_id`, `message_id`, `model`, `input_tokens`, `output_tokens`, `created_at` |
+
+**UNIQUE constraints and what each one prevents:**
+
+| UNIQUE on | Prevents |
+|---|---|
+| `message.client_message_id` | a retried send creating two guest messages |
+| `message.reply_to_message_id` (assistant rows) | two AI replies to one guest message after a retry |
+| `usage_event.message_id` | charging a tenant twice for one reply |
+| `payment.stripe_checkout_session_id` | recording one payment twice |
+| `stripe_event.event_id` | processing a redelivered Stripe webhook twice |
+| `review (property_unit_id, guest_id)` | more than one review per guest per unit |
+| `tenant_member (tenant_id, user_id)` | duplicate memberships |
+| `guest.user_id` | two guest profiles for one login |
+| `ical_feed (property_unit_id, url)` | importing the same calendar twice |
+| `blocked_date (ical_feed_id, ical_uid)` | duplicate blocks; a re-sync upserts by the iCal UID |
+| `unanswered_question.message_id` | two open questions for one guest message |
+| `property_unit.ical_export_token` | two units sharing one export URL |
+| `booking (id, guest_id, property_unit_id)` | needed so `review` can reference all three together |
+
+Other database rules:
+- **No overlapping bookings:** an exclusion constraint on `booking` over (`property_unit_id`, date
+  range) for status hold or confirmed. The database refuses a double booking inside our system
+  (DDIA ch 7, phantoms).
+- **Reviews only after a real stay:** composite foreign key (`booking_id`, `guest_id`,
+  `property_unit_id`) to `booking`; "stay is over and confirmed" checked in the insert policy,
+  because it depends on today's date.
+- **Price copied into the booking**, so a later price change does not change it (DDIA ch 11, time
+  dependence of joins).
+
+Decisions inside the model:
+- House rules, amenities and cancellation policy live on `property_unit` (one source of truth,
+  shown on the page). Their embedding is derived data: when `content_hash` changes, an Inngest
+  event re-embeds; a nightly job re-embeds every row where `content_hash` differs from
+  `embedded_hash`, as a safety net (DDIA ch 11, derived data).
+- Knowledge base: short one-topic entries, one embedding per entry, no chunks. Add chunks only if
+  long uploads (PDFs) are allowed later.
+- iCal: `ical_feed` is configuration and sync health; `blocked_date` is the result of each sync.
+  Availability = blocked dates plus our hold and confirmed bookings. Our own export is an endpoint
+  `/ical/<ical_export_token>.ics` built from our bookings only (never re-export imported dates,
+  to avoid loops).
+- Guest memory is **per tenant** (`tenant_id`, `guest_id`): what a guest told one business does
+  not reach another business. Memory across all units of the same tenant is fine.
+- Reviews are in v1.
+
+## 7. Open questions
+
+- How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
+- Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
+  through Stripe Connect (each tenant has a connected account; the platform charges and transfers,
+  Stripe pays out daily or weekly). Moving money to tenants from a plain platform account is not
+  allowed. Choose the Connect charge type in the booking section.
