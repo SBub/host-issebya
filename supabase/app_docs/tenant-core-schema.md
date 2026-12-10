@@ -17,6 +17,8 @@ Migrations, in order:
 - `supabase/migrations/20261210140106_tenant_core_schema.sql`: extensions, `private` schema, tables.
 - `supabase/migrations/20261210140108_tenant_core_rls.sql`: RLS, membership helpers, policies.
 - `supabase/migrations/20261210140110_create_tenant_function.sql`: `public.create_tenant(name)`.
+- `supabase/migrations/20261210174336_tenant_core_invariants.sql`: billing column privileges,
+  immutable `tenant_id`, at least one owner per tenant (issue #6, see Invariants).
 
 ## Tables
 
@@ -47,7 +49,7 @@ Migrations, in order:
 
 | Table           | Read    | Insert | Update                     | Delete |
 | --------------- | ------- | ------ | -------------------------- | ------ |
-| `tenant`        | members | none   | owners                     | none   |
+| `tenant`        | members | none   | owners (name only)         | none   |
 | `tenant_member` | members | owners | owners                     | owners |
 | `property`      | members | owners | members (owners and staff) | owners |
 | `property_unit` | members | owners | members (owners and staff) | owners |
@@ -57,6 +59,24 @@ Migrations, in order:
   `authenticated` only, and refuses a session without a `sub` claim with `42501`.
 - Tenant deletion is an offboarding job for the service role, not a dashboard action.
 
+## Invariants
+
+Enforced by the database, independently of any application code:
+
+- Owners update `name` only. `authenticated` has a column privilege on `tenant (name)` and no
+  table-wide UPDATE, so an owner setting `plan` or `stripe_account_id` fails with `42501`. Those
+  two columns change only through the service role (billing jobs, D8). A future owner-editable
+  column of `tenant` needs its own `grant update (<column>)`.
+- `tenant_id` is immutable on `tenant_member`, `property` and `property_unit`, for every role,
+  including `postgres`. The `<table>_tenant_id_immutable` BEFORE UPDATE triggers call
+  `private.prevent_tenant_id_change()`, which raises `tenant_id is immutable` with `42501`.
+- Every existing tenant keeps at least one owner. The `tenant_member_keep_one_owner` AFTER UPDATE
+  OR DELETE trigger calls `private.ensure_tenant_has_owner()` (`security definer`, locks the tenant
+  row), which raises `a tenant must keep at least one owner` with `23514`. One statement that
+  demotes or deletes every owner is refused too. Deleting the tenant itself still cascades to its
+  memberships. Consequence: deleting the `auth.users` row of a tenant's only owner fails; transfer
+  ownership or delete the tenant first.
+
 ## Adding a new tenant table
 
 1. A `tenant_id uuid not null` column, directly on the table.
@@ -65,9 +85,11 @@ Migrations, in order:
 4. `alter table ... enable row level security` in the same migration set.
 5. Policies in the member and owner shapes above, `to authenticated`, `using` plus `with check` on
    UPDATE.
-6. Extend `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` with one row per
+6. A `<table>_tenant_id_immutable` trigger:
+   `before update of tenant_id on public.<table> for each row execute function private.prevent_tenant_id_change()`.
+7. Extend `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` with one row per
    tenant.
-7. A new `supabase/tests/<table>.test.sql` copying the structure of `property_unit.test.sql`:
+8. A new `supabase/tests/<table>.test.sql` copying the structure of `property_unit.test.sql`:
    cross-tenant select, insert, update and move; anon and a stranger; staff limits; each UNIQUE
    and check constraint.
 

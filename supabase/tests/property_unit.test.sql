@@ -2,7 +2,7 @@
 -- tenant's units, only owners insert and delete, a unit can never point at or move into another
 -- tenant. Copy this file's structure for every new tenant table.
 begin;
-select plan(23);
+select plan(26);
 select tests.seed_two_tenants();
 
 -- A second unit of tenant A with fixed old timestamps, to see updated_at advance (now() is
@@ -86,6 +86,23 @@ select throws_ok(
 );
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a2');
+select is_empty(
+  $$select id from public.property_unit where id = '00000000-0000-0000-0002-00000000000b'$$,
+  'staff A cannot read unit B by id'
+);
+select throws_ok(
+  $$insert into public.property_unit
+      (tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency)
+    values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0001-00000000000b',
+      'room', 'Staff sneaky', 2, 100, 'EUR')$$,
+  '42501', null,
+  'staff A cannot insert a unit into tenant B'
+);
+select is_empty(
+  $$update public.property_unit set name = 'Staff hack'
+    where id = '00000000-0000-0000-0002-00000000000b' returning id$$,
+  'staff A updating unit B affects no row'
+);
 select isnt_empty(
   $$update public.property_unit set nightly_price_cents = 12345
     where id = '00000000-0000-0000-0002-0000000000aa' returning id$$,
@@ -103,7 +120,7 @@ select tests.clear_authentication();
 select is(
   (select name from public.property_unit where id = '00000000-0000-0000-0002-00000000000b'),
   'Unit B',
-  'unit B unchanged after owner A tried to update it'
+  'unit B unchanged after owner A and staff A tried to update it'
 );
 select is(
   (select nightly_price_cents from public.property_unit
