@@ -12,6 +12,18 @@
 --   properties:  A 00000000-0000-0000-0001-00000000000a, B 00000000-0000-0000-0001-00000000000b
 --   units:       A 00000000-0000-0000-0002-00000000000a, B 00000000-0000-0000-0002-00000000000b
 --                (ical_export_token 'token-unit-a' and 'token-unit-b')
+--   guest users: guest X ...0000000000d1 (guest-x@test.local), guest Y ...0000000000d2
+--                (guest-y@test.local)
+--   guests:      X 00000000-0000-0000-0003-0000000000d1, Y 00000000-0000-0000-0003-0000000000d2
+--   conversations: A 00000000-0000-0000-0004-00000000000a (tenant A, guest X, property A, unit A),
+--                B 00000000-0000-0000-0004-00000000000b (tenant B, guest Y, property B, no unit)
+--   messages:    guest message A 00000000-0000-0000-0005-00000000000a (client id
+--                00000000-0000-0000-0007-00000000000a), assistant reply A ...0005-0000000000aa;
+--                guest message B ...0005-00000000000b (client id ...0007-00000000000b),
+--                assistant reply B ...0005-0000000000bb
+--   kb documents: A 00000000-0000-0000-0006-00000000000a (property A, whole property, entry),
+--                B 00000000-0000-0000-0006-00000000000b (property B, unit B, faq)
+--   guest memory: (tenant A, guest X), (tenant B, guest Y)
 
 create extension if not exists pgtap with schema extensions;
 
@@ -53,6 +65,23 @@ begin
 end;
 $$;
 
+-- Act as an agent run of one tenant (D4, option 1): role authenticated, a top-level tenant_id
+-- claim and no sub, for the rest of the transaction.
+create or replace function tests.authenticate_as_agent(p_tenant_id uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  perform pg_catalog.set_config(
+    'request.jwt.claims',
+    pg_catalog.json_build_object('role', 'authenticated', 'tenant_id', p_tenant_id)::text,
+    true
+  );
+  perform pg_catalog.set_config('role', 'authenticated', true);
+end;
+$$;
+
 -- Act as an anonymous visitor (the public anon key) for the rest of the transaction.
 create or replace function tests.authenticate_as_anon()
 returns void
@@ -78,7 +107,47 @@ begin
 end;
 $$;
 
--- Two tenants, each with one property and one unit, plus a stranger. Call as postgres at the top
+-- Names of the public tables in which the current role can see at least one row of the tenant:
+-- every table with a tenant_id column, plus tenant itself by id. Reads pg_catalog, not
+-- information_schema, so the list does not depend on the caller's grants; new tenant tables are
+-- covered automatically.
+create or replace function tests.tables_with_rows_of_tenant(p_tenant_id uuid)
+returns setof text
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_table text;
+  v_found boolean;
+begin
+  if exists (select 1 from public.tenant where id = p_tenant_id) then
+    return next 'tenant';
+  end if;
+
+  for v_table in
+    select c.relname::text
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    join pg_catalog.pg_attribute a on a.attrelid = c.oid
+    where n.nspname = 'public'
+      and c.relkind in ('r', 'p')
+      and a.attname = 'tenant_id'
+      and not a.attisdropped
+    order by c.relname
+  loop
+    execute pg_catalog.format(
+      'select exists (select 1 from public.%I where tenant_id = $1)', v_table
+    ) into v_found using p_tenant_id;
+    if v_found then
+      return next v_table;
+    end if;
+  end loop;
+end;
+$$;
+
+-- Two tenants, each with one property and one unit, plus a stranger, and per tenant one guest
+-- with a conversation, two messages, a knowledge base entry and guest memory. Call as postgres at the top
 -- of each test file, inside its transaction.
 create or replace function tests.seed_two_tenants()
 returns void
@@ -116,6 +185,51 @@ begin
     ('00000000-0000-0000-0002-00000000000b', '00000000-0000-0000-0000-00000000000b',
       '00000000-0000-0000-0001-00000000000b', 'apartment', 'Unit B', 4, 20000, 'EUR',
       'token-unit-b');
+
+  -- Guests, their conversations, messages, knowledge base and memory.
+  perform tests.create_user('00000000-0000-0000-0000-0000000000d1', 'guest-x@test.local');
+  perform tests.create_user('00000000-0000-0000-0000-0000000000d2', 'guest-y@test.local');
+
+  insert into public.guest (id, user_id, name) values
+    ('00000000-0000-0000-0003-0000000000d1', '00000000-0000-0000-0000-0000000000d1', 'Guest X'),
+    ('00000000-0000-0000-0003-0000000000d2', '00000000-0000-0000-0000-0000000000d2', 'Guest Y');
+
+  insert into public.conversation (id, tenant_id, guest_id, property_id, property_unit_id) values
+    ('00000000-0000-0000-0004-00000000000a', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0003-0000000000d1', '00000000-0000-0000-0001-00000000000a',
+      '00000000-0000-0000-0002-00000000000a'),
+    ('00000000-0000-0000-0004-00000000000b', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0003-0000000000d2', '00000000-0000-0000-0001-00000000000b', null);
+
+  insert into public.message (
+    id, tenant_id, conversation_id, role, content, client_message_id, reply_to_message_id
+  ) values
+    ('00000000-0000-0000-0005-00000000000a', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', 'guest', 'Hello A',
+      '00000000-0000-0000-0007-00000000000a', null),
+    ('00000000-0000-0000-0005-0000000000aa', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', 'assistant', 'Hi from A', null,
+      '00000000-0000-0000-0005-00000000000a'),
+    ('00000000-0000-0000-0005-00000000000b', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0004-00000000000b', 'guest', 'Hello B',
+      '00000000-0000-0000-0007-00000000000b', null),
+    ('00000000-0000-0000-0005-0000000000bb', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0004-00000000000b', 'assistant', 'Hi from B', null,
+      '00000000-0000-0000-0005-00000000000b');
+
+  insert into public.kb_document (id, tenant_id, property_id, property_unit_id, kind, title, body)
+  values
+    ('00000000-0000-0000-0006-00000000000a', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0001-00000000000a', null, 'entry', 'Door code A', 'The code is 1111.'),
+    ('00000000-0000-0000-0006-00000000000b', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0001-00000000000b', '00000000-0000-0000-0002-00000000000b', 'faq',
+      'Parking B', 'Park in the yard.');
+
+  insert into public.guest_memory (tenant_id, guest_id, preferences_summary) values
+    ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0003-0000000000d1',
+      'Guest X likes quiet rooms.'),
+    ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0003-0000000000d2',
+      'Guest Y travels with a dog.');
 end;
 $$;
 
