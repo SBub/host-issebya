@@ -602,6 +602,13 @@ Tenant answers (one transaction):
 ```
 - Delivery to the guest is just the message row. The guest's open chat shows it through Realtime.
   No outbox is needed for the in-app message itself, because the database is the delivery.
+- The answer stays in the **same conversation** as a host message ("Maria (host)"), so it sits
+  next to its question and the agent sees it if the guest continues.
+- Guest notification mirrors the tenant notification: the answer transaction also inserts an
+  outbox row, **UNIQUE `dedupe_key`** `guest-notify-<message_id>`. The worker waits about 5 minutes
+  (`step.sleep`) and skips the email if the guest already read the message (`read_at`).
+- Notification and embedding are separate jobs: embedding only runs when "save to knowledge base"
+  is ticked, and a failed embedding must not stop the guest from hearing about the answer.
 - The new `kb_document` is embedded in the background (same event-driven embedding as
   `property_unit`, `content_hash` vs `embedded_hash`).
 
@@ -674,13 +681,6 @@ Online (real tenants, where goldens cannot be written for each one):
 
 ## 8. Open questions
 
-- How does a guest learn about a host answer that arrives hours later, if they closed the chat?
-  Proposal: the host answer opens a new tenant-to-guest conversation. Trade-offs: it is clearly
-  from a human, but it does not by itself reach a guest who is not in the app, it splits the
-  answer from its question, the agent does not see it when the guest continues in the old chat,
-  and it breaks UNIQUE (guest_id, property_id) on `conversation` (would need a `kind` column in
-  the UNIQUE). Alternative: same conversation, host bubble, unread badge, plus a short "the host
-  replied" email or push. Decide.
 - Renting the whole property vs single units: if "whole property" is bookable as its own unit,
   booking it must block every unit inside it, and booking any unit must block the whole. The
   per-unit exclusion constraint in D5 does not cover this. Option: a `booking_unit` table (one
@@ -690,3 +690,22 @@ Online (real tenants, where goldens cannot be written for each one):
   through Stripe Connect (each tenant has a connected account; the platform charges and transfers,
   Stripe pays out daily or weekly). Moving money to tenants from a plain platform account is not
   allowed. Choose the Connect charge type in the booking section.
+
+## 9. Build plan
+
+Principles: vertical slices, not layers (each milestone works end to end and can run for a pilot
+tenant); the riskiest and most expensive to change later comes first (`tenant_id`, RLS, agent
+identity, message idempotency); tables arrive with the milestone that uses them, each with its
+isolation tests; money comes last (Stripe Connect needs tenant verification and is slow to set
+up). Pilot tenant: issebya itself, set up in this project (the issebya.homes site stays as it is).
+
+| Milestone | Contents | Proves |
+|---|---|---|
+| M0 Foundation | Supabase project, migrations for `tenant`, `tenant_member`, `property`, `property_unit`, `kb_document`, `guest`, `conversation`, `message`; RLS; pgTAP isolation tests in CI; tenant and guest login | isolation holds before any feature exists |
+| M1 Walking skeleton | two seeded tenants; minimal dashboard to create a property, units and knowledge base text; embedding job; public unit page with chat; message flow (D3) with agent identity (D4) and tenant-scoped retrieval | a guest of tenant B chats with B's agent and can never see A |
+| M2 Escalation and limits | `unanswered_question`, tenant inbox, outbox, notifications (D6, D9); `tenant_quota`, `usage_event`, `llm_call` (D8); offline eval suite (D10) | no silence, no invented answers, costs known per tenant |
+| M3 Availability and price | `ical_feed`, `blocked_date`, sync and export (D7); manual price; agent answers availability and price | correct availability across sources |
+| M4 Booking and payments | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); decide `booking_unit` for whole-property rentals | no double booking, money moves correctly |
+| M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts | ready for many tenants |
+
+Note: `tenant_member` exists from M0 because RLS depends on it; only the invite UI waits for M5.
