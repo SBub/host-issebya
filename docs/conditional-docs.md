@@ -47,6 +47,7 @@ procedures, not code documentation) and anything gitignored.
     - When adding or changing a tenant table, an RLS policy or a migration
     - When writing a pgTAP isolation test or touching `supabase/tests/00000-test-helpers.sql`
     - When calling `create_tenant` or deciding what owners versus staff may do
+    - When updating `tenant.plan` or `stripe_account_id`, changing a `tenant_id`, or removing or demoting a tenant owner
 
 ## apps/guest-communication-agent
 

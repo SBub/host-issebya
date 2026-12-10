@@ -1,7 +1,7 @@
 -- Tenant isolation for public.tenant: members read their own tenant, only owners update it,
 -- nobody inserts directly (create_tenant only) or deletes it.
 begin;
-select plan(14);
+select plan(19);
 select tests.seed_two_tenants();
 
 -- Owner A ------------------------------------------------------------------------------------
@@ -48,6 +48,26 @@ select isnt_empty(
     where id = '00000000-0000-0000-0000-00000000000a' returning id$$,
   'owner A can update tenant A'
 );
+select throws_ok(
+  $$update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a'$$,
+  '42501', null,
+  'owner A cannot change tenant A''s plan'
+);
+select throws_ok(
+  $$update public.tenant set stripe_account_id = 'acct_owner'
+    where id = '00000000-0000-0000-0000-00000000000a'$$,
+  '42501', null,
+  'owner A cannot change tenant A''s Stripe account'
+);
+
+-- Service role (billing jobs) ----------------------------------------------------------------
+select tests.clear_authentication();
+set local role service_role;
+select lives_ok(
+  $$update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a'$$,
+  'the service role can change the plan'
+);
+reset role;
 
 -- Stranger and anon --------------------------------------------------------------------------
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
@@ -72,6 +92,16 @@ select is(
 select isnt_empty(
   $$select id from public.tenant where id = '00000000-0000-0000-0000-00000000000a'$$,
   'tenant A still exists after owner A tried to delete it'
+);
+select is(
+  (select plan from public.tenant where id = '00000000-0000-0000-0000-00000000000a'),
+  'pro',
+  'tenant A carries the service role plan change'
+);
+select is(
+  (select stripe_account_id from public.tenant where id = '00000000-0000-0000-0000-00000000000a'),
+  null,
+  'tenant A Stripe account unchanged after owner A tried to set it'
 );
 
 select col_is_unique('public', 'tenant', array['stripe_account_id'], 'stripe_account_id is unique');

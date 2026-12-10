@@ -1,7 +1,7 @@
 -- Tenant isolation for public.property: members (owners and staff) read and update their
 -- tenant's properties, only owners insert and delete, nobody reaches or moves into another tenant.
 begin;
-select plan(20);
+select plan(23);
 select tests.seed_two_tenants();
 
 -- A second property of tenant A with no units, so moving it is refused by RLS and not by the
@@ -68,6 +68,21 @@ select throws_ok(
 );
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a2');
+select is_empty(
+  $$select id from public.property where id = '00000000-0000-0000-0001-00000000000b'$$,
+  'staff A cannot read property B by id'
+);
+select throws_ok(
+  $$insert into public.property (tenant_id, name, timezone) values
+    ('00000000-0000-0000-0000-00000000000b', 'Staff sneaky', 'Europe/Lisbon')$$,
+  '42501', null,
+  'staff A cannot insert a property into tenant B'
+);
+select is_empty(
+  $$update public.property set name = 'Staff hack'
+    where id = '00000000-0000-0000-0001-00000000000b' returning id$$,
+  'staff A updating property B affects no row'
+);
 select isnt_empty(
   $$update public.property set name = 'Property A by staff'
     where id = '00000000-0000-0000-0001-00000000000a' returning id$$,
@@ -84,7 +99,7 @@ select tests.clear_authentication();
 select is(
   (select name from public.property where id = '00000000-0000-0000-0001-00000000000b'),
   'Property B',
-  'property B unchanged after owner A tried to update it'
+  'property B unchanged after owner A and staff A tried to update it'
 );
 select is(
   (select name from public.property where id = '00000000-0000-0000-0001-00000000000a'),

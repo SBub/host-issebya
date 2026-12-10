@@ -1,7 +1,7 @@
 -- Tenant isolation for public.tenant_member: members read their tenants' memberships, only
 -- owners insert, update or delete them, and never in another tenant.
 begin;
-select plan(16);
+select plan(19);
 select tests.seed_two_tenants();
 
 -- Reads --------------------------------------------------------------------------------------
@@ -66,6 +66,16 @@ select throws_ok(
   '42501', null,
   'owner A cannot move a tenant A membership into tenant B'
 );
+select is_empty(
+  $$update public.tenant_member set role = 'staff'
+    where tenant_id = '00000000-0000-0000-0000-00000000000b' returning user_id$$,
+  'owner A updating the memberships of tenant B affects no row'
+);
+select is_empty(
+  $$delete from public.tenant_member
+    where tenant_id = '00000000-0000-0000-0000-00000000000b' returning user_id$$,
+  'owner A deleting the memberships of tenant B affects no row'
+);
 select lives_ok(
   $$insert into public.tenant_member (tenant_id, user_id, role) values
     ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000c1', 'staff')$$,
@@ -81,6 +91,13 @@ select is(
       and user_id = '00000000-0000-0000-0000-0000000000a1'),
   'owner',
   'owner A is still an owner of tenant A'
+);
+select is(
+  (select role from public.tenant_member
+    where tenant_id = '00000000-0000-0000-0000-00000000000b'
+      and user_id = '00000000-0000-0000-0000-0000000000b1'),
+  'owner',
+  'owner B is still an owner of tenant B'
 );
 select is(
   (select count(*)::int from public.tenant_member
