@@ -551,7 +551,19 @@ Timeouts and failures (DDIA ch 8):
   45 s, set from measured p99) caps a slow answer. Abort the request on timeout.
 - A timed-out step has no saved result, so the retry calls the model again (the first call is
   wasted cost, recorded in `llm_call`). Retry at most twice with backoff, on a fallback model.
-- If the provider fails broadly, switch everyone to the fallback for a while (circuit breaker).
+- If the provider fails broadly, switch everyone to the fallback for a while (circuit breaker):
+  - Runs are separate serverless invocations with no shared memory, so the breaker state lives in
+    the database: `provider_health` (model, state, opened_until, updated_at). **UNIQUE `model`**:
+    one row per model, written with an upsert.
+  - Who switches: a cron Inngest function every minute reads the last 2 minutes of `llm_call` for
+    each model. If at least 20 calls and more than 50 percent failed, it sets `state = 'open'`,
+    `opened_until = now() + 3 min`. After that time it allows a few trial calls (half-open); if
+    they succeed it sets `closed`.
+  - Each run reads the state (cached in memory for 30 s) and picks the model: `open` means go
+    straight to the fallback without waiting for a timeout.
+  - Trade-off: reacts within about a minute, not seconds. Fine at our traffic, and it reuses
+    `llm_call` instead of adding Redis. OpenRouter's per-request fallback still covers single
+    failures in between.
 - Guest sees "typing", then "taking a bit longer" after about 30 s; if all retries fail, a polite
   message and an `unanswered_question` for the tenant.
 
@@ -562,6 +574,63 @@ Cost vs billing:
   returns the cost), `status`. No UNIQUE, duplicates are the point.
 - `tenant_id` on every trace span (Braintrust, Axiom) for cost and latency per tenant.
 - Margin per tenant = plan revenue minus `llm_call` cost.
+
+### D9. Unanswered question loop (proposed)
+
+Detecting "no answer":
+- The agent has an `escalate_to_host(question)` tool. Prompt rule: never invent facts that are not
+  in the knowledge base or unit data; call the tool instead. Inventing an answer ("yes, late
+  check-out is free") is worse than escalating.
+- The tool inserts an `unanswered_question` row. **UNIQUE `unanswered_question.message_id`**: a
+  retried step cannot escalate the same guest message twice.
+- The guest gets the holding reply in the same turn: "The host will get back to you on this.
+  Anything else I can help with meanwhile?" The turn finishes. Nothing waits.
+- The tenant is told: a dashboard badge (Realtime) and an email through the outbox,
+  **UNIQUE `dedupe_key`** `uq-notify-<id>`. Later: a digest every 15 minutes instead of one email
+  per question.
+
+Tenant answers (one transaction):
+```
+1. UPDATE unanswered_question SET status = 'answered', answered_by = me, answered_at = now()
+   WHERE id = $1 AND status = 'open' RETURNING id     -- 0 rows: a teammate already answered
+2. INSERT message (sender = 'host', conversation_id, reply_to_message_id, client_message_id)
+   -- UNIQUE (conversation_id, client_message_id): a double click sends one answer
+3. if "save to knowledge base" is ticked:
+   INSERT kb_document (kind = 'faq', scope property or unit, question, answer,
+                       source_unanswered_question_id)
+   -- UNIQUE source_unanswered_question_id: one FAQ per answered question
+```
+- Delivery to the guest is just the message row. The guest's open chat shows it through Realtime.
+  No outbox is needed for the in-app message itself, because the database is the delivery.
+- The new `kb_document` is embedded in the background (same event-driven embedding as
+  `property_unit`, `content_hash` vs `embedded_hash`).
+
+Where answers go in the knowledge base:
+- Separate FAQ entries (question + answer pairs), not appended into the host's `house_rules` text.
+  Pairs embed well because guests ask similar questions, the host's curated text stays clean, and
+  each FAQ can be edited or deleted on its own in the dashboard.
+- "Save to knowledge base" is ticked by default, and the host can edit the text first (an answer
+  can be guest-specific: "for you I'll make an exception").
+- Later: an assistant suggests merging FAQs into house rules, the host approves.
+
+Facts vs actions:
+- Facts (wifi, parking, nearest pharmacy) go to the knowledge base.
+- Anything that depends on state, money or availability is unit config plus an agent tool, not a
+  FAQ. Example: late check-out (`late_checkout_until`, `late_checkout_fee_cents` on
+  `property_unit`, and a `request_late_checkout` tool that checks whether another stay starts that
+  day). Later versions.
+
+Guest and host talking directly:
+- No separate direct channel. The host replies inside the same conversation, so every message is
+  in one place and can feed the tenant's own knowledge base (suggested, never added
+  automatically).
+- Host takeover: `conversation.status = 'human'` pauses the agent until the host hands back.
+- Urgent messages (locked out, flood, safety) escalate at once with a notification. Must never be
+  left to the agent alone.
+- Keeping contact on the platform also protects booking revenue (guests and hosts moving off the
+  platform for the next stay).
+- Later: when similar open questions pile up before the host answers, group them so one answer
+  reaches every guest who asked.
 
 ## 7. Testing plan
 
@@ -580,6 +649,9 @@ Cost vs billing:
 
 ## 8. Open questions
 
+- How does a guest learn about a host answer that arrives hours later, if they closed the chat?
+  Email is only for booking confirmations so far. Options: a short "the host replied" email,
+  browser push, or WhatsApp later.
 - How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
 - Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
   through Stripe Connect (each tenant has a connected account; the platform charges and transfers,

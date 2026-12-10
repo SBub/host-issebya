@@ -60,6 +60,18 @@ compare the next week.
 | Fallback model usage | `llm_call.model` | main provider unhealthy | sudden rise | alert |
 | Tenants near or over their plan | `tenant_quota` | upsell, and guests at risk of no reply | 80 percent, 100 percent | daily |
 | Per-tenant queue wait | Inngest concurrency metrics | one tenant hitting its limit | long waits | weekly |
+| Circuit breaker state changes | `provider_health` | provider outage, guests on fallback | any `open` | alert |
+
+## Unanswered questions
+
+| Signal | Where | Why | Watch for | When |
+|---|---|---|---|---|
+| Escalation rate per tenant | `unanswered_question` / replies | thin knowledge base, or agent escalating too much | rising, or far above other tenants | weekly |
+| Time to host answer | `answered_at - created_at` | guests waiting | p50 over a few hours | weekly |
+| Open questions older than 24 h | `unanswered_question` status open | guests ignored | any | daily |
+| Share saved to knowledge base | `kb_document.kind = 'faq'` vs answered | is the loop growing the KB | low share | monthly |
+| Same question asked again after an answer | escalations similar to an existing FAQ | retrieval miss | any | weekly |
+| Invented answers (no escalation when it should) | evals on traces | the dangerous failure | any | per release |
 
 ## To add as the design grows
 
