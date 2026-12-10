@@ -11,7 +11,7 @@ nothing repeats mistakes that were already solved and written down here.
 ## How to use
 
 1. Identify the workspace your change belongs to.
-2. Read that workspace's `AGENTS.md` — always, no conditions.
+2. Read that workspace's `AGENTS.md` - always, no conditions.
 3. Scan the conditions below and read only what matches.
 4. Paths are relative to the repository root.
 
@@ -48,10 +48,15 @@ procedures, not code documentation) and anything gitignored.
     - When writing a pgTAP isolation test or touching `supabase/tests/00000-test-helpers.sql`
     - When calling `create_tenant` or deciding what owners versus staff may do
     - When updating `tenant.plan` or `stripe_account_id`, changing a `tenant_id`, or removing or demoting a tenant owner
+- `supabase/app_docs/guest-conversation-agent-rls.md`
+  - Conditions:
+    - When adding or changing a policy for guests or agent runs, or a table guests or the agent touch
+    - When minting or using the agent token or writing `tests.authenticate_as_agent` tests
+    - When inserting messages, conversations or knowledge base entries (idempotency UNIQUEs, append-only messages)
 
 ## apps/guest-communication-agent
 
-- `apps/guest-communication-agent/AGENTS.md` — always, for any change under that app
+- `apps/guest-communication-agent/AGENTS.md` - always, for any change under that app
 - `apps/guest-communication-agent/README.md`
   - Conditions:
     - When you need the stack and what the agent is responsible for
@@ -85,7 +90,7 @@ procedures, not code documentation) and anything gitignored.
 
 ## packages/pricing
 
-- `packages/pricing/AGENTS.md` — always, for any change under that package
+- `packages/pricing/AGENTS.md` - always, for any change under that package
 - `packages/pricing/README.md`
   - Conditions:
     - When anything reads or changes a price, a tourist tax, or a fee

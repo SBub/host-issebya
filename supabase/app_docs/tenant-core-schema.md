@@ -88,16 +88,23 @@ Enforced by the database, independently of any application code:
 4. `alter table ... enable row level security` in the same migration set.
 5. Policies in the member and owner shapes above, `to authenticated`, `using` plus `with check` on
    UPDATE.
-6. A `<table>_tenant_id_immutable` trigger:
+6. Agent policies where the agent run needs the table: `tenant_id = (select private.agent_tenant_id())`,
+   `to authenticated`, only the commands the agent run needs (see `guest-conversation-agent-rls.md`).
+7. A `<table>_tenant_id_immutable` trigger:
    `before update of tenant_id on public.<table> for each row execute function private.prevent_tenant_id_change()`.
-7. Extend `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` with one row per
+8. Extend `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` with one row per
    tenant.
-8. A new `supabase/tests/<table>.test.sql` copying the structure of `property_unit.test.sql`:
+9. A new `supabase/tests/<table>.test.sql` copying the structure of `property_unit.test.sql`:
    cross-tenant select, insert, update and move; anon and a stranger; staff limits; each UNIQUE
    and check constraint.
 
-`supabase/tests/rls_enabled.test.sql` fails for any table in `public` without RLS and for any
-policy opened to `anon` or `public`.
+`supabase/tests/rls_enabled.test.sql` fails for any table in `public` without RLS, for any
+policy opened to `anon` or `public`, and for any `public` table with a `tenant_id` column that
+lacks its `<table>_tenant_id_immutable` trigger. `supabase/tests/agent_token.test.sql` checks every
+`public` table from the catalog for cross-tenant agent reads.
+
+Guest and agent policies, the agent token and the guest-side tables are described in
+[`guest-conversation-agent-rls.md`](guest-conversation-agent-rls.md).
 
 ## Running the tests
 

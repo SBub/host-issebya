@@ -1,12 +1,18 @@
--- Catalog checks: every table in public has RLS, and no policy is open to anon or public.
--- Catches any future table created without RLS.
+-- Catalog checks: every table in public has RLS, no policy is open to anon or public, and every
+-- table with a tenant_id column has its tenant_id immutability trigger. Catches any future table
+-- created without them.
 begin;
-select plan(6);
+select plan(12);
 
 select has_table('public', 'tenant', 'table tenant exists');
 select has_table('public', 'tenant_member', 'table tenant_member exists');
 select has_table('public', 'property', 'table property exists');
 select has_table('public', 'property_unit', 'table property_unit exists');
+select has_table('public', 'guest', 'table guest exists');
+select has_table('public', 'guest_memory', 'table guest_memory exists');
+select has_table('public', 'conversation', 'table conversation exists');
+select has_table('public', 'message', 'table message exists');
+select has_table('public', 'kb_document', 'table kb_document exists');
 
 select is_empty(
   $$
@@ -24,6 +30,22 @@ select is_empty(
     where schemaname = 'public' and ('anon' = any (roles) or 'public' = any (roles))
   $$,
   'no policy grants anything to anon or public'
+);
+
+select is_empty(
+  $$
+    select c.relname
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    join pg_catalog.pg_attribute a on a.attrelid = c.oid
+    where n.nspname = 'public' and c.relkind in ('r', 'p')
+      and a.attname = 'tenant_id' and not a.attisdropped
+      and not exists (
+        select 1 from pg_catalog.pg_trigger t
+        where t.tgrelid = c.oid and t.tgname = c.relname || '_tenant_id_immutable'
+      )
+  $$,
+  'every table with a tenant_id column has its tenant_id immutability trigger'
 );
 
 select * from finish();

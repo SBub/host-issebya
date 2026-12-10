@@ -252,11 +252,11 @@ Tables:
 | `unit_image`          | `id`, `tenant_id`, `property_unit_id`, `storage_path`, `position`                                                                                                                                                                                                                                                        |
 | `ical_feed`           | `id`, `tenant_id`, `property_unit_id`, `source` (airbnb, booking, vrbo), `url`, `last_synced_at`, `last_error`                                                                                                                                                                                                           |
 | `blocked_date`        | `id`, `tenant_id`, `property_unit_id`, `ical_feed_id`, `ical_uid`, `start_date`, `end_date`                                                                                                                                                                                                                              |
-| `kb_document`         | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source` (tenant, answered_question), `updated_at`                                                                                                |
+| `kb_document`         | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source` (tenant, answered_question), `kind` (entry, faq), `source_unanswered_question_id` (UNIQUE, foreign key in M2), `updated_at`              |
 | `guest`               | `id`, `user_id` (FK `auth.users`), `name`                                                                                                                                                                                                                                                                                |
 | `guest_memory`        | `tenant_id`, `guest_id` (primary key is both), `preferences_summary`, `updated_at`                                                                                                                                                                                                                                       |
-| `conversation`        | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional), `status` (open, waiting_for_host, closed), `created_at`                                                                                                                                                                                     |
-| `message`             | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content`, `turn_messages`, `client_message_id`, `reply_to_message_id`, `created_at`                                                                                                                                                              |
+| `conversation`        | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional), `status` (open, waiting_for_host, human, closed), `created_at`                                                                                                                                                                              |
+| `message`             | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content`, `turn_messages`, `client_message_id`, `reply_to_message_id`, `read_at`, `created_at`                                                                                                                                                   |
 | `memory_fold`         | per-conversation summaries, as today                                                                                                                                                                                                                                                                                     |
 | `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at`                                                                                                                                                                    |
 | `booking`             | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `check_in_date`, `check_out_date`, `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly_price_cents`, `total_cents`, `currency`                                                                                                |
@@ -269,7 +269,8 @@ Tables:
 
 | UNIQUE on                                      | Prevents                                            |
 | ---------------------------------------------- | --------------------------------------------------- |
-| `message.client_message_id`                    | a retried send creating two guest messages          |
+| `message (conversation_id, client_message_id)` | a retried send creating two guest messages          |
+| `conversation (guest_id, property_id)`         | more than one thread per guest per property         |
 | `message.reply_to_message_id` (assistant rows) | two AI replies to one guest message after a retry   |
 | `usage_event.message_id`                       | charging a tenant twice for one reply               |
 | `payment.stripe_checkout_session_id`           | recording one payment twice                         |
@@ -281,6 +282,7 @@ Tables:
 | `blocked_date (ical_feed_id, ical_uid)`        | duplicate blocks; a re-sync upserts by the iCal UID |
 | `unanswered_question.message_id`               | two open questions for one guest message            |
 | `property_unit.ical_export_token`              | two units sharing one export URL                    |
+| `kb_document.source_unanswered_question_id`    | one knowledge base entry per answered question      |
 | `booking (id, guest_id, property_unit_id)`     | needed so `review` can reference all three together |
 
 Other database rules:
@@ -406,6 +408,10 @@ Rules:
      The service role is kept for the few cross-tenant system jobs.
      Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
      and tests that try to read across tenants and must fail.
+- Option 1 is implemented in M0.2: the agent token carries `role = authenticated`, a top-level
+  `tenant_id` and no `sub`, and policies call `private.agent_tenant_id()`, which ignores the claim
+  whenever `sub` is present. Minting the token is M1 work. See
+  `supabase/app_docs/guest-conversation-agent-rls.md`.
 - Views for the frontend (public listing data without secret columns). Supabase views run with
   the owner's rights and skip RLS unless created `WITH (security_invoker = true)`; always set it.
 - The anon key cannot serve background jobs: anon has no identity, so tenant policies return
