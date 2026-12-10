@@ -16,7 +16,6 @@
     "build": "turbo run build",
     "start": "turbo run start",
     "dev:webhook-gateway": "tsx scripts/dev-webhook-gateway.ts",
-    "vercel:prune": "tsx scripts/vercel-prune-previews.ts",
     "lint": "turbo run lint && prettier --check .",
     "lint:fix": "turbo run lint:fix && prettier --write .",
     "typecheck": "turbo run typecheck",

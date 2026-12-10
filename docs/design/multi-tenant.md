@@ -124,17 +124,17 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
 
 ## 4. Single-tenant assumptions in today's code
 
-| Today                                                        | Where                                                                 | Change needed                                                  |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Rooms are `z.enum(["room1","room2"])`                        | `apps/guest-communication-agent/src/agent/tools/pricing.ts`           | units come from the database per tenant                        |
-| One flat price `ROOM_PRICING`                                | `pricing` package                                                     | price per unit in the database                                 |
-| Availability calls `issebya.com/api/availability`            | `tools/availability.ts`                                               | per-unit availability from synced iCal plus our bookings       |
-| One WhatsApp sender `TWILIO_WHATSAPP_FROM`                   | `.env`                                                                | v1: web chat; later a channel per tenant                       |
-| One Telegram chat for the owner                              | `apps/telegram-router`                                                | tenant dashboard plus notifications                            |
+| Today                                                        | Where                                                                        | Change needed                                                  |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Rooms are `z.enum(["room1","room2"])`                        | `apps/guest-communication-agent/src/agent/tools/pricing.ts`                  | units come from the database per tenant                        |
+| One flat price `ROOM_PRICING`                                | `pricing` package                                                            | price per unit in the database                                 |
+| Availability calls `issebya.com/api/availability`            | `tools/availability.ts`                                                      | per-unit availability from synced iCal plus our bookings       |
+| One WhatsApp sender `TWILIO_WHATSAPP_FROM`                   | `.env`                                                                       | v1: web chat; later a channel per tenant                       |
+| One Telegram chat for the owner                              | `apps/telegram-router`                                                       | tenant dashboard plus notifications                            |
 | `documents` has no tenant column and anon can read every row | `supabase/legacy-migrations/20260720150001_create_documents_pgvector.sql`    | tenant and unit columns, no anon read, filtered search         |
 | Conversations and `guest_memory` keyed by phone only         | `supabase/legacy-migrations/20260720150000_create_whatsapp_agent_tables.sql` | keyed by tenant plus guest                                     |
-| Service role everywhere, isolation by `.eq()` filters only   | `ENGINEERING.md` section 9                                            | database-enforced tenant isolation                             |
-| One prompt and one model                                     | `run-agent-turn.ts`                                                   | per-tenant settings (tone, language, rules) on a shared prompt |
+| Service role everywhere, isolation by `.eq()` filters only   | `ENGINEERING.md` section 9                                                   | database-enforced tenant isolation                             |
+| One prompt and one model                                     | `run-agent-turn.ts`                                                          | per-tenant settings (tone, language, rules) on a shared prompt |
 
 ## 5. Operations practices
 
@@ -229,6 +229,7 @@ DDIA: ch 6 (partitioning by key, hot keys), ch 1 (load parameters), ch 7 (isolat
 ### D2. Data model (v1)
 
 Conventions:
+
 - Table names are **singular** (`property_unit`, `booking`).
 - Every tenant-owned table has `tenant_id` directly, even when it could be found through a parent.
   RLS policies stay simple and fast. A deliberate denormalization.
@@ -239,47 +240,48 @@ Conventions:
 
 Tables:
 
-| Table | Key columns |
-|---|---|
-| `tenant` | `id`, `name`, `plan`, `stripe_account_id`, `created_at` |
-| `tenant_member` | `tenant_id`, `user_id` (FK `auth.users`), `role` (owner, staff) |
-| `property` | `id`, `tenant_id`, `name`, `address`, `timezone` |
-| `property_unit` | `id`, `tenant_id`, `property_id`, `type`, `name`, `description`, `max_guests`, `nightly_price_cents`, `currency`, `check_in_time`, `check_out_time`, `amenities` (list), `house_rules` (text), `cancellation_policy_type`, `cancellation_policy_text`, `ical_export_token`, `content_hash`, `embedded_hash`, `embedding` |
-| `unit_image` | `id`, `tenant_id`, `property_unit_id`, `storage_path`, `position` |
-| `ical_feed` | `id`, `tenant_id`, `property_unit_id`, `source` (airbnb, booking, vrbo), `url`, `last_synced_at`, `last_error` |
-| `blocked_date` | `id`, `tenant_id`, `property_unit_id`, `ical_feed_id`, `ical_uid`, `start_date`, `end_date` |
-| `kb_document` | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source` (tenant, answered_question), `updated_at` |
-| `guest` | `id`, `user_id` (FK `auth.users`), `name` |
-| `guest_memory` | `tenant_id`, `guest_id` (primary key is both), `preferences_summary`, `updated_at` |
-| `conversation` | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional), `status` (open, waiting_for_host, closed), `created_at` |
-| `message` | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content`, `turn_messages`, `client_message_id`, `reply_to_message_id`, `created_at` |
-| `memory_fold` | per-conversation summaries, as today |
-| `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at` |
-| `booking` | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `check_in_date`, `check_out_date`, `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly_price_cents`, `total_cents`, `currency` |
-| `payment` | `id`, `tenant_id`, `booking_id`, `stripe_checkout_session_id`, `amount_cents`, `currency`, `status` |
-| `stripe_event` | `event_id` (primary key), `type`, `stripe_object_id`, `received_at` |
-| `review` | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `booking_id`, `rating`, `body`, `created_at` |
-| `usage_event` | `id`, `tenant_id`, `conversation_id`, `message_id`, `model`, `input_tokens`, `output_tokens`, `created_at` |
+| Table                 | Key columns                                                                                                                                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tenant`              | `id`, `name`, `plan`, `stripe_account_id`, `created_at`                                                                                                                                                                                                                                                                  |
+| `tenant_member`       | `tenant_id`, `user_id` (FK `auth.users`), `role` (owner, staff)                                                                                                                                                                                                                                                          |
+| `property`            | `id`, `tenant_id`, `name`, `address`, `timezone`                                                                                                                                                                                                                                                                         |
+| `property_unit`       | `id`, `tenant_id`, `property_id`, `type`, `name`, `description`, `max_guests`, `nightly_price_cents`, `currency`, `check_in_time`, `check_out_time`, `amenities` (list), `house_rules` (text), `cancellation_policy_type`, `cancellation_policy_text`, `ical_export_token`, `content_hash`, `embedded_hash`, `embedding` |
+| `unit_image`          | `id`, `tenant_id`, `property_unit_id`, `storage_path`, `position`                                                                                                                                                                                                                                                        |
+| `ical_feed`           | `id`, `tenant_id`, `property_unit_id`, `source` (airbnb, booking, vrbo), `url`, `last_synced_at`, `last_error`                                                                                                                                                                                                           |
+| `blocked_date`        | `id`, `tenant_id`, `property_unit_id`, `ical_feed_id`, `ical_uid`, `start_date`, `end_date`                                                                                                                                                                                                                              |
+| `kb_document`         | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source` (tenant, answered_question), `updated_at`                                                                                                |
+| `guest`               | `id`, `user_id` (FK `auth.users`), `name`                                                                                                                                                                                                                                                                                |
+| `guest_memory`        | `tenant_id`, `guest_id` (primary key is both), `preferences_summary`, `updated_at`                                                                                                                                                                                                                                       |
+| `conversation`        | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional), `status` (open, waiting_for_host, closed), `created_at`                                                                                                                                                                                     |
+| `message`             | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content`, `turn_messages`, `client_message_id`, `reply_to_message_id`, `created_at`                                                                                                                                                              |
+| `memory_fold`         | per-conversation summaries, as today                                                                                                                                                                                                                                                                                     |
+| `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at`                                                                                                                                                                    |
+| `booking`             | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `check_in_date`, `check_out_date`, `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly_price_cents`, `total_cents`, `currency`                                                                                                |
+| `payment`             | `id`, `tenant_id`, `booking_id`, `stripe_checkout_session_id`, `amount_cents`, `currency`, `status`                                                                                                                                                                                                                      |
+| `stripe_event`        | `event_id` (primary key), `type`, `stripe_object_id`, `received_at`                                                                                                                                                                                                                                                      |
+| `review`              | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `booking_id`, `rating`, `body`, `created_at`                                                                                                                                                                                                                          |
+| `usage_event`         | `id`, `tenant_id`, `conversation_id`, `message_id`, `model`, `input_tokens`, `output_tokens`, `created_at`                                                                                                                                                                                                               |
 
 **UNIQUE constraints and what each one prevents:**
 
-| UNIQUE on | Prevents |
-|---|---|
-| `message.client_message_id` | a retried send creating two guest messages |
-| `message.reply_to_message_id` (assistant rows) | two AI replies to one guest message after a retry |
-| `usage_event.message_id` | charging a tenant twice for one reply |
-| `payment.stripe_checkout_session_id` | recording one payment twice |
-| `stripe_event.event_id` | processing a redelivered Stripe webhook twice |
-| `review (property_unit_id, guest_id)` | more than one review per guest per unit |
-| `tenant_member (tenant_id, user_id)` | duplicate memberships |
-| `guest.user_id` | two guest profiles for one login |
-| `ical_feed (property_unit_id, url)` | importing the same calendar twice |
-| `blocked_date (ical_feed_id, ical_uid)` | duplicate blocks; a re-sync upserts by the iCal UID |
-| `unanswered_question.message_id` | two open questions for one guest message |
-| `property_unit.ical_export_token` | two units sharing one export URL |
-| `booking (id, guest_id, property_unit_id)` | needed so `review` can reference all three together |
+| UNIQUE on                                      | Prevents                                            |
+| ---------------------------------------------- | --------------------------------------------------- |
+| `message.client_message_id`                    | a retried send creating two guest messages          |
+| `message.reply_to_message_id` (assistant rows) | two AI replies to one guest message after a retry   |
+| `usage_event.message_id`                       | charging a tenant twice for one reply               |
+| `payment.stripe_checkout_session_id`           | recording one payment twice                         |
+| `stripe_event.event_id`                        | processing a redelivered Stripe webhook twice       |
+| `review (property_unit_id, guest_id)`          | more than one review per guest per unit             |
+| `tenant_member (tenant_id, user_id)`           | duplicate memberships                               |
+| `guest.user_id`                                | two guest profiles for one login                    |
+| `ical_feed (property_unit_id, url)`            | importing the same calendar twice                   |
+| `blocked_date (ical_feed_id, ical_uid)`        | duplicate blocks; a re-sync upserts by the iCal UID |
+| `unanswered_question.message_id`               | two open questions for one guest message            |
+| `property_unit.ical_export_token`              | two units sharing one export URL                    |
+| `booking (id, guest_id, property_unit_id)`     | needed so `review` can reference all three together |
 
 Other database rules:
+
 - **No overlapping bookings:** an exclusion constraint on `booking` over (`property_unit_id`, date
   range) for status hold or confirmed. The database refuses a double booking inside our system
   (DDIA ch 7, phantoms).
@@ -290,6 +292,7 @@ Other database rules:
   dependence of joins).
 
 Decisions inside the model:
+
 - House rules, amenities and cancellation policy live on `property_unit` (one source of truth,
   shown on the page). Their embedding is derived data: when `content_hash` changes, an Inngest
   event re-embeds; a nightly job re-embeds every row where `content_hash` differs from
@@ -339,6 +342,7 @@ show "typing..."                                                     by tenant_i
 ```
 
 Rules:
+
 - The **browser** creates `client_message_id` when the guest presses send, and reuses it on a
   retry. A database-generated id would be new on every retry and could not catch duplicates.
 - The guest message is saved **before** any model work, so it is never lost and shows in the
@@ -373,15 +377,16 @@ Rules:
 
 Who sees what:
 
-| Who | Can read | Can write | How |
-|---|---|---|---|
-| Tenant member (dashboard) | all rows of their tenants | same, owners more than staff | RLS: `tenant_id IN (SELECT tenant_id FROM tenant_member WHERE user_id = (select auth.uid()))` |
-| Guest (logged in) | their own conversations and messages, their bookings and reviews | their messages, reviews after a stay | RLS through `guest.user_id = (select auth.uid())` |
-| Anyone (public listing page) | published property, unit, images, reviews | nothing | RLS select policy, public columns only |
-| Agent run (Inngest, no user) | one tenant's data | one tenant's replies, usage, questions | token or session scoped to one tenant (below) |
-| System jobs (billing, sweeper, iCal sync) | across tenants | limited | service role, few and reviewed |
+| Who                                       | Can read                                                         | Can write                              | How                                                                                           |
+| ----------------------------------------- | ---------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Tenant member (dashboard)                 | all rows of their tenants                                        | same, owners more than staff           | RLS: `tenant_id IN (SELECT tenant_id FROM tenant_member WHERE user_id = (select auth.uid()))` |
+| Guest (logged in)                         | their own conversations and messages, their bookings and reviews | their messages, reviews after a stay   | RLS through `guest.user_id = (select auth.uid())`                                             |
+| Anyone (public listing page)              | published property, unit, images, reviews                        | nothing                                | RLS select policy, public columns only                                                        |
+| Agent run (Inngest, no user)              | one tenant's data                                                | one tenant's replies, usage, questions | token or session scoped to one tenant (below)                                                 |
+| System jobs (billing, sweeper, iCal sync) | across tenants                                                   | limited                                | service role, few and reviewed                                                                |
 
 Rules:
+
 - RLS works on rows, not columns. Secret columns (`ical_export_token`, embeddings, hashes) must
   not reach public readers: keep them out of the public select with a view or column grants, or
   move them to a separate table.
@@ -394,10 +399,10 @@ Rules:
   2. A direct Postgres connection (through the pooler) as a restricted role, with
      `SET LOCAL app.tenant_id = ...` inside each transaction; policies check
      `current_setting('app.tenant_id')`.
-  **Decision: agent runs get an identity (option 1 or 2), so the database enforces isolation.**
-  The service role is kept for the few cross-tenant system jobs.
-  Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
-  and tests that try to read across tenants and must fail.
+     **Decision: agent runs get an identity (option 1 or 2), so the database enforces isolation.**
+     The service role is kept for the few cross-tenant system jobs.
+     Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
+     and tests that try to read across tenants and must fail.
 - Views for the frontend (public listing data without secret columns). Supabase views run with
   the owner's rights and skip RLS unless created `WITH (security_invoker = true)`; always set it.
 - The anon key cannot serve background jobs: anon has no identity, so tenant policies return
@@ -405,7 +410,6 @@ Rules:
   A background job needs an identity (option 1 or 2), or the service role plus strict app filters.
 - Wrap `auth.uid()` as `(select auth.uid())` in policies so Postgres evaluates it once per query,
   and index `tenant_member (user_id)`.
-
 
 ### D5. Booking flow (proposed)
 
@@ -445,6 +449,7 @@ Daily payout job (after check-out):
 ```
 
 Rules:
+
 - No overlap inside our system is enforced by the database:
   `EXCLUDE USING gist (property_unit_id WITH =, daterange(check_in_date, check_out_date, '[)') WITH &&) WHERE (status IN ('hold', 'confirmed'))`
   (needs the `btree_gist` extension; `'[)'` leaves the check-out day free for the next guest).
@@ -458,6 +463,7 @@ Rules:
   transfer.
 
 Additions after review:
+
 - Expiring stale holds happens in two places: the sweeper (every minute, also messages the guest)
   and inside the "Pay" transaction for that unit (an expired hold would otherwise still block the
   exclusion constraint until the sweeper runs).
@@ -486,6 +492,7 @@ Additions after review:
 ### D7. iCal sync (proposed)
 
 Two directions:
+
 - **Import:** `blocked_date` is filled **only** by the sync job from Airbnb, Booking.com and VRBO
   feeds. Our own bookings are never copied into it.
 - **Availability** = `blocked_date` (external) plus `booking` with status hold or confirmed (ours).
@@ -494,6 +501,7 @@ Two directions:
   and hold) for the unit. Never re-export imported dates.
 
 Job:
+
 - `ical_feed.next_sync_at` spreads the 3,000 feeds over the 15 minutes (no spike every 15 minutes).
 - An Inngest cron every minute selects due feeds and sends one event per feed (fan-out).
 - A per-feed function fetches with a 10 s timeout and retries with backoff. Concurrency limits:
@@ -531,6 +539,7 @@ COMMIT;
 ### D8. Model layer (proposed)
 
 Fairness between tenants:
+
 - Inngest concurrency: a global limit sized to the provider rate limit, plus a per-tenant limit
   (`key: event.data.tenant_id`, for example 5 turns at once) and a per-tenant throttle. A busy
   tenant's guests wait a bit longer; other tenants are not slowed.
@@ -538,6 +547,7 @@ Fairness between tenants:
   Not several accounts to get around limits (usually against provider terms).
 
 Plan limits:
+
 - Atomic reservation before the model call (the chapter 7 lost-update fix):
   `UPDATE tenant_quota SET used = used + 1 WHERE tenant_id = $1 AND used < included RETURNING used`.
   Two replies finishing at once cannot both take the last reply. Released if the run fails.
@@ -547,6 +557,7 @@ Plan limits:
   an `unanswered_question` for the tenant.
 
 Timeouts and failures (DDIA ch 8):
+
 - Time to first token timeout (about 10 s) detects a stuck provider early; a total timeout (about
   45 s, set from measured p99) caps a slow answer. Abort the request on timeout.
 - A timed-out step has no saved result, so the retry calls the model again (the first call is
@@ -568,6 +579,7 @@ Timeouts and failures (DDIA ch 8):
   message and an `unanswered_question` for the tenant.
 
 Cost vs billing:
+
 - `usage_event`: what the tenant is **charged**. One row per reply, UNIQUE `message_id`.
 - `llm_call`: what we **pay**. Every model and embedding call, including retries, timeouts,
   summaries and re-embeds: `tenant_id`, `run_id`, `purpose`, `model`, tokens, `cost_usd` (OpenRouter
@@ -578,6 +590,7 @@ Cost vs billing:
 ### D9. Unanswered question loop (proposed)
 
 Detecting "no answer":
+
 - The agent has an `escalate_to_host(question)` tool. Prompt rule: never invent facts that are not
   in the knowledge base or unit data; call the tool instead. Inventing an answer ("yes, late
   check-out is free") is worse than escalating.
@@ -590,6 +603,7 @@ Detecting "no answer":
   per question.
 
 Tenant answers (one transaction):
+
 ```
 1. UPDATE unanswered_question SET status = 'answered', answered_by = me, answered_at = now()
    WHERE id = $1 AND status = 'open' RETURNING id     -- 0 rows: a teammate already answered
@@ -600,6 +614,7 @@ Tenant answers (one transaction):
                        source_unanswered_question_id)
    -- UNIQUE source_unanswered_question_id: one FAQ per answered question
 ```
+
 - Delivery to the guest is just the message row. The guest's open chat shows it through Realtime.
   No outbox is needed for the in-app message itself, because the database is the delivery.
 - The answer stays in the **same conversation** as a host message ("Maria (host)"), so it sits
@@ -613,6 +628,7 @@ Tenant answers (one transaction):
   `property_unit`, `content_hash` vs `embedded_hash`).
 
 Where answers go in the knowledge base:
+
 - Separate FAQ entries (question + answer pairs), not appended into the host's `house_rules` text.
   Pairs embed well because guests ask similar questions, the host's curated text stays clean, and
   each FAQ can be edited or deleted on its own in the dashboard.
@@ -621,6 +637,7 @@ Where answers go in the knowledge base:
 - Later: an assistant suggests merging FAQs into house rules, the host approves.
 
 Facts vs actions:
+
 - Facts (wifi, parking, nearest pharmacy) go to the knowledge base.
 - Anything that depends on state, money or availability is unit config plus an agent tool, not a
   FAQ. Example: late check-out (`late_checkout_until`, `late_checkout_fee_cents` on
@@ -628,6 +645,7 @@ Facts vs actions:
   day). Later versions.
 
 Guest and host talking directly:
+
 - No separate direct channel. The host replies inside the same conversation, so every message is
   in one place and can feed the tenant's own knowledge base (suggested, never added
   automatically).
@@ -645,6 +663,7 @@ Same model, prompt and tools for every tenant, so evals vary the **data**, not t
 
 Offline suite (fixtures, run in CI on every prompt, model or tool change, and for the fallback
 model too, since the circuit breaker can switch everyone to it):
+
 - Fixture tenants with very different shapes: one room, an apartment with 3 units, a whole villa
   that is also bookable as units, a host with several properties, a sparse knowledge base, a
   knowledge base in another language.
@@ -661,6 +680,7 @@ model too, since the circuit breaker can switch everyone to it):
   last release blocks the release.
 
 Online (real tenants, where goldens cannot be written for each one):
+
 - Sample production traces per tenant and score groundedness and escalation with an LLM judge.
 - Host answers to escalated questions become new test cases (with consent, anonymized).
 
@@ -699,13 +719,13 @@ identity, message idempotency); tables arrive with the milestone that uses them,
 isolation tests; money comes last (Stripe Connect needs tenant verification and is slow to set
 up). Pilot tenant: issebya itself, set up in this project (the issebya.homes site stays as it is).
 
-| Milestone | Contents | Proves |
-|---|---|---|
-| M0 Foundation | Supabase project, migrations for `tenant`, `tenant_member`, `property`, `property_unit`, `kb_document`, `guest`, `conversation`, `message`; RLS; pgTAP isolation tests in CI; tenant and guest login | isolation holds before any feature exists |
-| M1 Walking skeleton | two seeded tenants; minimal dashboard to create a property, units and knowledge base text; embedding job; public unit page with chat; message flow (D3) with agent identity (D4) and tenant-scoped retrieval | a guest of tenant B chats with B's agent and can never see A |
-| M2 Escalation and limits | `unanswered_question`, tenant inbox, outbox, notifications (D6, D9); `tenant_quota`, `usage_event`, `llm_call` (D8); offline eval suite (D10) | no silence, no invented answers, costs known per tenant |
-| M3 Availability and price | `ical_feed`, `blocked_date`, sync and export (D7); manual price; agent answers availability and price | correct availability across sources |
-| M4 Booking and payments | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); decide `booking_unit` for whole-property rentals | no double booking, money moves correctly |
-| M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts | ready for many tenants |
+| Milestone                         | Contents                                                                                                                                                                                                     | Proves                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| M0 Foundation                     | Supabase project, migrations for `tenant`, `tenant_member`, `property`, `property_unit`, `kb_document`, `guest`, `conversation`, `message`; RLS; pgTAP isolation tests in CI; tenant and guest login         | isolation holds before any feature exists                    |
+| M1 Walking skeleton               | two seeded tenants; minimal dashboard to create a property, units and knowledge base text; embedding job; public unit page with chat; message flow (D3) with agent identity (D4) and tenant-scoped retrieval | a guest of tenant B chats with B's agent and can never see A |
+| M2 Escalation and limits          | `unanswered_question`, tenant inbox, outbox, notifications (D6, D9); `tenant_quota`, `usage_event`, `llm_call` (D8); offline eval suite (D10)                                                                | no silence, no invented answers, costs known per tenant      |
+| M3 Availability and price         | `ical_feed`, `blocked_date`, sync and export (D7); manual price; agent answers availability and price                                                                                                        | correct availability across sources                          |
+| M4 Booking and payments           | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); decide `booking_unit` for whole-property rentals                                                   | no double booking, money moves correctly                     |
+| M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts                                                                                                                   | ready for many tenants                                       |
 
 Note: `tenant_member` exists from M0 because RLS depends on it; only the invite UI waits for M5.

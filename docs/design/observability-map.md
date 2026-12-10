@@ -28,58 +28,58 @@ compare the next week.
 
 ## Guest message flow
 
-| Signal | Where | Why | Watch for | When |
-|---|---|---|---|---|
-| Guest messages with no reply after N minutes | SQL query or sweeper job log | a lost Inngest event or a failed run leaves a guest waiting | any count above 0 | alert |
-| Reply time (guest message to assistant message) | Axiom traces, or `created_at` difference in `message` | the main user-facing latency | p95 above 30 s | weekly, alert later |
-| Duplicate-blocked inserts (UNIQUE conflicts) | app logs | shows how often retries happen | sudden jumps (a retry storm or a client bug) | weekly |
+| Signal                                          | Where                                                 | Why                                                         | Watch for                                    | When                |
+| ----------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------- | ------------------- |
+| Guest messages with no reply after N minutes    | SQL query or sweeper job log                          | a lost Inngest event or a failed run leaves a guest waiting | any count above 0                            | alert               |
+| Reply time (guest message to assistant message) | Axiom traces, or `created_at` difference in `message` | the main user-facing latency                                | p95 above 30 s                               | weekly, alert later |
+| Duplicate-blocked inserts (UNIQUE conflicts)    | app logs                                              | shows how often retries happen                              | sudden jumps (a retry storm or a client bug) | weekly              |
 
 ## Bookings, outbox and iCal sync
 
-| Signal | Where | Why | Watch for | When |
-|---|---|---|---|---|
-| Feeds not synced recently | `ical_feed.last_synced_at` | stale calendars cause double bookings | any feed older than 1 hour | alert |
-| Failing feeds | `ical_feed.last_error`, consecutive failures | a broken URL needs the tenant to fix it | 3 failures in a row: tell the tenant | alert |
-| Feeds that suddenly have zero events | sync job log | a bad fetch could free all dates | any | alert |
-| Booking conflicts | `booking_conflict` | the real cost of the iCal delay | any new conflict; trend per month | alert, monthly review |
-| Conflict window | `blocked_date.first_seen_at` vs `booking.created_at` | how fast we learn about outside bookings | growing | monthly |
-| Sync run time and backlog | Inngest dashboard | the 15-minute promise holds | due feeds waiting more than 5 minutes | weekly |
-| Holds never paid, by step | `booking_event` | funnel and lost revenue | drop at one step after a release | weekly |
-| Outbox rows pending too long | `outbox` where status = pending | emails and messages stuck | older than 5 minutes | alert |
-| Outbox failures | `outbox.attempts`, `last_error` | provider problems | rising failures | alert |
-| Stripe webhook failures | Stripe dashboard > Webhooks | payments not recorded | any failed delivery | alert |
+| Signal                               | Where                                                | Why                                      | Watch for                             | When                  |
+| ------------------------------------ | ---------------------------------------------------- | ---------------------------------------- | ------------------------------------- | --------------------- |
+| Feeds not synced recently            | `ical_feed.last_synced_at`                           | stale calendars cause double bookings    | any feed older than 1 hour            | alert                 |
+| Failing feeds                        | `ical_feed.last_error`, consecutive failures         | a broken URL needs the tenant to fix it  | 3 failures in a row: tell the tenant  | alert                 |
+| Feeds that suddenly have zero events | sync job log                                         | a bad fetch could free all dates         | any                                   | alert                 |
+| Booking conflicts                    | `booking_conflict`                                   | the real cost of the iCal delay          | any new conflict; trend per month     | alert, monthly review |
+| Conflict window                      | `blocked_date.first_seen_at` vs `booking.created_at` | how fast we learn about outside bookings | growing                               | monthly               |
+| Sync run time and backlog            | Inngest dashboard                                    | the 15-minute promise holds              | due feeds waiting more than 5 minutes | weekly                |
+| Holds never paid, by step            | `booking_event`                                      | funnel and lost revenue                  | drop at one step after a release      | weekly                |
+| Outbox rows pending too long         | `outbox` where status = pending                      | emails and messages stuck                | older than 5 minutes                  | alert                 |
+| Outbox failures                      | `outbox.attempts`, `last_error`                      | provider problems                        | rising failures                       | alert                 |
+| Stripe webhook failures              | Stripe dashboard > Webhooks                          | payments not recorded                    | any failed delivery                   | alert                 |
 
 ## Model layer
 
-| Signal | Where | Why | Watch for | When |
-|---|---|---|---|---|
-| Cost per tenant and margin | `llm_call` vs plan revenue | some tenants may cost more than they pay | negative margin | monthly |
-| Wasted calls (retries, timeouts) | `llm_call` where status is not ok | money spent on nothing | above 5 percent of calls | weekly |
-| Time to first token and total time | traces | provider health, guest wait | p95 rising | weekly, alert later |
-| Rate limit and provider errors | traces, `llm_call.status` | capacity running out | any sustained errors | alert |
-| Fallback model usage | `llm_call.model` | main provider unhealthy | sudden rise | alert |
-| Tenants near or over their plan | `tenant_quota` | upsell, and guests at risk of no reply | 80 percent, 100 percent | daily |
-| Per-tenant queue wait | Inngest concurrency metrics | one tenant hitting its limit | long waits | weekly |
-| Circuit breaker state changes | `provider_health` | provider outage, guests on fallback | any `open` | alert |
+| Signal                             | Where                             | Why                                      | Watch for                | When                |
+| ---------------------------------- | --------------------------------- | ---------------------------------------- | ------------------------ | ------------------- |
+| Cost per tenant and margin         | `llm_call` vs plan revenue        | some tenants may cost more than they pay | negative margin          | monthly             |
+| Wasted calls (retries, timeouts)   | `llm_call` where status is not ok | money spent on nothing                   | above 5 percent of calls | weekly              |
+| Time to first token and total time | traces                            | provider health, guest wait              | p95 rising               | weekly, alert later |
+| Rate limit and provider errors     | traces, `llm_call.status`         | capacity running out                     | any sustained errors     | alert               |
+| Fallback model usage               | `llm_call.model`                  | main provider unhealthy                  | sudden rise              | alert               |
+| Tenants near or over their plan    | `tenant_quota`                    | upsell, and guests at risk of no reply   | 80 percent, 100 percent  | daily               |
+| Per-tenant queue wait              | Inngest concurrency metrics       | one tenant hitting its limit             | long waits               | weekly              |
+| Circuit breaker state changes      | `provider_health`                 | provider outage, guests on fallback      | any `open`               | alert               |
 
 ## Unanswered questions
 
-| Signal | Where | Why | Watch for | When |
-|---|---|---|---|---|
-| Escalation rate per tenant | `unanswered_question` / replies | thin knowledge base, or agent escalating too much | rising, or far above other tenants | weekly |
-| Time to host answer | `answered_at - created_at` | guests waiting | p50 over a few hours | weekly |
-| Open questions older than 24 h | `unanswered_question` status open | guests ignored | any | daily |
-| Share saved to knowledge base | `kb_document.kind = 'faq'` vs answered | is the loop growing the KB | low share | monthly |
-| Same question asked again after an answer | escalations similar to an existing FAQ | retrieval miss | any | weekly |
-| Invented answers (no escalation when it should) | evals on traces | the dangerous failure | any | per release |
+| Signal                                          | Where                                  | Why                                               | Watch for                          | When        |
+| ----------------------------------------------- | -------------------------------------- | ------------------------------------------------- | ---------------------------------- | ----------- |
+| Escalation rate per tenant                      | `unanswered_question` / replies        | thin knowledge base, or agent escalating too much | rising, or far above other tenants | weekly      |
+| Time to host answer                             | `answered_at - created_at`             | guests waiting                                    | p50 over a few hours               | weekly      |
+| Open questions older than 24 h                  | `unanswered_question` status open      | guests ignored                                    | any                                | daily       |
+| Share saved to knowledge base                   | `kb_document.kind = 'faq'` vs answered | is the loop growing the KB                        | low share                          | monthly     |
+| Same question asked again after an answer       | escalations similar to an existing FAQ | retrieval miss                                    | any                                | weekly      |
+| Invented answers (no escalation when it should) | evals on traces                        | the dangerous failure                             | any                                | per release |
 
 ## Evals
 
-| Signal | Where | Why | Watch for | When |
-|---|---|---|---|---|
-| Offline suite score, main and fallback model | Braintrust experiments | catch regressions before release | drop vs last release | every prompt, model or tool change |
-| Groundedness per tenant (sampled) | online scoring on traces | invented answers on real knowledge bases | low tenant, falling trend | weekly |
-| Escalated vs should have escalated | judge on sampled traces | inventing instead of escalating | any invented fact | weekly |
+| Signal                                       | Where                    | Why                                      | Watch for                 | When                               |
+| -------------------------------------------- | ------------------------ | ---------------------------------------- | ------------------------- | ---------------------------------- |
+| Offline suite score, main and fallback model | Braintrust experiments   | catch regressions before release         | drop vs last release      | every prompt, model or tool change |
+| Groundedness per tenant (sampled)            | online scoring on traces | invented answers on real knowledge bases | low tenant, falling trend | weekly                             |
+| Escalated vs should have escalated           | judge on sampled traces  | inventing instead of escalating          | any invented fact         | weekly                             |
 
 ## To add as the design grows
 
