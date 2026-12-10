@@ -37,3 +37,23 @@ jobs:
 
       - name: Tests
         run: yarn turbo run test
+
+  db:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # Everything below acts on the runner's own local Docker database, never a hosted project.
+      - name: Start local Supabase
+        run: supabase start
+
+      - name: Rebuild the database from migrations and seed
+        run: supabase db reset
+
+      - name: Database tests (pgTAP)
+        run: supabase test db

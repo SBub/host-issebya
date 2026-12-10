@@ -1,0 +1,2 @@
+-- Local-only seed, run by `supabase db reset` after the migrations (config.toml [db.seed]).
+-- Intentionally empty in M0.1: milestone M1 adds two demo tenants here. No real data, no secrets.

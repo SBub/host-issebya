@@ -42,6 +42,11 @@ procedures, not code documentation) and anything gitignored.
 ## supabase
 
 - `supabase/config.toml` - when touching local database setup. Ports 5453x belong to this project.
+- `supabase/app_docs/tenant-core-schema.md`
+  - Conditions:
+    - When adding or changing a tenant table, an RLS policy or a migration
+    - When writing a pgTAP isolation test or touching `supabase/tests/00000-test-helpers.sql`
+    - When calling `create_tenant` or deciding what owners versus staff may do
 
 ## apps/guest-communication-agent
 
