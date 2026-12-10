@@ -117,8 +117,11 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
 - **Reaching guests without WhatsApp.** A web chat guest may leave the page before the tenant
   answers. Guests are logged in and messages are stored, so the answer is waiting in the thread
   the next time they open the app. v1 sends no email or push for it (email only for booking
-  confirmations), so a guest may not notice the answer quickly. Trade-off to revisit: requiring a
-  login before the first question adds friction for guests who are only browsing.
+  confirmations), so a guest may not notice the answer quickly. Decided: a guest must log in
+  before the first question (email and a 6-digit code, Supabase Auth email OTP; no anonymous
+  chat). It costs some friction for guests who are only browsing, but every conversation has a
+  real, reachable guest from the first message, and the agent never spends model calls on
+  anonymous traffic. Browsing unit pages needs no login.
 - **Model cost per tenant.** One very active tenant can use a large share of the model budget and
   rate limits. Needs per-tenant limits.
 
@@ -705,7 +708,6 @@ Online (real tenants, where goldens cannot be written for each one):
   booking it must block every unit inside it, and booking any unit must block the whole. The
   per-unit exclusion constraint in D5 does not cover this. Option: a `booking_unit` table (one
   row per unit a booking occupies) with the exclusion constraint on it.
-- How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
 - Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
   through Stripe Connect (each tenant has a connected account; the platform charges and transfers,
   Stripe pays out daily or weekly). Moving money to tenants from a plain platform account is not
