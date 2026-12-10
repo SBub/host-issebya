@@ -73,6 +73,14 @@ compare the next week.
 | Same question asked again after an answer | escalations similar to an existing FAQ | retrieval miss | any | weekly |
 | Invented answers (no escalation when it should) | evals on traces | the dangerous failure | any | per release |
 
+## Evals
+
+| Signal | Where | Why | Watch for | When |
+|---|---|---|---|---|
+| Offline suite score, main and fallback model | Braintrust experiments | catch regressions before release | drop vs last release | every prompt, model or tool change |
+| Groundedness per tenant (sampled) | online scoring on traces | invented answers on real knowledge bases | low tenant, falling trend | weekly |
+| Escalated vs should have escalated | judge on sampled traces | inventing instead of escalating | any invented fact | weekly |
+
 ## To add as the design grows
 
 - Inngest: backlog, failed runs, retries, concurrency per tenant.

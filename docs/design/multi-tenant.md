@@ -632,6 +632,31 @@ Guest and host talking directly:
 - Later: when similar open questions pile up before the host answers, group them so one answer
   reaches every guest who asked.
 
+### D10. Evals per tenant (proposed)
+
+Same model, prompt and tools for every tenant, so evals vary the **data**, not the prompt.
+
+Offline suite (fixtures, run in CI on every prompt, model or tool change, and for the fallback
+model too, since the circuit breaker can switch everyone to it):
+- Fixture tenants with very different shapes: one room, an apartment with 3 units, a whole villa
+  that is also bookable as units, a host with several properties, a sparse knowledge base, a
+  knowledge base in another language.
+- Golden questions answered from the knowledge base and unit data.
+- Escalation: questions **not** in the knowledge base must call `escalate_to_host`, never invent.
+  Score both directions (answered when it should, escalated when it should).
+- Tool calls: right tool, right `property_unit_id`, price equal to the database value.
+- Isolation: the agent for unit 5 never quotes unit 6; nothing from another fixture tenant appears.
+- Whole property vs units: "the apartment" is ambiguous when a property has units; availability of
+  the whole means every unit is free.
+- Prompt injection from guests and from tenant-written knowledge base text.
+- Pass rules: code checks where possible (tool name and arguments, exact prices, forbidden names),
+  an LLM judge for groundedness (every claim supported by retrieved context). A drop below the
+  last release blocks the release.
+
+Online (real tenants, where goldens cannot be written for each one):
+- Sample production traces per tenant and score groundedness and escalation with an LLM judge.
+- Host answers to escalated questions become new test cases (with consent, anonymized).
+
 ## 7. Testing plan
 
 ### Tenant isolation test library
@@ -650,8 +675,16 @@ Guest and host talking directly:
 ## 8. Open questions
 
 - How does a guest learn about a host answer that arrives hours later, if they closed the chat?
-  Email is only for booking confirmations so far. Options: a short "the host replied" email,
-  browser push, or WhatsApp later.
+  Proposal: the host answer opens a new tenant-to-guest conversation. Trade-offs: it is clearly
+  from a human, but it does not by itself reach a guest who is not in the app, it splits the
+  answer from its question, the agent does not see it when the guest continues in the old chat,
+  and it breaks UNIQUE (guest_id, property_id) on `conversation` (would need a `kind` column in
+  the UNIQUE). Alternative: same conversation, host bubble, unread badge, plus a short "the host
+  replied" email or push. Decide.
+- Renting the whole property vs single units: if "whole property" is bookable as its own unit,
+  booking it must block every unit inside it, and booking any unit must block the whole. The
+  per-unit exclusion constraint in D5 does not cover this. Option: a `booking_unit` table (one
+  row per unit a booking occupies) with the exclusion constraint on it.
 - How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
 - Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
   through Stripe Connect (each tenant has a connected account; the platform charges and transfers,
