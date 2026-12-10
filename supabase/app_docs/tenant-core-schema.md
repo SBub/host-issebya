@@ -2,7 +2,10 @@
 
 **ADW ID:** b827ac78
 **Date:** 2026-12-10
-**Specification:** `specs/issue-1-adw-b827ac78-sdlc_planner-tenant-core-schema-rls-tests.md`
+**Specifications:**
+
+- `specs/issue-1-adw-b827ac78-sdlc_planner-tenant-core-schema-rls-tests.md`
+- `specs/issue-6-adw-6d57bca7-sdlc_planner-lock-billing-immutable-tenant-owners.md`
 
 ## Overview
 
