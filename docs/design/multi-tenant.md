@@ -675,8 +675,8 @@ model too, since the circuit breaker can switch everyone to it):
   Score both directions (answered when it should, escalated when it should).
 - Tool calls: right tool, right `property_unit_id`, price equal to the database value.
 - Isolation: the agent for unit 5 never quotes unit 6; nothing from another fixture tenant appears.
-- Whole property vs units: "the apartment" is ambiguous when a property has units; availability of
-  the whole means every unit is free.
+- Whole property vs units: "the apartment" is ambiguous when a property has units; in v1 the agent
+  asks which unit and never offers the whole property as one booking.
 - Prompt injection from guests and from tenant-written knowledge base text.
 - Pass rules: code checks where possible (tool name and arguments, exact prices, forbidden names),
   an LLM judge for groundedness (every claim supported by retrieved context). A drop below the
@@ -704,10 +704,11 @@ Online (real tenants, where goldens cannot be written for each one):
 
 ## 8. Open questions
 
-- Renting the whole property vs single units: if "whole property" is bookable as its own unit,
-  booking it must block every unit inside it, and booking any unit must block the whole. The
-  per-unit exclusion constraint in D5 does not cover this. Option: a `booking_unit` table (one
-  row per unit a booking occupies) with the exclusion constraint on it.
+- Renting the whole property: decided for v1, guests book single units only. Booking the whole
+  property comes in a later version. When it does, booking it must block every unit inside it,
+  and booking any unit must block the whole; the per-unit exclusion constraint in D5 does not
+  cover this. Plan: a `booking_unit` table (one row per unit a booking occupies, all written in
+  one transaction) with the exclusion constraint moved onto it.
 - Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
   through Stripe Connect (each tenant has a connected account; the platform charges and transfers,
   Stripe pays out daily or weekly). Moving money to tenants from a plain platform account is not
@@ -727,7 +728,7 @@ up). Pilot tenant: issebya itself, set up in this project (the issebya.homes sit
 | M1 Walking skeleton               | two seeded tenants; minimal dashboard to create a property, units and knowledge base text; embedding job; public unit page with chat; message flow (D3) with agent identity (D4) and tenant-scoped retrieval | a guest of tenant B chats with B's agent and can never see A |
 | M2 Escalation and limits          | `unanswered_question`, tenant inbox, outbox, notifications (D6, D9); `tenant_quota`, `usage_event`, `llm_call` (D8); offline eval suite (D10)                                                                | no silence, no invented answers, costs known per tenant      |
 | M3 Availability and price         | `ical_feed`, `blocked_date`, sync and export (D7); manual price; agent answers availability and price                                                                                                        | correct availability across sources                          |
-| M4 Booking and payments           | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); decide `booking_unit` for whole-property rentals                                                   | no double booking, money moves correctly                     |
+| M4 Booking and payments           | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); units only (whole-property booking is a later version)                                             | no double booking, money moves correctly                     |
 | M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts                                                                                                                   | ready for many tenants                                       |
 
 Note: `tenant_member` exists from M0 because RLS depends on it; only the invite UI waits for M5.
