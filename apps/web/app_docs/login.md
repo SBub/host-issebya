@@ -1,5 +1,9 @@
 # Web app: email OTP login, host dashboard and public unit page
 
+**Specifications:**
+
+- specs/issue-8-adw-69444818-sdlc_planner-web-app-email-otp-login.md
+
 ## Overview
 
 `apps/web` is the M0.3 browser app (Next.js App Router). Hosts and guests log in with an email
