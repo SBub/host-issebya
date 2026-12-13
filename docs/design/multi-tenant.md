@@ -740,8 +740,14 @@ up). Pilot tenant: issebya itself, set up in this project (the issebya.homes sit
 
 Note: `tenant_member` exists from M0 because RLS depends on it; only the invite UI waits for M5.
 
-Tenant creation until M5: platform admin only. A login does not make anyone a host or a guest;
-the action does (creating a tenant adds `tenant_member`, starting a chat adds `guest`). Until
-self-serve host sign-up arrives with M5, `create_tenant` is not callable from the browser, the
-admin creates tenants with a local script, and `/dashboard` shows nothing but a "not a host" page
-to a login with no `tenant_member` row.
+Hosts and guests (decided after M0.3): one login, two profiles, like Airbnb. A login does not
+make anyone a host or a guest; the action does. Any logged-in user can choose "List your
+property", which calls `create_tenant` and makes them the owner (a host profile); starting a chat
+creates the `guest` row (a guest profile). The app switches between the two views; no second
+account. A login owns at most one tenant (partial UNIQUE on `tenant_member (user_id)` where
+`role = 'owner'`); it can still be staff in others. `/dashboard` without a membership sends the
+user to "List your property". Listing is open and goes live at once: unit pages are public. The
+AI chat is opt-in per unit (`property_unit.chat_enabled`) and works only while the tenant's plan
+includes it (`tenant.plan` other than `free`, changed only by the platform, later by billing). The
+agent, `ensure_conversation` and the unit page all check both, so a stranger who lists a property
+cannot spend model budget.
