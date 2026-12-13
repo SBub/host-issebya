@@ -19,6 +19,8 @@ Design phase. The copied code still assumes a single property and is being resha
 
 - `apps/guest-communication-agent`: the agent (Next.js API routes, Inngest, Vercel AI SDK,
   Supabase with pgvector, Braintrust evals). See its `ENGINEERING.md`.
+- `apps/web`: the web app (Next.js App Router): tenant and guest login by email OTP, host
+  dashboard, public unit pages. See its `README.md`.
 - `packages/pricing`: pricing helpers (single-property today).
 
 ## Setup
