@@ -10,6 +10,16 @@
         "eslint-plugin-no-secrets",
         "eslint-plugin-security"
       ]
+    },
+    "apps/web": {
+      "next": true,
+      "entry": ["tests/**/*.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts"],
+      "ignoreDependencies": [
+        "eslint-config-prettier",
+        "eslint-plugin-no-secrets",
+        "eslint-plugin-security"
+      ]
     }
   },
   "ignoreBinaries": ["ngrok"]

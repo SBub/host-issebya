@@ -56,6 +56,9 @@ this file whenever one of those facts changes.
 
 `apps/guest-communication-agent` defaults to 3005. Never start a second dev server for it.
 
+`apps/web` defaults to 3011 (3010 is the webhook gateway's `GATEWAY_PORT`) and takes `PORT` from
+the environment.
+
 The local Supabase of this project uses ports 54530 to 54539 and `project_id = "host-issebya"`, so
 it never collides with issebya (5433x) or edit-issebya (5443x). It holds no real data: ADW runs may
 start it, reset it and run `supabase test db`. This repository is never linked to a hosted

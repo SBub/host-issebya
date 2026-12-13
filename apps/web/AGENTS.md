@@ -1,0 +1,18 @@
+# web agent rules
+
+- Anon key and the user's session only (`@supabase/ssr`). Never import, read or name the service
+  role key in this app.
+- Every write goes through a server action that calls an RPC or an RLS-checked table as the
+  logged-in user. Never write from a client component.
+- Never send `tenant_id` or `property_id` from the browser. The browser sends ids of what the user
+  picked (a unit id); the database derives the rest (`ensure_conversation`).
+- Never filter by tenant in code where RLS already decides (`from("tenant").select()` has no tenant
+  filter on purpose).
+- Every `?next=` value goes through `safeNextPath` (`src/lib/safe-next.ts`) before any redirect.
+- Read env through `supabaseEnv()` at call time, never at module top level, so `next build`
+  passes without env.
+- Validate route ids with `isUuid` before they reach Postgres, so a bad id is a 404, not a
+  database error.
+- Next 16: the session refresh lives in `src/proxy.ts` (the former `middleware.ts`).
+- Integration tests (`tests/**/*.integration.test.ts`) run only against a local Supabase
+  (`127.0.0.1` or `localhost`) and must skip when it is not running.
