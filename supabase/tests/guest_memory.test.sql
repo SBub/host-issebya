@@ -1,7 +1,7 @@
 -- Isolation for public.guest_memory: kept per tenant, written by the agent of that tenant, read by
 -- its members, deleted by its owners, never visible to guests.
 begin;
-select plan(18);
+select plan(20);
 select tests.seed_two_tenants();
 
 -- Guest Y also talks to tenant A, with an old updated_at to see it advance (now() is constant
@@ -76,6 +76,26 @@ select throws_ok(
   'agent A cannot re-point memory to another guest (column privilege)'
 );
 
+-- Guest X never talked to tenant B: its agent writes no memory about them.
+select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select throws_ok(
+  $$insert into public.guest_memory (tenant_id, guest_id, preferences_summary)
+    values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0003-0000000000d1', 'Spy')$$,
+  '42501', null,
+  'agent B cannot insert memory for a guest with no conversation in tenant B'
+);
+-- A row the service role wrote: the agent still cannot touch it.
+select tests.clear_authentication();
+insert into public.guest_memory (tenant_id, guest_id, preferences_summary)
+values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0003-0000000000d1', 'Planted');
+select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select is_empty(
+  $$update public.guest_memory set preferences_summary = 'Spy'
+    where tenant_id = '00000000-0000-0000-0000-00000000000b'
+      and guest_id = '00000000-0000-0000-0003-0000000000d1' returning guest_id$$,
+  'agent B updating memory of a guest with no conversation in tenant B affects no row'
+);
+
 select tests.clear_authentication();
 select ok(
   (select updated_at > '2000-01-01 00:00:00+00' and preferences_summary = 'Likes tea'
@@ -86,7 +106,8 @@ select ok(
 );
 select is(
   (select preferences_summary from public.guest_memory
-    where tenant_id = '00000000-0000-0000-0000-00000000000b'),
+    where tenant_id = '00000000-0000-0000-0000-00000000000b'
+      and guest_id = '00000000-0000-0000-0003-0000000000d2'),
   'Guest Y travels with a dog.',
   'the memory of tenant B is unchanged'
 );

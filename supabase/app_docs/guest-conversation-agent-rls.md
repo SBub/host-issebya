@@ -6,6 +6,8 @@
 
 - `specs/issue-2-adw-97c60f3d-sdlc_planner-guest-conversation-tables-rls.md`
 - `specs/patch/patch-adw-97c60f3d-add-guest-conversation-docs.md`
+- `specs/issue-11-adw-c78ba7ef-sdlc_planner-close-guest-side-rls-holes.md`
+- `specs/patch/patch-adw-c78ba7ef-update-guest-rls-feature-docs.md`
 
 ## Overview
 
@@ -14,7 +16,8 @@ Milestone M0.2 part 2 adds the tables a guest conversation needs (`guest`, `gues
 members, guests, agent runs) and their pgTAP isolation tests. It implements the guest side of D2
 (tables, UNIQUE constraints), the idempotency UNIQUEs of D3 and option 1 of D4 (the agent token)
 in `docs/design/multi-tenant.md`. It builds on part 1, `tenant-core-schema.md`, whose member and
-owner policy shapes, immutability trigger and test helpers it reuses.
+owner policy shapes, immutability trigger and test helpers it reuses. M0.2b (issue #11) closes
+the guest-side holes found in the M0.2 review.
 
 Migrations, in order:
 
@@ -23,11 +26,16 @@ Migrations, in order:
 - `supabase/migrations/20261210205602_guest_conversation_rls.sql`: RLS on the five tables, the
   helpers `private.current_guest_ids()` and `private.agent_tenant_id()`, every policy (including
   agent select policies on `tenant`, `property` and `property_unit`) and the column privileges.
+- `supabase/migrations/20261213154207_close_guest_side_holes.sql`: moves agent turn data to
+  `message_turn`, narrows the guest message insert and the agent memory policies, adds the
+  content, assistant-reply and unit-type CHECKs and the unit-delete SET NULL.
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
 three-column foreign keys below: a unit named by a conversation or a knowledge base entry must
-belong to the same tenant and the same property.
+belong to the same tenant and the same property. The M0.2b migration also adds
+`property_unit_type_check` on that part 1 table: `type` is one of `room`, `apartment`, `studio`,
+`house`.
 
 ## Tables
 
@@ -42,14 +50,20 @@ belong to the same tenant and the same property.
 - `conversation`: one thread between a guest and a host about one property. `status` is `open`
   (default), `waiting_for_host`, `human` or `closed`. Composite foreign keys (`tenant_id`,
   `property_id`) to `property (tenant_id, id)` and (`tenant_id`, `property_id`,
-  `property_unit_id`) to `property_unit (tenant_id, property_id, id)`, both cascading; the second
-  is MATCH SIMPLE, so it is skipped while `property_unit_id` is null and otherwise requires a unit
-  of the same tenant and property. UNIQUE (`guest_id`, `property_id`): one thread per guest per
+  `property_unit_id`) to `property_unit (tenant_id, property_id, id)`. The second is MATCH SIMPLE,
+  so it is skipped while `property_unit_id` is null and otherwise requires a unit of the same
+  tenant and property. The property key cascades; the unit key `conversation_property_unit_fkey`
+  is `on delete set null (property_unit_id)`. The column list matters: a plain SET NULL would also
+  null `tenant_id` and `property_id`. Deleting a unit keeps the conversation and its messages,
+  with `property_unit_id` null. UNIQUE (`guest_id`, `property_id`): one thread per guest per
   property (D3). UNIQUE (`tenant_id`, `id`) as the target for `message`.
 - `message`: one message from the guest, the AI assistant or the host (`role` is `guest`,
-  `assistant` or `host`). Append-only. Columns `content`, `turn_messages` (the model tool calls and
-  results of an assistant turn, replayed into the next model call), `client_message_id` (made by
-  the browser with `crypto.randomUUID()` on send), `reply_to_message_id`, `read_at`, `created_at`.
+  `assistant` or `host`). Append-only. Columns `content`, `client_message_id` (made by the
+  browser with `crypto.randomUUID()` on send), `reply_to_message_id`, `read_at`, `created_at`.
+  - Check `message_content_length`: `content` is 1 to 4000 characters for `guest`, 1 to 20000
+    for other roles.
+  - Check `message_assistant_has_reply_to`: an `assistant` row must carry `reply_to_message_id`,
+    so the partial one-reply UNIQUE below always applies (it treats nulls as distinct).
   - Check `message_guest_has_client_message_id`: a guest message must carry a client id, or it
     would bypass the retry UNIQUE.
   - UNIQUE (`conversation_id`, `client_message_id`): a retried send never creates a second guest
@@ -64,16 +78,24 @@ belong to the same tenant and the same property.
     that foreign key's target.
   - Indexes on (`tenant_id`, `conversation_id`, `created_at`) for thread loading, and on
     (`tenant_id`, `conversation_id`, `reply_to_message_id`) where it is not null.
+- `message_turn`: the model tool calls and results of one assistant message, replayed into the
+  next model call. It can hold a door code read from `kb_document`. Columns `message_id` (primary
+  key), `tenant_id`, `conversation_id`, `turn_messages jsonb not null`, `created_at`. Composite
+  foreign key (`tenant_id`, `conversation_id`, `message_id`) to
+  `message (tenant_id, conversation_id, id)` (cascade). Index (`tenant_id`, `conversation_id`).
+  Append-only. Existing `message.turn_messages` values were copied over before that column was
+  dropped.
 - `kb_document`: a host's private knowledge base entry for a property, or for one unit
   (`property_unit_id` null means the whole property). `kind` is `entry` (default) or `faq`;
   `title` 1 to 200 visible characters; `body` not blank; `embedding vector(1536)`, `content_hash`,
   `embedded_hash`; `updated_at` maintained by `kb_document_set_updated_at`. The same two composite
-  foreign keys as `conversation`. UNIQUE `source_unanswered_question_id` (the question a host
+  foreign keys as `conversation`, except that both cascade: deleting a unit removes its entries.
+  UNIQUE `source_unanswered_question_id` (the question a host
   answered to create the FAQ, D9): one knowledge base entry per answered question, even after a
   double click; its foreign key arrives with `unanswered_question` in M2. UNIQUE (`tenant_id`,
   `id`) for future child tables. No vector index yet.
 
-`guest_memory`, `conversation`, `message` and `kb_document` each have a
+`guest_memory`, `conversation`, `message`, `message_turn` and `kb_document` each have a
 `<table>_tenant_id_immutable` trigger calling `private.prevent_tenant_id_change()` (see
 Invariants in `tenant-core-schema.md`).
 
@@ -103,22 +125,31 @@ policy has both `using` and `with check`.
 - **own guest**: `guest_id in (select private.current_guest_ids())`
 - **own conversation**: `conversation_id in (select id from public.conversation where guest_id in (select private.current_guest_ids()))`
 
-| Table           | Members (owners and staff)                         | Owners only | Guest                                                                                                               | Agent token                                     |
-| --------------- | -------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `tenant`        | (part 1)                                           | (part 1)    | none                                                                                                                | select own tenant (`id = agent_tenant_id()`)    |
-| `tenant_member` | (part 1)                                           | (part 1)    | none                                                                                                                | none                                            |
-| `property`      | (part 1)                                           | (part 1)    | none (public listing views come in M1)                                                                              | select                                          |
-| `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                | select                                          |
-| `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                    | select guests with a conversation in its tenant |
-| `guest_memory`  | select                                             | delete      | none                                                                                                                | select, insert, update                          |
-| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`                                                                       | select, update                                  |
-| `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'`, own conversation, `turn_messages` and `reply_to_message_id` null | select; insert with `role = 'assistant'`        |
-| `kb_document`   | select, insert, update                             | delete      | none                                                                                                                | select                                          |
+| Table           | Members (owners and staff)                         | Owners only | Guest                                                                                                                                              | Agent token                                                               |
+| --------------- | -------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `tenant`        | (part 1)                                           | (part 1)    | none                                                                                                                                               | select own tenant (`id = agent_tenant_id()`)                              |
+| `tenant_member` | (part 1)                                           | (part 1)    | none                                                                                                                                               | none                                                                      |
+| `property`      | (part 1)                                           | (part 1)    | none (public listing views come in M1)                                                                                                             | select                                                                    |
+| `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                                               | select                                                                    |
+| `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                   | select guests with a conversation in its tenant                           |
+| `guest_memory`  | select                                             | delete      | none                                                                                                                                               | select; insert, update only for a guest with a conversation in its tenant |
+| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`                                                                                                      | select, update                                                            |
+| `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'`, own conversation not `closed`, `reply_to_message_id` null, `read_at` null, `created_at = now()` | select; insert with `role = 'assistant'`                                  |
+| `message_turn`  | select                                             | -           | none                                                                                                                                               | select; insert for an `assistant` message of its tenant                   |
+| `kb_document`   | select, insert, update                             | delete      | none                                                                                                                                               | select                                                                    |
 
 - Guests never read `kb_document` (it holds door codes) nor `guest_memory`.
 - The guest message insert matches (`tenant_id`, `conversation_id`) together against the guest's
   own conversations, so a guest cannot label a message with another tenant's id.
 - `guest` has no delete policy: the row goes with the `auth.users` row.
+- Guests never read `message_turn` (see below).
+- `created_at = now()` in the guest insert is safe: the column default and the policy both use
+  the transaction start time, so a defaulted insert passes and a guest can neither backdate a
+  message nor make it arrive already read (`read_at` null).
+- A guest cannot post into a `closed` conversation.
+- The agent `guest_memory` insert and update policies check `conversation` for a thread of that
+  guest in the agent's tenant. There is no recursion: `conversation` policies never read
+  `guest_memory`.
 
 ## Column privileges
 
@@ -133,15 +164,23 @@ is revoked and granted back on the editable columns only:
   guest.
 - `message`: no update and no delete for `anon` and `authenticated`. History is append-only for
   every caller but the service role.
+- `message_turn`: no update and no delete for `anon` and `authenticated`.
 - `kb_document`: table-wide UPDATE is kept. Members edit content and scope inside their tenant;
   the immutability trigger and the composite foreign keys hold the tenant.
 
-## Why guest messages cannot carry turn_messages
+Why `message_turn` is a separate table: guests, members and the agent token all connect as the
+role `authenticated`, so `revoke select (turn_messages) ... from authenticated` would hide the
+column from members and the agent too. RLS limits rows, not columns, so only a separate table
+with member and agent policies and no guest policy gives "guests nothing, members and agent all".
 
-Stored `turn_messages` are replayed into the model as tool calls and tool results. A guest who
-could write them could forge a tool result (a fake price, a fake availability). The guest insert
-policy therefore requires `turn_messages is null`. It also requires `reply_to_message_id is null`:
-replies are reserved for assistant and host messages.
+## Why guests neither read nor write message_turn
+
+Stored turn data is replayed into the model as tool calls and tool results. A guest who could
+write it could forge a tool result (a fake price, a fake availability); a guest who could read it
+could see a door code the agent read from `kb_document`. `message_turn` therefore has no guest
+policy, and its insert policy requires an `assistant` message of the agent's tenant. The guest
+message insert also requires `reply_to_message_id is null`: replies are reserved for assistant and
+host messages.
 
 ## Recursion and the private helpers
 
@@ -182,7 +221,9 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
   `00000000-0000-0000-0005-0000000000bb`;
 - kb documents A `00000000-0000-0000-0006-00000000000a` (property A, whole property, `entry`) and B
   `00000000-0000-0000-0006-00000000000b` (property B, unit B, `faq`);
-- guest memory (tenant A, guest X) and (tenant B, guest Y).
+- guest memory (tenant A, guest X) and (tenant B, guest Y);
+- one `message_turn` per assistant reply (`...0005-0000000000aa` tenant A, `...0005-0000000000bb`
+  tenant B).
 
 New helpers:
 
@@ -197,21 +238,30 @@ New test files:
 - `guest.test.sql`: a guest reads, creates and renames only their own profile; members and agents
   read only guests with a conversation in their tenant; `user_id` cannot be re-pointed.
 - `guest_memory.test.sql`: per tenant, written by that tenant's agent, read by members, deleted
-  by owners, never visible to guests.
+  by owners, never visible to guests; the agent cannot insert or update memory for a guest with
+  no conversation in its tenant.
 - `conversation.test.sql`: guests read their own threads and open new ones; members and the agent
-  change the status; owners delete; no move to another guest, tenant or another property's unit.
-- `message.test.sql`: guests write only `guest` messages in their own threads, never
-  `turn_messages` or replies; members write `host`, the agent `assistant`; no update or delete;
-  the idempotency UNIQUEs hold.
+  change the status; owners delete; no move to another guest, tenant or another property's unit;
+  deleting a unit keeps the conversation and its messages with `property_unit_id` null.
+- `message.test.sql`: guests write only `guest` messages in their own threads, never replies;
+  members write `host`, the agent `assistant`; no update or delete; the idempotency UNIQUEs hold;
+  the `turn_messages` column is gone; backdated and pre-read guest inserts are refused, a normal
+  guest insert is stored with `now()` and null `read_at`; content limits per role; an assistant
+  row without `reply_to_message_id` is refused; a guest insert into a `closed` conversation is
+  refused.
+- `message_turn.test.sql`: guests read nothing; members and the agent read only their tenant's
+  turn data; only the agent writes it, and only for an assistant message; no update or delete;
+  tenant isolation.
 - `kb_document.test.sql`: members read, insert and update; owners delete; the agent only reads;
-  guests never see it.
+  guests never see it; deleting a unit still removes its entries.
 - `agent_token.test.sql`: an agent sees no row of the other tenant in any `public` table (from
   the catalog) and never `tenant_member`; it cannot write `tenant` or `property` nor create a
   tenant; a user token with a `tenant_id` claim does not act as an agent; a token with no `sub`
   and no `tenant_id` sees nothing.
 
 `rls_enabled.test.sql` gains a catalog check: every `public` table with a `tenant_id` column has
-its `<table>_tenant_id_immutable` trigger.
+its `<table>_tenant_id_immutable` trigger. It and `agent_token.test.sql` cover `message_turn`.
+`property_unit.test.sql` (part 1) gains a line: `type = 'castle'` is refused.
 
 ## Running the tests
 

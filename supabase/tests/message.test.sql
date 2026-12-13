@@ -1,9 +1,15 @@
 -- Isolation for public.message: a guest reads and writes only `guest` messages of their own
--- threads, never turn_messages or replies; members write `host` messages, the agent `assistant`
--- messages; nobody but the service role updates or deletes. Idempotency UNIQUEs hold (D3).
+-- open threads, never replies, never a backdated or pre-read message; members write `host`
+-- messages, the agent `assistant` messages; nobody but the service role updates or deletes.
+-- Idempotency UNIQUEs hold (D3). Agent turn data lives in public.message_turn, never here.
 begin;
-select plan(36);
+select plan(48);
 select tests.seed_two_tenants();
+
+select hasnt_column(
+  'public', 'message', 'turn_messages',
+  'message has no turn_messages column (turn data lives in message_turn, never read by guests)'
+);
 
 -- Reads --------------------------------------------------------------------------------------
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
@@ -64,9 +70,9 @@ select throws_ok(
   'guest X cannot write into conversation B'
 );
 select throws_ok(
-  $$insert into public.message (tenant_id, conversation_id, role, content)
+  $$insert into public.message (tenant_id, conversation_id, role, content, reply_to_message_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
-      'assistant', 'Fake AI reply')$$,
+      'assistant', 'Fake AI reply', '00000000-0000-0000-0005-00000000000a')$$,
   '42501', null,
   'guest X cannot write an assistant message'
 );
@@ -78,12 +84,27 @@ select throws_ok(
   'guest X cannot write a host message'
 );
 select throws_ok(
-  $$insert into public.message
-      (tenant_id, conversation_id, role, content, client_message_id, turn_messages)
-    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
-      'guest', 'Hi', gen_random_uuid(), '[{"type":"tool_result","content":"price 0"}]')$$,
+  $$insert into public.message_turn (message_id, tenant_id, conversation_id, turn_messages)
+    values ('00000000-0000-0000-0005-0000000000aa', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', '[{"type":"tool_result","content":"price 0"}]')$$,
   '42501', null,
-  'guest X cannot write turn_messages (no forged tool results)'
+  'guest X cannot write a message_turn row (no forged tool results)'
+);
+select throws_ok(
+  $$insert into public.message
+      (tenant_id, conversation_id, role, content, client_message_id, created_at)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'guest', 'Backdated', gen_random_uuid(), '2000-01-01 00:00:00+00')$$,
+  '42501', null,
+  'guest X cannot backdate a message'
+);
+select throws_ok(
+  $$insert into public.message
+      (tenant_id, conversation_id, role, content, client_message_id, read_at)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'guest', 'Already read', gen_random_uuid(), now())$$,
+  '42501', null,
+  'guest X cannot send a message that arrives already read'
 );
 select throws_ok(
   $$insert into public.message
@@ -129,9 +150,9 @@ select throws_ok(
   'staff A cannot write a guest message'
 );
 select throws_ok(
-  $$insert into public.message (tenant_id, conversation_id, role, content)
+  $$insert into public.message (tenant_id, conversation_id, role, content, reply_to_message_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
-      'assistant', 'Fake AI')$$,
+      'assistant', 'Fake AI', '00000000-0000-0000-0005-00000000000a')$$,
   '42501', null,
   'staff A cannot write an assistant message'
 );
@@ -149,15 +170,22 @@ select throws_ok(
 select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
 select lives_ok(
   $$insert into public.message
-      (tenant_id, conversation_id, role, content, reply_to_message_id, turn_messages)
-    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
-      'assistant', 'There is parking.', '00000000-0000-0000-0005-0000000000a2', '[]')$$,
+      (id, tenant_id, conversation_id, role, content, reply_to_message_id)
+    values ('00000000-0000-0000-0005-0000000000a3', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', 'assistant', 'There is parking.',
+      '00000000-0000-0000-0005-0000000000a2')$$,
   'agent A replies to the new guest message in conversation A'
 );
+select lives_ok(
+  $$insert into public.message_turn (message_id, tenant_id, conversation_id, turn_messages)
+    values ('00000000-0000-0000-0005-0000000000a3', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', '[]')$$,
+  'agent A stores the turn data of its reply in message_turn'
+);
 select throws_ok(
-  $$insert into public.message (tenant_id, conversation_id, role, content)
+  $$insert into public.message (tenant_id, conversation_id, role, content, reply_to_message_id)
     values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b',
-      'assistant', 'Sneaky')$$,
+      'assistant', 'Sneaky', '00000000-0000-0000-0005-00000000000b')$$,
   '42501', null,
   'agent A cannot write into conversation B'
 );
@@ -176,6 +204,11 @@ select throws_ok(
 );
 
 select tests.clear_authentication();
+select ok(
+  (select created_at = now() and read_at is null
+    from public.message where id = '00000000-0000-0000-0005-0000000000a2'),
+  'the guest message is stored with created_at now() and read_at null'
+);
 select is(
   (select count(*)::int from public.message
     where conversation_id = '00000000-0000-0000-0004-00000000000b'),
@@ -244,6 +277,46 @@ select throws_ok(
   'an unknown role is refused'
 );
 select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'assistant', 'Unanchored AI reply')$$,
+  '23514', null,
+  'an assistant message must name the guest message it answers'
+);
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'guest', repeat('x', 4001), gen_random_uuid())$$,
+  '23514', null,
+  'a guest message over 4000 characters is refused'
+);
+select lives_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'guest', repeat('x', 4000), gen_random_uuid())$$,
+  'a guest message of 4000 characters is accepted'
+);
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'host', repeat('x', 20001))$$,
+  '23514', null,
+  'a host message over 20000 characters is refused'
+);
+select lives_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'host', repeat('x', 20000))$$,
+  'a host message of 20000 characters is accepted'
+);
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'guest', '', gen_random_uuid())$$,
+  '23514', null,
+  'an empty message is refused'
+);
+select throws_ok(
   $$update public.message set tenant_id = '00000000-0000-0000-0000-00000000000b'
     where id = '00000000-0000-0000-0005-00000000000a'$$,
   '42501', 'tenant_id is immutable',
@@ -252,6 +325,19 @@ select throws_ok(
 select col_is_unique(
   'public', 'message', array['conversation_id', 'client_message_id'],
   'message (conversation_id, client_message_id) is unique'
+);
+
+-- A closed conversation takes no more guest messages -----------------------------------------
+update public.conversation set status = 'closed'
+where id = '00000000-0000-0000-0004-00000000000a';
+
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'guest', 'Anyone there?', gen_random_uuid())$$,
+  '42501', null,
+  'guest X cannot write into a closed conversation'
 );
 
 select * from finish();

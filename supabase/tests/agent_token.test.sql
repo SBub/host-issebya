@@ -13,7 +13,10 @@ select is_empty(
 );
 select set_eq(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000a')$$,
-  array['tenant', 'property', 'property_unit', 'conversation', 'message', 'kb_document', 'guest_memory'],
+  array[
+    'tenant', 'property', 'property_unit', 'conversation', 'message', 'message_turn', 'kb_document',
+    'guest_memory'
+  ],
   'agent A sees its own tenant in every table it needs, and never tenant_member'
 );
 
@@ -24,7 +27,10 @@ select is_empty(
 );
 select set_eq(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000b')$$,
-  array['tenant', 'property', 'property_unit', 'conversation', 'message', 'kb_document', 'guest_memory'],
+  array[
+    'tenant', 'property', 'property_unit', 'conversation', 'message', 'message_turn', 'kb_document',
+    'guest_memory'
+  ],
   'agent B sees its own tenant in every table it needs, and never tenant_member'
 );
 

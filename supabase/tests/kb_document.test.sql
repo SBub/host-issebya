@@ -1,7 +1,7 @@
 -- Isolation for public.kb_document: members read, insert and update their tenant's knowledge base,
 -- only owners delete, the agent only reads it, and guests never see it (it holds door codes).
 begin;
-select plan(31);
+select plan(32);
 select tests.seed_two_tenants();
 
 -- An entry of tenant A with fixed old timestamps, to see updated_at advance.
@@ -209,6 +209,13 @@ select col_is_unique(
 select col_is_unique(
   'public', 'property_unit', array['tenant_id', 'property_id', 'id'],
   'property_unit (tenant_id, property_id, id) is unique, target of the unit foreign keys'
+);
+
+-- A unit's knowledge base entries go with the unit (unlike its conversations).
+delete from public.property_unit where id = '00000000-0000-0000-0002-00000000000b';
+select is_empty(
+  $$select id from public.kb_document where id = '00000000-0000-0000-0006-00000000000b'$$,
+  'deleting unit B removes its knowledge base entry'
 );
 
 select * from finish();

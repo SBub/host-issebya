@@ -2,7 +2,7 @@
 -- members and the agent read and change the status of their tenant's threads; only owners delete;
 -- no caller can move a thread to another guest, tenant, or a unit of another property.
 begin;
-select plan(31);
+select plan(35);
 select tests.seed_two_tenants();
 
 -- A third conversation: guest Y on property A.
@@ -227,6 +227,35 @@ select throws_ok(
 select col_is_unique(
   'public', 'conversation', array['guest_id', 'property_id'],
   'conversation (guest_id, property_id) is unique'
+);
+
+-- Deleting a unit keeps its conversations (guest history survives) -----------------------------
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
+select isnt_empty(
+  $$delete from public.property_unit where id = '00000000-0000-0000-0002-00000000000a'
+    returning id$$,
+  'owner A deletes unit A'
+);
+
+select tests.clear_authentication();
+select results_eq(
+  $$select tenant_id, property_id, property_unit_id from public.conversation
+    where id = '00000000-0000-0000-0004-00000000000a'$$,
+  $$values ('00000000-0000-0000-0000-00000000000a'::uuid,
+    '00000000-0000-0000-0001-00000000000a'::uuid, null::uuid)$$,
+  'conversation A survives the unit delete with property_unit_id null, tenant and property kept'
+);
+select is(
+  (select count(*)::int from public.message
+    where conversation_id = '00000000-0000-0000-0004-00000000000a'),
+  2,
+  'the messages of conversation A survive the unit delete'
+);
+select is(
+  (select count(*)::int from public.message_turn
+    where conversation_id = '00000000-0000-0000-0004-00000000000a'),
+  1,
+  'the turn data of conversation A survives the unit delete'
 );
 
 select * from finish();

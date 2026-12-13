@@ -21,6 +21,8 @@
 --                00000000-0000-0000-0007-00000000000a), assistant reply A ...0005-0000000000aa;
 --                guest message B ...0005-00000000000b (client id ...0007-00000000000b),
 --                assistant reply B ...0005-0000000000bb
+--   message turns: one per assistant reply (...0005-0000000000aa tenant A, ...0005-0000000000bb
+--                tenant B)
 --   kb documents: A 00000000-0000-0000-0006-00000000000a (property A, whole property, entry),
 --                B 00000000-0000-0000-0006-00000000000b (property B, unit B, faq)
 --   guest memory: (tenant A, guest X), (tenant B, guest Y)
@@ -216,6 +218,14 @@ begin
     ('00000000-0000-0000-0005-0000000000bb', '00000000-0000-0000-0000-00000000000b',
       '00000000-0000-0000-0004-00000000000b', 'assistant', 'Hi from B', null,
       '00000000-0000-0000-0005-00000000000b');
+
+  insert into public.message_turn (message_id, tenant_id, conversation_id, turn_messages) values
+    ('00000000-0000-0000-0005-0000000000aa', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a',
+      '[{"type":"tool_result","content":"Door code A"}]'::jsonb),
+    ('00000000-0000-0000-0005-0000000000bb', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0004-00000000000b',
+      '[{"type":"tool_result","content":"Door code B"}]'::jsonb);
 
   insert into public.kb_document (id, tenant_id, property_id, property_unit_id, kind, title, body)
   values
