@@ -2,7 +2,7 @@
 -- tenant's units, only owners insert and delete, a unit can never point at or move into another
 -- tenant. Copy this file's structure for every new tenant table.
 begin;
-select plan(26);
+select plan(29);
 select tests.seed_two_tenants();
 
 -- A second unit of tenant A with fixed old timestamps, to see updated_at advance (now() is
@@ -194,6 +194,28 @@ select is(
     where name like 'Generated token %'),
   2,
   'units inserted without a token get two different generated tokens'
+);
+select throws_ok(
+  $$insert into public.property_unit
+      (tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency)
+    values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0001-00000000000b',
+      'castle', 'Castle', 2, 100, 'EUR')$$,
+  '23514', null,
+  'an unknown unit type is refused'
+);
+select lives_ok(
+  $$insert into public.property_unit
+      (tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency)
+    values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0001-00000000000b',
+      'studio', 'Studio type', 2, 100, 'EUR')$$,
+  'a studio unit is accepted'
+);
+select lives_ok(
+  $$insert into public.property_unit
+      (tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency)
+    values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0001-00000000000b',
+      'house', 'House type', 2, 100, 'EUR')$$,
+  'a house unit is accepted'
 );
 select col_is_unique(
   'public', 'property_unit', array['tenant_id', 'id'],
