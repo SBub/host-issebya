@@ -1,5 +1,5 @@
 -- Ported from issebya-homes-website's
--- supabase/migrations/20260409200000_squashed_baseline.sql — only the
+-- supabase/migrations/20260409200000_squashed_baseline.sql - only the
 -- documents/match_documents/pgvector slice, which src/tools/search-property.ts
 -- depends on. The rest of that squashed baseline (bookings, chat_logs,
 -- channels, etc.) is that repo's own unrelated schema, not needed here.

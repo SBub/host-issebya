@@ -6,11 +6,11 @@
 -- guest_contacts has no email column today (it was only ever populated from
 -- WhatsApp/finance-sync sources, see 20260720150002_create_guest_contacts_
 -- reconstructed.sql's own comment on that). Every booking always has an
--- email (required at checkout) but, until now, phone was optional — so
+-- email (required at checkout) but, until now, phone was optional - so
 -- email is the only guest-identity field guaranteed to exist on every
 -- existing bookings row, making it the necessary backfill key. Added with
 -- the same nullable-but-unique pattern as phone (20260721090350_add_id_and_
--- guest_name_normalized_to_guest_contacts.sql) — legacy phone-only contacts
+-- guest_name_normalized_to_guest_contacts.sql) - legacy phone-only contacts
 -- have no email, so NULLs must be allowed to coexist.
 alter table public.guest_contacts
   add column email text;
@@ -43,7 +43,7 @@ where gc.email = b.email
 
 -- Going forward, phone is a required checkout field (see checkoutSchema),
 -- so every new booking's guest_contacts upsert always resolves a real id
--- before the booking row is written — NOT NULL is safe from here on.
+-- before the booking row is written - NOT NULL is safe from here on.
 alter table public.bookings
   alter column guest_contact_id set not null;
 
@@ -53,11 +53,11 @@ alter table public.bookings
 -- *different* email than any existing record will get a second, separate
 -- guest_contacts row rather than being merged into their existing one.
 -- Real cross-channel guest de-duplication is a bigger problem than this
--- migration's scope — flagging it rather than silently accepting a subtly
+-- migration's scope - flagging it rather than silently accepting a subtly
 -- wrong merge heuristic.
 --
 -- guest_name/phone/whatsapp_opt_in/email now live solely on guest_contacts
--- via the FK above — drop the duplicated columns from bookings.
+-- via the FK above - drop the duplicated columns from bookings.
 alter table public.bookings
   drop column email,
   drop column phone,

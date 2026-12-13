@@ -1,6 +1,6 @@
 -- Per-service liveness state for apps/telegram-router's health monitor
 -- (check-health cron + /heartbeat command). Durable, not in-process memory,
--- because the router restarts often in dev — an in-memory map would forget
+-- because the router restarts often in dev - an in-memory map would forget
 -- known-bad state on every restart and either re-alert immediately or
 -- silently swallow a real recovery alert. Backs the alert-on-transition-only
 -- rule: one alert when a service goes down, silence while it stays down,

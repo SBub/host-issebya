@@ -1,5 +1,5 @@
 -- Ported verbatim from issebya-homes-website's
--- supabase/migrations/20260702000001_whatsapp_agent.sql — GCA's own 5
+-- supabase/migrations/20260702000001_whatsapp_agent.sql - GCA's own 5
 -- tables, self-contained (all FKs point at whatsapp_conversations.id in
 -- this same file). See apps/guest-communication-agent's own docs for what
 -- reads/writes each of these.
@@ -31,7 +31,7 @@ CREATE INDEX idx_whatsapp_messages_conversation_created
   ON public.whatsapp_messages(conversation_id, created_at);
 
 -- guest_memory: distilled facts about a guest, survives across conversations.
--- Currently unpopulated (no writer anywhere ported this session either) —
+-- Currently unpopulated (no writer anywhere ported this session either) -
 -- carried over for schema parity, not because anything writes to it yet.
 CREATE TABLE public.guest_memory (
   phone_number  text        PRIMARY KEY,

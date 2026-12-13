@@ -1,5 +1,5 @@
 -- Backs the new persistent rolling-summary mechanism (step 2 of GCA's
--- memory/context-hydration work — see TASK_FOR_TOMORROW.md and
+-- memory/context-hydration work - see TASK_FOR_TOMORROW.md and
 -- apps/guest-communication-agent/src/agent/memory.ts). guest_memory.summary
 -- was always a dormant column with no writer; this adds the watermark that
 -- makes it self-throttling once populated.
@@ -7,7 +7,7 @@
 -- src/agent/context.ts's trimToTokenBudget peels the oldest messages off a
 -- guest's recent history whenever it's over MAX_CONTEXT_TOKENS. Those
 -- peeled-off (dropped) messages are exactly the candidates to fold into
--- guest_memory.summary — but only the ones not already folded in by a prior
+-- guest_memory.summary - but only the ones not already folded in by a prior
 -- turn's summarize call. This column records the newest whatsapp_messages
 -- row already covered by the current summary text, so memory.ts's loadMemory
 -- can filter each turn's freshly-dropped rows down to only the ones newer
@@ -25,7 +25,7 @@
 -- 20260720150000_create_whatsapp_agent_tables.sql), so a
 -- whatsapp_conversations cascade-delete removing the referenced
 -- whatsapp_messages row must not take the guest's summary text down with
--- it — only the now-dangling watermark reference should clear, leaving the
+-- it - only the now-dangling watermark reference should clear, leaving the
 -- summary itself intact (the next turn that overflows will simply
 -- re-establish a fresh watermark).
 alter table public.guest_memory

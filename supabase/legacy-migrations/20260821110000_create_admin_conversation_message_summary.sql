@@ -3,17 +3,17 @@
 -- whatsapp_messages row, full `content` included, for every listed
 -- conversation, just to derive one last-message row + one failed-delivery
 -- boolean per conversation). This RPC does that reduction in Postgres and
--- returns exactly one row per input conversation_id — O(1) rows out
+-- returns exactly one row per input conversation_id - O(1) rows out
 -- regardless of how long any one conversation's message history is, unlike
 -- the old query it replaces.
 --
--- SECURITY INVOKER (the language default — no SECURITY DEFINER here) is
+-- SECURITY INVOKER (the language default - no SECURITY DEFINER here) is
 -- correct: this app only ever calls it via createAdminClient()'s
 -- service-role connection, which already bypasses whatsapp_messages/
 -- whatsapp_conversations' RLS (see 20260720150000_create_whatsapp_agent_tables.sql)
 -- the same way every other query in admin-conversations.ts does. No
 -- explicit GRANT needed either, same as match_documents
--- (20260720150001_create_documents_pgvector.sql) — Postgres grants EXECUTE
+-- (20260720150001_create_documents_pgvector.sql) - Postgres grants EXECUTE
 -- on a new function to PUBLIC by default, and nothing here revokes it.
 --
 -- unnest(conversation_ids) is the input rowset, not a lookup into
