@@ -53,6 +53,7 @@ procedures, not code documentation) and anything gitignored.
     - When adding or changing a policy for guests or agent runs, or a table guests or the agent touch
     - When minting or using the agent token or writing `tests.authenticate_as_agent` tests
     - When inserting messages, conversations or knowledge base entries (idempotency UNIQUEs, append-only messages)
+    - When reading or writing `message_turn` (agent turn data)
 
 ## apps/guest-communication-agent
 
