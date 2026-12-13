@@ -126,4 +126,5 @@ procedures, not code documentation) and anything gitignored.
 - `supabase/config.toml`
   - Conditions:
     - When changing local database configuration
-    - The repository runs a single shared local database. Never plan a reset
+    - The local Supabase is this project's own Docker database (`project_id = "host-issebya"`, ports 54530 to 54539; never change them). It holds no real data: plans may run `yarn supabase start`, `yarn supabase db reset` and `yarn supabase test db` against it, as `.adw/project.md` Tests prescribes
+    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project
