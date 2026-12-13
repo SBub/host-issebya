@@ -1,5 +1,5 @@
 -- Backs the real DBOS-backed missing_info suspend/resume flow (replacing
--- the old resumeConversationWithAnswer re-invocation mechanism — see
+-- the old resumeConversationWithAnswer re-invocation mechanism - see
 -- apps/guest-communication-agent/src/agent/tools/missing-info.ts and
 -- src/agent/run-guest-turn.ts). runAgentTurn now runs as a durable DBOS
 -- workflow (registered as "runGuestTurn"); when the model calls
@@ -14,11 +14,11 @@
 -- Nullable, same reasoning as trigger_message_id
 -- (20260725120000_add_trigger_message_id_to_escalations.sql): unpopulated
 -- for old rows that predate this column, for the other two escalation
--- categories (wants_human, complaint — neither needs workflow correlation,
+-- categories (wants_human, complaint - neither needs workflow correlation,
 -- see performEscalation's optional workflowId param), and for any
 -- missing_info escalation created outside a live DBOS workflow context
 -- (DBOS.workflowID reads as undefined). handleMissingInfoReplyReceived
--- handles a null workflow_id gracefully — it still embeds the answer into
+-- handles a null workflow_id gracefully - it still embeds the answer into
 -- the knowledge base and resolves the escalation, it just logs and skips
 -- the DBOS.send wake-up, since there is no workflow id to address.
 alter table public.escalations

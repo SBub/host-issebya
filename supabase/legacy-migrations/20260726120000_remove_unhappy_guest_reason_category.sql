@@ -11,8 +11,8 @@
 --
 -- Confirmed via direct query before writing this migration: zero existing
 -- escalations rows have reason_category = 'unhappy_guest' (5 rows are
--- missing_info, 1 is null/uncategorized — see that same prior migration's
--- own comment on why null is left alone rather than backfilled) — so this
+-- missing_info, 1 is null/uncategorized - see that same prior migration's
+-- own comment on why null is left alone rather than backfilled) - so this
 -- is a clean constraint swap, no data migration/recategorization needed.
 alter table public.escalations
   drop constraint escalations_reason_category_check;

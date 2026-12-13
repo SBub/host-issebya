@@ -10,7 +10,7 @@
 --
 -- Nullable: unpopulated for old rows that predate this column, and for any
 -- future deterministic safety-net escalation (agent.ts's step-cap /
--- empty-reply branches) that somehow lacks a clean trigger message — those
+-- empty-reply branches) that somehow lacks a clean trigger message - those
 -- stay null rather than forcing a fabricated reference. GCA's
 -- POST /api/escalations/[id]/resolve skips the re-invocation gracefully
 -- when this is null.

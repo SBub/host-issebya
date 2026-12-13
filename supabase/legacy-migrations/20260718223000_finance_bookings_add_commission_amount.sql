@@ -2,7 +2,7 @@
 -- scaffold, docs/monorepo-migration-plan.md / docs/finance/plan.md).
 --
 -- Modelo 30 needs Booking.com's *pure* commission amount (VAT-excl. base
--- value, no payment-processing fee mixed in) — see
+-- value, no payment-processing fee mixed in) - see
 -- docs/finance/modelo-30-filing.md. `platform_fee` on this table is the
 -- combined `commission + payment fee` used for the host's own P&L math
 -- (net_received etc.), so it can't be un-mixed after the fact without

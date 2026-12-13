@@ -1,7 +1,7 @@
 -- Phase 1 of campaign-conversion-tracking (silence-detection follow-ups and
 -- Orch-A analytics are later phases, not built here): adds guest
--- funnel-stage tracking columns to guest_contacts, and lays down — but does
--- NOT wire up, no application code reads/writes either table yet — the
+-- funnel-stage tracking columns to guest_contacts, and lays down - but does
+-- NOT wire up, no application code reads/writes either table yet - the
 -- campaigns/promo_codes schema a later phase will build on.
 --
 -- funnel_stage models how far along a guest is toward booking:
@@ -10,7 +10,7 @@
 -- POST /api/guest-contacts/touch route
 -- (apps/crm/src/app/api/guest-contacts/touch/route.ts), which compares a
 -- caller-supplied stageHint's rank against the row's current funnel_stage
--- and updates only on a strict increase — e.g. a guest already at
+-- and updates only on a strict increase - e.g. a guest already at
 -- link_sent who asks another pricing question stays at link_sent, it never
 -- falls back to informed.
 
@@ -29,7 +29,7 @@ alter table public.guest_contacts
 
 -- campaigns: one row per outbound campaign (a seasonal nudge blast, a
 -- stalled-link-sent follow-up, a social code-word giveaway, or a one-off
--- manual send). Schema only in this phase — nothing reads/writes this table
+-- manual send). Schema only in this phase - nothing reads/writes this table
 -- yet.
 create table public.campaigns (
   id         uuid        primary key default gen_random_uuid(),
@@ -48,8 +48,8 @@ revoke all on public.campaigns from anon, authenticated;
 
 -- promo_codes: individual codes issued under a campaign. guest_contact_id is
 -- nullable because a social code-word campaign issues codes before any guest
--- is attached — the code exists first and gets claimed by a guest later.
--- Schema only in this phase — nothing reads/writes this table yet.
+-- is attached - the code exists first and gets claimed by a guest later.
+-- Schema only in this phase - nothing reads/writes this table yet.
 create table public.promo_codes (
   id               uuid        primary key default gen_random_uuid(),
   campaign_id      uuid        not null references public.campaigns(id),

@@ -7,7 +7,7 @@
 -- integer`) rather than recomputing it: apps/finance's CSV parsers
 -- (apps/finance/src/lib/finance/parsers.ts) already populate that column as
 -- `adults + children` (infants excluded, per spec) straight off the
--- Airbnb/Booking.com export rows, so this is real, already-captured data —
+-- Airbnb/Booking.com export rows, so this is real, already-captured data -
 -- it just never made it to guest_contacts before now, the exact same gap
 -- `platform` had before it was added (see
 -- 20260724100000_add_platform_to_guest_contacts.sql).
@@ -22,7 +22,7 @@
 -- checkout, which are also nullable for the same reason): a phone-only stub
 -- guest created by POST /api/guest-contacts/register has no finance history
 -- at all yet, so there is no stay to report a guest-count for. No default
--- value makes sense here the way 'direct' does for platform — there's no
+-- value makes sense here the way 'direct' does for platform - there's no
 -- "least wrong guess" for a number that simply isn't known yet.
 alter table public.guest_contacts
   add column last_stay_guests integer;

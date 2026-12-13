@@ -4,11 +4,11 @@
 -- missing_info_trace_anchors (see
 -- 20260814090000_create_missing_info_trace_anchors.sql) but generic over any
 -- tool gated by approval-gate.ts's requestApprovalGate (run-turn.ts's
--- APPROVAL_GATES table — send_booking_link today, any future entry
--- tomorrow) — kept as its own separate table, not reused, so the
+-- APPROVAL_GATES table - send_booking_link today, any future entry
+-- tomorrow) - kept as its own separate table, not reused, so the
 -- already-verified-working missing_info path stays completely undisturbed.
 --
--- No business-logic correlation lives here either — correlationId's real job
+-- No business-logic correlation lives here either - correlationId's real job
 -- (tying a later Telegram approve/reject decision back to the specific
 -- suspended run-guest-turn Inngest function) still happens with zero DB
 -- rows, via the correlationId riding directly in the Telegram button's
@@ -22,10 +22,10 @@
 -- Self-cleaning on the happy path: the approve route deletes its row on
 -- read. A gated call that times out, or whose nudge never sent, leaves an
 -- orphaned row behind (nobody ever calls the approve route for that
--- correlationId) — no TTL/cron sweep exists for that yet, same accepted gap
+-- correlationId) - no TTL/cron sweep exists for that yet, same accepted gap
 -- as missing_info_trace_anchors.
 --
--- Admin-client only (both writers/readers use createAdminClient) — no
+-- Admin-client only (both writers/readers use createAdminClient) - no
 -- anon-facing access, so no RLS policy needed, same posture as
 -- missing_info_trace_anchors/health_check_state/reminders.
 create table if not exists approval_gate_trace_anchors (

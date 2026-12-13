@@ -23,6 +23,15 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
+      # Profile rule: no em-dashes in any file. apps/guest-communication-agent is the copied
+      # single-tenant code awaiting its refactor and is excluded until it is cleaned.
+      - name: No em-dashes
+        run: |
+          if LC_ALL=C git grep -n $'\xe2\x80\x94' -- . ':!apps/guest-communication-agent'; then
+            echo "Em-dash found in the files above; replace each with a hyphen."
+            exit 1
+          fi
+
       - name: Lint (ESLint)
         run: yarn turbo run lint
 
