@@ -739,3 +739,9 @@ up). Pilot tenant: issebya itself, set up in this project (the issebya.homes sit
 | M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts                                                                                                                   | ready for many tenants                                       |
 
 Note: `tenant_member` exists from M0 because RLS depends on it; only the invite UI waits for M5.
+
+Tenant creation until M5: platform admin only. A login does not make anyone a host or a guest;
+the action does (creating a tenant adds `tenant_member`, starting a chat adds `guest`). Until
+self-serve host sign-up arrives with M5, `create_tenant` is not callable from the browser, the
+admin creates tenants with a local script, and `/dashboard` shows nothing but a "not a host" page
+to a login with no `tenant_member` row.
