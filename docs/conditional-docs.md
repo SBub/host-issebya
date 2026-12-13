@@ -54,6 +54,17 @@ procedures, not code documentation) and anything gitignored.
     - When minting or using the agent token or writing `tests.authenticate_as_agent` tests
     - When inserting messages, conversations or knowledge base entries (idempotency UNIQUEs, append-only messages)
     - When reading or writing `message_turn` (agent turn data)
+- `apps/web/app_docs/login.md` - when calling or changing `get_public_unit`, `ensure_guest`,
+  `ensure_conversation` or `private.unit_location` (migration `20261213161036_web_login_functions.sql`).
+
+## apps/web
+
+- `apps/web/AGENTS.md` - always, for any change under that app
+- `apps/web/app_docs/login.md`
+  - Conditions:
+    - When changing login, the session or the proxy (`src/proxy.ts`, `src/lib/supabase/`)
+    - When calling `ensure_guest`, `ensure_conversation` or `get_public_unit`
+    - When adding a public read path for unit or property data
 
 ## apps/guest-communication-agent
 

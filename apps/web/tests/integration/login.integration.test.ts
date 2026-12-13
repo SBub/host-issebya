@@ -5,7 +5,7 @@ import { anonClient, localSupabase, loginWithOtp } from "./local-supabase";
 const env = await localSupabase();
 if (!env) {
   console.warn(
-    "Skipping login integration test: local Supabase is not running (yarn supabase start) or apps/web/.env.development is missing",
+    "Skipping login integration test: local Supabase is not running (yarn supabase start), or NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY are not set (apps/web/.env.development, or export API_URL and ANON_KEY from yarn supabase status -o env)",
   );
 }
 
