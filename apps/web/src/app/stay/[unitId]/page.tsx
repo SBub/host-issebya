@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
 import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { createClient } from "@/lib/supabase/server";
+import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
 import { startChat } from "./actions";
 
@@ -11,6 +12,15 @@ type PublicUnit = {
   property_id: string;
   property_name: string;
   chat_available: boolean;
+  type: string;
+  description: string | null;
+  max_guests: number;
+  nightly_price_cents: number;
+  currency: string;
+  check_in_time: string | null;
+  check_out_time: string | null;
+  amenities: string[];
+  house_rules: string | null;
 };
 
 export default async function StayPage({ params }: { params: Promise<{ unitId: string }> }) {
@@ -61,6 +71,9 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
     messages = data ?? [];
   }
 
+  const checkIn = formatTime(unit.check_in_time);
+  const checkOut = formatTime(unit.check_out_time);
+
   const view = stayChatView({
     isOwnUnit: ownUnit,
     chatAvailable: unit.chat_available,
@@ -71,6 +84,27 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
     <main>
       <h1>{unit.property_name}</h1>
       <p>{unit.name}</p>
+      <p>{`${unitTypeLabel(unit.type)}, ${guestsText(unit.max_guests)}`}</p>
+      <p>{`${formatPrice(unit.nightly_price_cents, unit.currency)} per night`}</p>
+      {unit.description ? <p>{unit.description}</p> : null}
+      {checkIn ? <p>{`Check-in from ${checkIn}`}</p> : null}
+      {checkOut ? <p>{`Check-out until ${checkOut}`}</p> : null}
+      {unit.amenities.length > 0 ? (
+        <section>
+          <h2>Amenities</h2>
+          <ul>
+            {unit.amenities.map((amenity) => (
+              <li key={amenity}>{amenity}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {unit.house_rules ? (
+        <section>
+          <h2>House rules</h2>
+          <p>{unit.house_rules}</p>
+        </section>
+      ) : null}
 
       {view === "own" ? <p>{OWN_PROPERTY_TEXT}</p> : null}
 

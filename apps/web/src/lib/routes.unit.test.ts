@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { accountMenuItems, hostHomePath, loginRedirectFor } from "@/lib/routes";
+import {
+  accountMenuItems,
+  hostHomePath,
+  kbPath,
+  loginRedirectFor,
+  newKbPath,
+  newPropertyPath,
+  newUnitPath,
+  propertyPath,
+  unitPath,
+} from "@/lib/routes";
 
 describe("loginRedirectFor", () => {
   // The expected next value is spelled out unencoded; the encoding is URLSearchParams-compatible.
@@ -66,5 +76,31 @@ describe("accountMenuItems", () => {
       { label: "Switch to hosting", href: "/dashboard" },
       { label: "My chats", href: "/chats" },
     ]);
+  });
+});
+
+describe("dashboard content paths", () => {
+  const ID = "00000000-0000-0000-0002-00000000000a";
+
+  it("builds every path under /dashboard", () => {
+    const paths = [
+      newPropertyPath,
+      propertyPath(ID),
+      newUnitPath(ID),
+      newKbPath(ID),
+      unitPath(ID),
+      kbPath(ID),
+    ];
+    expect(paths).toEqual([
+      "/dashboard/properties/new",
+      `/dashboard/properties/${ID}`,
+      `/dashboard/properties/${ID}/units/new`,
+      `/dashboard/properties/${ID}/kb/new`,
+      `/dashboard/units/${ID}`,
+      `/dashboard/kb/${ID}`,
+    ]);
+    for (const path of paths) {
+      expect(loginRedirectFor(path, "", false)).not.toBeNull();
+    }
   });
 });

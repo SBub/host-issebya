@@ -1,0 +1,24 @@
+// Mapping PostgREST errors to form messages.
+
+export type DbError = { code?: string; message: string };
+
+const UNIT_NAME_CONSTRAINT = "property_unit_property_id_name_key";
+export const DUPLICATE_UNIT_NAME_TEXT = "A unit with this name already exists in this property";
+export const BAD_UNIT_TEXT = "That unit is not part of this property";
+
+// PostgREST exposes no separate constraint field, so the quoted constraint identifier in the
+// message is matched (not the English wording). supabase/tests/unit_name_unique.test.sql pins it.
+export function isDuplicateUnitName(error: DbError | null | undefined): boolean {
+  return error?.code === "23505" && error.message.includes(`"${UNIT_NAME_CONSTRAINT}"`);
+}
+
+// A generic form message for any other database error.
+export function dbErrorText(error: DbError): string {
+  if (error.code === "23514") {
+    return `A value was not accepted: ${error.message}`;
+  }
+  if (error.code === "42501") {
+    return "You are not allowed to do this.";
+  }
+  return `Could not save: ${error.message}`;
+}

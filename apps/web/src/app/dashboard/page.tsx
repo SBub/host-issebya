@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { loadMemberships } from "@/lib/host-content";
+import { canCreateProperty, roleFor } from "@/lib/permissions";
 import { loadMemberTenants } from "@/lib/profiles";
-import { hostHomePath } from "@/lib/routes";
+import { hostHomePath, newPropertyPath, propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { setChatEnabled } from "./actions";
 
 type DashboardUnit = { id: string; name: string; tenant_id: string; chat_enabled: boolean };
+type DashboardProperty = { id: string; name: string; tenant_id: string };
 
 export default async function DashboardPage() {
   const supabase = await createClient();
@@ -30,6 +33,16 @@ export default async function DashboardPage() {
     throw new Error(`Could not load units: ${error.message}`);
   }
 
+  // No tenant filter: RLS returns only the properties of the caller's tenants.
+  const { data: properties, error: propertyError } = await supabase
+    .from("property")
+    .select("id, name, tenant_id")
+    .order("name");
+  if (propertyError) {
+    throw new Error(`Could not load properties: ${propertyError.message}`);
+  }
+  const memberships = await loadMemberships(supabase, user.id);
+
   return (
     <main>
       <h1>Dashboard</h1>
@@ -37,10 +50,33 @@ export default async function DashboardPage() {
         const tenantUnits = (units as DashboardUnit[]).filter(
           (unit) => unit.tenant_id === tenant.id,
         );
+        const tenantProperties = (properties as DashboardProperty[]).filter(
+          (property) => property.tenant_id === tenant.id,
+        );
+        const role = roleFor(memberships, tenant.id);
         return (
           <section key={tenant.id}>
             <h2>{tenant.name}</h2>
             <p>Plan: {tenant.plan}</p>
+            {role ? <p>Your role: {role}</p> : null}
+            <h3>Properties</h3>
+            {tenantProperties.length > 0 ? (
+              <ul>
+                {tenantProperties.map((property) => (
+                  <li key={property.id}>
+                    <Link href={propertyPath(property.id)}>{property.name}</Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No properties yet.</p>
+            )}
+            {role && canCreateProperty(role) ? (
+              <p>
+                <Link href={newPropertyPath}>Add property</Link>
+              </p>
+            ) : null}
+            <h3>Units</h3>
             {tenant.plan === "free" ? <p>AI chat needs a paid plan.</p> : null}
             {tenantUnits.length > 0 ? (
               <ul>
