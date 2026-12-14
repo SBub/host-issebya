@@ -25,18 +25,9 @@ export async function startChat(unitId: string): Promise<void> {
     throw new Error(`Could not create the guest profile: ${guest.error.message}`);
   }
   const conversation = await supabase.rpc("ensure_conversation", { property_unit_id: unitId });
-  if (
-    conversation.error?.code === "42501" &&
-    conversation.error.message === "chat is not available for this unit"
-  ) {
-    // The host turned chat off or the plan lost it: the page shows no chat.
-    redirect(stayPath);
-  }
-  if (
-    conversation.error?.code === "42501" &&
-    conversation.error.message === "a host cannot chat on their own property"
-  ) {
-    // The caller is a member of the unit's tenant: the page shows "This is your property".
+  if (conversation.error?.code === "42501") {
+    // Chat is not available for the unit, or the caller is a member of its tenant: the page
+    // reads the unit again and shows no chat or "This is your property".
     redirect(stayPath);
   }
   if (conversation.error) {

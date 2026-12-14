@@ -57,6 +57,7 @@ procedures, not code documentation) and anything gitignored.
     - When reading or writing `message_turn` (agent turn data)
     - When touching chat availability (`chat_enabled`, `unit_chat_available`, `conversation_insert_guest`)
     - When changing the reply trigger, the conversation status set or who may open a conversation (members refused on their own units)
+    - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, free plan, deleted unit, member)
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and

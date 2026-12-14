@@ -4,6 +4,7 @@
 
 - specs/issue-8-adw-69444818-sdlc_planner-web-app-email-otp-login.md
 - specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md
+- specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md
 
 ## Overview
 
@@ -38,9 +39,11 @@ read and write. Design references: D2, D3 and D4 in `docs/design/multi-tenant.md
   `isUuid` (a bad id is a 404) and the unit is read through `get_public_unit`, so it works without
   a session. "Chat with us" shows only when `get_public_unit` returns `chat_available`. It is a
   server action that sends a visitor without a session to `/login?next=/stay/<unitId>`, then
-  calls `ensure_guest` and `ensure_conversation`; when `ensure_conversation` answers 42501 "chat
-  is not available for this unit" (chat turned off meanwhile) it returns to the page, which then
-  shows no chat. A logged-in guest with a conversation sees its messages; sending arrives in M1.
+  calls `ensure_guest` and `ensure_conversation`; when `ensure_conversation` answers any 42501
+  (matched by code, not by message text: chat not available for the unit, or the caller is a
+  member of its tenant) it redirects back to the stay page, which reads the unit again and shows
+  no chat or "This is your property". A logged-in guest with a conversation sees its messages;
+  sending arrives in M1.
 - The proxy (`src/proxy.ts`, the Next 16 successor of `middleware.ts`, calling
   `updateSession` in `src/lib/supabase/proxy.ts`): refreshes the session cookies on every request
   and sends a visitor without a session on a protected path to `/login?next=...`
@@ -151,8 +154,9 @@ member (owner or staff) of the unit's tenant with 42501 "a host cannot chat on t
 property". `/stay/<unitId>` checks `isOwnUnit` (`src/lib/profiles.ts`: the caller can select the
 unit through RLS, which only members can) and skips the guest reads for a member; `stayChatView`
 (`src/lib/stay-view.ts`) picks `own`, `none`, `thread` or `start`, and `own` shows "This is your
-property" (`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects back to the page on
-that 42501.
+property" (`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects back to the stay page on
+any 42501 from `ensure_conversation`, matched by code and not by message text (issue #24), so a
+reworded or new 42501 refusal needs no web change.
 
 Details (`unit_chat_available`, the guest insert policy, the reply trigger, the member refusal)
 are in `supabase/app_docs/guest-conversation-agent-rls.md`.
