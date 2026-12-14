@@ -143,10 +143,18 @@ them:
 - `get_public_unit` also returns `chat_available` (the unit has `chat_enabled` and its tenant's
   plan is not `free`). The return type changed, so the function was dropped and recreated.
 - `ensure_conversation` refuses a unit without chat available with 42501 "chat is not available
-  for this unit", and reopens the caller's `closed` conversation; `human` and `waiting_for_host`
-  stay as they are.
+  for this unit".
 
-Details (`unit_chat_available`, the guest insert policy, the reply trigger, the reopen function)
+`supabase/migrations/20261214094327_hosts_no_self_chat_drop_closed_status.sql` (issue #22) changes
+`ensure_conversation` again: it no longer reopens (there is no `closed` status) and refuses a
+member (owner or staff) of the unit's tenant with 42501 "a host cannot chat on their own
+property". `/stay/<unitId>` checks `isOwnUnit` (`src/lib/profiles.ts`: the caller can select the
+unit through RLS, which only members can) and skips the guest reads for a member; `stayChatView`
+(`src/lib/stay-view.ts`) picks `own`, `none`, `thread` or `start`, and `own` shows "This is your
+property" (`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects back to the page on
+that 42501.
+
+Details (`unit_chat_available`, the guest insert policy, the reply trigger, the member refusal)
 are in `supabase/app_docs/guest-conversation-agent-rls.md`.
 
 ## Why the public read is a function

@@ -60,3 +60,17 @@ export async function loadGuestProfile(
 export async function hasGuestProfile(supabase: SupabaseClient, userId: string): Promise<boolean> {
   return (await loadGuestProfile(supabase, userId)) !== null;
 }
+
+// Whether the caller is a member (owner or staff) of the unit's tenant. Members can select their
+// tenant's units; guests and other hosts cannot, so RLS alone decides. No tenant filter.
+export async function isOwnUnit(supabase: SupabaseClient, unitId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("property_unit")
+    .select("id")
+    .eq("id", unitId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Could not load the unit: ${error.message}`);
+  }
+  return data !== null;
+}

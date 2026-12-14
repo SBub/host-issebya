@@ -56,10 +56,11 @@ procedures, not code documentation) and anything gitignored.
     - When inserting messages, conversations or knowledge base entries (idempotency UNIQUEs, append-only messages)
     - When reading or writing `message_turn` (agent turn data)
     - When touching chat availability (`chat_enabled`, `unit_chat_available`, `conversation_insert_guest`)
-    - When changing the reply trigger or reopening a conversation
+    - When changing the reply trigger, the conversation status set or who may open a conversation (members refused on their own units)
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
-  `20261213161036_web_login_functions.sql` and `20261214081135_host_profiles_chat_opt_in.sql`).
+  `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
+  `20261214094327_hosts_no_self_chat_drop_closed_status.sql`).
 
 ## apps/web
 

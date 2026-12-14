@@ -31,7 +31,10 @@ Migrations, in order:
   `message_turn`, narrows the guest message insert and the agent memory policies, adds the
   content, assistant-reply and unit-type CHECKs and the unit-delete SET NULL.
 - `supabase/migrations/20261214081135_host_profiles_chat_opt_in.sql`: chat availability per unit,
-  the reply trigger and reopening a closed conversation (issue #19, see below).
+  the reply trigger and reopening a closed conversation (issue #19, the reopen was removed by
+  `20261214094327`, see below).
+- `supabase/migrations/20261214094327_hosts_no_self_chat_drop_closed_status.sql`: hosts cannot
+  chat on their own units; no `closed` status (issue #22, see below).
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
@@ -51,7 +54,7 @@ belong to the same tenant and the same property. The M0.2b migration also adds
   `preferences_summary` defaults to `''`; `updated_at` maintained by `guest_memory_set_updated_at`
   (`moddatetime`). Index on `guest_id` for the cascade from `guest`.
 - `conversation`: one thread between a guest and a host about one property. `status` is `open`
-  (default), `waiting_for_host`, `human` or `closed`. Composite foreign keys (`tenant_id`,
+  (default), `waiting_for_host` or `human`. One thread per guest per property, kept forever. Composite foreign keys (`tenant_id`,
   `property_id`) to `property (tenant_id, id)` and (`tenant_id`, `property_id`,
   `property_unit_id`) to `property_unit (tenant_id, property_id, id)`. The second is MATCH SIMPLE,
   so it is skipped while `property_unit_id` is null and otherwise requires a unit of the same
@@ -128,18 +131,18 @@ policy has both `using` and `with check`.
 - **own guest**: `guest_id in (select private.current_guest_ids())`
 - **own conversation**: `conversation_id in (select id from public.conversation where guest_id in (select private.current_guest_ids()))`
 
-| Table           | Members (owners and staff)                         | Owners only | Guest                                                                                                                                              | Agent token                                                               |
-| --------------- | -------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `tenant`        | (part 1)                                           | (part 1)    | none                                                                                                                                               | select own tenant (`id = agent_tenant_id()`)                              |
-| `tenant_member` | (part 1)                                           | (part 1)    | none                                                                                                                                               | none                                                                      |
-| `property`      | (part 1)                                           | (part 1)    | none (public listing views come in M1)                                                                                                             | select                                                                    |
-| `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                                               | select                                                                    |
-| `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                   | select guests with a conversation in its tenant                           |
-| `guest_memory`  | select                                             | delete      | none                                                                                                                                               | select; insert, update only for a guest with a conversation in its tenant |
-| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'` and a unit with chat available                                                                       | select, update                                                            |
-| `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'`, own conversation not `closed`, `reply_to_message_id` null, `read_at` null, `created_at = now()` | select; insert with `role = 'assistant'`                                  |
-| `message_turn`  | select                                             | -           | none                                                                                                                                               | select; insert for an `assistant` message of its tenant                   |
-| `kb_document`   | select, insert, update                             | delete      | none                                                                                                                                               | select                                                                    |
+| Table           | Members (owners and staff)                         | Owners only | Guest                                                                                                                                                     | Agent token                                                               |
+| --------------- | -------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `tenant`        | (part 1)                                           | (part 1)    | none                                                                                                                                                      | select own tenant (`id = agent_tenant_id()`)                              |
+| `tenant_member` | (part 1)                                           | (part 1)    | none                                                                                                                                                      | none                                                                      |
+| `property`      | (part 1)                                           | (part 1)    | none (public listing views come in M1)                                                                                                                    | select                                                                    |
+| `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                                                      | select                                                                    |
+| `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                          | select guests with a conversation in its tenant                           |
+| `guest_memory`  | select                                             | delete      | none                                                                                                                                                      | select; insert, update only for a guest with a conversation in its tenant |
+| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`, a unit with chat available, not in a tenant the caller is a member of                                      | select, update                                                            |
+| `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'` into an own conversation (any status), `reply_to_message_id` null, `read_at` null, `created_at = now()` | select; insert with `role = 'assistant'`                                  |
+| `message_turn`  | select                                             | -           | none                                                                                                                                                      | select; insert for an `assistant` message of its tenant                   |
+| `kb_document`   | select, insert, update                             | delete      | none                                                                                                                                                      | select                                                                    |
 
 - Guests never read `kb_document` (it holds door codes) nor `guest_memory`.
 - The guest message insert matches (`tenant_id`, `conversation_id`) together against the guest's
@@ -149,10 +152,13 @@ policy has both `using` and `with check`.
 - `created_at = now()` in the guest insert is safe: the column default and the policy both use
   the transaction start time, so a defaulted insert passes and a guest can neither backdate a
   message nor make it arrive already read (`read_at` null).
-- A guest cannot post into a `closed` conversation.
+- A guest posts into their own conversation whatever its status (there is no `closed` status,
+  migration `20261214094327`).
 - The guest conversation insert (`conversation_insert_guest`) requires the caller's own
   `guest_id`, `status = 'open'`, `property_unit_id is not null` and
-  `public.unit_chat_available(property_unit_id)` (migration `20261214081135`).
+  `public.unit_chat_available(property_unit_id)` (migration `20261214081135`) and, since migration
+  `20261214094327`, `tenant_id not in (select private.member_tenant_ids())`, so a member cannot
+  open a guest conversation on their own tenant's units through a direct PostgREST insert.
 - The agent `guest_memory` insert and update policies check `conversation` for a thread of that
   guest in the agent's tenant. There is no recursion: `conversation` policies never read
   `guest_memory`.
@@ -211,7 +217,7 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 - Agent write access to `kb_document` embeddings (decide in M1 whether the embedding job uses the
   agent token or the service role).
 
-## Chat availability, reply rule and reopen (migration 20261214081135)
+## Chat availability and reply rule (migration 20261214081135)
 
 `supabase/migrations/20261214081135_host_profiles_chat_opt_in.sql` (issue #19):
 
@@ -235,11 +241,21 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
   `message`) raises 23514 "a reply must point at a guest message" when the target is not a
   `guest` message. It is security invoker on purpose: RLS limits it to the caller's own tenant, so
   it never reveals another tenant's rows, and a cross-tenant attempt still fails with the RLS 42501. A target missing from that conversation hits the composite foreign key (23503).
-- Reopen a closed conversation (item 9): `private.reopen_closed_conversation(uuid)` is security
-  definer on purpose: guests have no conversation UPDATE policy and must not get one (it would
-  let them set `human` or `waiting_for_host`). It only turns the caller's own `closed` thread back
-  to `open`. `ensure_conversation` calls it when the existing thread is `closed`; `human` and
-  `waiting_for_host` stay as they are.
+
+## Hosts never chat on their own units, no closed status (migration 20261214094327)
+
+`supabase/migrations/20261214094327_hosts_no_self_chat_drop_closed_status.sql` (issue #22):
+
+- A member (owner or staff) of a tenant cannot open a guest conversation on that tenant's units.
+  `public.ensure_conversation` raises 42501 "a host cannot chat on their own property" when the
+  unit's tenant is in `private.member_tenant_ids()`. The check comes after the guest row check
+  (a member without a guest row still gets P0002) and before the chat availability check.
+  `conversation_insert_guest` adds `tenant_id not in (select private.member_tenant_ids())`, so a
+  direct insert cannot bypass it. A host still chats as a guest on other tenants' units.
+- The status set is `open`, `waiting_for_host`, `human`: one thread per guest per property, kept
+  forever. Existing `closed` rows became `open`, `conversation_status_check` was recreated,
+  `message_insert_guest` no longer checks the status, `ensure_conversation` no longer reopens
+  and `private.reopen_closed_conversation` was dropped.
 
 ## Tests
 
@@ -283,8 +299,8 @@ New test files:
   members write `host`, the agent `assistant`; no update or delete; the idempotency UNIQUEs hold;
   the `turn_messages` column is gone; backdated and pre-read guest inserts are refused, a normal
   guest insert is stored with `now()` and null `read_at`; content limits per role; an assistant
-  row without `reply_to_message_id` is refused; a guest insert into a `closed` conversation is
-  refused.
+  row without `reply_to_message_id` is refused; `closed` is refused by the status CHECK and a
+  guest posts into a `human` thread.
 - `message_turn.test.sql`: guests read nothing; members and the agent read only their tenant's
   turn data; only the agent writes it, and only for an assistant message; no update or delete;
   tenant isolation.
@@ -304,9 +320,16 @@ Migration `20261214081135` adds `chat_availability.test.sql`: `chat_enabled` def
 unknown unit; `ensure_conversation` and a direct guest insert (also one without a unit) refused
 for a unit without chat; owners and staff flip `chat_enabled` only in their own tenant and never
 the plan; the function is security definer with an empty `search_path`. Adapted files:
-`conversation.test.sql`, `ensure_conversation.test.sql` (reopening a `closed` conversation while
-`human` and `waiting_for_host` stay), `get_public_unit.test.sql` (`chat_available`) and
+`conversation.test.sql`, `ensure_conversation.test.sql` (`human` and `waiting_for_host` stay as
+they are), `get_public_unit.test.sql` (`chat_available`) and
 `message.test.sql` (the reply trigger).
+
+Migration `20261214094327` adds `own_unit_chat.test.sql`: an owner and a staff member are refused
+(42501) through `ensure_conversation` and a direct insert on their own tenant's unit and no row is
+created; staff of tenant A and the owner of tenant B open a conversation on the other tenant's
+unit (owner A too). Adapted files: `conversation.test.sql` and `message.test.sql` (`closed`
+refused by the CHECK), `ensure_conversation.test.sql` (`closed` refused,
+`private.reopen_closed_conversation` gone, `human` and `waiting_for_host` kept).
 
 ## Running the tests
 

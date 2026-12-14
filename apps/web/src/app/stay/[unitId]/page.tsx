@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
+import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { startChat } from "./actions";
@@ -31,15 +33,14 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
     data: { user },
   } = await supabase.auth.getUser();
 
+  // Members of the unit's tenant never chat on it, so their guest reads are skipped.
+  const ownUnit = user ? await isOwnUnit(supabase, unit.id) : false;
+
   let conversationId: string | null = null;
-  if (user && unit.chat_available) {
-    const { data: guest } = await supabase
-      .from("guest")
-      .select("id")
-      .eq("user_id", user.id)
-      .maybeSingle();
+  if (user && !ownUnit && unit.chat_available) {
+    const guest = await loadGuestProfile(supabase, user.id);
     if (guest) {
-      // The guest_id filter picks the caller's own thread when they are also a host member.
+      // The guest_id filter picks the caller's own thread among those RLS lets them read.
       const { data: conversation } = await supabase
         .from("conversation")
         .select("id")
@@ -60,12 +61,20 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
     messages = data ?? [];
   }
 
+  const view = stayChatView({
+    isOwnUnit: ownUnit,
+    chatAvailable: unit.chat_available,
+    hasConversation: conversationId !== null,
+  });
+
   return (
     <main>
       <h1>{unit.property_name}</h1>
       <p>{unit.name}</p>
 
-      {!unit.chat_available ? null : conversationId ? (
+      {view === "own" ? <p>{OWN_PROPERTY_TEXT}</p> : null}
+
+      {view === "thread" ? (
         <section>
           <h2>Your conversation</h2>
           {messages.length > 0 ? (
@@ -85,11 +94,13 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
           </button>
           <p>Chat arrives in M1.</p>
         </section>
-      ) : (
+      ) : null}
+
+      {view === "start" ? (
         <form action={startChat.bind(null, unit.id)}>
           <button type="submit">Chat with us</button>
         </form>
-      )}
+      ) : null}
     </main>
   );
 }
