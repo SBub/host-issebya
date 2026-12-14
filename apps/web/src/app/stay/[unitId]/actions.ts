@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { sendGuestMessage, type SendMessageResult } from "@/lib/guest-messages";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 
@@ -23,7 +24,7 @@ export async function startChat(unitId: string): Promise<void> {
 
   const guest = await supabase.rpc("ensure_guest", { name: null });
   if (guest.error) {
-    throw new Error(`Could not create the guest profile: ${guest.error.message}`);
+    return failOnDbError(guest, "Could not create the guest profile");
   }
   const conversation = await supabase.rpc("ensure_conversation", { property_unit_id: unitId });
   if (conversation.error?.code === "42501") {
@@ -32,7 +33,7 @@ export async function startChat(unitId: string): Promise<void> {
     redirect(stayPath);
   }
   if (conversation.error) {
-    throw new Error(`Could not open the conversation: ${conversation.error.message}`);
+    return failOnDbError(conversation, "Could not open the conversation");
   }
 
   revalidatePath(stayPath);

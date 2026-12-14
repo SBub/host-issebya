@@ -13,6 +13,7 @@ import {
   readLoadedVersion,
 } from "@/lib/optimistic-update";
 import { propertyPath, unitPath } from "@/lib/routes";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import type { DbError } from "@/lib/db-errors";
@@ -130,7 +131,7 @@ export async function deleteUnitAction(unitId: string): Promise<void> {
   const supabase = await createClient();
   const result = await deleteUnit(supabase, unitId);
   if (result.status === "error") {
-    throw new Error(`Could not delete the unit: ${result.error.message}`);
+    return failOnDbError({ error: result.error }, "Could not delete the unit");
   }
   if (result.status === "not_found") {
     notFound();

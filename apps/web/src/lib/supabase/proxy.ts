@@ -1,13 +1,29 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseEnv } from "@/lib/env";
-import { loginRedirectFor } from "@/lib/routes";
+import { CURRENT_PATH_HEADER, SESSION_EXPIRED_PATH, loginRedirectFor } from "@/lib/routes";
+import { safeNextPath } from "@/lib/safe-next";
 
-// Refreshes the session cookies on every request and sends a visitor without a session away from
-// the protected pages.
+// Copies the (possibly cleared or refreshed) session cookies onto a redirect.
+function redirectWithCookies(target: URL, response: NextResponse): NextResponse {
+  const redirect = NextResponse.redirect(target);
+  for (const cookie of response.cookies.getAll()) {
+    redirect.cookies.set(cookie);
+  }
+  return redirect;
+}
+
+// Refreshes the session cookies on every request, sends a visitor without a session away from
+// the protected pages, tells server code the current path, and signs a broken session out.
 export async function updateSession(request: NextRequest): Promise<NextResponse> {
   const { url, anonKey } = supabaseEnv();
-  let response = NextResponse.next({ request });
+  const { pathname, search } = request.nextUrl;
+
+  // Server Components cannot read the path; failOnDbError needs it for `next`. Overwrites any
+  // value the browser sent.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set(CURRENT_PATH_HEADER, `${pathname}${search}`);
+  let response = NextResponse.next({ request: { headers: requestHeaders } });
 
   const supabase = createServerClient(url, anonKey, {
     cookies: {
@@ -18,7 +34,14 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
         for (const { name, value } of cookiesToSet) {
           request.cookies.set(name, value);
         }
-        response = NextResponse.next({ request });
+        // request.cookies.set updated the cookie header of request.headers; carry it over.
+        const cookieHeader = request.headers.get("cookie");
+        if (cookieHeader === null) {
+          requestHeaders.delete("cookie");
+        } else {
+          requestHeaders.set("cookie", cookieHeader);
+        }
+        response = NextResponse.next({ request: { headers: requestHeaders } });
         for (const { name, value, options } of cookiesToSet) {
           response.cookies.set(name, value, options);
         }
@@ -35,14 +58,21 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { pathname, search } = request.nextUrl;
+  // failOnDbError sends an auth error here. Signing out with scope "local" only clears this
+  // browser's session cookies (the same as an expired cookie), so a GET is safe; it works even
+  // when the token is rejected.
+  if (pathname === SESSION_EXPIRED_PATH) {
+    await supabase.auth.signOut({ scope: "local" });
+    const next = safeNextPath(request.nextUrl.searchParams.get("next"), "/dashboard");
+    return redirectWithCookies(
+      new URL(`/login?next=${encodeURIComponent(next)}`, request.nextUrl),
+      response,
+    );
+  }
+
   const loginPath = loginRedirectFor(pathname, search, Boolean(user));
   if (loginPath) {
-    const redirect = NextResponse.redirect(new URL(loginPath, request.nextUrl));
-    for (const cookie of response.cookies.getAll()) {
-      redirect.cookies.set(cookie);
-    }
-    return redirect;
+    return redirectWithCookies(new URL(loginPath, request.nextUrl), response);
   }
 
   return response;

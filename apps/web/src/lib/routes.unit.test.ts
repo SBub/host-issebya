@@ -8,6 +8,7 @@ import {
   newPropertyPath,
   newUnitPath,
   propertyPath,
+  sessionExpiredPath,
   unitPath,
 } from "@/lib/routes";
 
@@ -102,5 +103,17 @@ describe("dashboard content paths", () => {
     for (const path of paths) {
       expect(loginRedirectFor(path, "", false)).not.toBeNull();
     }
+  });
+});
+
+describe("sessionExpiredPath", () => {
+  it("encodes the current path as next", () => {
+    const path = sessionExpiredPath("/stay/x?a=1");
+    expect(path).toBe(`/auth/session-expired?next=${encodeURIComponent("/stay/x?a=1")}`);
+    expect(new URL(path, "http://this.site").searchParams.get("next")).toBe("/stay/x?a=1");
+  });
+
+  it.each([null, "//evil.com", "https://evil.com"])("falls back to /dashboard for %s", (raw) => {
+    expect(sessionExpiredPath(raw)).toBe("/auth/session-expired?next=%2Fdashboard");
   });
 });

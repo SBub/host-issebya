@@ -4,6 +4,7 @@ import { loadMemberships } from "@/lib/host-content";
 import { canCreateProperty, roleFor } from "@/lib/permissions";
 import { loadMemberTenants } from "@/lib/profiles";
 import { hostHomePath, newPropertyPath, propertyPath } from "@/lib/routes";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { setChatEnabled } from "@/app/dashboard/actions";
 
@@ -25,21 +26,29 @@ export default async function DashboardPage() {
   }
 
   // No tenant filter: RLS returns only the units of the caller's tenants.
-  const { data: units, error } = await supabase
+  const {
+    data: units,
+    error,
+    status,
+  } = await supabase
     .from("property_unit")
     .select("id, name, tenant_id, chat_enabled")
     .order("name");
   if (error) {
-    throw new Error(`Could not load units: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load units");
   }
 
   // No tenant filter: RLS returns only the properties of the caller's tenants.
-  const { data: properties, error: propertyError } = await supabase
-    .from("property")
-    .select("id, name, tenant_id")
-    .order("name");
+  const {
+    data: properties,
+    error: propertyError,
+    status: propertyStatus,
+  } = await supabase.from("property").select("id, name, tenant_id").order("name");
   if (propertyError) {
-    throw new Error(`Could not load properties: ${propertyError.message}`);
+    return failOnDbError(
+      { status: propertyStatus, error: propertyError },
+      "Could not load properties",
+    );
   }
   const memberships = await loadMemberships(supabase, user.id);
 

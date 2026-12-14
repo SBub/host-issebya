@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { supabaseEnv } from "@/lib/env";
+import { retryIssuedAtFuture } from "@/lib/supabase/retry-fetch";
 
 // A Supabase client acting as the logged-in user (anon key plus the session cookies).
 export async function createClient() {
@@ -9,6 +10,8 @@ export async function createClient() {
   const { url, anonKey } = supabaseEnv();
 
   return createServerClient(url, anonKey, {
+    // PostgREST can reject a token in its issue second; see retry-fetch.ts.
+    global: { fetch: retryIssuedAtFuture(fetch) },
     cookies: {
       getAll() {
         return cookieStore.getAll();

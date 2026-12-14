@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { loadGuestProfile } from "@/lib/profiles";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 
 type GuestConversation = {
@@ -32,13 +33,13 @@ export default async function ChatsPage() {
   }
 
   // The guest_id filter keeps the threads of the caller's own tenant (as a host) out.
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("conversation")
     .select("id, status, property_unit_id, created_at")
     .eq("guest_id", guest.id)
     .order("created_at", { ascending: false });
   if (error) {
-    throw new Error(`Could not load chats: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load chats");
   }
   const conversations = data as GuestConversation[];
 

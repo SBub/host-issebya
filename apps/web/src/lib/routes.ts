@@ -1,6 +1,8 @@
 // Pure routing decisions shared by the proxy, the pages and the tests: which paths need a login,
 // where a host lands, which links the account menu shows.
 
+import { safeNextPath } from "@/lib/safe-next";
+
 const PROTECTED_PREFIXES = ["/dashboard", "/host", "/chats"] as const;
 
 function isProtected(pathname: string): boolean {
@@ -68,4 +70,15 @@ export function unitPath(unitId: string): string {
 
 export function kbPath(kbId: string): string {
   return `/dashboard/kb/${kbId}`;
+}
+
+// The proxy answers this path (no page exists): it signs the session out and redirects to login.
+export const SESSION_EXPIRED_PATH = "/auth/session-expired";
+
+// Set by the proxy on every request so server code knows the current path (pathname + search).
+export const CURRENT_PATH_HEADER = "x-current-path";
+
+// Where an auth error sends the user: sign out, then login, then back to the (safe) current path.
+export function sessionExpiredPath(currentPath: string | null): string {
+  return `${SESSION_EXPIRED_PATH}?next=${encodeURIComponent(safeNextPath(currentPath, "/dashboard"))}`;
 }

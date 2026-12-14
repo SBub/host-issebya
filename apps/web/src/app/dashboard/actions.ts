@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 
@@ -13,12 +14,12 @@ export async function setChatEnabled(unitId: string, enabled: boolean): Promise<
   }
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { error, status } = await supabase
     .from("property_unit")
     .update({ chat_enabled: enabled })
     .eq("id", unitId);
   if (error) {
-    throw new Error(`Could not change the chat setting: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not change the chat setting");
   }
   revalidatePath("/dashboard");
 }

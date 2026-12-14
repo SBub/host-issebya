@@ -3,6 +3,7 @@ import type { DbError } from "@/lib/db-errors";
 import type { KbValue, PropertyValue, UnitValue } from "@/lib/form-values";
 import { updateWithVersion, type VersionedResult } from "@/lib/optimistic-update";
 import type { Membership } from "@/lib/permissions";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 
 // Data functions behind the dashboard property, unit and knowledge base pages, shared by the
 // server actions and the integration test. Every query runs as the logged-in user; RLS decides
@@ -82,12 +83,12 @@ export async function loadMemberships(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<Membership[]> {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("tenant_member")
     .select("tenant_id, role")
     .eq("user_id", userId);
   if (error) {
-    throw new Error(`Could not load memberships: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load memberships");
   }
   return data as Membership[];
 }
@@ -96,13 +97,13 @@ export async function loadPropertyForEdit(
   supabase: SupabaseClient,
   propertyId: string,
 ): Promise<{ property: PropertyRow; units: UnitSummary[]; kb: KbSummary[] } | null> {
-  const { data: property, error } = await supabase
-    .from("property")
-    .select(PROPERTY_COLUMNS)
-    .eq("id", propertyId)
-    .maybeSingle();
+  const {
+    data: property,
+    error,
+    status,
+  } = await supabase.from("property").select(PROPERTY_COLUMNS).eq("id", propertyId).maybeSingle();
   if (error) {
-    throw new Error(`Could not load the property: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load the property");
   }
   if (!property) {
     return null;
@@ -113,7 +114,7 @@ export async function loadPropertyForEdit(
     .eq("property_id", propertyId)
     .order("name");
   if (units.error) {
-    throw new Error(`Could not load the units: ${units.error.message}`);
+    return failOnDbError(units, "Could not load the units");
   }
   const kb = await supabase
     .from("kb_document")
@@ -121,7 +122,7 @@ export async function loadPropertyForEdit(
     .eq("property_id", propertyId)
     .order("title");
   if (kb.error) {
-    throw new Error(`Could not load the knowledge base: ${kb.error.message}`);
+    return failOnDbError(kb, "Could not load the knowledge base");
   }
   return {
     property: property as PropertyRow,
@@ -134,13 +135,13 @@ export async function loadUnitForEdit(
   supabase: SupabaseClient,
   unitId: string,
 ): Promise<UnitRow | null> {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("property_unit")
     .select(UNIT_COLUMNS)
     .eq("id", unitId)
     .maybeSingle();
   if (error) {
-    throw new Error(`Could not load the unit: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load the unit");
   }
   return data as UnitRow | null;
 }
@@ -149,13 +150,13 @@ export async function loadKbForEdit(
   supabase: SupabaseClient,
   kbId: string,
 ): Promise<{ entry: KbRow; units: { id: string; name: string }[] } | null> {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("kb_document")
     .select(KB_COLUMNS)
     .eq("id", kbId)
     .maybeSingle();
   if (error) {
-    throw new Error(`Could not load the entry: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load the entry");
   }
   if (!data) {
     return null;
@@ -167,7 +168,7 @@ export async function loadKbForEdit(
     .eq("property_id", entry.property_id)
     .order("name");
   if (units.error) {
-    throw new Error(`Could not load the units: ${units.error.message}`);
+    return failOnDbError(units, "Could not load the units");
   }
   return { entry, units: units.data as { id: string; name: string }[] };
 }
