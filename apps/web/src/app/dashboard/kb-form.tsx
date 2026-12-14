@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
+import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import { FormMessage } from "./form-message";
 
@@ -13,38 +13,35 @@ export function KbForm({
   initialUpdatedAt,
   units,
   submitLabel,
-  reloadHref,
 }: {
   action: Action;
   initial: RawValues;
   initialUpdatedAt?: string;
   units: { id: string; name: string }[];
   submitLabel: string;
-  reloadHref?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
-  const values = state.values ?? initial;
-  const updatedAt = state.updatedAt ?? initialUpdatedAt;
+  const view = formView(state, initial, initialUpdatedAt);
 
   return (
-    <form key={state.round} action={formAction}>
-      {updatedAt !== undefined ? (
-        <input type="hidden" name="loaded_updated_at" value={updatedAt} />
+    <form key={view.key} action={formAction}>
+      {view.updatedAt !== undefined ? (
+        <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
       ) : null}
       <p>
         <label>
-          Title <input name="title" required maxLength={200} defaultValue={values.title} />
+          Title <input name="title" required maxLength={200} defaultValue={view.values.title} />
         </label>
       </p>
       <p>
         <label>
-          Text <textarea name="body" required maxLength={20000} defaultValue={values.body} />
+          Text <textarea name="body" required maxLength={20000} defaultValue={view.values.body} />
         </label>
       </p>
       <p>
         <label>
           Applies to{" "}
-          <select name="applies_to" defaultValue={values.applies_to}>
+          <select name="applies_to" defaultValue={view.values.applies_to}>
             <option value="">Whole property</option>
             {units.map((unit) => (
               <option key={unit.id} value={unit.id}>
@@ -57,7 +54,7 @@ export function KbForm({
       <button type="submit" disabled={pending}>
         {submitLabel}
       </button>
-      <FormMessage state={state} reloadHref={reloadHref} />
+      <FormMessage state={view.shown} />
     </form>
   );
 }

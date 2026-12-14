@@ -46,112 +46,126 @@ describe.skipIf(!env)("email OTP login against local Supabase", () => {
     expect(seenByA.error).toBeNull();
     expect(seenByA.data?.map((row) => row.id)).toEqual([tenantA.data]);
 
-    // Host A creates a property and a unit with their own session.
-    const property = await hostA
-      .from("property")
-      .insert({ tenant_id: tenantA.data, name: "Integration Property", timezone: "Europe/Lisbon" })
-      .select("id")
-      .single();
-    expect(property.error).toBeNull();
-    const unit = await hostA
-      .from("property_unit")
-      .insert({
-        tenant_id: tenantA.data,
-        property_id: property.data?.id,
-        type: "room",
-        name: "Integration Room",
-        max_guests: 2,
-        nightly_price_cents: 5000,
-        currency: "EUR",
-      })
-      .select("id")
-      .single();
-    expect(unit.error).toBeNull();
-    const unitId = unit.data?.id as string;
+    // Every property this test creates; deleted at the end (units and conversations cascade).
+    const created: string[] = [];
+    try {
+      // Host A creates a property and a unit with their own session.
+      const property = await hostA
+        .from("property")
+        .insert({
+          tenant_id: tenantA.data,
+          name: "Integration Property",
+          timezone: "Europe/Lisbon",
+        })
+        .select("id")
+        .single();
+      expect(property.error).toBeNull();
+      created.push(property.data?.id as string);
+      const unit = await hostA
+        .from("property_unit")
+        .insert({
+          tenant_id: tenantA.data,
+          property_id: property.data?.id,
+          type: "room",
+          name: "Integration Room",
+          max_guests: 2,
+          nightly_price_cents: 5000,
+          currency: "EUR",
+        })
+        .select("id")
+        .single();
+      expect(unit.error).toBeNull();
+      const unitId = unit.data?.id as string;
 
-    // Guest 1: public read of host A's unit, chat not available on a free plan.
-    const guest1 = await loginWithOtp(env, freshEmail("guest-1"));
-    const publicUnit = await guest1.rpc("get_public_unit", { unit_id: unitId });
-    expect(publicUnit.error).toBeNull();
-    expect(publicUnit.data).toEqual([
-      {
-        id: unitId,
-        name: "Integration Room",
-        property_id: property.data?.id,
-        property_name: "Integration Property",
-        chat_available: false,
-        type: "room",
-        description: null,
-        max_guests: 2,
-        nightly_price_cents: 5000,
-        currency: "EUR",
-        check_in_time: null,
-        check_out_time: null,
-        amenities: [],
-        house_rules: null,
-      },
-    ]);
+      // Guest 1: public read of host A's unit, chat not available on a free plan.
+      const guest1 = await loginWithOtp(env, freshEmail("guest-1"));
+      const publicUnit = await guest1.rpc("get_public_unit", { unit_id: unitId });
+      expect(publicUnit.error).toBeNull();
+      expect(publicUnit.data).toEqual([
+        {
+          id: unitId,
+          name: "Integration Room",
+          property_id: property.data?.id,
+          property_name: "Integration Property",
+          chat_available: false,
+          type: "room",
+          description: null,
+          max_guests: 2,
+          nightly_price_cents: 5000,
+          currency: "EUR",
+          check_in_time: null,
+          check_out_time: null,
+          amenities: [],
+          house_rules: null,
+        },
+      ]);
 
-    // Host A turns chat on: still unavailable on the free plan, and the guest is refused.
-    const toggled = await hostA
-      .from("property_unit")
-      .update({ chat_enabled: true })
-      .eq("id", unitId)
-      .select("chat_enabled")
-      .single();
-    expect(toggled.error).toBeNull();
-    expect(toggled.data?.chat_enabled).toBe(true);
-    const stillFree = await guest1.rpc("get_public_unit", { unit_id: unitId });
-    expect(stillFree.data?.[0]?.chat_available).toBe(false);
+      // Host A turns chat on: still unavailable on the free plan, and the guest is refused.
+      const toggled = await hostA
+        .from("property_unit")
+        .update({ chat_enabled: true })
+        .eq("id", unitId)
+        .select("chat_enabled")
+        .single();
+      expect(toggled.error).toBeNull();
+      expect(toggled.data?.chat_enabled).toBe(true);
+      const stillFree = await guest1.rpc("get_public_unit", { unit_id: unitId });
+      expect(stillFree.data?.[0]?.chat_available).toBe(false);
 
-    const firstGuest = await guest1.rpc("ensure_guest", { name: null });
-    const secondGuest = await guest1.rpc("ensure_guest", { name: null });
-    expect(firstGuest.error).toBeNull();
-    expect(secondGuest.data?.id).toBe(firstGuest.data?.id);
+      const firstGuest = await guest1.rpc("ensure_guest", { name: null });
+      const secondGuest = await guest1.rpc("ensure_guest", { name: null });
+      expect(firstGuest.error).toBeNull();
+      expect(secondGuest.data?.id).toBe(firstGuest.data?.id);
 
-    const refused = await guest1.rpc("ensure_conversation", { property_unit_id: unitId });
-    expect(refused.error?.code).toBe("42501");
+      const refused = await guest1.rpc("ensure_conversation", { property_unit_id: unitId });
+      expect(refused.error?.code).toBe("42501");
 
-    // Guests chat on the seeded unit (demo tenant on pro, chat on): one conversation each.
-    const firstConversation = await guest1.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.chatUnitId,
-    });
-    const secondConversation = await guest1.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.chatUnitId,
-    });
-    expect(firstConversation.error).toBeNull();
-    expect(secondConversation.data?.id).toBe(firstConversation.data?.id);
-    expect(firstConversation.data?.tenant_id).toBe(DEMO_SEED.tenantId);
+      // Guests chat on the seeded unit (demo tenant on pro, chat on): one conversation each.
+      const firstConversation = await guest1.rpc("ensure_conversation", {
+        property_unit_id: DEMO_SEED.chatUnitId,
+      });
+      const secondConversation = await guest1.rpc("ensure_conversation", {
+        property_unit_id: DEMO_SEED.chatUnitId,
+      });
+      expect(firstConversation.error).toBeNull();
+      expect(secondConversation.data?.id).toBe(firstConversation.data?.id);
+      expect(firstConversation.data?.tenant_id).toBe(DEMO_SEED.tenantId);
 
-    // Guest 2 opens their own conversation; guest 1 never sees it.
-    const guest2 = await loginWithOtp(env, freshEmail("guest-2"));
-    expect((await guest2.rpc("ensure_guest", { name: null })).error).toBeNull();
-    const otherConversation = await guest2.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.chatUnitId,
-    });
-    expect(otherConversation.error).toBeNull();
-    expect(otherConversation.data?.id).not.toBe(firstConversation.data?.id);
+      // Guest 2 opens their own conversation; guest 1 never sees it.
+      const guest2 = await loginWithOtp(env, freshEmail("guest-2"));
+      expect((await guest2.rpc("ensure_guest", { name: null })).error).toBeNull();
+      const otherConversation = await guest2.rpc("ensure_conversation", {
+        property_unit_id: DEMO_SEED.chatUnitId,
+      });
+      expect(otherConversation.error).toBeNull();
+      expect(otherConversation.data?.id).not.toBe(firstConversation.data?.id);
 
-    const seenByGuest1 = await guest1.from("conversation").select("id");
-    expect(seenByGuest1.data?.map((row) => row.id)).toEqual([firstConversation.data?.id]);
+      const seenByGuest1 = await guest1.from("conversation").select("id");
+      expect(seenByGuest1.data?.map((row) => row.id)).toEqual([firstConversation.data?.id]);
 
-    // A host chats normally on another tenant's unit.
-    expect((await hostB.rpc("ensure_guest", { name: null })).error).toBeNull();
-    const hostBConversation = await hostB.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.chatUnitId,
-    });
-    expect(hostBConversation.error).toBeNull();
-    expect(hostBConversation.data?.tenant_id).toBe(DEMO_SEED.tenantId);
+      // A host chats normally on another tenant's unit.
+      expect((await hostB.rpc("ensure_guest", { name: null })).error).toBeNull();
+      const hostBConversation = await hostB.rpc("ensure_conversation", {
+        property_unit_id: DEMO_SEED.chatUnitId,
+      });
+      expect(hostBConversation.error).toBeNull();
+      expect(hostBConversation.data?.tenant_id).toBe(DEMO_SEED.tenantId);
 
-    // The seeded unit without chat refuses too.
-    const noChat = await guest1.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.noChatUnitId,
-    });
-    expect(noChat.error?.code).toBe("42501");
+      // The seeded unit without chat refuses too.
+      const noChat = await guest1.rpc("ensure_conversation", {
+        property_unit_id: DEMO_SEED.noChatUnitId,
+      });
+      expect(noChat.error?.code).toBe("42501");
 
-    // Anon cannot create a guest.
-    const anonGuest = await anonClient(env).rpc("ensure_guest", { name: null });
-    expect(anonGuest.error).not.toBeNull();
+      // Anon cannot create a guest.
+      const anonGuest = await anonClient(env).rpc("ensure_guest", { name: null });
+      expect(anonGuest.error).not.toBeNull();
+    } finally {
+      for (const id of created) {
+        const { error } = await hostA.from("property").delete().eq("id", id);
+        expect(error).toBeNull();
+      }
+    }
   });
 
   it("routes a new login to List your property, then to the dashboard", async () => {

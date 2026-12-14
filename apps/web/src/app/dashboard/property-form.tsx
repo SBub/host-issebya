@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState, useSyncExternalStore } from "react";
-import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
+import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import { timeZoneOptions } from "@/lib/timezones";
 import { FormMessage } from "./form-message";
@@ -25,36 +25,36 @@ export function PropertyForm({
   initial,
   initialUpdatedAt,
   submitLabel,
-  reloadHref,
 }: {
   action: Action;
   initial: RawValues;
   initialUpdatedAt?: string;
   submitLabel: string;
-  reloadHref?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   // On create the zone defaults to the browser's; the server snapshot is null, so there is no
   // hydration mismatch and no effect.
   const browserZone = useSyncExternalStore(subscribeNever, browserTimeZone, serverTimeZone);
-  const [picked, setPicked] = useState<string | null>(null);
-  const values = state.values ?? initial;
-  const timezone = picked ?? (values.timezone || browserZone || "UTC");
-  const updatedAt = state.updatedAt ?? initialUpdatedAt;
+  const view = formView(state, initial, initialUpdatedAt);
+  // A pick belongs to the form round it was made in; a new round or a reload resets it.
+  const [picked, setPicked] = useState<{ key: string; zone: string } | null>(null);
+  const timezone =
+    (picked?.key === view.key ? picked.zone : null) ??
+    (view.values.timezone || browserZone || "UTC");
 
   return (
-    <form key={state.round} action={formAction}>
-      {updatedAt !== undefined ? (
-        <input type="hidden" name="loaded_updated_at" value={updatedAt} />
+    <form key={view.key} action={formAction}>
+      {view.updatedAt !== undefined ? (
+        <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
       ) : null}
       <p>
         <label>
-          Name <input name="name" required maxLength={200} defaultValue={values.name} />
+          Name <input name="name" required maxLength={200} defaultValue={view.values.name} />
         </label>
       </p>
       <p>
         <label>
-          Address <input name="address" maxLength={500} defaultValue={values.address} />
+          Address <input name="address" maxLength={500} defaultValue={view.values.address} />
         </label>
       </p>
       <p>
@@ -63,7 +63,7 @@ export function PropertyForm({
           <select
             name="timezone"
             value={timezone}
-            onChange={(event) => setPicked(event.target.value)}
+            onChange={(event) => setPicked({ key: view.key, zone: event.target.value })}
           >
             {timeZoneOptions(timezone).map((zone) => (
               <option key={zone} value={zone}>
@@ -76,7 +76,7 @@ export function PropertyForm({
       <button type="submit" disabled={pending}>
         {submitLabel}
       </button>
-      <FormMessage state={state} reloadHref={reloadHref} />
+      <FormMessage state={view.shown} />
     </form>
   );
 }

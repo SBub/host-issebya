@@ -6,7 +6,12 @@ import { BAD_UNIT_TEXT, dbErrorText, type DbError } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parseKbForm } from "@/lib/form-values";
 import { createKbEntry, deleteKbEntry, updateKbEntry } from "@/lib/host-content";
-import { CONFLICT_TEXT, NOT_FOUND_TEXT } from "@/lib/optimistic-update";
+import {
+  CONFLICT_TEXT,
+  NOT_FOUND_TEXT,
+  STALE_FORM_TEXT,
+  readLoadedVersion,
+} from "@/lib/optimistic-update";
 import { kbPath, propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -67,9 +72,15 @@ export async function updateKbAction(
   if (!isUuid(kbId)) {
     notFound();
   }
-  const rawLoaded = formData.get("loaded_updated_at");
-  const loaded = typeof rawLoaded === "string" ? rawLoaded : "";
   const parsed = parseKbForm(formData);
+  const loaded = readLoadedVersion(formData);
+  if (loaded === null) {
+    return nextFormState(prev, {
+      status: "error",
+      message: STALE_FORM_TEXT,
+      values: parsed.values,
+    });
+  }
   if (!parsed.ok) {
     return nextFormState(prev, {
       status: "error",

@@ -1,8 +1,20 @@
-import Link from "next/link";
+"use client";
+
+import { useRouter } from "next/navigation";
 import type { FormState } from "@/lib/form-state";
 
-// The outcome line under a dashboard form. A conflict offers a reload of the same page.
-export function FormMessage({ state, reloadHref }: { state: FormState; reloadHref?: string }) {
+// Re-renders the server page so the form gets the latest saved values and version as props.
+function ReloadButton() {
+  const router = useRouter();
+  return (
+    <button type="button" onClick={() => router.refresh()}>
+      Reload
+    </button>
+  );
+}
+
+// The outcome line under a dashboard form. A conflict offers a reload of the latest version.
+export function FormMessage({ state }: { state: FormState }) {
   if (!state.message) {
     return null;
   }
@@ -12,10 +24,10 @@ export function FormMessage({ state, reloadHref }: { state: FormState; reloadHre
   return (
     <p role="alert">
       {state.message}
-      {state.status === "conflict" && reloadHref ? (
+      {state.status === "conflict" ? (
         <>
           {" "}
-          <Link href={reloadHref}>Reload</Link>
+          <ReloadButton />
         </>
       ) : null}
     </p>

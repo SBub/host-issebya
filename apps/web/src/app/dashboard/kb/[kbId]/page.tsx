@@ -45,7 +45,6 @@ export default async function KbPage({ params }: { params: Promise<{ kbId: strin
         initialUpdatedAt={entry.updated_at}
         units={units}
         submitLabel="Save entry"
-        reloadHref={kbPath(entry.id)}
       />
       {canDelete(role) ? (
         <form action={deleteKbAction.bind(null, entry.id)}>

@@ -6,6 +6,7 @@ import type { DbError } from "./db-errors";
 
 export const CONFLICT_TEXT = "Someone else changed this. Reload to see their version.";
 export const NOT_FOUND_TEXT = "This item was not found. It may have been deleted.";
+export const STALE_FORM_TEXT = "This form is out of date. Reload and try again.";
 
 export type VersionedTable = "property" | "property_unit" | "kb_document";
 
@@ -14,6 +15,16 @@ export type VersionedResult<T> =
   | { status: "conflict" }
   | { status: "not_found" }
   | { status: "error"; error: DbError };
+
+// The version the form loaded (hidden `loaded_updated_at`), or null when it is missing or blank,
+// so the action can refuse the save before any database call. Returned untouched, see below.
+export function readLoadedVersion(formData: FormData): string | null {
+  const raw = formData.get("loaded_updated_at");
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return null;
+  }
+  return raw;
+}
 
 // `loadedUpdatedAt` is the exact string Postgres returned and is passed through untouched: no
 // `new Date`, no `toISOString`. Postgres keeps microseconds, a JavaScript Date only milliseconds,

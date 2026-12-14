@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { updateWithVersion } from "./optimistic-update";
+import { readLoadedVersion, updateWithVersion } from "./optimistic-update";
 
 type Result = { data: unknown; error: { code: string; message: string } | null };
 
@@ -82,6 +82,27 @@ describe("updateWithVersion", () => {
     expect(await updateWithVersion(client, "property_unit", "u1", VERSION, PATCH, "id")).toEqual({
       status: "error",
       error,
+    });
+  });
+
+  describe("readLoadedVersion", () => {
+    function form(value?: string): FormData {
+      const data = new FormData();
+      if (value !== undefined) {
+        data.set("loaded_updated_at", value);
+      }
+      return data;
+    }
+
+    it("returns null for a missing or blank version", () => {
+      expect(readLoadedVersion(form())).toBeNull();
+      expect(readLoadedVersion(form(""))).toBeNull();
+      expect(readLoadedVersion(form("   "))).toBeNull();
+    });
+
+    it("returns the version byte for byte", () => {
+      const version = "2026-12-14T10:11:12.123456+00:00";
+      expect(readLoadedVersion(form(version))).toBe(version);
     });
   });
 });

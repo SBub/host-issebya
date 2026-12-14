@@ -50,7 +50,6 @@ export default async function PropertyPage({
         initial={propertyFormValues(property)}
         initialUpdatedAt={property.updated_at}
         submitLabel="Save property"
-        reloadHref={propertyPath(property.id)}
       />
 
       <section>

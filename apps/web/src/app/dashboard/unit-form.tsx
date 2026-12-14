@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
+import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import { CURRENCIES, UNIT_TYPES, UNIT_TYPE_LABELS } from "@/lib/unit-display";
 import { FormMessage } from "./form-message";
@@ -13,32 +13,29 @@ export function UnitForm({
   initial,
   initialUpdatedAt,
   submitLabel,
-  reloadHref,
 }: {
   action: Action;
   initial: RawValues;
   initialUpdatedAt?: string;
   submitLabel: string;
-  reloadHref?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
-  const values = state.values ?? initial;
-  const updatedAt = state.updatedAt ?? initialUpdatedAt;
+  const view = formView(state, initial, initialUpdatedAt);
 
   return (
-    <form key={state.round} action={formAction}>
-      {updatedAt !== undefined ? (
-        <input type="hidden" name="loaded_updated_at" value={updatedAt} />
+    <form key={view.key} action={formAction}>
+      {view.updatedAt !== undefined ? (
+        <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
       ) : null}
       <p>
         <label>
-          Name <input name="name" required maxLength={200} defaultValue={values.name} />
+          Name <input name="name" required maxLength={200} defaultValue={view.values.name} />
         </label>
       </p>
       <p>
         <label>
           Type{" "}
-          <select name="type" defaultValue={values.type}>
+          <select name="type" defaultValue={view.values.type}>
             {UNIT_TYPES.map((type) => (
               <option key={type} value={type}>
                 {UNIT_TYPE_LABELS[type]}
@@ -50,7 +47,7 @@ export function UnitForm({
       <p>
         <label>
           Description{" "}
-          <textarea name="description" maxLength={5000} defaultValue={values.description} />
+          <textarea name="description" maxLength={5000} defaultValue={view.values.description} />
         </label>
       </p>
       <p>
@@ -63,7 +60,7 @@ export function UnitForm({
             max={100}
             step={1}
             required
-            defaultValue={values.max_guests}
+            defaultValue={view.values.max_guests}
           />
         </label>
       </p>
@@ -76,12 +73,12 @@ export function UnitForm({
             min={0}
             step="0.01"
             required
-            defaultValue={values.nightly_price}
+            defaultValue={view.values.nightly_price}
           />
         </label>{" "}
         <label>
           Currency{" "}
-          <select name="currency" defaultValue={values.currency}>
+          <select name="currency" defaultValue={view.values.currency}>
             {CURRENCIES.map((currency) => (
               <option key={currency} value={currency}>
                 {currency}
@@ -92,21 +89,24 @@ export function UnitForm({
       </p>
       <p>
         <label>
-          Check-in <input name="check_in_time" type="time" defaultValue={values.check_in_time} />
+          Check-in{" "}
+          <input name="check_in_time" type="time" defaultValue={view.values.check_in_time} />
         </label>{" "}
         <label>
-          Check-out <input name="check_out_time" type="time" defaultValue={values.check_out_time} />
+          Check-out{" "}
+          <input name="check_out_time" type="time" defaultValue={view.values.check_out_time} />
         </label>
       </p>
       <p>
         <label>
-          Amenities (one per line) <textarea name="amenities" defaultValue={values.amenities} />
+          Amenities (one per line){" "}
+          <textarea name="amenities" defaultValue={view.values.amenities} />
         </label>
       </p>
       <p>
         <label>
           House rules{" "}
-          <textarea name="house_rules" maxLength={5000} defaultValue={values.house_rules} />
+          <textarea name="house_rules" maxLength={5000} defaultValue={view.values.house_rules} />
         </label>
       </p>
       <p>
@@ -114,7 +114,7 @@ export function UnitForm({
           <input
             name="chat_enabled"
             type="checkbox"
-            defaultChecked={values.chat_enabled === "on"}
+            defaultChecked={view.values.chat_enabled === "on"}
           />{" "}
           AI chat on
         </label>
@@ -122,7 +122,7 @@ export function UnitForm({
       <button type="submit" disabled={pending}>
         {submitLabel}
       </button>
-      <FormMessage state={state} reloadHref={reloadHref} />
+      <FormMessage state={view.shown} />
     </form>
   );
 }
