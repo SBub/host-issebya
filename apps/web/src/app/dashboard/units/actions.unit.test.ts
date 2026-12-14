@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DUPLICATE_UNIT_NAME_TEXT } from "@/lib/db-errors";
 import { INITIAL_FORM_STATE } from "@/lib/form-state";
-import { CONFLICT_TEXT } from "@/lib/optimistic-update";
+import { CONFLICT_TEXT, STALE_FORM_TEXT } from "@/lib/optimistic-update";
 import { fakeSupabase, ok, type FakeCall, type FakeHandler } from "@/testing/fake-supabase";
 
 const PROPERTY_ID = "00000000-0000-0000-0001-00000000000a";
@@ -159,4 +159,22 @@ describe("unit actions", () => {
     await expect(deleteUnitAction("nope")).rejects.toThrow("NOT_FOUND");
     expect(calls).toHaveLength(0);
   });
+
+  for (const [label, extra] of [
+    ["missing", {}],
+    ["blank", { loaded_updated_at: "" }],
+  ] as const) {
+    it(`refuses an update with a ${label} version before any database call`, async () => {
+      const calls = use(() => ok(null));
+      const result = await updateUnitAction(
+        UNIT_ID,
+        INITIAL_FORM_STATE,
+        unitForm({ name: "My edit", ...extra }),
+      );
+      expect(result).toMatchObject({ status: "error", message: STALE_FORM_TEXT });
+      expect(result.updatedAt).toBeUndefined();
+      expect(result.values?.name).toBe("My edit");
+      expect(calls).toHaveLength(0);
+    });
+  }
 });

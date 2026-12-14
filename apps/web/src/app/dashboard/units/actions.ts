@@ -6,7 +6,12 @@ import { DUPLICATE_UNIT_NAME_TEXT, dbErrorText, isDuplicateUnitName } from "@/li
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parseUnitForm } from "@/lib/form-values";
 import { createUnit, deleteUnit, updateUnit } from "@/lib/host-content";
-import { CONFLICT_TEXT, NOT_FOUND_TEXT } from "@/lib/optimistic-update";
+import {
+  CONFLICT_TEXT,
+  NOT_FOUND_TEXT,
+  STALE_FORM_TEXT,
+  readLoadedVersion,
+} from "@/lib/optimistic-update";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -62,9 +67,15 @@ export async function updateUnitAction(
   if (!isUuid(unitId)) {
     notFound();
   }
-  const rawLoaded = formData.get("loaded_updated_at");
-  const loaded = typeof rawLoaded === "string" ? rawLoaded : "";
   const parsed = parseUnitForm(formData);
+  const loaded = readLoadedVersion(formData);
+  if (loaded === null) {
+    return nextFormState(prev, {
+      status: "error",
+      message: STALE_FORM_TEXT,
+      values: parsed.values,
+    });
+  }
   if (!parsed.ok) {
     return nextFormState(prev, {
       status: "error",

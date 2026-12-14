@@ -46,7 +46,6 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
         initial={unitFormValues(unit)}
         initialUpdatedAt={unit.updated_at}
         submitLabel="Save unit"
-        reloadHref={unitPath(unit.id)}
       />
       {canDelete(role) ? (
         <details>

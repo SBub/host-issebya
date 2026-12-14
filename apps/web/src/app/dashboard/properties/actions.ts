@@ -6,15 +6,15 @@ import { dbErrorText } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parsePropertyForm } from "@/lib/form-values";
 import { createProperty, updateProperty } from "@/lib/host-content";
-import { CONFLICT_TEXT, NOT_FOUND_TEXT } from "@/lib/optimistic-update";
+import {
+  CONFLICT_TEXT,
+  NOT_FOUND_TEXT,
+  STALE_FORM_TEXT,
+  readLoadedVersion,
+} from "@/lib/optimistic-update";
 import { propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
-
-function loadedVersion(formData: FormData): string {
-  const raw = formData.get("loaded_updated_at");
-  return typeof raw === "string" ? raw : "";
-}
 
 // Creates a property in the caller's owned tenant; tenant_id never comes from the form.
 export async function createPropertyAction(
@@ -54,8 +54,15 @@ export async function updatePropertyAction(
   if (!isUuid(propertyId)) {
     notFound();
   }
-  const loaded = loadedVersion(formData);
   const parsed = parsePropertyForm(formData);
+  const loaded = readLoadedVersion(formData);
+  if (loaded === null) {
+    return nextFormState(prev, {
+      status: "error",
+      message: STALE_FORM_TEXT,
+      values: parsed.values,
+    });
+  }
   if (!parsed.ok) {
     return nextFormState(prev, {
       status: "error",

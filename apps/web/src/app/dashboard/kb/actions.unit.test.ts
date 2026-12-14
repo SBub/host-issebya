@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BAD_UNIT_TEXT } from "@/lib/db-errors";
 import { INITIAL_FORM_STATE } from "@/lib/form-state";
-import { NOT_FOUND_TEXT } from "@/lib/optimistic-update";
+import { NOT_FOUND_TEXT, STALE_FORM_TEXT } from "@/lib/optimistic-update";
 import { fakeSupabase, ok, type FakeCall, type FakeHandler } from "@/testing/fake-supabase";
 
 const PROPERTY_ID = "00000000-0000-0000-0001-00000000000a";
@@ -105,4 +105,22 @@ describe("kb actions", () => {
     use(() => ok([]));
     await expect(deleteKbAction(KB_ID)).rejects.toThrow("NOT_FOUND");
   });
+
+  for (const [label, extra] of [
+    ["missing", {}],
+    ["blank", { loaded_updated_at: "" }],
+  ] as const) {
+    it(`refuses an update with a ${label} version before any database call`, async () => {
+      const calls = use(() => ok(null));
+      const result = await updateKbAction(
+        KB_ID,
+        INITIAL_FORM_STATE,
+        kbForm({ title: "T", body: "B", applies_to: "", ...extra }),
+      );
+      expect(result).toMatchObject({ status: "error", message: STALE_FORM_TEXT });
+      expect(result.updatedAt).toBeUndefined();
+      expect(result.values?.title).toBe("T");
+      expect(calls).toHaveLength(0);
+    });
+  }
 });
