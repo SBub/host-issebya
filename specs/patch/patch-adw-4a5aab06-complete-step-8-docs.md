@@ -41,7 +41,7 @@ IMPORTANT: Execute every step in order, top to bottom.
 
 ### Step 4: Format and check
 
-- Run `yarn prettier --write apps/web/app_docs/host-content-edits.md`, then confirm no em-dash with `grep -n "—" apps/web/app_docs/host-content-edits.md` (must print nothing).
+- Run `yarn prettier --write apps/web/app_docs/host-content-edits.md`, then confirm no em-dash with `grep -n "$(printf '\342\200\224')" apps/web/app_docs/host-content-edits.md` (must print nothing).
 
 ## Validation
 
@@ -49,7 +49,7 @@ Execute every command to validate the patch is complete with zero regressions.
 
 - `git diff origin/develop --name-only | grep apps/web/app_docs/host-content-edits.md` - the doc is now in the branch diff.
 - `grep -n "router.refresh()" apps/web/app_docs/host-content-edits.md && grep -n "This form is out of date. Reload and try again." apps/web/app_docs/host-content-edits.md && grep -n "click Reload: the form shows the latest saved version; reapply the change and save." apps/web/app_docs/host-content-edits.md && grep -n "delete the properties they create" apps/web/app_docs/host-content-edits.md` - all four notes present.
-- `grep -n "—" apps/web/app_docs/host-content-edits.md` - prints nothing.
+- `grep -n "$(printf '\342\200\224')" apps/web/app_docs/host-content-edits.md` - prints nothing.
 - `yarn prettier --check .` - formatting passes.
 - `yarn knip` - unchanged (no code touched).
 
