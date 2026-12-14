@@ -1,8 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseEnv } from "@/lib/env";
-
-const PROTECTED_PREFIXES = ["/dashboard"];
+import { loginRedirectFor } from "@/lib/routes";
 
 // Refreshes the session cookies on every request and sends a visitor without a session away from
 // the protected pages.
@@ -37,15 +36,9 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
   } = await supabase.auth.getUser();
 
   const { pathname, search } = request.nextUrl;
-  const isProtected = PROTECTED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-  );
-  if (!user && isProtected) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/login";
-    loginUrl.search = "";
-    loginUrl.searchParams.set("next", `${pathname}${search}`);
-    const redirect = NextResponse.redirect(loginUrl);
+  const loginPath = loginRedirectFor(pathname, search, Boolean(user));
+  if (loginPath) {
+    const redirect = NextResponse.redirect(new URL(loginPath, request.nextUrl));
     for (const cookie of response.cookies.getAll()) {
       redirect.cookies.set(cookie);
     }

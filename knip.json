@@ -13,8 +13,8 @@
     },
     "apps/web": {
       "next": true,
-      "entry": ["tests/**/*.ts", "src/**/*.test.ts"],
-      "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts"],
+      "entry": ["tests/**/*.ts", "src/**/*.test.ts", "scripts/**/*.ts"],
+      "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts", "scripts/**/*.ts"],
       "ignoreDependencies": [
         "eslint-config-prettier",
         "eslint-plugin-no-secrets",

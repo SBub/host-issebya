@@ -1,14 +1,19 @@
 -- Tenant core invariants (issue #6): tenant_id never changes after insert, for any role, and every
--- existing tenant keeps at least one owner. Owner A is made an owner of tenant B as well, so RLS
--- allows each cross-tenant move and only the immutability trigger can refuse it.
+-- existing tenant keeps at least one owner. Owner A is made staff of tenant B as well (a login owns at
+-- most one tenant, issue #19), so the member policies on property and property_unit allow each
+-- cross-tenant move and only the immutability trigger can refuse it. For tenant_member the BEFORE
+-- trigger fires before the policy WITH CHECK, so the trigger is still what refuses the move.
 begin;
 select plan(20);
 select tests.seed_two_tenants();
 
--- Owner A is also an owner of tenant B; an empty property of tenant A (no units, so the composite
--- foreign key from property_unit cannot be what refuses its move).
+-- Owner A is also staff of tenant B; owner B2 is a second owner of tenant B; an empty property of
+-- tenant A (no units, so the composite foreign key from property_unit cannot be what refuses its
+-- move).
+select tests.create_user('00000000-0000-0000-0000-0000000000b2', 'owner-b2@test.local');
 insert into public.tenant_member (tenant_id, user_id, role) values
-  ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-0000000000a1', 'owner');
+  ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-0000000000a1', 'staff'),
+  ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-0000000000b2', 'owner');
 insert into public.property (id, tenant_id, name, timezone) values
   ('00000000-0000-0000-0001-0000000000aa', '00000000-0000-0000-0000-00000000000a',
     'Empty property A', 'Europe/Lisbon');
@@ -20,7 +25,7 @@ select throws_ok(
   $$update public.property set tenant_id = '00000000-0000-0000-0000-00000000000b'
     where id = '00000000-0000-0000-0001-0000000000aa'$$,
   '42501', 'tenant_id is immutable',
-  'an owner of both tenants cannot move a property between them'
+  'a member of both tenants cannot move a property between them'
 );
 select throws_ok(
   $$update public.property_unit
@@ -28,14 +33,14 @@ select throws_ok(
         property_id = '00000000-0000-0000-0001-00000000000b'
     where id = '00000000-0000-0000-0002-00000000000a'$$,
   '42501', 'tenant_id is immutable',
-  'an owner of both tenants cannot move a unit between them'
+  'a member of both tenants cannot move a unit between them'
 );
 select throws_ok(
   $$update public.tenant_member set tenant_id = '00000000-0000-0000-0000-00000000000b'
     where tenant_id = '00000000-0000-0000-0000-00000000000a'
       and user_id = '00000000-0000-0000-0000-0000000000a2'$$,
   '42501', 'tenant_id is immutable',
-  'an owner of both tenants cannot move a membership between them'
+  'a member of both tenants cannot move a membership between them'
 );
 
 select lives_ok(
@@ -122,11 +127,11 @@ select results_eq(
   'tenant A has exactly one owner, the former staff A'
 );
 
--- Tenant B: owner B and owner A. The rule holds for postgres too.
+-- Tenant B: owner B and owner B2. The rule holds for postgres too.
 select lives_ok(
   $$delete from public.tenant_member
     where tenant_id = '00000000-0000-0000-0000-00000000000b'
-      and user_id = '00000000-0000-0000-0000-0000000000a1'$$,
+      and user_id = '00000000-0000-0000-0000-0000000000b2'$$,
   'removing one of two owners of tenant B works'
 );
 select throws_ok(

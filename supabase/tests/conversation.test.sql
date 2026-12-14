@@ -11,6 +11,11 @@ insert into public.conversation (id, tenant_id, guest_id, property_id) values (
   '00000000-0000-0000-0003-0000000000d2', '00000000-0000-0000-0001-00000000000a'
 );
 
+-- Chat is available on unit B (issue #19), so a guest may open a conversation about it.
+update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000b';
+update public.property_unit set chat_enabled = true
+  where id = '00000000-0000-0000-0002-00000000000b';
+
 -- Reads --------------------------------------------------------------------------------------
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select results_eq(
@@ -63,9 +68,10 @@ select results_eq(
 -- Guest inserts and updates ------------------------------------------------------------------
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select lives_ok(
-  $$insert into public.conversation (id, tenant_id, guest_id, property_id, status)
+  $$insert into public.conversation (id, tenant_id, guest_id, property_id, property_unit_id, status)
     values ('00000000-0000-0000-0004-0000000000ba', '00000000-0000-0000-0000-00000000000b',
-      '00000000-0000-0000-0003-0000000000d1', '00000000-0000-0000-0001-00000000000b', 'open')$$,
+      '00000000-0000-0000-0003-0000000000d1', '00000000-0000-0000-0001-00000000000b',
+      '00000000-0000-0000-0002-00000000000b', 'open')$$,
   'guest X opens a conversation on property B'
 );
 select isnt_empty(

@@ -2,8 +2,9 @@ import path from "node:path";
 import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
 
-// Only these keys reach the tests: a local apps/web/.env.development feeds the integration test,
-// CI has none and the test skips.
+// Only these keys reach the tests. A local apps/web/.env.development may feed the integration test;
+// without it the test reads the anon URL and key from `yarn supabase status -o env`, and skips
+// when local Supabase is not running. The service role key never reaches a test.
 const TEST_ENV_KEYS = [
   "NEXT_PUBLIC_SUPABASE_URL",
   "NEXT_PUBLIC_SUPABASE_ANON_KEY",
@@ -23,7 +24,11 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.unit.test.ts", "tests/**/*.integration.test.ts"],
+    include: [
+      "src/**/*.unit.test.ts",
+      "scripts/**/*.unit.test.ts",
+      "tests/**/*.integration.test.ts",
+    ],
     testTimeout: 30000,
     env,
   },

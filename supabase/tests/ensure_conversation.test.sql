@@ -1,8 +1,9 @@
 -- public.ensure_conversation: one conversation per guest and property however often it is called
 -- and whichever unit of the property is asked about; tenant_id and property_id come from the unit,
--- never from the caller; unknown units, callers without a guest row and anon are refused.
+-- never from the caller; unknown units, callers without a guest row and anon are refused; a closed
+-- conversation reopens, human and waiting_for_host stay as they are (issue #19).
 begin;
-select plan(17);
+select plan(22);
 select tests.seed_two_tenants();
 
 -- A second unit of property A, and a guest row for the stranger.
@@ -16,6 +17,12 @@ insert into public.property_unit (
 insert into public.guest (id, user_id, name) values (
   '00000000-0000-0000-0003-0000000000c1', '00000000-0000-0000-0000-0000000000c1', 'Stranger'
 );
+
+-- Chat is available on both units of tenant A (issue #19), so the cases below keep testing
+-- idempotency; chat_availability.test.sql covers the refusals.
+update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a';
+update public.property_unit set chat_enabled = true
+  where tenant_id = '00000000-0000-0000-0000-00000000000a';
 
 create temporary table ids (label text primary key, id uuid) on commit drop;
 grant all on ids to anon, authenticated;
@@ -118,6 +125,49 @@ select is(
   1,
   'guest X still has exactly one conversation'
 );
+
+-- A closed conversation reopens; human and waiting_for_host are kept ----------------------------
+update public.conversation set status = 'closed' where id = (select id from ids where label = 'first');
+
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
+insert into ids select 'reopened', (public.ensure_conversation('00000000-0000-0000-0002-00000000000a')).id;
+select is(
+  (select id from ids where label = 'reopened'),
+  (select id from ids where label = 'first'),
+  'a closed conversation returns the same id'
+);
+select is(
+  (select status from public.conversation where id = (select id from ids where label = 'first')),
+  'open',
+  'the closed conversation is open again'
+);
+select lives_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', (select id from ids where label = 'first'),
+      'guest', 'I am back', '00000000-0000-0000-0007-0000000000c1')$$,
+  'the guest can post into the reopened conversation'
+);
+
+select tests.clear_authentication();
+update public.conversation set status = 'human' where id = (select id from ids where label = 'first');
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
+select is(
+  (public.ensure_conversation('00000000-0000-0000-0002-00000000000a')).status,
+  'human',
+  'a human conversation keeps its status'
+);
+
+select tests.clear_authentication();
+update public.conversation set status = 'waiting_for_host'
+  where id = (select id from ids where label = 'first');
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
+select is(
+  (public.ensure_conversation('00000000-0000-0000-0002-00000000000a')).status,
+  'waiting_for_host',
+  'a waiting_for_host conversation keeps its status'
+);
+
+select tests.clear_authentication();
 select ok(
   not has_function_privilege('anon', 'public.ensure_conversation(uuid)', 'execute'),
   'anon has no execute privilege on ensure_conversation'

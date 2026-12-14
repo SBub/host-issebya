@@ -54,7 +54,8 @@ select throws_ok(
 );
 
 -- Atomicity ----------------------------------------------------------------------------------
-select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
+-- Guest X owns no tenant, so the blank name (not the one-owned-tenant rule) is what refuses it.
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select throws_ok(
   $$select public.create_tenant('  ')$$,
   '23514', null,
@@ -64,12 +65,14 @@ select throws_ok(
 select tests.clear_authentication();
 select is(
   (select count(*)::int from public.tenant_member
-    where user_id = '00000000-0000-0000-0000-0000000000c1'),
-  1,
+    where user_id = '00000000-0000-0000-0000-0000000000d1'),
+  0,
   'the refused call left no orphan membership'
 );
+-- Only the tenants made in this transaction (now() is its start time), so the demo seed and rows
+-- left by the web integration test do not count.
 select is(
-  (select count(*)::int from public.tenant),
+  (select count(*)::int from public.tenant where created_at = now()),
   3,
   'only tenants A, B and the new tenant exist'
 );

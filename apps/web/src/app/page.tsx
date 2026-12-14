@@ -11,6 +11,9 @@ export default function HomePage() {
         <li>
           <Link href="/dashboard">Dashboard</Link>
         </li>
+        <li>
+          <Link href="/host/start">List your property</Link>
+        </li>
       </ul>
     </main>
   );

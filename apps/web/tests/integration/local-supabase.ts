@@ -1,33 +1,42 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { isLocalUrl, readSupabaseStatusEnv } from "../../scripts/local-supabase-env";
 
 export type LocalSupabase = { url: string; anonKey: string; mailpitUrl: string };
 
-const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
 const DEFAULT_MAILPIT_URL = "http://127.0.0.1:54534";
 const MAIL_WAIT_MS = 10_000;
 
-function isLocal(raw: string): boolean {
-  try {
-    return LOCAL_HOSTS.has(new URL(raw).hostname);
-  } catch {
-    return false;
-  }
-}
-
-// The local stack when it is configured and answering, else null. Never a hosted project.
-export async function localSupabase(): Promise<LocalSupabase | null> {
+// The anon URL and key from the environment when both are set, else from
+// `yarn supabase status -o env`. Never the service role key.
+async function configuredStack(): Promise<LocalSupabase | null> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const mailpitUrl = process.env.SUPABASE_MAILPIT_URL || DEFAULT_MAILPIT_URL;
-  if (!url || !anonKey || !isLocal(url) || !isLocal(mailpitUrl)) {
+  if (url && anonKey) {
+    return { url, anonKey, mailpitUrl: process.env.SUPABASE_MAILPIT_URL || DEFAULT_MAILPIT_URL };
+  }
+  const status = await readSupabaseStatusEnv();
+  if (!status?.API_URL || !status.ANON_KEY) {
+    return null;
+  }
+  return {
+    url: status.API_URL,
+    anonKey: status.ANON_KEY,
+    mailpitUrl: status.MAILPIT_URL || status.INBUCKET_URL || DEFAULT_MAILPIT_URL,
+  };
+}
+
+// The local stack when it is answering, else null. Never a hosted project.
+export async function localSupabase(): Promise<LocalSupabase | null> {
+  const stack = await configuredStack();
+  if (!stack || !isLocalUrl(stack.url) || !isLocalUrl(stack.mailpitUrl)) {
     return null;
   }
   try {
-    const health = await fetch(`${url}/auth/v1/health`, {
-      headers: { apikey: anonKey },
+    const health = await fetch(`${stack.url}/auth/v1/health`, {
+      headers: { apikey: stack.anonKey },
       signal: AbortSignal.timeout(2000),
     });
-    return health.ok ? { url, anonKey, mailpitUrl } : null;
+    return health.ok ? stack : null;
   } catch {
     return null;
   }
@@ -42,19 +51,30 @@ export function anonClient(env: LocalSupabase): SupabaseClient {
 type MailpitSearch = { messages: { ID: string }[] };
 type MailpitMessage = { Text: string; HTML: string };
 
-async function readLatestMail(env: LocalSupabase, email: string): Promise<MailpitMessage> {
+async function mailIds(env: LocalSupabase, email: string): Promise<string[]> {
   const query = encodeURIComponent(`to:"${email}"`);
+  const search = await fetch(`${env.mailpitUrl}/api/v1/search?query=${query}`);
+  if (!search.ok) {
+    return [];
+  }
+  const { messages } = (await search.json()) as MailpitSearch;
+  return messages.map((message) => message.ID);
+}
+
+// The newest email to the address that is not in `seen` (a reused address, like the demo host,
+// already has older codes in Mailpit).
+async function readNewMail(
+  env: LocalSupabase,
+  email: string,
+  seen: ReadonlySet<string>,
+): Promise<MailpitMessage> {
   const deadline = Date.now() + MAIL_WAIT_MS;
   while (Date.now() < deadline) {
-    const search = await fetch(`${env.mailpitUrl}/api/v1/search?query=${query}`);
-    if (search.ok) {
-      const { messages } = (await search.json()) as MailpitSearch;
-      const latest = messages[0];
-      if (latest) {
-        const message = await fetch(`${env.mailpitUrl}/api/v1/message/${latest.ID}`);
-        if (message.ok) {
-          return (await message.json()) as MailpitMessage;
-        }
+    const latest = (await mailIds(env, email)).find((id) => !seen.has(id));
+    if (latest) {
+      const message = await fetch(`${env.mailpitUrl}/api/v1/message/${latest}`);
+      if (message.ok) {
+        return (await message.json()) as MailpitMessage;
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -65,15 +85,16 @@ async function readLatestMail(env: LocalSupabase, email: string): Promise<Mailpi
 const CODE_PATTERN = /\b(\d{6})\b/;
 const TOKEN_HASH_PATTERN = /token=([0-9a-f]+)/i;
 
-// Logs a fresh client in through email OTP, reading the email from the local mail catcher.
+// Logs a new client in through email OTP, reading the email from the local mail catcher.
 export async function loginWithOtp(env: LocalSupabase, email: string): Promise<SupabaseClient> {
   const client = anonClient(env);
+  const seen = new Set(await mailIds(env, email));
   const sent = await client.auth.signInWithOtp({ email });
   if (sent.error) {
     throw sent.error;
   }
 
-  const mail = await readLatestMail(env, email);
+  const mail = await readNewMail(env, email, seen);
   const code = CODE_PATTERN.exec(mail.Text)?.[1];
   if (code) {
     const verified = await client.auth.verifyOtp({ email, token: code, type: "email" });

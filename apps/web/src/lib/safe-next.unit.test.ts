@@ -27,8 +27,20 @@ describe("safeNextPath", () => {
     "/ /other.site",
     "\n/stay",
     "/\n/other.site",
+    "/..//evil.com",
+    "/.//evil.com",
+    "/a/..//evil.com",
+    "/..//evil.com/path?x=1",
+    "/./\\evil.com",
   ])("falls back for %j", (value) => {
     expect(safeNextPath(value, FALLBACK)).toBe(FALLBACK);
+  });
+
+  it("keeps encoded slashes as a path on this site", () => {
+    const result = safeNextPath("/%2F%2Fevil.com", FALLBACK);
+    expect(result.startsWith("/")).toBe(true);
+    expect(result.startsWith("//")).toBe(false);
+    expect(new URL(result, "http://this.site").origin).toBe("http://this.site");
   });
 
   it("keeps an encoded backslash as a path on this site", () => {
