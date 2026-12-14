@@ -74,6 +74,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing host or guest profile routing, the account menu, `/host/start`, `/chats` or `src/lib/routes.ts`
     - When running or changing `admin:set-plan`
     - When using or changing the demo seed (`supabase/seed.sql`)
+    - When handling a Supabase auth error (401, `PGRST301` to `PGRST303`), `failOnDbError`, `/auth/session-expired` or the issued-at-future retry
 - `apps/web/app_docs/host-content-edits.md`
   - Conditions:
     - When changing the dashboard forms or actions for properties, units or knowledge base entries

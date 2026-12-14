@@ -5,6 +5,7 @@
 - specs/issue-8-adw-69444818-sdlc_planner-web-app-email-otp-login.md
 - specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md
 - specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md
+- specs/issue-21-adw-5dbe6c7d-sdlc_planner-handle-auth-errors-jwt-skew.md
 
 ## Overview
 
@@ -182,6 +183,52 @@ are in `supabase/app_docs/guest-conversation-agent-rls.md`.
   the token hash and warns.
 - A hosted project would need the same templates configured there. That is not done: this
   repository is never linked to a hosted project.
+
+## Auth errors and a broken session
+
+- `isAuthError` (`src/lib/auth-errors.ts`) is true for HTTP 401 or a PostgREST code `PGRST301`,
+  `PGRST302` or `PGRST303` (a rejected JWT: expired, bad signature, issued at future). Such an
+  error means the session is unusable, not an application fault.
+- `failOnDbError(result, what)` (`src/lib/supabase/db-failure.ts`) is the single way a loader,
+  page or server action fails on a Supabase error. On an auth error it reads the current path from
+  the `x-current-path` request header and redirects to `sessionExpiredPath(current)`
+  (`src/lib/routes.ts`): `/auth/session-expired?next=<path>`, with `next` passed through
+  `safeNextPath` (fallback `/dashboard`).
+- Every other error still throws `Error("<what>: <message>")`, as before, so real faults reach the
+  error boundary and the logs.
+- `/auth/session-expired` (`SESSION_EXPIRED_PATH`) has no page: the proxy
+  (`src/lib/supabase/proxy.ts`) answers it, signs the session out (`scope: "local"`, which clears
+  the auth cookies) and redirects to `/login?next=...`.
+- The proxy sets the `x-current-path` header (`CURRENT_PATH_HEADER`) on every request from
+  `pathname + search`, overwriting any value the browser sent, because Server Components cannot
+  read the path themselves.
+- Unchanged: a failed `getUser()` on a protected path in the proxy still redirects to
+  `/login?next=...` without clearing the cookie.
+- Tests: `src/lib/auth-errors.unit.test.ts`, `src/lib/routes.unit.test.ts`,
+  `tests/integration/auth-errors.integration.test.ts`.
+
+## JWT issued at future (PGRST303)
+
+- Local stack: PostgREST 16.1 (from `docker exec supabase_rest_host-issebya postgrest --version`),
+  Supabase CLI 2.116.0; CLI 3.6.0 is available.
+- No JWT clock skew key exists in `supabase/config.toml` or in the PostgREST configuration, so the
+  tolerance cannot be configured locally.
+- Source: https://supabase.com/kb/troubleshooting/postgrest-error-pgrst303-jwt-issued-at-future-dc3630.
+  The KB says the fix landed in PostgREST 14.18; the error is still seen on 16.1.
+- Explanation: PostgREST compares a token's `iat` against a cached clock that only advances once
+  per second, so a token minted (for example by a session refresh) and used within the same second
+  can look issued in the future and is rejected with 401 `PGRST303` "JWT issued at future". The
+  same request a moment later succeeds.
+- Decision: the 3.x CLI upgrade is not taken (a major upgrade, out of scope for issue 21); no CLI
+  bump at all, and `supabase/config.toml` is not changed.
+- Mitigation: `retryIssuedAtFuture` (`src/lib/supabase/retry-fetch.ts`), wired as the
+  `global.fetch` of the server client (`src/lib/supabase/server.ts`). It retries a request once,
+  and only when the response is 401 with code `PGRST303` and a message matching "issued at
+  future" (`isIssuedAtFuture` in `src/lib/auth-errors.ts`). It waits until the second after the
+  token's `iat` (decoded from the Bearer token without verification), capped at 1000 ms, then
+  sends the same request again. Any other response, a streamed body, or a second `PGRST303` is
+  returned untouched; a second failure then goes through `failOnDbError` as an auth error.
+- Test: `src/lib/supabase/retry-fetch.unit.test.ts`.
 
 ## Tests and how to run them
 

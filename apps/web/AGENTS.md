@@ -17,6 +17,9 @@
   passes without env.
 - Validate route ids with `isUuid` before they reach Postgres, so a bad id is a 404, not a
   database error.
+- A Supabase error in a loader, page or server action goes through `failOnDbError`
+  (`src/lib/supabase/db-failure.ts`), never a bare `throw`, so an auth error signs the user out
+  instead of crashing the page.
 - Next 16: the session refresh lives in `src/proxy.ts` (the former `middleware.ts`).
 - Integration tests (`tests/**/*.integration.test.ts`) run only against a local Supabase
   (`127.0.0.1` or `localhost`) and must skip when it is not running. They read the anon URL and
