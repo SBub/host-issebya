@@ -1,9 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { isUuid } from "@/lib/uuid";
-
-// The guest content CHECK on public.message (1 to 4000 characters).
-export const GUEST_MESSAGE_MAX_LENGTH = 4000;
 
 export type SendMessageResult =
   { status: "sent"; id: string; createdAt: string } | { status: "refused" };

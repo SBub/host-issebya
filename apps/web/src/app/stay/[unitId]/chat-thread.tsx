@@ -11,7 +11,7 @@ import {
   type MessageRow,
   type ThreadMessage,
 } from "@/lib/chat-thread";
-import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-messages";
+import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
 import { createClient } from "@/lib/supabase/client";
 import { sendMessage } from "@/app/stay/[unitId]/actions";
 
