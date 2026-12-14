@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
 import type { MessageRow } from "@/lib/chat-thread";
 import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
@@ -32,9 +33,9 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   }
 
   const supabase = await createClient();
-  const { data: units, error } = await supabase.rpc("get_public_unit", { unit_id: unitId });
+  const { data: units, error, status } = await supabase.rpc("get_public_unit", { unit_id: unitId });
   if (error) {
-    throw new Error(`Could not load the unit: ${error.message}`);
+    return failOnDbError({ status, error }, "Could not load the unit");
   }
   const unit = (units as PublicUnit[] | null)?.[0];
   if (!unit) {

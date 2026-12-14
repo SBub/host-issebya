@@ -13,6 +13,7 @@ import {
   readLoadedVersion,
 } from "@/lib/optimistic-update";
 import { kbPath, propertyPath } from "@/lib/routes";
+import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 
@@ -141,7 +142,7 @@ export async function deleteKbAction(kbId: string): Promise<void> {
   const supabase = await createClient();
   const result = await deleteKbEntry(supabase, kbId);
   if (result.status === "error") {
-    throw new Error(`Could not delete the entry: ${result.error.message}`);
+    return failOnDbError({ error: result.error }, "Could not delete the entry");
   }
   if (result.status === "not_found") {
     notFound();

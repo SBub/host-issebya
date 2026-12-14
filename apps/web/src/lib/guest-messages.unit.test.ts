@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
-import { GUEST_MESSAGE_MAX_LENGTH, sendGuestMessage } from "@/lib/guest-messages";
+import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
+import { sendGuestMessage } from "@/lib/guest-messages";
 
 const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
 const CLIENT_ID = "00000000-0000-0000-0008-000000000001";
