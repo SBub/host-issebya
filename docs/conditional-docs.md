@@ -79,6 +79,10 @@ procedures, not code documentation) and anything gitignored.
     - When changing the dashboard forms or actions for properties, units or knowledge base entries
     - When saving a row with optimistic locking (`updated_at`) or handling the conflict message
     - When changing `get_public_unit` fields or the `/stay/[unitId]` page, or the unit name UNIQUE
+- `apps/web/app_docs/absolute-imports.md`
+  - Conditions:
+    - When adding or moving files under `apps/web/src/` and choosing import paths
+    - When a lint error reports a restricted relative import, or when changing `apps/web/eslint.config.mjs`
 
 ## apps/guest-communication-agent
 
