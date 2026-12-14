@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
-import { readLoadedVersion, updateWithVersion } from "./optimistic-update";
+import { readLoadedVersion, updateWithVersion } from "@/lib/optimistic-update";
 
 type Result = { data: unknown; error: { code: string; message: string } | null };
 

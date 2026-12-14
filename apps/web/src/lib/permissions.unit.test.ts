@@ -6,7 +6,7 @@ import {
   canDelete,
   canEdit,
   roleFor,
-} from "./permissions";
+} from "@/lib/permissions";
 
 describe("permissions", () => {
   it("lets owners do everything", () => {

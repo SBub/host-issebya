@@ -2,7 +2,7 @@ import Link from "next/link";
 import { hasGuestProfile, isMember } from "@/lib/profiles";
 import { accountMenuItems } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
-import { signOut } from "./account/actions";
+import { signOut } from "@/app/account/actions";
 
 // One login, two profiles: the menu switches between hosting and the caller's own chats, and logs
 // out from any page. Renders nothing without a session.

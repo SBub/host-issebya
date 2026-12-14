@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dbErrorText, isDuplicateUnitName } from "./db-errors";
+import { dbErrorText, isDuplicateUnitName } from "@/lib/db-errors";
 
 describe("isDuplicateUnitName", () => {
   it("matches 23505 on property_unit_property_id_name_key", () => {

@@ -4,8 +4,8 @@ import { loadMemberships } from "@/lib/host-content";
 import { canCreateProperty } from "@/lib/permissions";
 import { newPropertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
-import { PropertyForm } from "../../property-form";
-import { createPropertyAction } from "../actions";
+import { PropertyForm } from "@/app/dashboard/property-form";
+import { createPropertyAction } from "@/app/dashboard/properties/actions";
 
 export default async function NewPropertyPage() {
   const supabase = await createClient();

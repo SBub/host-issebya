@@ -4,7 +4,7 @@ import { useActionState, useState, useSyncExternalStore } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import { timeZoneOptions } from "@/lib/timezones";
-import { FormMessage } from "./form-message";
+import { FormMessage } from "@/app/dashboard/form-message";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 

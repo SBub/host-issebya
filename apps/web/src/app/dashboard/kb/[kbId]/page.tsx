@@ -6,8 +6,8 @@ import { canDelete, roleFor } from "@/lib/permissions";
 import { kbPath, propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
-import { KbForm } from "../../kb-form";
-import { deleteKbAction, updateKbAction } from "../actions";
+import { KbForm } from "@/app/dashboard/kb-form";
+import { deleteKbAction, updateKbAction } from "@/app/dashboard/kb/actions";
 
 export default async function KbPage({ params }: { params: Promise<{ kbId: string }> }) {
   const { kbId } = await params;

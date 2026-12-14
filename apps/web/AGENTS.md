@@ -22,3 +22,6 @@
   (`127.0.0.1` or `localhost`) and must skip when it is not running. They read the anon URL and
   key from `yarn supabase status -o env` (or `apps/web/.env.development`), never the service
   role key.
+- Import from `src` with the `@/` alias only (`@/lib/...`, `@/app/...`), never `./` or `../`. Lint
+  enforces it under `src/` (`apps/web/eslint.config.mjs`). This also applies to `vi.mock` and
+  `await import` specifiers in unit tests, which lint does not check.

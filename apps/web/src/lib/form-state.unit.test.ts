@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CONFLICT_TEXT, STALE_FORM_TEXT } from "./optimistic-update";
-import { INITIAL_FORM_STATE, formView, nextFormState } from "./form-state";
+import { CONFLICT_TEXT, STALE_FORM_TEXT } from "@/lib/optimistic-update";
+import { INITIAL_FORM_STATE, formView, nextFormState } from "@/lib/form-state";
 
 const LOADED = { name: "Loft", max_guests: "2" };
 const OTHER = { name: "Loft", max_guests: "3" };

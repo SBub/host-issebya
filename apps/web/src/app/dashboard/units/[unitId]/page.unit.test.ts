@@ -9,7 +9,10 @@ const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 const state = vi.hoisted(() => ({ client: null as unknown }));
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
-vi.mock("../actions", () => ({ updateUnitAction: vi.fn(), deleteUnitAction: vi.fn() }));
+vi.mock("@/app/dashboard/units/actions", () => ({
+  updateUnitAction: vi.fn(),
+  deleteUnitAction: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -19,7 +22,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { default: UnitPage } = await import("./page");
+const { default: UnitPage } = await import("@/app/dashboard/units/[unitId]/page");
 
 async function render(role: "owner" | "staff", unitId = UNIT_ID): Promise<string> {
   state.client = fakeSupabase((call) => {

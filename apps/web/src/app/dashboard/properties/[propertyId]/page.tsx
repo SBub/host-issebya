@@ -6,9 +6,9 @@ import { canCreateKb, canCreateUnit, canDelete, roleFor } from "@/lib/permission
 import { kbPath, newKbPath, newUnitPath, propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
-import { deleteKbAction } from "../../kb/actions";
-import { PropertyForm } from "../../property-form";
-import { updatePropertyAction } from "../actions";
+import { deleteKbAction } from "@/app/dashboard/kb/actions";
+import { PropertyForm } from "@/app/dashboard/property-form";
+import { updatePropertyAction } from "@/app/dashboard/properties/actions";
 
 export default async function PropertyPage({
   params,

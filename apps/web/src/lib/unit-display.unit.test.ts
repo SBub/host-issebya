@@ -5,7 +5,7 @@ import {
   guestsText,
   priceInputValue,
   unitTypeLabel,
-} from "./unit-display";
+} from "@/lib/unit-display";
 
 describe("unit display", () => {
   it("formats prices from integer cents", () => {

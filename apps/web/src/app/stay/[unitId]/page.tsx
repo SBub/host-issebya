@@ -4,7 +4,7 @@ import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
-import { startChat } from "./actions";
+import { startChat } from "@/app/stay/[unitId]/actions";
 
 type PublicUnit = {
   id: string;

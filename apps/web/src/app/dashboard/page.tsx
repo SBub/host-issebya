@@ -5,7 +5,7 @@ import { canCreateProperty, roleFor } from "@/lib/permissions";
 import { loadMemberTenants } from "@/lib/profiles";
 import { hostHomePath, newPropertyPath, propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
-import { setChatEnabled } from "./actions";
+import { setChatEnabled } from "@/app/dashboard/actions";
 
 type DashboardUnit = { id: string; name: string; tenant_id: string; chat_enabled: boolean };
 type DashboardProperty = { id: string; name: string; tenant_id: string };
