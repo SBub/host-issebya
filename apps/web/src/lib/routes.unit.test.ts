@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { accountMenuItems, hostHomePath, loginRedirectFor } from "@/lib/routes";
+
+describe("loginRedirectFor", () => {
+  // The expected next value is spelled out unencoded; the encoding is URLSearchParams-compatible.
+  it.each([
+    ["/dashboard", "", "/dashboard"],
+    ["/dashboard/x", "", "/dashboard/x"],
+    ["/host/start", "", "/host/start"],
+    ["/chats", "", "/chats"],
+    ["/dashboard", "?tab=units", "/dashboard?tab=units"],
+  ])("sends a visitor without a session on %s%s to login", (pathname, search, next) => {
+    const redirect = loginRedirectFor(pathname, search, false);
+    expect(redirect).toBe(`/login?next=${encodeURIComponent(next)}`);
+    expect(new URL(redirect ?? "", "http://this.site").searchParams.get("next")).toBe(next);
+  });
+
+  it.each(["/", "/stay/00000000-0000-0000-0002-00000000000a", "/login", "/dashboardx", "/hostx"])(
+    "leaves the public path %s alone",
+    (pathname) => {
+      expect(loginRedirectFor(pathname, "", false)).toBeNull();
+    },
+  );
+
+  it.each(["/dashboard", "/host/start", "/chats", "/"])(
+    "never redirects a logged-in user on %s",
+    (pathname) => {
+      expect(loginRedirectFor(pathname, "", true)).toBeNull();
+    },
+  );
+});
+
+describe("hostHomePath", () => {
+  it("sends a login without a membership to List your property", () => {
+    expect(hostHomePath(0)).toBe("/host/start");
+  });
+
+  it("sends a member to the dashboard", () => {
+    expect(hostHomePath(1)).toBe("/dashboard");
+    expect(hostHomePath(2)).toBe("/dashboard");
+  });
+});
+
+describe("accountMenuItems", () => {
+  it("offers List your property to a login without a membership or chats", () => {
+    expect(accountMenuItems({ isMember: false, hasGuest: false })).toEqual([
+      { label: "List your property", href: "/host/start" },
+    ]);
+  });
+
+  it("adds My chats for a guest", () => {
+    expect(accountMenuItems({ isMember: false, hasGuest: true })).toEqual([
+      { label: "List your property", href: "/host/start" },
+      { label: "My chats", href: "/chats" },
+    ]);
+  });
+
+  it("offers Switch to hosting to a member", () => {
+    expect(accountMenuItems({ isMember: true, hasGuest: false })).toEqual([
+      { label: "Switch to hosting", href: "/dashboard" },
+    ]);
+  });
+
+  it("offers both to a member who is also a guest", () => {
+    expect(accountMenuItems({ isMember: true, hasGuest: true })).toEqual([
+      { label: "Switch to hosting", href: "/dashboard" },
+      { label: "My chats", href: "/chats" },
+    ]);
+  });
+});

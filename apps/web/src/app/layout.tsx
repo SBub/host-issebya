@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { AccountMenu } from "./account-menu";
 
 export const metadata: Metadata = {
   title: "host-issebya",
@@ -8,7 +9,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <AccountMenu />
+        {children}
+      </body>
     </html>
   );
 }

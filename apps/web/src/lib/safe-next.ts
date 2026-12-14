@@ -25,5 +25,20 @@ export function safeNextPath(raw: string | null | undefined, fallback: string): 
   if (resolved.origin !== PROBE_ORIGIN) {
     return fallback;
   }
-  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  // Dot segments are resolved above, so `/..//evil.com` becomes `//evil.com`: check the normalized
+  // result again, the way the browser will read it.
+  const path = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  if (path.startsWith("//") || path.startsWith("/\\")) {
+    return fallback;
+  }
+  let reresolved: URL;
+  try {
+    reresolved = new URL(path, PROBE_ORIGIN);
+  } catch {
+    return fallback;
+  }
+  if (reresolved.origin !== PROBE_ORIGIN) {
+    return fallback;
+  }
+  return path;
 }

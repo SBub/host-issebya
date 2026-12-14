@@ -96,7 +96,9 @@ push. Never bypass it.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
 - Never start a dev server for `guest-communication-agent`.
-- Never use the service role key in `apps/web`: anon key and the user's session only.
+- Never use the service role key in `apps/web` app code (`src/`): anon key and the user's session
+  only. The single exception is the local-only `scripts/admin-set-plan.ts`, which reads it from
+  `yarn supabase status -o env` and refuses a non-local URL.
 - Never `npm`, `npx`, `pnpm` or `bun`. A new dependency is `yarn workspace <name> add <pkg>`, or
   `yarn add -D <pkg>` at the root.
 - Never pass `--no-verify`; never weaken a rule, a type, an RLS policy or a test to make a check

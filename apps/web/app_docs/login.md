@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-8-adw-69444818-sdlc_planner-web-app-email-otp-login.md
+- specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md
 
 ## Overview
 
@@ -16,18 +17,96 @@ read and write. Design references: D2, D3 and D4 in `docs/design/multi-tenant.md
 - `/login` (`src/app/login/`): asks for an email, then for the 6-digit code from the email. The
   `?next=` value is passed through `safeNextPath` (`src/lib/safe-next.ts`), which keeps only a
   same-origin path and falls back to `/dashboard` for anything that could leave the site.
-- `/dashboard` (`src/app/dashboard/`): the host view. Lists the caller's tenants with
-  `from("tenant").select()` and no tenant filter: RLS returns only the tenants the caller belongs
-  to. With no tenant yet, it offers a form that calls `create_tenant`. A sign-out action is on the
-  page.
+- `/dashboard` (`src/app/dashboard/`): the host view. Lists the caller's tenants through
+  `loadMemberTenants` (`src/lib/profiles.ts`), a `from("tenant").select()` with no tenant filter:
+  RLS returns only the tenants the caller belongs to. A login with no tenant is redirected to
+  `/host/start` (`hostHomePath(0)`). Each tenant shows its plan ("AI chat needs a paid plan." on
+  `free`) and its units, each with an "AI chat: on/off" state and a "Turn chat on" / "Turn chat
+  off" button. The button is the server action `setChatEnabled` (`src/app/dashboard/actions.ts`),
+  which sends only the unit id and updates `property_unit.chat_enabled` as the logged-in user; RLS
+  lets only owners and staff of the unit's tenant change it.
+- `/host/start` (`src/app/host/start/`): "List your property". A form takes a business name (1 to
+  200 characters) and the server action `listProperty` calls `create_tenant`, then redirects to
+  `/dashboard`. A login that already owns a tenant sees "You already have a host profile" with a
+  link to the dashboard, both on page load (`ownsTenant`) and when `create_tenant` answers 23505
+  "this login already owns a tenant".
+- `/chats` (`src/app/chats/page.tsx`): "My chats", the guest profile. Lists the caller's own
+  conversations, filtered by their own `guest_id` (so the threads of a tenant they host stay out),
+  each linking to its `/stay/<unitId>` page with the property and unit names from
+  `get_public_unit`, and its status. Without a guest profile or a conversation: "No chats yet."
 - `/stay/[unitId]` (`src/app/stay/[unitId]/`): the public unit page. The unit id is checked with
   `isUuid` (a bad id is a 404) and the unit is read through `get_public_unit`, so it works without
-  a session. "Chat with us" is a server action that sends a visitor without a session to
-  `/login?next=/stay/<unitId>`, then calls `ensure_guest` and `ensure_conversation`. A logged-in
-  guest with a conversation sees its messages; sending arrives in M1.
+  a session. "Chat with us" shows only when `get_public_unit` returns `chat_available`. It is a
+  server action that sends a visitor without a session to `/login?next=/stay/<unitId>`, then
+  calls `ensure_guest` and `ensure_conversation`; when `ensure_conversation` answers 42501 "chat
+  is not available for this unit" (chat turned off meanwhile) it returns to the page, which then
+  shows no chat. A logged-in guest with a conversation sees its messages; sending arrives in M1.
 - The proxy (`src/proxy.ts`, the Next 16 successor of `middleware.ts`, calling
   `updateSession` in `src/lib/supabase/proxy.ts`): refreshes the session cookies on every request
-  and redirects a visitor without a session away from `/dashboard` to `/login?next=...`.
+  and sends a visitor without a session on a protected path to `/login?next=...`
+  (`loginRedirectFor` in `src/lib/routes.ts`).
+
+## Host and guest profiles
+
+One login can be both a host and a guest: a host is a login with an owner `tenant_member` row
+(at most one owned tenant per login), a guest is a login with a `guest` row. Nothing else marks a
+profile.
+
+- `src/lib/routes.ts` holds the pure routing decisions shared by the proxy, the pages and the
+  tests: the protected prefixes `/dashboard`, `/host` and `/chats` (`loginRedirectFor`), where a
+  host lands (`hostHomePath`: `/dashboard` with a membership, `/host/start` without), and the
+  account menu links (`accountMenuItems`).
+- `src/lib/profiles.ts` holds the data loaders (`loadMemberTenants`, `isMember`, `ownsTenant`,
+  `loadGuestProfile`, `hasGuestProfile`). Every query runs as the logged-in user; the `user_id`
+  filters are required because members also see other memberships and guests of their tenant.
+- The account menu (`src/app/account-menu.tsx`) is rendered by the root layout on every page and
+  renders nothing without a session. It shows the email, "Switch to hosting" (`/dashboard`) for a
+  member or "List your property" (`/host/start`) otherwise, "My chats" (`/chats`) when the login
+  has a guest profile, and "Log out".
+- Log out is the server action `signOut` in `src/app/account/actions.ts`: it signs out and
+  redirects to `/login`.
+- Open redirect fix: every `?next=` value goes through `safeNextPath` (`src/lib/safe-next.ts`). It
+  refuses anything not starting with a single `/`, any control character, whitespace or
+  backslash, and any path that leaves the site once resolved; it then re-checks the normalized
+  path, so a dot-segment trick like `/..//evil.com` (which resolves to `//evil.com`) falls back to
+  the default too.
+
+## Admin plan script
+
+```sh
+yarn workspace web admin:set-plan --tenant <uuid> --plan free|pro
+```
+
+- Plans are `free` and `pro`; any plan other than `free` includes chat (`unit_chat_available`).
+- `scripts/admin-set-plan.ts` is the only place in `apps/web` that uses the service role key. It
+  reads it only from `yarn supabase status -o env` (through `scripts/local-supabase-env.ts`),
+  never from an env file, and refuses a URL that is not `127.0.0.1` or `localhost`.
+- Argument parsing is in `scripts/admin-set-plan-args.ts`. The script lives in `scripts/` and is
+  never imported by `src/`. M2 billing replaces it.
+
+## Demo seed and click-through
+
+`supabase/seed.sql` (loaded by `yarn supabase db reset`, local only) creates a clickable demo
+tenant with fixed UUIDs, mirrored in `tests/integration/demo-seed.ts`:
+
+| What              | UUID                                   | Details                                   |
+| ----------------- | -------------------------------------- | ----------------------------------------- |
+| host user         | `5eed0000-0000-4000-8000-0000000000a1` | `host@test.local`, logs in by email OTP   |
+| tenant            | `5eed0000-0000-4000-8000-000000000001` | "Demo Host", plan `pro`                   |
+| property          | `5eed0000-0000-4000-8000-000000000011` | "Demo House", `Europe/Lisbon`             |
+| unit with chat    | `5eed0000-0000-4000-8000-000000000021` | "Sea View Apartment", `chat_enabled` true |
+| unit without chat | `5eed0000-0000-4000-8000-000000000022` | "Garden Apartment", `chat_enabled` false  |
+
+`guest@test.local` is not seeded: the OTP login creates it.
+
+Click-through:
+
+1. `yarn supabase db reset`.
+2. Log in as `host@test.local` with the code from Mailpit (`http://127.0.0.1:54534`).
+3. Open `/dashboard`: "Demo Host", plan `pro`, both units with their chat toggles.
+4. Open `/stay/5eed0000-0000-4000-8000-000000000021` (shows "Chat with us") and
+   `/stay/5eed0000-0000-4000-8000-000000000022` (no chat).
+5. Log out, log in as `guest@test.local` and press "Chat with us" on the first unit.
 
 ## OTP flow
 
@@ -58,6 +137,18 @@ Everything runs in server actions; no client component writes to Supabase.
 The browser sends only the unit id; `tenant_id` and `property_id` come from the database. The
 M0.2 guest policies decide what the caller may insert and read.
 
+`supabase/migrations/20261214081135_host_profiles_chat_opt_in.sql` (issue #19) changes two of
+them:
+
+- `get_public_unit` also returns `chat_available` (the unit has `chat_enabled` and its tenant's
+  plan is not `free`). The return type changed, so the function was dropped and recreated.
+- `ensure_conversation` refuses a unit without chat available with 42501 "chat is not available
+  for this unit", and reopens the caller's `closed` conversation; `human` and `waiting_for_host`
+  stay as they are.
+
+Details (`unit_chat_available`, the guest insert policy, the reply trigger, the reopen function)
+are in `supabase/app_docs/guest-conversation-agent-rls.md`.
+
 ## Why the public read is a function
 
 - RLS limits rows, not columns.
@@ -82,16 +173,26 @@ M0.2 guest policies decide what the caller may insert and read.
 
 ## Tests and how to run them
 
-- Unit: `src/lib/safe-next.unit.test.ts` (the `?next=` sanitiser).
+- Unit: `src/lib/safe-next.unit.test.ts` (the `?next=` sanitiser), `src/lib/routes.unit.test.ts`
+  (protected paths, host landing, account menu), `scripts/admin-set-plan.unit.test.ts` (argument
+  parsing) and `scripts/local-supabase-env.unit.test.ts` (status parsing, local URL check).
 - Integration: `tests/integration/login.integration.test.ts`, with helpers in
-  `tests/integration/local-supabase.ts`. Covers OTP login end to end, host tenant isolation and the
-  guest flow through the real API and session. Codes are read from Mailpit at
-  `http://127.0.0.1:54534` (`SUPABASE_MAILPIT_URL` overrides it). It runs only against a local
-  stack (`127.0.0.1` or `localhost`) and skips with a message when local Supabase is down or
-  `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` are unset (values from
-  `yarn supabase status`).
+  `tests/integration/local-supabase.ts` and the seed ids in `tests/integration/demo-seed.ts`.
+  Covers OTP login end to end, host tenant isolation, the guest flow, routing a new login to
+  "List your property", the seeded demo host and log out, through the real API and session.
+- How the integration test finds the stack: it uses `NEXT_PUBLIC_SUPABASE_URL` and
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY` when both are set (for example from `apps/web/.env.development`);
+  otherwise it reads `API_URL`, `ANON_KEY` and the Mailpit URL from `yarn supabase status -o env`
+  through `scripts/local-supabase-env.ts`, so no env file is needed. It never reads the service
+  role key. It runs only when the API and Mailpit URLs are local (`127.0.0.1` or `localhost`) and
+  `/auth/v1/health` answers; otherwise it skips with "Skipping web integration test: local
+  Supabase is not running (yarn supabase start)". When the stack runs but the demo seed is
+  missing, it fails and asks for `yarn supabase db reset`. Codes are read from Mailpit
+  (`http://127.0.0.1:54534` by default, `SUPABASE_MAILPIT_URL` overrides it).
+- `turbo.json` sets `web#test` to `cache: false`: the result depends on whether local Supabase is
+  running, which Turborepo cannot see, so a cached skip must never stand in for a real run.
 - pgTAP: `supabase/tests/ensure_guest.test.sql`, `supabase/tests/ensure_conversation.test.sql`,
-  `supabase/tests/get_public_unit.test.sql`.
+  `supabase/tests/get_public_unit.test.sql`, `supabase/tests/chat_availability.test.sql`.
 
 Commands:
 

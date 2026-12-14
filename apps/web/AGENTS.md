@@ -1,7 +1,11 @@
 # web agent rules
 
 - Anon key and the user's session only (`@supabase/ssr`). Never import, read or name the service
-  role key in this app.
+  role key in app code (`src/`). The single exception is the local-only
+  `scripts/admin-set-plan.ts`: it reads the key from `yarn supabase status -o env`, refuses a
+  non-local URL, and nothing under `src/` ever imports `scripts/`.
+- Protected paths, the host landing page and the account menu items live in `src/lib/routes.ts`,
+  shared by the proxy, the pages and the tests; never hard-code them elsewhere.
 - Every write goes through a server action that calls an RPC or an RLS-checked table as the
   logged-in user. Never write from a client component.
 - Never send `tenant_id` or `property_id` from the browser. The browser sends ids of what the user
@@ -15,4 +19,6 @@
   database error.
 - Next 16: the session refresh lives in `src/proxy.ts` (the former `middleware.ts`).
 - Integration tests (`tests/**/*.integration.test.ts`) run only against a local Supabase
-  (`127.0.0.1` or `localhost`) and must skip when it is not running.
+  (`127.0.0.1` or `localhost`) and must skip when it is not running. They read the anon URL and
+  key from `yarn supabase status -o env` (or `apps/web/.env.development`), never the service
+  role key.

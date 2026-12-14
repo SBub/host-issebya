@@ -8,6 +8,7 @@ type PublicUnit = {
   name: string;
   property_id: string;
   property_name: string;
+  chat_available: boolean;
 };
 
 export default async function StayPage({ params }: { params: Promise<{ unitId: string }> }) {
@@ -31,7 +32,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   } = await supabase.auth.getUser();
 
   let conversationId: string | null = null;
-  if (user) {
+  if (user && unit.chat_available) {
     const { data: guest } = await supabase
       .from("guest")
       .select("id")
@@ -64,7 +65,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
       <h1>{unit.property_name}</h1>
       <p>{unit.name}</p>
 
-      {conversationId ? (
+      {!unit.chat_available ? null : conversationId ? (
         <section>
           <h2>Your conversation</h2>
           {messages.length > 0 ? (

@@ -25,6 +25,13 @@ export async function startChat(unitId: string): Promise<void> {
     throw new Error(`Could not create the guest profile: ${guest.error.message}`);
   }
   const conversation = await supabase.rpc("ensure_conversation", { property_unit_id: unitId });
+  if (
+    conversation.error?.code === "42501" &&
+    conversation.error.message === "chat is not available for this unit"
+  ) {
+    // The host turned chat off or the plan lost it: the page shows no chat.
+    redirect(stayPath);
+  }
   if (conversation.error) {
     throw new Error(`Could not open the conversation: ${conversation.error.message}`);
   }

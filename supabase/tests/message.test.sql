@@ -1,9 +1,9 @@
 -- Isolation for public.message: a guest reads and writes only `guest` messages of their own
 -- open threads, never replies, never a backdated or pre-read message; members write `host`
 -- messages, the agent `assistant` messages; nobody but the service role updates or deletes.
--- Idempotency UNIQUEs hold (D3). Agent turn data lives in public.message_turn, never here.
+-- Idempotency UNIQUEs hold (D3). A reply points only at a guest message (issue #19). Agent turn data lives in public.message_turn, never here.
 begin;
-select plan(48);
+select plan(52);
 select tests.seed_two_tenants();
 
 select hasnt_column(
@@ -106,11 +106,13 @@ select throws_ok(
   '42501', null,
   'guest X cannot send a message that arrives already read'
 );
+-- The target is a guest message, so the reply trigger (issue #19) lets it through and the
+-- policy is what refuses it.
 select throws_ok(
   $$insert into public.message
       (tenant_id, conversation_id, role, content, client_message_id, reply_to_message_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
-      'guest', 'Hi', gen_random_uuid(), '00000000-0000-0000-0005-0000000000aa')$$,
+      'guest', 'Hi', gen_random_uuid(), '00000000-0000-0000-0005-00000000000a')$$,
   '42501', null,
   'guest X cannot set reply_to_message_id'
 );
@@ -201,6 +203,37 @@ select throws_ok(
     where id = '00000000-0000-0000-0005-0000000000aa'$$,
   '42501', null,
   'agent A cannot edit a message (append-only)'
+);
+
+-- Reply targets (issue #19): a reply points only at a guest message ---------------------------
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, reply_to_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'assistant', 'Reply to myself', '00000000-0000-0000-0005-0000000000aa')$$,
+  '23514', 'a reply must point at a guest message',
+  'agent A cannot reply to an assistant message'
+);
+
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000a2');
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, reply_to_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'host', 'Reply to the AI', '00000000-0000-0000-0005-0000000000aa')$$,
+  '23514', 'a reply must point at a guest message',
+  'staff A cannot reply to an assistant message'
+);
+select lives_ok(
+  $$insert into public.message (id, tenant_id, conversation_id, role, content)
+    values ('00000000-0000-0000-0005-0000000000a4', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', 'host', 'A host note')$$,
+  'staff A writes a host message without a reply target'
+);
+select throws_ok(
+  $$insert into public.message (tenant_id, conversation_id, role, content, reply_to_message_id)
+    values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
+      'host', 'Reply to a host', '00000000-0000-0000-0005-0000000000a4')$$,
+  '23514', 'a reply must point at a guest message',
+  'staff A cannot reply to a host message'
 );
 
 select tests.clear_authentication();

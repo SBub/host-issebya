@@ -278,6 +278,7 @@ Tables:
 | `stripe_event.event_id`                        | processing a redelivered Stripe webhook twice       |
 | `review (property_unit_id, guest_id)`          | more than one review per guest per unit             |
 | `tenant_member (tenant_id, user_id)`           | duplicate memberships                               |
+| `tenant_member (user_id) where role = 'owner'` | a login owning more than one tenant                 |
 | `guest.user_id`                                | two guest profiles for one login                    |
 | `ical_feed (property_unit_id, url)`            | importing the same calendar twice                   |
 | `blocked_date (ical_feed_id, ical_uid)`        | duplicate blocks; a re-sync upserts by the iCal UID |

@@ -6,9 +6,15 @@ a 6-digit code (Supabase Auth email OTP).
 ## Pages
 
 - `/login`: email, then the 6-digit code; `?next=` returns to a same-site path after login.
-- `/dashboard`: the host's tenants (RLS decides which); a form to create the first tenant.
-- `/stay/<unitId>`: public unit and property name; "Chat with us" logs the visitor in first, then
-  opens their conversation with the property (an empty thread until M1).
+- `/dashboard`: the host's tenants (RLS decides which) and their units, each with an AI chat
+  on/off toggle; a login with no tenant goes to `/host/start`.
+- `/host/start`: "List your property", creates the login's one host tenant.
+- `/chats`: "My chats", the login's own conversations as a guest.
+- `/stay/<unitId>`: public unit and property name; "Chat with us" (only when the host turned chat
+  on and the plan includes it) logs the visitor in first, then opens their conversation with the
+  property (an empty thread until M1).
+- The account menu on every page (when logged in) switches between hosting and "My chats" and
+  logs out.
 
 ## Local setup
 
@@ -18,8 +24,21 @@ a 6-digit code (Supabase Auth email OTP).
 3. `yarn workspace web dev` (port 3011, or `PORT`).
 4. Read the login codes in Mailpit at `http://127.0.0.1:54534`.
 
+`yarn supabase db reset` loads a local demo tenant from `supabase/seed.sql`: log in as
+`host@test.local`. The fixed UUIDs and a click-through are in
+[`app_docs/login.md`](app_docs/login.md).
+
+## Admin script
+
+```sh
+yarn workspace web admin:set-plan --tenant <uuid> --plan free|pro
+```
+
+Sets a tenant's plan on the local Supabase (`free` has no AI chat). Local only: it reads the
+service role key from `yarn supabase status -o env` and refuses any non-local URL.
+
 ## Tests
 
 `yarn workspace web test` runs the unit tests and an integration test that logs in through OTP
-against the local Supabase; the integration test skips when the local stack is not running or
-`.env.development` is missing.
+against the local Supabase. Without `.env.development` it reads the local stack from
+`yarn supabase status -o env`; it skips when the local stack is not running.
