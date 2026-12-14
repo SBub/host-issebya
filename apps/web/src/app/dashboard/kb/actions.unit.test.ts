@@ -22,7 +22,8 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { createKbAction, deleteKbAction, updateKbAction } = await import("./actions");
+const { createKbAction, deleteKbAction, updateKbAction } =
+  await import("@/app/dashboard/kb/actions");
 
 function use(handler: FakeHandler): FakeCall[] {
   const fake = fakeSupabase(handler);

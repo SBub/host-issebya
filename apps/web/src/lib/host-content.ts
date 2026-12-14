@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DbError } from "./db-errors";
-import type { KbValue, PropertyValue, UnitValue } from "./form-values";
-import { updateWithVersion, type VersionedResult } from "./optimistic-update";
-import type { Membership } from "./permissions";
+import type { DbError } from "@/lib/db-errors";
+import type { KbValue, PropertyValue, UnitValue } from "@/lib/form-values";
+import { updateWithVersion, type VersionedResult } from "@/lib/optimistic-update";
+import type { Membership } from "@/lib/permissions";
 
 // Data functions behind the dashboard property, unit and knowledge base pages, shared by the
 // server actions and the integration test. Every query runs as the logged-in user; RLS decides

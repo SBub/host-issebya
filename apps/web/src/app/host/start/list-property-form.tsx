@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { listProperty, type ListPropertyState } from "./actions";
+import { listProperty, type ListPropertyState } from "@/app/host/start/actions";
 
 export function ListPropertyForm() {
   const [state, formAction, pending] = useActionState<ListPropertyState, FormData>(

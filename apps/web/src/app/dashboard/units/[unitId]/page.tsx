@@ -6,8 +6,8 @@ import { canDelete, roleFor } from "@/lib/permissions";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
-import { UnitForm } from "../../unit-form";
-import { deleteUnitAction, updateUnitAction } from "../actions";
+import { UnitForm } from "@/app/dashboard/unit-form";
+import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/actions";
 
 export default async function UnitPage({ params }: { params: Promise<{ unitId: string }> }) {
   const { unitId } = await params;

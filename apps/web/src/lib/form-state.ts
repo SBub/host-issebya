@@ -1,4 +1,4 @@
-import type { RawValues } from "./form-values";
+import type { RawValues } from "@/lib/form-values";
 
 // The state every dashboard edit form shares with its server action (useActionState).
 

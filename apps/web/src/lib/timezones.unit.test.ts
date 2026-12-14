@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isKnownTimeZone, timeZoneOptions } from "./timezones";
+import { isKnownTimeZone, timeZoneOptions } from "@/lib/timezones";
 
 describe("timeZoneOptions", () => {
   it("lists IANA zones plus UTC, sorted and without duplicates", () => {

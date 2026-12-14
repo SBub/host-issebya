@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DbError } from "./db-errors";
+import type { DbError } from "@/lib/db-errors";
 
 // Optimistic locking for the dashboard edit forms: a save succeeds only while the row's
 // updated_at still equals the value the form loaded.

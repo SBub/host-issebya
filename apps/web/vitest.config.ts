@@ -27,6 +27,7 @@ export default defineConfig({
     include: [
       "src/**/*.unit.test.ts",
       "scripts/**/*.unit.test.ts",
+      "tests/**/*.unit.test.ts",
       "tests/**/*.integration.test.ts",
     ],
     testTimeout: 30000,

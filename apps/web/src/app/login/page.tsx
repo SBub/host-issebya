@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/safe-next";
 import { createClient } from "@/lib/supabase/server";
-import { LoginForm } from "./login-form";
+import { LoginForm } from "@/app/login/login-form";
 
 export default async function LoginPage({
   searchParams,

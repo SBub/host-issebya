@@ -20,7 +20,8 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { createPropertyAction, updatePropertyAction } = await import("./actions");
+const { createPropertyAction, updatePropertyAction } =
+  await import("@/app/dashboard/properties/actions");
 
 function use(handler: FakeHandler): FakeCall[] {
   const fake = fakeSupabase(handler);

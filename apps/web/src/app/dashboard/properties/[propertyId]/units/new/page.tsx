@@ -4,8 +4,8 @@ import { loadPropertyForEdit } from "@/lib/host-content";
 import { propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
-import { UnitForm } from "../../../../unit-form";
-import { createUnitAction } from "../../../../units/actions";
+import { UnitForm } from "@/app/dashboard/unit-form";
+import { createUnitAction } from "@/app/dashboard/units/actions";
 
 const NEW_UNIT_VALUES = {
   name: "",

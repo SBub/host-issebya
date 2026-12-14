@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import { CURRENCIES, UNIT_TYPES, UNIT_TYPE_LABELS } from "@/lib/unit-display";
-import { FormMessage } from "./form-message";
+import { FormMessage } from "@/app/dashboard/form-message";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { sendCode, verifyCode, type LoginState } from "./actions";
+import { sendCode, verifyCode, type LoginState } from "@/app/login/actions";
 
 async function loginAction(prev: LoginState, formData: FormData): Promise<LoginState> {
   return formData.get("intent") === "verify"

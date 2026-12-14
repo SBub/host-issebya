@@ -23,7 +23,8 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { createUnitAction, deleteUnitAction, updateUnitAction } = await import("./actions");
+const { createUnitAction, deleteUnitAction, updateUnitAction } =
+  await import("@/app/dashboard/units/actions");
 
 function use(handler: FakeHandler): FakeCall[] {
   const fake = fakeSupabase(handler);

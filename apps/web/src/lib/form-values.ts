@@ -1,6 +1,12 @@
-import { isKnownTimeZone } from "./timezones";
-import { CURRENCIES, UNIT_TYPES, formatTime, priceInputValue, type UnitType } from "./unit-display";
-import { isUuid } from "./uuid";
+import { isKnownTimeZone } from "@/lib/timezones";
+import {
+  CURRENCIES,
+  UNIT_TYPES,
+  formatTime,
+  priceInputValue,
+  type UnitType,
+} from "@/lib/unit-display";
+import { isUuid } from "@/lib/uuid";
 
 // Parsing and validation of the dashboard forms. None of them reads tenant_id, property_id or id:
 // those come from the server side (the caller's owned membership or the parent row under RLS).

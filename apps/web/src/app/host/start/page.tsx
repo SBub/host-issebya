@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ownsTenant } from "@/lib/profiles";
 import { createClient } from "@/lib/supabase/server";
-import { ListPropertyForm } from "./list-property-form";
+import { ListPropertyForm } from "@/app/host/start/list-property-form";
 
 export default async function HostStartPage() {
   const supabase = await createClient();

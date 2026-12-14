@@ -36,7 +36,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-const { startChat } = await import("./actions");
+const { startChat } = await import("@/app/stay/[unitId]/actions");
 
 describe("startChat", () => {
   beforeEach(() => {

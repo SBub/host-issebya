@@ -68,7 +68,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-vi.mock("./actions", () => ({ startChat: vi.fn() }));
+vi.mock("@/app/stay/[unitId]/actions", () => ({ startChat: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -76,7 +76,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { default: StayPage } = await import("./page");
+const { default: StayPage } = await import("@/app/stay/[unitId]/page");
 
 async function render(testCase: Case): Promise<string> {
   state.current = testCase;

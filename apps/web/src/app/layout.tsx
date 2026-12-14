@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { AccountMenu } from "./account-menu";
+import { AccountMenu } from "@/app/account-menu";
 
 export const metadata: Metadata = {
   title: "host-issebya",
