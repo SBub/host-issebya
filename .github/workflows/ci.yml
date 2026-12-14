@@ -57,6 +57,15 @@ jobs:
         with:
           version: 2.116.0
 
+      # supabase/config.toml points [auth] signing_keys_path at supabase/signing_keys.json, which is
+      # gitignored and never committed, so a fresh checkout has none and every supabase command fails.
+      # This makes a throwaway per-run ES256 key for the runner's local Docker database only; it is
+      # discarded with the runner and never committed. --yes answers the overwrite prompt.
+      - name: Generate local JWT signing key
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --yes
+
       # Everything below acts on the runner's own local Docker database, never a hosted project.
       - name: Start local Supabase
         run: supabase start

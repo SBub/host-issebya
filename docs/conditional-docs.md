@@ -122,6 +122,12 @@ procedures, not code documentation) and anything gitignored.
     - When the agent forgets a fact (dates, price, availability) that a tool returned in an earlier turn, or a provider rejects history with a 400 over an orphaned tool-call
     - When adding a golden eval row that replays stored `whatsapp_messages` rows, or using `GCA_EVAL_DISABLE_TURN_REPLAY`
 
+- `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`
+  - Conditions:
+    - When changing the tenant agent in `src/tenant-agent/` or its Inngest functions (`guest-reply`, `guest-reply-sweeper`)
+    - When minting or verifying the agent token, or generating or rotating the signing key
+    - When changing `save_assistant_reply`, the sweeper or the fallback reply
+
 ---
 
 ## packages/pricing

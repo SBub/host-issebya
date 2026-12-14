@@ -10,6 +10,8 @@
 - `specs/patch/patch-adw-c78ba7ef-update-guest-rls-feature-docs.md`
 - `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
 - `specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md`
+- `specs/issue-32-adw-4f931f8c-sdlc_planner-guest-reply-agent-token.md`
+- `specs/patch/patch-adw-4f931f8c-complete-step-15-docs.md`
 
 ## Overview
 
@@ -38,6 +40,9 @@ Migrations, in order:
   chat on their own units; no `closed` status (issue #22, see below).
 - `supabase/migrations/20261214122144_guest_message_insert_rechecks_chat.sql`: the guest message
   insert re-checks chat availability and membership (issue #24, see below).
+- `supabase/migrations/20261214204355_agent_conversation_token_reply.sql`: per-conversation agent
+  token, narrowed agent policies, `save_assistant_reply`, `unanswered_guest_messages` and the
+  sweeper index (issue #32, see below).
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
@@ -110,18 +115,28 @@ Invariants in `tenant-core-schema.md`).
 
 ## Agent token
 
-An agent run (Inngest, no user) acts with a JWT whose claims are `role = authenticated`, a
-top-level `tenant_id` and **no `sub`**. `private.agent_tenant_id()` returns that `tenant_id` only
-when `sub` is null, and null otherwise, so a user token can never act as an agent even if it
-carries a `tenant_id` claim. Agent policies compare `tenant_id = (select private.agent_tenant_id())`.
+An agent run (Inngest, no user) acts with a JWT whose claims are `role = authenticated`,
+`aud = authenticated`, a top-level `tenant_id`, a top-level `conversation_id` and **no `sub`**. It
+is signed ES256 with a `kid` header, and `exp` is at most 5 minutes after `iat`.
+
+- `private.agent_tenant_id()` returns that `tenant_id` only when `sub` is null, and null
+  otherwise, so a user token can never act as an agent even if it carries a `tenant_id` claim.
+- `private.agent_conversation_id()` (sql, stable, security invoker, empty `search_path`, execute
+  to `authenticated` only) returns the `conversation_id` claim as uuid only when `sub` is null and
+  `tenant_id` is not null, and null otherwise (a user token, or a tenant-only token with no
+  `conversation_id`).
+
+Agent policies on `tenant`, `property`, `property_unit` and `kb_document` compare `tenant_id`
+only; those on `conversation`, `message`, `message_turn` and `guest_memory` also require the
+token's conversation (migration `20261214204355`, see below).
 
 The token uses the existing `authenticated` role, not a new Postgres role: every policy is
 `to authenticated`, and the agent policies simply match a different claim. A token with no `sub`
-also cannot call `public.create_tenant` (it refuses with `42501`).
+also cannot call `public.create_tenant` (it refuses with `42501`). A custom access token hook must
+never add a top-level `tenant_id` to user tokens.
 
-Minting the token (signing, expiry, how the Inngest run gets it) is M1 work and must follow the
-current Supabase signing-key documentation. M0.2 only fixes the claim contract. A custom access
-token hook must never add a top-level `tenant_id` to user tokens.
+Minting, the signing key, local setup and the hosted checklist:
+`apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`.
 
 ## Policy shape
 
@@ -130,7 +145,9 @@ policy has both `using` and `with check`.
 
 - **member**: `tenant_id in (select tenant_id from public.tenant_member where user_id = (select auth.uid()))`
 - **owner**: member plus `and role = 'owner'`
-- **agent**: `tenant_id = (select private.agent_tenant_id())`
+- **agent** (tenant-wide): `tenant_id = (select private.agent_tenant_id())`
+- **agent conversation**: `tenant_id = (select private.agent_tenant_id()) and conversation_id = (select private.agent_conversation_id())`
+  (`id = ...` on `conversation`; on `guest_memory`, `guest_id in (select c.guest_id from public.conversation c where c.id = (select private.agent_conversation_id()) and c.tenant_id = guest_memory.tenant_id)`)
 - **own guest**: `guest_id in (select private.current_guest_ids())`
 - **own conversation**: `conversation_id in (select id from public.conversation where guest_id in (select private.current_guest_ids()))`
 
@@ -140,11 +157,11 @@ policy has both `using` and `with check`.
 | `tenant_member` | (part 1)                                           | (part 1)    | none                                                                                                                                                                                                                                                                            | none                                                                      |
 | `property`      | (part 1)                                           | (part 1)    | none (public listing views come in M1)                                                                                                                                                                                                                                          | select                                                                    |
 | `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                                                                                                                                                                            | select                                                                    |
-| `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                                                                                                                                                | select guests with a conversation in its tenant                           |
-| `guest_memory`  | select                                             | delete      | none                                                                                                                                                                                                                                                                            | select; insert, update only for a guest with a conversation in its tenant |
-| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`, a unit with chat available, not in a tenant the caller is a member of                                                                                                                                                            | select, update                                                            |
-| `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'` into an own conversation (any status) while `unit_chat_available` holds for the conversation's unit (not null) and the caller is not a member of its tenant, `reply_to_message_id` null, `read_at` null, `created_at = now()` | select; insert with `role = 'assistant'`                                  |
-| `message_turn`  | select                                             | -           | none                                                                                                                                                                                                                                                                            | select; insert for an `assistant` message of its tenant                   |
+| `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                                                                                                                                                | select the guest of the token's conversation (through `conversation` RLS) |
+| `guest_memory`  | select                                             | delete      | none                                                                                                                                                                                                                                                                            | select, insert, update only for the guest of the token's conversation     |
+| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`, a unit with chat available, not in a tenant the caller is a member of                                                                                                                                                            | select, update the token's conversation only                              |
+| `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'` into an own conversation (any status) while `unit_chat_available` holds for the conversation's unit (not null) and the caller is not a member of its tenant, `reply_to_message_id` null, `read_at` null, `created_at = now()` | select the token's conversation; insert `role = 'assistant'` into it      |
+| `message_turn`  | select                                             | -           | none                                                                                                                                                                                                                                                                            | select the token's conversation; insert for an `assistant` message of it  |
 | `kb_document`   | select, insert, update                             | delete      | none                                                                                                                                                                                                                                                                            | select                                                                    |
 
 - Guests never read `kb_document` (it holds door codes) nor `guest_memory`.
@@ -162,8 +179,8 @@ policy has both `using` and `with check`.
   `public.unit_chat_available(property_unit_id)` (migration `20261214081135`) and, since migration
   `20261214094327`, `tenant_id not in (select private.member_tenant_ids())`, so a member cannot
   open a guest conversation on their own tenant's units through a direct PostgREST insert.
-- The agent `guest_memory` insert and update policies check `conversation` for a thread of that
-  guest in the agent's tenant. There is no recursion: `conversation` policies never read
+- The agent `guest_memory` select, insert and update policies check `conversation` for the
+  token's conversation (migration `20261214204355`): only the guest of that thread. There is no recursion: `conversation` policies never read
   `guest_memory`.
 
 ## Column privileges
@@ -274,6 +291,36 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 - Both helpers are security definer and read no table whose policy reads `message`, so there is
   no recursion.
 
+## Per-conversation agent token, assistant reply and sweeper (migration 20261214204355)
+
+`supabase/migrations/20261214204355_agent_conversation_token_reply.sql` (issue #32):
+
+- Why: D4 decision M1.3. A bug or a prompt injection in one chat cannot read or write another
+  guest's thread of the same host.
+- The agent policies on `conversation` (select, update), `message` (select, insert),
+  `message_turn` (select, insert) and `guest_memory` (select, insert, update) were recreated with
+  the **agent conversation** shape above. Those on `tenant`, `property`, `property_unit` and
+  `kb_document` stay tenant-wide: the agent needs the host's facts. `guest_select_agent` reads
+  `public.conversation` under RLS, so it narrows to the conversation's guest without a change.
+- `public.save_assistant_reply(reply_to_message_id uuid, content text, turn jsonb) returns
+public.message`: plpgsql, security invoker, empty `search_path`, the agent's only write path for
+  a reply. It raises `42501` when the token has no tenant or no conversation, or when the guest
+  message is not visible. It returns the existing assistant reply when there is one; otherwise it
+  inserts the assistant row (tenant and conversation from the guest row,
+  `on conflict (reply_to_message_id) where role = 'assistant' do nothing`) and, only when a row was
+  inserted, one `message_turn` with `turn` as `turn_messages`. It then re-selects and returns the
+  reply, so two calls leave one row. `turn` shape: `{messages, model, input_tokens,
+output_tokens, started_at, finished_at, fallback}`. Execute revoked from `public` and `anon`,
+  granted to `authenticated`.
+- `public.unanswered_guest_messages(min_age default '1 minute', max_age default '1 hour',
+max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the newest guest
+  message per conversation aged between `min_age` and `max_age`, with no assistant reply, on a
+  unit with `unit_chat_available`, at most `least(max_rows, 500)` rows, ids only. Security
+  invoker; execute granted to `service_role` only (revoked from `public`, `anon` and
+  `authenticated`). Used by the GCA sweeper.
+- Index `message_guest_created_at_idx` on `message (created_at) where role = 'guest'`, for the
+  sweeper.
+
 ## Tests
 
 `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` now also creates:
@@ -297,7 +344,9 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 New helpers:
 
 - `tests.authenticate_as_agent(p_tenant_id)`: act as an agent run of one tenant (claims
-  `role = authenticated`, `tenant_id`, no `sub`).
+  `role = authenticated`, `tenant_id`, no `sub`). It stays a tenant-only token.
+- `tests.authenticate_as_agent(p_tenant_id, p_conversation_id)` (migration `20261214204355`): act
+  as an agent run of one conversation (claims `role`, `tenant_id`, `conversation_id`, no `sub`).
 - `tests.tables_with_rows_of_tenant(p_tenant_id)`: the `public` tables in which the current role
   sees at least one row of the tenant (every table with a `tenant_id` column, plus `tenant` by
   id). Reads `pg_catalog`, so new tenant tables are covered automatically.
@@ -350,6 +399,18 @@ created; staff of tenant A and the owner of tenant B open a conversation on the 
 unit (owner A too). Adapted files: `conversation.test.sql` and `message.test.sql` (`closed`
 refused by the CHECK), `ensure_conversation.test.sql` (`closed` refused,
 `private.reopen_closed_conversation` gone, `human` and `waiting_for_host` kept).
+
+Migration `20261214204355` adds `agent_conversation_token.test.sql` (an agent reads only its
+conversation's messages and turns, its tenant's `tenant`, property, units and kb, nothing of
+tenant B, only guest X and X's memory; it cannot write into conversation A2; a mismatched pair
+sees nothing; a token with `sub` gets no agent access; `agent_conversation_id()` is null with
+`sub`), `save_assistant_reply.test.sql` (one row and one turn on two calls; `42501` for another
+conversation, a tenant-only token or a guest; `23514` for a non-guest reply target) and
+`unanswered_guest_messages.test.sql` (age window, answered, newer message, chat off, `max_rows`,
+only `service_role` may execute). Adapted to the two-argument helper: `agent_token.test.sql`
+(plus: a tenant-only token sees only `tenant`, `property`, `property_unit` and `kb_document`),
+`conversation.test.sql`, `guest.test.sql`, `guest_memory.test.sql`, `message.test.sql` and
+`message_turn.test.sql`.
 
 ## Running the tests
 
