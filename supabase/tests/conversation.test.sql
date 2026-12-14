@@ -51,14 +51,18 @@ select results_eq(
   'staff A sees only the conversations of tenant A'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select results_eq(
   $$select id from public.conversation order by id$$,
-  array['00000000-0000-0000-0004-00000000000a'::uuid, '00000000-0000-0000-0004-0000000000ab'::uuid],
-  'agent A sees only the conversations of tenant A'
+  array['00000000-0000-0000-0004-00000000000a'::uuid],
+  'agent A of conversation A sees only conversation A, not the other conversation of tenant A'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b'
+);
 select results_eq(
   $$select id from public.conversation order by id$$,
   array['00000000-0000-0000-0004-00000000000b'::uuid],
@@ -119,7 +123,9 @@ select is_empty(
   'owner A updating conversation B affects no row'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select isnt_empty(
   $$update public.conversation set status = 'waiting_for_host'
     where id = '00000000-0000-0000-0004-00000000000a' returning id$$,

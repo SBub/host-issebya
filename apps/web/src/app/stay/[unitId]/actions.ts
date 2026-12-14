@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
+import { notifyGuestMessage } from "@/lib/agent-events";
 import { sendGuestMessage, type SendMessageResult } from "@/lib/guest-messages";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
@@ -43,6 +44,8 @@ export async function startChat(unitId: string): Promise<void> {
 // Saves a guest message as the logged-in user. The browser makes clientMessageId once and sends
 // it again on every retry, so a retry returns the stored message instead of a duplicate. No
 // revalidatePath: the thread updates from the result and from Realtime.
+// Every sent result, a retry included, notifies the agent with the same event id; Inngest drops the
+// duplicate. Only the status, id and time go back to the browser.
 export async function sendMessage(
   conversationId: string,
   clientMessageId: string,
@@ -55,5 +58,10 @@ export async function sendMessage(
   if (!user) {
     return { status: "refused" };
   }
-  return sendGuestMessage(supabase, { conversationId, clientMessageId, content });
+  const outcome = await sendGuestMessage(supabase, { conversationId, clientMessageId, content });
+  if (outcome.status !== "sent") {
+    return outcome;
+  }
+  await notifyGuestMessage(outcome);
+  return { status: "sent", id: outcome.id, createdAt: outcome.createdAt };
 }

@@ -5,9 +5,13 @@ import {
   deliver,
   initialThread,
   newClientMessageId,
+  replyIndicator,
   RETRY_TEXT,
+  SLOW_REPLY_AFTER_MS,
+  SLOW_REPLY_TEXT,
   STATUS_TEXT,
   threadReducer,
+  TYPING_TEXT,
   type MessageRow,
   type ThreadMessage,
 } from "@/lib/chat-thread";
@@ -26,6 +30,22 @@ export function ChatThread({
 }) {
   const [messages, dispatch] = useReducer(threadReducer, initialMessages, initialThread);
   const [draft, setDraft] = useState("");
+  // Each Send or Retry starts a new wait (0: none since the page loaded). The indicator is derived
+  // from the thread; time only matters through the slow-reply timer of the current wait.
+  const [wait, setWait] = useState(0);
+  const [slowWait, setSlowWait] = useState(0);
+  const indicator = replyIndicator(
+    messages,
+    wait > 0 ? 0 : null,
+    wait > 0 && slowWait === wait ? SLOW_REPLY_AFTER_MS : 0,
+  );
+
+  // A timer is an external system: one per wait, cleared when the guest sends again or leaves.
+  useEffect(() => {
+    if (wait === 0) return;
+    const timer = setTimeout(() => setSlowWait(wait), SLOW_REPLY_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [wait]);
 
   // Realtime is an external system: subscribe to inserts of this conversation only. Realtime
   // applies the message SELECT policies, so only rows the user may read ever arrive.
@@ -70,6 +90,7 @@ export function ChatThread({
     if (!content) return;
     const clientMessageId = newClientMessageId();
     dispatch({ type: "queued", clientMessageId, content });
+    setWait((current) => current + 1);
     setDraft("");
     void send({ clientMessageId, content });
   }
@@ -77,6 +98,7 @@ export function ChatThread({
   function handleRetry(message: ThreadMessage) {
     if (!message.clientMessageId) return;
     dispatch({ type: "retry", clientMessageId: message.clientMessageId });
+    setWait((current) => current + 1);
     void send(message);
   }
 
@@ -102,6 +124,9 @@ export function ChatThread({
       ) : (
         <p>No messages yet.</p>
       )}
+      {indicator ? (
+        <p role="status">{indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}</p>
+      ) : null}
       {canSend ? (
         <form onSubmit={handleSubmit}>
           <textarea

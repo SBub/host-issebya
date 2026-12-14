@@ -4,6 +4,13 @@ const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 const STAY_PATH = `/stay/${UNIT_ID}`;
 const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
 const CLIENT_ID = "00000000-0000-0000-0008-000000000001";
+const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
+const STORED_ROW = {
+  id: "m1",
+  created_at: "2026-12-14T10:00:00Z",
+  tenant_id: TENANT_ID,
+  conversation_id: CONVERSATION_ID,
+};
 
 type RpcResult = { data: unknown; error: { code: string; message: string } | null };
 
@@ -15,6 +22,9 @@ const state = vi.hoisted(() => ({
 }));
 
 const revalidatePath = vi.hoisted(() => vi.fn());
+const notifyGuestMessage = vi.hoisted(() => vi.fn(async (_message: { id: string }) => undefined));
+
+vi.mock("@/lib/agent-events", () => ({ notifyGuestMessage }));
 
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
@@ -71,13 +81,11 @@ describe("sendMessage", () => {
   beforeEach(() => {
     state.user = { id: "00000000-0000-0000-0000-0000000000d1" };
     state.rpcCalls = [];
+    notifyGuestMessage.mockClear();
   });
 
   it("calls send_guest_message with exactly the ids and the content", async () => {
-    state.sendGuestMessage = {
-      data: { id: "m1", created_at: "2026-12-14T10:00:00Z" },
-      error: null,
-    };
+    state.sendGuestMessage = { data: STORED_ROW, error: null };
     expect(await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello")).toEqual({
       status: "sent",
       id: "m1",
@@ -91,9 +99,29 @@ describe("sendMessage", () => {
     ]);
   });
 
-  it("returns refused on 42501", async () => {
+  it("notifies the agent once with the stored row's ids and returns no tenant id", async () => {
+    state.sendGuestMessage = { data: STORED_ROW, error: null };
+    const result = await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello");
+    expect(result).toEqual({ status: "sent", id: "m1", createdAt: "2026-12-14T10:00:00Z" });
+    expect(result).not.toHaveProperty("tenantId");
+    expect(notifyGuestMessage).toHaveBeenCalledTimes(1);
+    expect(notifyGuestMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "m1", tenantId: TENANT_ID, conversationId: CONVERSATION_ID }),
+    );
+  });
+
+  it("notifies again with the same message id when a retry returns the stored row", async () => {
+    state.sendGuestMessage = { data: STORED_ROW, error: null };
+    await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello");
+    await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello");
+    expect(notifyGuestMessage).toHaveBeenCalledTimes(2);
+    expect(notifyGuestMessage.mock.calls.map(([row]) => row.id)).toEqual(["m1", "m1"]);
+  });
+
+  it("returns refused on 42501 and notifies nobody", async () => {
     state.sendGuestMessage = { data: null, error: { code: "42501", message: "chat off" } };
     expect(await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello")).toEqual({ status: "refused" });
+    expect(notifyGuestMessage).not.toHaveBeenCalled();
   });
 
   it("throws on any other error", async () => {

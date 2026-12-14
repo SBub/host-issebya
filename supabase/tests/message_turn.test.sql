@@ -57,7 +57,9 @@ select results_eq(
   'owner B reads only the turn data of tenant B'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select results_eq(
   $$select message_id, turn_messages from public.message_turn$$,
   $$values ('00000000-0000-0000-0005-0000000000aa'::uuid,
@@ -65,7 +67,9 @@ select results_eq(
   'agent A reads the turn data of tenant A'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b'
+);
 select results_eq(
   $$select message_id, turn_messages from public.message_turn$$,
   $$values ('00000000-0000-0000-0005-0000000000bb'::uuid,
@@ -74,7 +78,9 @@ select results_eq(
 );
 
 -- Writes -------------------------------------------------------------------------------------
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select lives_ok(
   $$insert into public.message_turn (message_id, tenant_id, conversation_id, turn_messages)
     values ('00000000-0000-0000-0005-0000000000a3', '00000000-0000-0000-0000-00000000000a',

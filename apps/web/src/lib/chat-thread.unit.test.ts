@@ -3,6 +3,8 @@ import {
   deliver,
   initialThread,
   newClientMessageId,
+  replyIndicator,
+  SLOW_REPLY_AFTER_MS,
   STATUS_TEXT,
   threadReducer,
   type MessageRow,
@@ -19,6 +21,7 @@ const HELLO: MessageRow = {
   content: "Hello",
   created_at: "2026-12-14T10:00:00Z",
   client_message_id: "00000000-0000-0000-0008-000000000000",
+  reply_to_message_id: null,
 };
 
 function queued(state: ThreadMessage[], clientMessageId: string, content: string) {
@@ -101,6 +104,7 @@ describe("threadReducer", () => {
       content: "Hi",
       created_at: "2026-12-14T10:01:00Z",
       client_message_id: ID_A,
+      reply_to_message_id: null,
     };
     state = threadReducer(state, { type: "received", row: echo });
     expect(state).toHaveLength(1);
@@ -185,5 +189,77 @@ describe("deliver", () => {
     let state = queued([], first, "One");
     state = queued(state, second, "Two");
     expect(state.map((message) => message.clientMessageId)).toEqual([first, second]);
+  });
+});
+
+describe("replyIndicator", () => {
+  const T0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+
+  function reply(id: string, replyTo: string, createdAt: string): MessageRow {
+    return {
+      id,
+      role: "assistant",
+      content: "Check-in is at 15:00.",
+      created_at: createdAt,
+      client_message_id: null,
+      reply_to_message_id: replyTo,
+    };
+  }
+
+  function sentGuest(state: ThreadMessage[], clientMessageId: string, id: string, at: string) {
+    return threadReducer(queued(state, clientMessageId, "Question"), {
+      type: "sent",
+      clientMessageId,
+      id,
+      createdAt: at,
+    });
+  }
+
+  it("shows nothing after a page load, before any Send", () => {
+    expect(replyIndicator(initialThread([HELLO]), null, T0)).toBeNull();
+  });
+
+  it("types from Send, while sending and once sent", () => {
+    const sending = queued(initialThread([HELLO]), ID_A, "Check-in?");
+    expect(replyIndicator(sending, T0, T0)).toBe("typing");
+    const sent = threadReducer(sending, {
+      type: "sent",
+      clientMessageId: ID_A,
+      id: "m2",
+      createdAt: "2026-12-14T10:00:01Z",
+    });
+    expect(replyIndicator(sent, T0, T0 + 1000)).toBe("typing");
+  });
+
+  it("keeps typing when a reply to an older guest message arrives", () => {
+    let state = sentGuest(initialThread([HELLO]), ID_A, "m2", "2026-12-14T10:00:01Z");
+    state = threadReducer(state, {
+      type: "received",
+      row: reply("r1", "m1", "2026-12-14T10:00:02Z"),
+    });
+    expect(replyIndicator(state, T0, T0 + 2000)).toBe("typing");
+  });
+
+  it("clears when the reply to the last guest message arrives", () => {
+    let state = sentGuest(initialThread([HELLO]), ID_A, "m2", "2026-12-14T10:00:01Z");
+    state = threadReducer(state, {
+      type: "received",
+      row: reply("r2", "m2", "2026-12-14T10:00:03Z"),
+    });
+    expect(replyIndicator(state, T0, T0 + 3000)).toBeNull();
+  });
+
+  it("switches to slow after 60 seconds", () => {
+    const state = sentGuest(initialThread([HELLO]), ID_A, "m2", "2026-12-14T10:00:01Z");
+    expect(replyIndicator(state, T0, T0 + SLOW_REPLY_AFTER_MS - 1)).toBe("typing");
+    expect(replyIndicator(state, T0, T0 + SLOW_REPLY_AFTER_MS)).toBe("slow");
+  });
+
+  it("clears when the message was refused or failed", () => {
+    const sending = queued(initialThread([HELLO]), ID_A, "Check-in?");
+    const refused = threadReducer(sending, { type: "refused", clientMessageId: ID_A });
+    expect(replyIndicator(refused, T0, T0)).toBeNull();
+    const failed = threadReducer(sending, { type: "failed", clientMessageId: ID_A });
+    expect(replyIndicator(failed, T0, T0)).toBeNull();
   });
 });

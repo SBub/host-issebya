@@ -13,7 +13,17 @@ function client(result: RpcResult) {
   return { supabase: { rpc } as unknown as SupabaseClient, rpc };
 }
 
-const STORED = { data: { id: "m1", created_at: "2026-12-14T10:00:00Z" }, error: null };
+const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
+
+const STORED = {
+  data: {
+    id: "m1",
+    created_at: "2026-12-14T10:00:00Z",
+    tenant_id: TENANT_ID,
+    conversation_id: CONVERSATION_ID,
+  },
+  error: null,
+};
 
 describe("sendGuestMessage", () => {
   it.each([
@@ -76,7 +86,7 @@ describe("sendGuestMessage", () => {
     ).rejects.toThrow("Could not send the message: check");
   });
 
-  it("returns the stored id and created_at", async () => {
+  it("returns the stored id, created_at and the ids the database stored", async () => {
     const { supabase } = client(STORED);
     expect(
       await sendGuestMessage(supabase, {
@@ -84,6 +94,12 @@ describe("sendGuestMessage", () => {
         clientMessageId: CLIENT_ID,
         content: "Hi",
       }),
-    ).toEqual({ status: "sent", id: "m1", createdAt: "2026-12-14T10:00:00Z" });
+    ).toEqual({
+      status: "sent",
+      id: "m1",
+      createdAt: "2026-12-14T10:00:00Z",
+      tenantId: TENANT_ID,
+      conversationId: CONVERSATION_ID,
+    });
   });
 });

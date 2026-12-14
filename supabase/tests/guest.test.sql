@@ -46,14 +46,18 @@ select results_eq(
   'owner B sees guest Y only'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select results_eq(
   $$select id from public.guest$$,
   array['00000000-0000-0000-0003-0000000000d1'::uuid],
   'agent A sees guest X only'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b'
+);
 select results_eq(
   $$select id from public.guest$$,
   array['00000000-0000-0000-0003-0000000000d2'::uuid],

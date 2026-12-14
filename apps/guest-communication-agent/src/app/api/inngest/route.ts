@@ -3,6 +3,8 @@ import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
+import { guestReplyFunction } from "@/tenant-agent/guest-reply";
+import { guestReplySweeperFunction } from "@/tenant-agent/sweeper";
 
 // Inngest's discovery/execution endpoint — the Dev Server (local) and
 // Inngest Cloud (prod) both call this to find and invoke registered
@@ -14,7 +16,7 @@ const {
   PUT,
 } = serve({
   client: inngest,
-  functions: [runGuestTurnFunction],
+  functions: [runGuestTurnFunction, guestReplyFunction, guestReplySweeperFunction],
 });
 
 export { GET, PUT };

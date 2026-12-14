@@ -84,6 +84,28 @@ begin
 end;
 $$;
 
+-- Act as an agent run of one conversation (issue #32): the tenant claims above plus a top-level
+-- conversation_id claim. The agent policies on conversation, message, message_turn and
+-- guest_memory need it; the one-argument token reads only the tenant-wide tables.
+create or replace function tests.authenticate_as_agent(p_tenant_id uuid, p_conversation_id uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+  perform pg_catalog.set_config(
+    'request.jwt.claims',
+    pg_catalog.json_build_object(
+      'role', 'authenticated',
+      'tenant_id', p_tenant_id,
+      'conversation_id', p_conversation_id
+    )::text,
+    true
+  );
+  perform pg_catalog.set_config('role', 'authenticated', true);
+end;
+$$;
+
 -- Act as an anonymous visitor (the public anon key) for the rest of the transaction.
 create or replace function tests.authenticate_as_anon()
 returns void

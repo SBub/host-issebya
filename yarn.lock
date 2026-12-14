@@ -10228,6 +10228,7 @@ __metadata:
     eslint-config-prettier: "npm:^10.1.8"
     eslint-plugin-no-secrets: "npm:^2.3.3"
     eslint-plugin-security: "npm:^4.0.0"
+    inngest: "npm:^4.15.0"
     next: "npm:^16.2.1"
     react: "npm:^19.2.3"
     react-dom: "npm:^19.2.3"

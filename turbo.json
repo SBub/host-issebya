@@ -43,6 +43,10 @@
       "outputs": [],
       "cache": false
     },
+    "guest-communication-agent#test": {
+      "outputs": [],
+      "cache": false
+    },
     "website#test": {
       "outputs": [],
       "inputs": [
