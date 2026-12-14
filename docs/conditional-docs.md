@@ -74,6 +74,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing host or guest profile routing, the account menu, `/host/start`, `/chats` or `src/lib/routes.ts`
     - When running or changing `admin:set-plan`
     - When using or changing the demo seed (`supabase/seed.sql`)
+- `apps/web/app_docs/host-content-edits.md`
+  - Conditions:
+    - When changing the dashboard forms or actions for properties, units or knowledge base entries
+    - When saving a row with optimistic locking (`updated_at`) or handling the conflict message
+    - When changing `get_public_unit` fields or the `/stay/[unitId]` page, or the unit name UNIQUE
 
 ## apps/guest-communication-agent
 

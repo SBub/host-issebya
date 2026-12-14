@@ -80,6 +80,15 @@ describe.skipIf(!env)("email OTP login against local Supabase", () => {
         property_id: property.data?.id,
         property_name: "Integration Property",
         chat_available: false,
+        type: "room",
+        description: null,
+        max_guests: 2,
+        nightly_price_cents: 5000,
+        currency: "EUR",
+        check_in_time: null,
+        check_out_time: null,
+        amenities: [],
+        house_rules: null,
       },
     ]);
 

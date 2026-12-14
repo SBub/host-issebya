@@ -1,15 +1,19 @@
--- public.get_public_unit: the public read path of a unit page returns ids, names and whether chat
--- is available only, to anon and to any logged-in user, and opens no table.
+-- public.get_public_unit: the public read path of a unit page returns ids, names, whether chat
+-- is available and the public listing fields only (issue #26), to anon and to any logged-in user,
+-- and opens no table. It never returns the iCal token, hashes, embeddings, tenant_id or the
+-- cancellation policy.
 begin;
-select plan(12);
+select plan(15);
 select tests.seed_two_tenants();
 
 select tests.authenticate_as_anon();
 select results_eq(
   $$select * from public.get_public_unit('00000000-0000-0000-0002-00000000000a')$$,
   $$values ('00000000-0000-0000-0002-00000000000a'::uuid, 'Unit A'::text,
-    '00000000-0000-0000-0001-00000000000a'::uuid, 'Property A'::text, false)$$,
-  'anon reads the ids and names of unit A, chat not available, and nothing else'
+    '00000000-0000-0000-0001-00000000000a'::uuid, 'Property A'::text, false,
+    'apartment'::text, null::text, 2, 10000, 'EUR'::text, null::time, null::time,
+    '{}'::text[], null::text)$$,
+  'anon reads the ids, names and public fields of unit A, chat not available, and nothing else'
 );
 select is_empty(
   $$select * from public.get_public_unit('00000000-0000-0000-0002-0000000000ff')$$,
@@ -23,7 +27,9 @@ select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select results_eq(
   $$select * from public.get_public_unit('00000000-0000-0000-0002-00000000000b')$$,
   $$values ('00000000-0000-0000-0002-00000000000b'::uuid, 'Unit B'::text,
-    '00000000-0000-0000-0001-00000000000b'::uuid, 'Property B'::text, false)$$,
+    '00000000-0000-0000-0001-00000000000b'::uuid, 'Property B'::text, false,
+    'apartment'::text, null::text, 4, 20000, 'EUR'::text, null::time, null::time,
+    '{}'::text[], null::text)$$,
   'a logged-in guest reads the same single row'
 );
 
@@ -43,15 +49,48 @@ select is_empty(
 );
 
 select tests.clear_authentication();
+update public.property_unit
+  set description = 'Bright flat.', check_in_time = '15:00', check_out_time = '11:00',
+    amenities = array['Wi-Fi', 'Kitchen'], house_rules = 'No smoking.'
+  where id = '00000000-0000-0000-0002-00000000000a';
+select tests.authenticate_as_anon();
+select results_eq(
+  $$select description, check_in_time, check_out_time, amenities, house_rules
+    from public.get_public_unit('00000000-0000-0000-0002-00000000000a')$$,
+  $$values ('Bright flat.'::text, '15:00'::time, '11:00'::time,
+    array['Wi-Fi', 'Kitchen']::text[], 'No smoking.'::text)$$,
+  'anon reads the description, times, amenities and house rules once they are set'
+);
+
+select tests.clear_authentication();
 select is(
   (select proargnames from pg_catalog.pg_proc where oid = 'public.get_public_unit(uuid)'::regprocedure),
-  array['unit_id', 'id', 'name', 'property_id', 'property_name', 'chat_available'],
-  'the output columns are exactly id, name, property_id, property_name, chat_available'
+  array[
+    'unit_id', 'id', 'name', 'property_id', 'property_name', 'chat_available', 'type',
+    'description', 'max_guests', 'nightly_price_cents', 'currency', 'check_in_time',
+    'check_out_time', 'amenities', 'house_rules'
+  ],
+  'the output columns are exactly the ids, names, chat_available and the public listing fields'
 );
 select is(
   (select proargmodes::text[] from pg_catalog.pg_proc where oid = 'public.get_public_unit(uuid)'::regprocedure),
-  array['i', 't', 't', 't', 't', 't'],
-  'one input argument and five table columns'
+  array['i', 't', 't', 't', 't', 't', 't', 't', 't', 't', 't', 't', 't', 't', 't'],
+  'one input argument and fourteen table columns'
+);
+select ok(
+  not (
+    (select proargnames from pg_catalog.pg_proc where oid = 'public.get_public_unit(uuid)'::regprocedure)
+    && array[
+      'ical_export_token', 'content_hash', 'embedded_hash', 'embedding', 'tenant_id',
+      'cancellation_policy_type', 'cancellation_policy_text'
+    ]
+  ),
+  'no output column is a secret, a hash, an embedding, tenant_id or the cancellation policy'
+);
+select ok(
+  (select not (proallargtypes @> array['extensions.vector'::regtype::oid])
+    from pg_catalog.pg_proc where oid = 'public.get_public_unit(uuid)'::regprocedure),
+  'no output column is a vector'
 );
 select ok(
   (select prosecdef from pg_catalog.pg_proc where oid = 'public.get_public_unit(uuid)'::regprocedure),

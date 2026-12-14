@@ -46,3 +46,26 @@ export function accountMenuItems({
   }
   return items;
 }
+
+// Dashboard content pages, all under /dashboard (protected by the proxy).
+export const newPropertyPath = "/dashboard/properties/new";
+
+export function propertyPath(propertyId: string): string {
+  return `/dashboard/properties/${propertyId}`;
+}
+
+export function newUnitPath(propertyId: string): string {
+  return `${propertyPath(propertyId)}/units/new`;
+}
+
+export function newKbPath(propertyId: string): string {
+  return `${propertyPath(propertyId)}/kb/new`;
+}
+
+export function unitPath(unitId: string): string {
+  return `/dashboard/units/${unitId}`;
+}
+
+export function kbPath(kbId: string): string {
+  return `/dashboard/kb/${kbId}`;
+}

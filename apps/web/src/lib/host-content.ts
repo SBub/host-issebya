@@ -1,0 +1,411 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbError } from "./db-errors";
+import type { KbValue, PropertyValue, UnitValue } from "./form-values";
+import { updateWithVersion, type VersionedResult } from "./optimistic-update";
+import type { Membership } from "./permissions";
+
+// Data functions behind the dashboard property, unit and knowledge base pages, shared by the
+// server actions and the integration test. Every query runs as the logged-in user; RLS decides
+// what comes back, so there is no tenant filter. tenant_id is never taken from a form: a create
+// reads it from the caller's owned membership (property) or the parent property row (unit, kb).
+
+export const UNIT_DELETE_CONFIRM_TEXT = "Guests will no longer be able to message about this unit.";
+
+export type PropertyRow = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  address: string | null;
+  timezone: string;
+  updated_at: string;
+};
+
+export type UnitRow = {
+  id: string;
+  tenant_id: string;
+  property_id: string;
+  name: string;
+  type: string;
+  description: string | null;
+  max_guests: number;
+  nightly_price_cents: number;
+  currency: string;
+  check_in_time: string | null;
+  check_out_time: string | null;
+  amenities: string[];
+  house_rules: string | null;
+  chat_enabled: boolean;
+  updated_at: string;
+};
+
+export type KbRow = {
+  id: string;
+  tenant_id: string;
+  property_id: string;
+  property_unit_id: string | null;
+  kind: string;
+  title: string;
+  body: string;
+  updated_at: string;
+};
+
+export type UnitSummary = { id: string; name: string; chat_enabled: boolean; updated_at: string };
+export type KbSummary = {
+  id: string;
+  title: string;
+  property_unit_id: string | null;
+  kind: string;
+  updated_at: string;
+};
+
+const PROPERTY_COLUMNS = "id, tenant_id, name, address, timezone, updated_at";
+// Never ical_export_token, hashes or embeddings.
+const UNIT_COLUMNS =
+  "id, tenant_id, property_id, name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules, chat_enabled, updated_at";
+const KB_COLUMNS = "id, tenant_id, property_id, property_unit_id, kind, title, body, updated_at";
+
+export type CreateResult =
+  | { status: "created"; id: string }
+  | { status: "not_found" }
+  | { status: "not_allowed" }
+  | { status: "bad_unit" }
+  | { status: "error"; error: DbError };
+
+export type DeleteResult =
+  | { status: "deleted"; propertyId: string }
+  | { status: "not_found" }
+  | { status: "error"; error: DbError };
+
+// The caller's memberships. The user_id filter is required: members see every membership of
+// their tenants.
+export async function loadMemberships(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<Membership[]> {
+  const { data, error } = await supabase
+    .from("tenant_member")
+    .select("tenant_id, role")
+    .eq("user_id", userId);
+  if (error) {
+    throw new Error(`Could not load memberships: ${error.message}`);
+  }
+  return data as Membership[];
+}
+
+export async function loadPropertyForEdit(
+  supabase: SupabaseClient,
+  propertyId: string,
+): Promise<{ property: PropertyRow; units: UnitSummary[]; kb: KbSummary[] } | null> {
+  const { data: property, error } = await supabase
+    .from("property")
+    .select(PROPERTY_COLUMNS)
+    .eq("id", propertyId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Could not load the property: ${error.message}`);
+  }
+  if (!property) {
+    return null;
+  }
+  const units = await supabase
+    .from("property_unit")
+    .select("id, name, chat_enabled, updated_at")
+    .eq("property_id", propertyId)
+    .order("name");
+  if (units.error) {
+    throw new Error(`Could not load the units: ${units.error.message}`);
+  }
+  const kb = await supabase
+    .from("kb_document")
+    .select("id, title, property_unit_id, kind, updated_at")
+    .eq("property_id", propertyId)
+    .order("title");
+  if (kb.error) {
+    throw new Error(`Could not load the knowledge base: ${kb.error.message}`);
+  }
+  return {
+    property: property as PropertyRow,
+    units: units.data as UnitSummary[],
+    kb: kb.data as KbSummary[],
+  };
+}
+
+export async function loadUnitForEdit(
+  supabase: SupabaseClient,
+  unitId: string,
+): Promise<UnitRow | null> {
+  const { data, error } = await supabase
+    .from("property_unit")
+    .select(UNIT_COLUMNS)
+    .eq("id", unitId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Could not load the unit: ${error.message}`);
+  }
+  return data as UnitRow | null;
+}
+
+export async function loadKbForEdit(
+  supabase: SupabaseClient,
+  kbId: string,
+): Promise<{ entry: KbRow; units: { id: string; name: string }[] } | null> {
+  const { data, error } = await supabase
+    .from("kb_document")
+    .select(KB_COLUMNS)
+    .eq("id", kbId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Could not load the entry: ${error.message}`);
+  }
+  if (!data) {
+    return null;
+  }
+  const entry = data as KbRow;
+  const units = await supabase
+    .from("property_unit")
+    .select("id, name")
+    .eq("property_id", entry.property_id)
+    .order("name");
+  if (units.error) {
+    throw new Error(`Could not load the units: ${units.error.message}`);
+  }
+  return { entry, units: units.data as { id: string; name: string }[] };
+}
+
+// The parent property re-read under RLS: its tenant_id is the one a child row gets.
+async function readParentProperty(
+  supabase: SupabaseClient,
+  propertyId: string,
+): Promise<{ id: string; tenant_id: string } | null | DbError> {
+  const { data, error } = await supabase
+    .from("property")
+    .select("id, tenant_id")
+    .eq("id", propertyId)
+    .maybeSingle();
+  return error ?? (data as { id: string; tenant_id: string } | null);
+}
+
+function isDbError(value: unknown): value is DbError {
+  return typeof value === "object" && value !== null && "message" in value;
+}
+
+// Whether the unit belongs to the property, read under RLS. The composite foreign key on
+// kb_document is the final guard.
+async function unitInProperty(
+  supabase: SupabaseClient,
+  unitId: string,
+  propertyId: string,
+): Promise<boolean | DbError> {
+  const { data, error } = await supabase
+    .from("property_unit")
+    .select("id")
+    .eq("id", unitId)
+    .eq("property_id", propertyId)
+    .maybeSingle();
+  return error ?? data !== null;
+}
+
+export async function createProperty(
+  supabase: SupabaseClient,
+  userId: string,
+  value: PropertyValue,
+): Promise<CreateResult> {
+  // A login owns at most one tenant (tenant_member_one_owned_tenant_per_user_key).
+  const owned = await supabase
+    .from("tenant_member")
+    .select("tenant_id")
+    .eq("user_id", userId)
+    .eq("role", "owner")
+    .maybeSingle();
+  if (owned.error) {
+    return { status: "error", error: owned.error };
+  }
+  if (!owned.data) {
+    return { status: "not_allowed" };
+  }
+  const { data, error } = await supabase
+    .from("property")
+    .insert({
+      tenant_id: owned.data.tenant_id,
+      name: value.name,
+      address: value.address,
+      timezone: value.timezone,
+    })
+    .select("id")
+    .single();
+  if (error) {
+    return { status: "error", error };
+  }
+  return { status: "created", id: data.id };
+}
+
+export async function createUnit(
+  supabase: SupabaseClient,
+  propertyId: string,
+  value: UnitValue,
+): Promise<CreateResult> {
+  const parent = await readParentProperty(supabase, propertyId);
+  if (isDbError(parent)) {
+    return { status: "error", error: parent };
+  }
+  if (!parent) {
+    return { status: "not_found" };
+  }
+  const { data, error } = await supabase
+    .from("property_unit")
+    .insert({ ...unitPatch(value), tenant_id: parent.tenant_id, property_id: parent.id })
+    .select("id")
+    .single();
+  if (error) {
+    return { status: "error", error };
+  }
+  return { status: "created", id: data.id };
+}
+
+export async function createKbEntry(
+  supabase: SupabaseClient,
+  propertyId: string,
+  value: KbValue,
+): Promise<CreateResult> {
+  const parent = await readParentProperty(supabase, propertyId);
+  if (isDbError(parent)) {
+    return { status: "error", error: parent };
+  }
+  if (!parent) {
+    return { status: "not_found" };
+  }
+  if (value.property_unit_id !== null) {
+    const inProperty = await unitInProperty(supabase, value.property_unit_id, parent.id);
+    if (isDbError(inProperty)) {
+      return { status: "error", error: inProperty };
+    }
+    if (!inProperty) {
+      return { status: "bad_unit" };
+    }
+  }
+  const { data, error } = await supabase
+    .from("kb_document")
+    .insert({ ...kbPatch(value), tenant_id: parent.tenant_id, property_id: parent.id })
+    .select("id")
+    .single();
+  if (error) {
+    return { status: "error", error };
+  }
+  return { status: "created", id: data.id };
+}
+
+// Patches carry only the parsed form value: never tenant_id, property_id, id, kind, hashes or
+// embeddings.
+function unitPatch(value: UnitValue): Record<string, unknown> {
+  return {
+    name: value.name,
+    type: value.type,
+    description: value.description,
+    max_guests: value.max_guests,
+    nightly_price_cents: value.nightly_price_cents,
+    currency: value.currency,
+    check_in_time: value.check_in_time,
+    check_out_time: value.check_out_time,
+    amenities: value.amenities,
+    house_rules: value.house_rules,
+    chat_enabled: value.chat_enabled,
+  };
+}
+
+function kbPatch(value: KbValue): Record<string, unknown> {
+  return { title: value.title, body: value.body, property_unit_id: value.property_unit_id };
+}
+
+export async function updateProperty(
+  supabase: SupabaseClient,
+  propertyId: string,
+  loadedUpdatedAt: string,
+  value: PropertyValue,
+): Promise<VersionedResult<PropertyRow>> {
+  return updateWithVersion<PropertyRow>(
+    supabase,
+    "property",
+    propertyId,
+    loadedUpdatedAt,
+    { name: value.name, address: value.address, timezone: value.timezone },
+    PROPERTY_COLUMNS,
+  );
+}
+
+export async function updateUnit(
+  supabase: SupabaseClient,
+  unitId: string,
+  loadedUpdatedAt: string,
+  value: UnitValue,
+): Promise<VersionedResult<UnitRow>> {
+  return updateWithVersion<UnitRow>(
+    supabase,
+    "property_unit",
+    unitId,
+    loadedUpdatedAt,
+    unitPatch(value),
+    UNIT_COLUMNS,
+  );
+}
+
+export async function updateKbEntry(
+  supabase: SupabaseClient,
+  kbId: string,
+  loadedUpdatedAt: string,
+  value: KbValue,
+): Promise<VersionedResult<KbRow> | { status: "bad_unit" }> {
+  if (value.property_unit_id !== null) {
+    const { data: entry, error } = await supabase
+      .from("kb_document")
+      .select("id, property_id")
+      .eq("id", kbId)
+      .maybeSingle();
+    if (error) {
+      return { status: "error", error };
+    }
+    if (!entry) {
+      return { status: "not_found" };
+    }
+    const inProperty = await unitInProperty(supabase, value.property_unit_id, entry.property_id);
+    if (isDbError(inProperty)) {
+      return { status: "error", error: inProperty };
+    }
+    if (!inProperty) {
+      return { status: "bad_unit" };
+    }
+  }
+  return updateWithVersion<KbRow>(
+    supabase,
+    "kb_document",
+    kbId,
+    loadedUpdatedAt,
+    kbPatch(value),
+    KB_COLUMNS,
+  );
+}
+
+// Zero rows means not found or not allowed: RLS turns a staff delete into a silent 0.
+async function deleteRow(
+  supabase: SupabaseClient,
+  table: "property_unit" | "kb_document",
+  id: string,
+): Promise<DeleteResult> {
+  const { data, error } = await supabase
+    .from(table)
+    .delete()
+    .eq("id", id)
+    .select("id, property_id");
+  if (error) {
+    return { status: "error", error };
+  }
+  const row = (data ?? [])[0] as { property_id: string } | undefined;
+  return row ? { status: "deleted", propertyId: row.property_id } : { status: "not_found" };
+}
+
+export async function deleteUnit(supabase: SupabaseClient, unitId: string): Promise<DeleteResult> {
+  return deleteRow(supabase, "property_unit", unitId);
+}
+
+export async function deleteKbEntry(supabase: SupabaseClient, kbId: string): Promise<DeleteResult> {
+  return deleteRow(supabase, "kb_document", kbId);
+}

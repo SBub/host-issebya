@@ -1,0 +1,57 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { kbFormValues } from "@/lib/form-values";
+import { loadKbForEdit, loadMemberships } from "@/lib/host-content";
+import { canDelete, roleFor } from "@/lib/permissions";
+import { kbPath, propertyPath } from "@/lib/routes";
+import { createClient } from "@/lib/supabase/server";
+import { isUuid } from "@/lib/uuid";
+import { KbForm } from "../../kb-form";
+import { deleteKbAction, updateKbAction } from "../actions";
+
+export default async function KbPage({ params }: { params: Promise<{ kbId: string }> }) {
+  const { kbId } = await params;
+  if (!isUuid(kbId)) {
+    notFound();
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    redirect(`/login?next=${encodeURIComponent(kbPath(kbId))}`);
+  }
+
+  const loaded = await loadKbForEdit(supabase, kbId);
+  if (!loaded) {
+    notFound();
+  }
+  const { entry, units } = loaded;
+  const role = roleFor(await loadMemberships(supabase, user.id), entry.tenant_id);
+  if (!role) {
+    notFound();
+  }
+
+  return (
+    <main>
+      <p>
+        <Link href={propertyPath(entry.property_id)}>Back to the property</Link>
+      </p>
+      <h1>{entry.title}</h1>
+      <KbForm
+        action={updateKbAction.bind(null, entry.id)}
+        initial={kbFormValues(entry)}
+        initialUpdatedAt={entry.updated_at}
+        units={units}
+        submitLabel="Save entry"
+        reloadHref={kbPath(entry.id)}
+      />
+      {canDelete(role) ? (
+        <form action={deleteKbAction.bind(null, entry.id)}>
+          <button type="submit">Delete entry</button>
+        </form>
+      ) : null}
+    </main>
+  );
+}

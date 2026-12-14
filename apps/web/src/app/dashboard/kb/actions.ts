@@ -1,0 +1,140 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { notFound, redirect } from "next/navigation";
+import { BAD_UNIT_TEXT, dbErrorText, type DbError } from "@/lib/db-errors";
+import { nextFormState, type FormState } from "@/lib/form-state";
+import { parseKbForm } from "@/lib/form-values";
+import { createKbEntry, deleteKbEntry, updateKbEntry } from "@/lib/host-content";
+import { CONFLICT_TEXT, NOT_FOUND_TEXT } from "@/lib/optimistic-update";
+import { kbPath, propertyPath } from "@/lib/routes";
+import { createClient } from "@/lib/supabase/server";
+import { isUuid } from "@/lib/uuid";
+
+// 23503: the composite foreign key refused a unit of another property.
+function errorText(error: DbError): string {
+  return error.code === "23503" ? BAD_UNIT_TEXT : dbErrorText(error);
+}
+
+// Adds a knowledge base entry to the property the user picked (owners and staff). The property
+// id is re-read under RLS; tenant_id comes from that row, never from the form.
+export async function createKbAction(
+  propertyId: string,
+  prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  if (!isUuid(propertyId)) {
+    notFound();
+  }
+  const parsed = parseKbForm(formData);
+  if (!parsed.ok) {
+    return nextFormState(prev, { status: "error", message: parsed.error, values: parsed.values });
+  }
+
+  const supabase = await createClient();
+  const result = await createKbEntry(supabase, propertyId, parsed.value);
+  switch (result.status) {
+    case "created":
+      revalidatePath(propertyPath(propertyId));
+      redirect(propertyPath(propertyId));
+    case "bad_unit":
+      return nextFormState(prev, {
+        status: "error",
+        message: BAD_UNIT_TEXT,
+        values: parsed.values,
+      });
+    case "error":
+      return nextFormState(prev, {
+        status: "error",
+        message: errorText(result.error),
+        values: parsed.values,
+      });
+    default:
+      return nextFormState(prev, {
+        status: "not_found",
+        message: NOT_FOUND_TEXT,
+        values: parsed.values,
+      });
+  }
+}
+
+// Saves the entry only while its updated_at still equals the version the form loaded.
+export async function updateKbAction(
+  kbId: string,
+  prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  if (!isUuid(kbId)) {
+    notFound();
+  }
+  const rawLoaded = formData.get("loaded_updated_at");
+  const loaded = typeof rawLoaded === "string" ? rawLoaded : "";
+  const parsed = parseKbForm(formData);
+  if (!parsed.ok) {
+    return nextFormState(prev, {
+      status: "error",
+      message: parsed.error,
+      values: parsed.values,
+      updatedAt: loaded,
+    });
+  }
+
+  const supabase = await createClient();
+  const result = await updateKbEntry(supabase, kbId, loaded, parsed.value);
+  switch (result.status) {
+    case "saved":
+      revalidatePath(kbPath(kbId));
+      revalidatePath(propertyPath(result.row.property_id));
+      return nextFormState(prev, {
+        status: "saved",
+        message: "Saved.",
+        values: parsed.values,
+        updatedAt: result.row.updated_at,
+      });
+    case "conflict":
+      return nextFormState(prev, {
+        status: "conflict",
+        message: CONFLICT_TEXT,
+        values: parsed.values,
+        updatedAt: loaded,
+      });
+    case "not_found":
+      return nextFormState(prev, {
+        status: "not_found",
+        message: NOT_FOUND_TEXT,
+        values: parsed.values,
+        updatedAt: loaded,
+      });
+    case "bad_unit":
+      return nextFormState(prev, {
+        status: "error",
+        message: BAD_UNIT_TEXT,
+        values: parsed.values,
+        updatedAt: loaded,
+      });
+    case "error":
+      return nextFormState(prev, {
+        status: "error",
+        message: errorText(result.error),
+        values: parsed.values,
+        updatedAt: loaded,
+      });
+  }
+}
+
+// Owner only (RLS): a staff delete removes 0 rows and is reported as not found.
+export async function deleteKbAction(kbId: string): Promise<void> {
+  if (!isUuid(kbId)) {
+    notFound();
+  }
+  const supabase = await createClient();
+  const result = await deleteKbEntry(supabase, kbId);
+  if (result.status === "error") {
+    throw new Error(`Could not delete the entry: ${result.error.message}`);
+  }
+  if (result.status === "not_found") {
+    notFound();
+  }
+  revalidatePath(propertyPath(result.propertyId));
+  redirect(propertyPath(result.propertyId));
+}

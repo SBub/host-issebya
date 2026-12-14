@@ -5,12 +5,13 @@ import { OWN_PROPERTY_TEXT } from "@/lib/stay-view";
 const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 
 type Result = { data: unknown; error: null };
-type Case = { chatAvailable: boolean; tables: Record<string, unknown> };
+type Case = { chatAvailable: boolean; tables: Record<string, unknown>; noTimes?: boolean };
 
 const state = vi.hoisted(() => ({
   current: { chatAvailable: true, tables: {} } as {
     chatAvailable: boolean;
     tables: Record<string, unknown>;
+    noTimes?: boolean;
   },
   queried: [] as string[],
 }));
@@ -43,6 +44,15 @@ vi.mock("@/lib/supabase/server", () => ({
             property_id: "00000000-0000-0000-0001-00000000000a",
             property_name: "Property A",
             chat_available: state.current.chatAvailable,
+            type: "apartment",
+            description: "A bright flat by the sea.",
+            max_guests: 4,
+            nightly_price_cents: 12050,
+            currency: "EUR",
+            check_in_time: state.current.noTimes ? null : "15:00:00",
+            check_out_time: state.current.noTimes ? null : "11:00:00",
+            amenities: state.current.noTimes ? [] : ["Wi-Fi", "Kitchen"],
+            house_rules: "No smoking.",
           },
         ],
         error: null,
@@ -79,6 +89,26 @@ const CONVERSATION = { id: "00000000-0000-0000-0004-00000000000a" };
 const MESSAGES = [{ id: "m1", role: "guest", content: "Hello A" }];
 
 describe("/stay/[unitId]", () => {
+  it("shows the public unit fields and no secret", async () => {
+    const html = await render({ chatAvailable: false, tables: {} });
+    expect(html).toContain("A bright flat by the sea.");
+    expect(html).toContain("Apartment, Up to 4 guests");
+    expect(html).toContain("€120.50 per night");
+    expect(html).toContain("Check-in from 15:00");
+    expect(html).toContain("Check-out until 11:00");
+    expect(html).toContain("<li>Wi-Fi</li>");
+    expect(html).toContain("No smoking.");
+    expect(html.toLowerCase()).not.toContain("ical");
+    expect(html.toLowerCase()).not.toContain("token");
+  });
+
+  it("omits empty times and amenities", async () => {
+    const html = await render({ chatAvailable: false, tables: {}, noTimes: true });
+    expect(html).not.toContain("Check-in");
+    expect(html).not.toContain("Check-out");
+    expect(html).not.toContain("Amenities");
+  });
+
   it("shows the guest's thread when chat is available", async () => {
     const html = await render({
       chatAvailable: true,
