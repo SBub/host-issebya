@@ -1,9 +1,9 @@
 -- Isolation for public.message: a guest reads and writes only `guest` messages of their own
--- open threads, never replies, never a backdated or pre-read message; members write `host`
+-- threads (any status), never replies, never a backdated or pre-read message; members write `host`
 -- messages, the agent `assistant` messages; nobody but the service role updates or deletes.
 -- Idempotency UNIQUEs hold (D3). A reply points only at a guest message (issue #19). Agent turn data lives in public.message_turn, never here.
 begin;
-select plan(52);
+select plan(53);
 select tests.seed_two_tenants();
 
 select hasnt_column(
@@ -360,17 +360,23 @@ select col_is_unique(
   'message (conversation_id, client_message_id) is unique'
 );
 
--- A closed conversation takes no more guest messages -----------------------------------------
-update public.conversation set status = 'closed'
+-- No closed status; a guest posts into a thread whatever its status (issue #22) ----------------
+select tests.clear_authentication();
+select throws_ok(
+  $$update public.conversation set status = 'closed'
+    where id = '00000000-0000-0000-0004-00000000000a'$$,
+  '23514', null,
+  'closed is refused by the status CHECK'
+);
+update public.conversation set status = 'human'
 where id = '00000000-0000-0000-0004-00000000000a';
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
-select throws_ok(
+select lives_ok(
   $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
       'guest', 'Anyone there?', gen_random_uuid())$$,
-  '42501', null,
-  'guest X cannot write into a closed conversation'
+  'guest X can write into a conversation handed over to a human'
 );
 
 select * from finish();

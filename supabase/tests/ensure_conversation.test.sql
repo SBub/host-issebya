@@ -1,7 +1,8 @@
 -- public.ensure_conversation: one conversation per guest and property however often it is called
 -- and whichever unit of the property is asked about; tenant_id and property_id come from the unit,
--- never from the caller; unknown units, callers without a guest row and anon are refused; a closed
--- conversation reopens, human and waiting_for_host stay as they are (issue #19).
+-- never from the caller; unknown units, callers without a guest row and anon are refused; human and
+-- waiting_for_host stay as they are (issue #19). There is no closed status and no reopen function
+-- (issue #22); own_unit_chat.test.sql covers the refusal of members on their own units.
 begin;
 select plan(22);
 select tests.seed_two_tenants();
@@ -126,26 +127,23 @@ select is(
   'guest X still has exactly one conversation'
 );
 
--- A closed conversation reopens; human and waiting_for_host are kept ----------------------------
-update public.conversation set status = 'closed' where id = (select id from ids where label = 'first');
+-- No closed status; human and waiting_for_host are kept ----------------------------------------
+select throws_ok(
+  $$update public.conversation set status = 'closed' where id = (select id from ids where label = 'first')$$,
+  '23514', null,
+  'closed is refused by the CHECK'
+);
+select hasnt_function(
+  'private', 'reopen_closed_conversation', array['uuid'],
+  'private.reopen_closed_conversation is gone'
+);
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
-insert into ids select 'reopened', (public.ensure_conversation('00000000-0000-0000-0002-00000000000a')).id;
-select is(
-  (select id from ids where label = 'reopened'),
-  (select id from ids where label = 'first'),
-  'a closed conversation returns the same id'
-);
-select is(
-  (select status from public.conversation where id = (select id from ids where label = 'first')),
-  'open',
-  'the closed conversation is open again'
-);
 select lives_ok(
   $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
     values ('00000000-0000-0000-0000-00000000000a', (select id from ids where label = 'first'),
       'guest', 'I am back', '00000000-0000-0000-0007-0000000000c1')$$,
-  'the guest can post into the reopened conversation'
+  'the guest can post into their conversation'
 );
 
 select tests.clear_authentication();

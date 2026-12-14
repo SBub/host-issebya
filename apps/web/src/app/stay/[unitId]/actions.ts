@@ -32,6 +32,13 @@ export async function startChat(unitId: string): Promise<void> {
     // The host turned chat off or the plan lost it: the page shows no chat.
     redirect(stayPath);
   }
+  if (
+    conversation.error?.code === "42501" &&
+    conversation.error.message === "a host cannot chat on their own property"
+  ) {
+    // The caller is a member of the unit's tenant: the page shows "This is your property".
+    redirect(stayPath);
+  }
   if (conversation.error) {
     throw new Error(`Could not open the conversation: ${conversation.error.message}`);
   }

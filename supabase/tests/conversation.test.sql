@@ -2,7 +2,7 @@
 -- members and the agent read and change the status of their tenant's threads; only owners delete;
 -- no caller can move a thread to another guest, tenant, or a unit of another property.
 begin;
-select plan(35);
+select plan(36);
 select tests.seed_two_tenants();
 
 -- A third conversation: guest Y on property A.
@@ -93,7 +93,7 @@ select throws_ok(
   'guest X cannot open a conversation with a status other than open'
 );
 select is_empty(
-  $$update public.conversation set status = 'closed'
+  $$update public.conversation set status = 'human'
     where id = '00000000-0000-0000-0004-00000000000a' returning id$$,
   'guest X updating their own conversation affects no row (no guest update policy)'
 );
@@ -114,7 +114,7 @@ select throws_ok(
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select is_empty(
-  $$update public.conversation set status = 'closed'
+  $$update public.conversation set status = 'waiting_for_host'
     where id = '00000000-0000-0000-0004-00000000000b' returning id$$,
   'owner A updating conversation B affects no row'
 );
@@ -126,7 +126,7 @@ select isnt_empty(
   'agent A sets conversation A to waiting_for_host'
 );
 select is_empty(
-  $$update public.conversation set status = 'closed'
+  $$update public.conversation set status = 'waiting_for_host'
     where id = '00000000-0000-0000-0004-00000000000b' returning id$$,
   'agent A updating conversation B affects no row'
 );
@@ -262,6 +262,15 @@ select is(
     where conversation_id = '00000000-0000-0000-0004-00000000000a'),
   1,
   'the turn data of conversation A survives the unit delete'
+);
+
+-- No closed status (issue #22) --------------------------------------------------------------
+select tests.clear_authentication();
+select throws_ok(
+  $$update public.conversation set status = 'closed'
+    where id = '00000000-0000-0000-0004-00000000000a'$$,
+  '23514', null,
+  'closed is refused by the status CHECK'
 );
 
 select * from finish();

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { loadMemberTenants } from "@/lib/profiles";
+import { isOwnUnit, loadMemberTenants } from "@/lib/profiles";
 import { hostHomePath, loginRedirectFor } from "@/lib/routes";
+import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { DEMO_SEED } from "./demo-seed";
 import { anonClient, localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
 
@@ -125,6 +126,14 @@ describe.skipIf(!env)("email OTP login against local Supabase", () => {
     const seenByGuest1 = await guest1.from("conversation").select("id");
     expect(seenByGuest1.data?.map((row) => row.id)).toEqual([firstConversation.data?.id]);
 
+    // A host chats normally on another tenant's unit.
+    expect((await hostB.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const hostBConversation = await hostB.rpc("ensure_conversation", {
+      property_unit_id: DEMO_SEED.chatUnitId,
+    });
+    expect(hostBConversation.error).toBeNull();
+    expect(hostBConversation.data?.tenant_id).toBe(DEMO_SEED.tenantId);
+
     // The seeded unit without chat refuses too.
     const noChat = await guest1.rpc("ensure_conversation", {
       property_unit_id: DEMO_SEED.noChatUnitId,
@@ -156,7 +165,7 @@ describe.skipIf(!env)("email OTP login against local Supabase", () => {
     expect(await loadMemberTenants(host)).toHaveLength(1);
   });
 
-  it("lets the seeded demo host log in and see the demo tenant", async () => {
+  it("lets the seeded demo host log in, see the demo tenant and never chat on their own unit", async () => {
     if (!env) return;
     await requireDemoSeed(env);
 
@@ -166,6 +175,34 @@ describe.skipIf(!env)("email OTP login against local Supabase", () => {
 
     const tenants = await loadMemberTenants(demoHost);
     expect(tenants).toEqual([{ id: DEMO_SEED.tenantId, name: "Demo Host", plan: "pro" }]);
+
+    // The same session (one OTP per email per second): the host's own unit shows "This is your
+    // property" and the database refuses them a guest conversation on it.
+    const own = await isOwnUnit(demoHost, DEMO_SEED.chatUnitId);
+    expect(own).toBe(true);
+    expect(stayChatView({ isOwnUnit: own, chatAvailable: true, hasConversation: false })).toBe(
+      "own",
+    );
+    expect(OWN_PROPERTY_TEXT).toBe("This is your property");
+
+    expect((await demoHost.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const refused = await demoHost.rpc("ensure_conversation", {
+      property_unit_id: DEMO_SEED.chatUnitId,
+    });
+    expect(refused.error?.code).toBe("42501");
+    expect(refused.error?.message).toBe("a host cannot chat on their own property");
+
+    const guest = await loginWithOtp(env, freshEmail("guest-own-unit"));
+    const guestOwn = await isOwnUnit(guest, DEMO_SEED.chatUnitId);
+    expect(guestOwn).toBe(false);
+    expect(stayChatView({ isOwnUnit: guestOwn, chatAvailable: true, hasConversation: false })).toBe(
+      "start",
+    );
+    expect((await guest.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const opened = await guest.rpc("ensure_conversation", {
+      property_unit_id: DEMO_SEED.chatUnitId,
+    });
+    expect(opened.error).toBeNull();
   });
 
   it("logs out and sends the dashboard back to login", async () => {
