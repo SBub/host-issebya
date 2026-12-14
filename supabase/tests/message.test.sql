@@ -6,6 +6,11 @@ begin;
 select plan(53);
 select tests.seed_two_tenants();
 
+-- Chat is available on unit A and unit B (issue #24: a guest insert needs it), so only the
+-- message rules decide; guest_message_chat_rules.test.sql covers the refusals.
+update public.tenant set plan = 'pro';
+update public.property_unit set chat_enabled = true;
+
 select hasnt_column(
   'public', 'message', 'turn_messages',
   'message has no turn_messages column (turn data lives in message_turn, never read by guests)'

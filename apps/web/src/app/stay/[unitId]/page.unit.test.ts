@@ -1,0 +1,122 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { OWN_PROPERTY_TEXT } from "@/lib/stay-view";
+
+const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
+
+type Result = { data: unknown; error: null };
+type Case = { chatAvailable: boolean; tables: Record<string, unknown> };
+
+const state = vi.hoisted(() => ({
+  current: { chatAvailable: true, tables: {} } as {
+    chatAvailable: boolean;
+    tables: Record<string, unknown>;
+  },
+  queried: [] as string[],
+}));
+
+// A chainable stand-in for a PostgREST query: every filter returns the chain, and both
+// maybeSingle() and awaiting the chain resolve to the table's data for the current case.
+function query(table: string) {
+  const result = (): Result => ({ data: state.current.tables[table] ?? null, error: null });
+  const chain = {
+    select: () => chain,
+    eq: () => chain,
+    order: () => chain,
+    limit: () => chain,
+    maybeSingle: async () => result(),
+    then: (resolve: (value: Result) => unknown, reject?: (reason: unknown) => unknown) =>
+      Promise.resolve(result()).then(resolve, reject),
+  };
+  return chain;
+}
+
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({
+    rpc: async (name: string) => {
+      if (name !== "get_public_unit") throw new Error(`unexpected rpc ${name}`);
+      return {
+        data: [
+          {
+            id: UNIT_ID,
+            name: "Unit A",
+            property_id: "00000000-0000-0000-0001-00000000000a",
+            property_name: "Property A",
+            chat_available: state.current.chatAvailable,
+          },
+        ],
+        error: null,
+      };
+    },
+    auth: {
+      getUser: async () => ({ data: { user: { id: "00000000-0000-0000-0000-0000000000d1" } } }),
+    },
+    from: (table: string) => {
+      state.queried.push(table);
+      return query(table);
+    },
+  }),
+}));
+
+vi.mock("./actions", () => ({ startChat: vi.fn() }));
+
+vi.mock("next/navigation", () => ({
+  notFound: () => {
+    throw new Error("NOT_FOUND");
+  },
+}));
+
+const { default: StayPage } = await import("./page");
+
+async function render(testCase: Case): Promise<string> {
+  state.current = testCase;
+  state.queried = [];
+  return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId: UNIT_ID }) }));
+}
+
+const GUEST = { id: "00000000-0000-0000-0003-0000000000d1" };
+const CONVERSATION = { id: "00000000-0000-0000-0004-00000000000a" };
+const MESSAGES = [{ id: "m1", role: "guest", content: "Hello A" }];
+
+describe("/stay/[unitId]", () => {
+  it("shows the guest's thread when chat is available", async () => {
+    const html = await render({
+      chatAvailable: true,
+      tables: { guest: GUEST, conversation: CONVERSATION, message: MESSAGES },
+    });
+    expect(html).toContain("Your conversation");
+    expect(html).toContain("Hello A");
+    expect(html).not.toContain(OWN_PROPERTY_TEXT);
+    expect(html).not.toContain("Chat with us");
+  });
+
+  it("offers to start a chat when the guest has no conversation", async () => {
+    const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
+    expect(html).toContain("Chat with us");
+    expect(html).not.toContain("Your conversation");
+  });
+
+  it("shows no chat when chat is off, even for a guest with a conversation", async () => {
+    const html = await render({
+      chatAvailable: false,
+      tables: { guest: GUEST, conversation: CONVERSATION, message: MESSAGES },
+    });
+    expect(html).not.toContain("Chat with us");
+    expect(html).not.toContain("Your conversation");
+    expect(html).not.toContain(OWN_PROPERTY_TEXT);
+    expect(state.queried).not.toContain("conversation");
+    expect(state.queried).not.toContain("message");
+  });
+
+  it("tells a member of the unit's tenant it is their property", async () => {
+    const html = await render({
+      chatAvailable: true,
+      tables: { property_unit: { id: UNIT_ID }, guest: GUEST, conversation: CONVERSATION },
+    });
+    expect(html).toContain(OWN_PROPERTY_TEXT);
+    expect(html).not.toContain("Chat with us");
+    expect(state.queried).not.toContain("guest");
+    expect(state.queried).not.toContain("conversation");
+    expect(state.queried).not.toContain("message");
+  });
+});
