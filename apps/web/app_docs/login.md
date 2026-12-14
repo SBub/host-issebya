@@ -4,6 +4,7 @@
 
 - specs/issue-8-adw-69444818-sdlc_planner-web-app-email-otp-login.md
 - specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md
+- specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md
 
 ## Overview
 

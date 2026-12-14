@@ -9,6 +9,7 @@
 - `specs/issue-11-adw-c78ba7ef-sdlc_planner-close-guest-side-rls-holes.md`
 - `specs/patch/patch-adw-c78ba7ef-update-guest-rls-feature-docs.md`
 - `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
+- `specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md`
 
 ## Overview
 
