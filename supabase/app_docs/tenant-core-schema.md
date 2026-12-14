@@ -6,6 +6,7 @@
 
 - `specs/issue-1-adw-b827ac78-sdlc_planner-tenant-core-schema-rls-tests.md`
 - `specs/issue-6-adw-6d57bca7-sdlc_planner-lock-billing-immutable-tenant-owners.md`
+- `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
 
 ## Overview
 
@@ -79,6 +80,12 @@ Enforced by the database, independently of any application code:
   demotes or deletes every owner is refused too. Deleting the tenant itself still cascades to its
   memberships. Consequence: deleting the `auth.users` row of a tenant's only owner fails; transfer
   ownership or delete the tenant first.
+- A login owns at most one tenant. The partial unique index
+  `tenant_member_one_owned_tenant_per_user_key` on `tenant_member (user_id) where role = 'owner'`
+  enforces it; staff memberships are unconstrained. `public.create_tenant` checks first and
+  raises 23505 "this login already owns a tenant"; under a race the index raises the same errcode
+  and the whole call rolls back, so no orphan tenant is left (migration
+  `20261214081135_host_profiles_chat_opt_in.sql`).
 
 ## Adding a new tenant table
 
@@ -97,6 +104,10 @@ Enforced by the database, independently of any application code:
 9. A new `supabase/tests/<table>.test.sql` copying the structure of `property_unit.test.sql`:
    cross-tenant select, insert, update and move; anon and a stranger; staff limits; each UNIQUE
    and check constraint.
+
+`supabase/tests/one_owned_tenant.test.sql` covers the one owned tenant per login rule (a second
+`create_tenant` and a second owner row refused, staff rows allowed); `create_tenant.test.sql` and
+`tenant_invariants.test.sql` were adapted to it.
 
 `supabase/tests/rls_enabled.test.sql` fails for any table in `public` without RLS, for any
 policy opened to `anon` or `public`, and for any `public` table with a `tenant_id` column that

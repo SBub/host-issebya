@@ -8,6 +8,7 @@
 - `specs/patch/patch-adw-97c60f3d-add-guest-conversation-docs.md`
 - `specs/issue-11-adw-c78ba7ef-sdlc_planner-close-guest-side-rls-holes.md`
 - `specs/patch/patch-adw-c78ba7ef-update-guest-rls-feature-docs.md`
+- `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
 
 ## Overview
 
@@ -29,6 +30,8 @@ Migrations, in order:
 - `supabase/migrations/20261213154207_close_guest_side_holes.sql`: moves agent turn data to
   `message_turn`, narrows the guest message insert and the agent memory policies, adds the
   content, assistant-reply and unit-type CHECKs and the unit-delete SET NULL.
+- `supabase/migrations/20261214081135_host_profiles_chat_opt_in.sql`: chat availability per unit,
+  the reply trigger and reopening a closed conversation (issue #19, see below).
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
@@ -133,7 +136,7 @@ policy has both `using` and `with check`.
 | `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                                               | select                                                                    |
 | `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                   | select guests with a conversation in its tenant                           |
 | `guest_memory`  | select                                             | delete      | none                                                                                                                                               | select; insert, update only for a guest with a conversation in its tenant |
-| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`                                                                                                      | select, update                                                            |
+| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'` and a unit with chat available                                                                       | select, update                                                            |
 | `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'`, own conversation not `closed`, `reply_to_message_id` null, `read_at` null, `created_at = now()` | select; insert with `role = 'assistant'`                                  |
 | `message_turn`  | select                                             | -           | none                                                                                                                                               | select; insert for an `assistant` message of its tenant                   |
 | `kb_document`   | select, insert, update                             | delete      | none                                                                                                                                               | select                                                                    |
@@ -147,6 +150,9 @@ policy has both `using` and `with check`.
   the transaction start time, so a defaulted insert passes and a guest can neither backdate a
   message nor make it arrive already read (`read_at` null).
 - A guest cannot post into a `closed` conversation.
+- The guest conversation insert (`conversation_insert_guest`) requires the caller's own
+  `guest_id`, `status = 'open'`, `property_unit_id is not null` and
+  `public.unit_chat_available(property_unit_id)` (migration `20261214081135`).
 - The agent `guest_memory` insert and update policies check `conversation` for a thread of that
   guest in the agent's tenant. There is no recursion: `conversation` policies never read
   `guest_memory`.
@@ -205,6 +211,36 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 - Agent write access to `kb_document` embeddings (decide in M1 whether the embedding job uses the
   agent token or the service role).
 
+## Chat availability, reply rule and reopen (migration 20261214081135)
+
+`supabase/migrations/20261214081135_host_profiles_chat_opt_in.sql` (issue #19):
+
+- One owned tenant per login (item 3) is documented in `tenant-core-schema.md`.
+- Chat opt-in per unit (item 4):
+  - `property_unit.chat_enabled boolean not null default false`. No grant change: owners and
+    staff flip it through the existing `property_unit_update_member` policy.
+  - `public.unit_chat_available(uuid)`: `security definer`, `search_path = ''`, granted to `anon`
+    and `authenticated`. True only for an enabled unit of a tenant whose plan is not `free`; false
+    for an unknown unit. It returns one boolean for one id and lists nothing, so a guest (who
+    cannot read `property_unit` or `tenant`) learns nothing else.
+  - `public.get_public_unit` also returns `chat_available`. The return type changed, so it was
+    dropped and recreated (same grants).
+  - `public.ensure_conversation` raises 42501 "chat is not available for this unit" for a unit
+    without chat available.
+  - `conversation_insert_guest` now also requires `property_unit_id is not null` and
+    `public.unit_chat_available(property_unit_id)`, so a direct PostgREST insert cannot bypass the
+    check in `ensure_conversation`.
+- A reply points at a guest message (item 8): the trigger `message_reply_to_guest_message`
+  (`private.ensure_reply_to_guest_message()`, before insert or update of `reply_to_message_id` on
+  `message`) raises 23514 "a reply must point at a guest message" when the target is not a
+  `guest` message. It is security invoker on purpose: RLS limits it to the caller's own tenant, so
+  it never reveals another tenant's rows, and a cross-tenant attempt still fails with the RLS 42501. A target missing from that conversation hits the composite foreign key (23503).
+- Reopen a closed conversation (item 9): `private.reopen_closed_conversation(uuid)` is security
+  definer on purpose: guests have no conversation UPDATE policy and must not get one (it would
+  let them set `human` or `waiting_for_host`). It only turns the caller's own `closed` thread back
+  to `open`. `ensure_conversation` calls it when the existing thread is `closed`; `human` and
+  `waiting_for_host` stay as they are.
+
 ## Tests
 
 `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` now also creates:
@@ -262,6 +298,15 @@ New test files:
 `rls_enabled.test.sql` gains a catalog check: every `public` table with a `tenant_id` column has
 its `<table>_tenant_id_immutable` trigger. It and `agent_token.test.sql` cover `message_turn`.
 `property_unit.test.sql` (part 1) gains a line: `type = 'castle'` is refused.
+
+Migration `20261214081135` adds `chat_availability.test.sql`: `chat_enabled` defaults to false;
+`unit_chat_available` and `get_public_unit.chat_available` over flag and plan, for `anon` and an
+unknown unit; `ensure_conversation` and a direct guest insert (also one without a unit) refused
+for a unit without chat; owners and staff flip `chat_enabled` only in their own tenant and never
+the plan; the function is security definer with an empty `search_path`. Adapted files:
+`conversation.test.sql`, `ensure_conversation.test.sql` (reopening a `closed` conversation while
+`human` and `waiting_for_host` stay), `get_public_unit.test.sql` (`chat_available`) and
+`message.test.sql` (the reply trigger).
 
 ## Running the tests
 

@@ -48,14 +48,18 @@ procedures, not code documentation) and anything gitignored.
     - When writing a pgTAP isolation test or touching `supabase/tests/00000-test-helpers.sql`
     - When calling `create_tenant` or deciding what owners versus staff may do
     - When updating `tenant.plan` or `stripe_account_id`, changing a `tenant_id`, or removing or demoting a tenant owner
+    - When a login could own a second tenant (one owned tenant per login, `create_tenant` 23505)
 - `supabase/app_docs/guest-conversation-agent-rls.md`
   - Conditions:
     - When adding or changing a policy for guests or agent runs, or a table guests or the agent touch
     - When minting or using the agent token or writing `tests.authenticate_as_agent` tests
     - When inserting messages, conversations or knowledge base entries (idempotency UNIQUEs, append-only messages)
     - When reading or writing `message_turn` (agent turn data)
-- `apps/web/app_docs/login.md` - when calling or changing `get_public_unit`, `ensure_guest`,
-  `ensure_conversation` or `private.unit_location` (migration `20261213161036_web_login_functions.sql`).
+    - When touching chat availability (`chat_enabled`, `unit_chat_available`, `conversation_insert_guest`)
+    - When changing the reply trigger or reopening a conversation
+- `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
+  `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
+  `20261213161036_web_login_functions.sql` and `20261214081135_host_profiles_chat_opt_in.sql`).
 
 ## apps/web
 
@@ -65,6 +69,9 @@ procedures, not code documentation) and anything gitignored.
     - When changing login, the session or the proxy (`src/proxy.ts`, `src/lib/supabase/`)
     - When calling `ensure_guest`, `ensure_conversation` or `get_public_unit`
     - When adding a public read path for unit or property data
+    - When changing host or guest profile routing, the account menu, `/host/start`, `/chats` or `src/lib/routes.ts`
+    - When running or changing `admin:set-plan`
+    - When using or changing the demo seed (`supabase/seed.sql`)
 
 ## apps/guest-communication-agent
 
