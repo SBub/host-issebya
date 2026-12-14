@@ -414,6 +414,12 @@ Rules:
   `tenant_id` and no `sub`, and policies call `private.agent_tenant_id()`, which ignores the claim
   whenever `sub` is present. Minting the token is M1 work. See
   `supabase/app_docs/guest-conversation-agent-rls.md`.
+- Decision (M1.3): the agent token is narrowed to one conversation. It carries `tenant_id` and
+  `conversation_id`; agent policies on `conversation`, `message`, `message_turn` and
+  `guest_memory` also require the row to belong to that conversation (or its guest, for
+  memory). Tenant-wide data the agent needs (tenant, property, units, knowledge base) stays
+  readable by `tenant_id`. A bug or a prompt injection in one chat then cannot read another
+  guest's thread of the same host.
 - Views for the frontend (public listing data without secret columns). Supabase views run with
   the owner's rights and skip RLS unless created `WITH (security_invoker = true)`; always set it.
 - The anon key cannot serve background jobs: anon has no identity, so tenant policies return
