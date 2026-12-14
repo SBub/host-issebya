@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it } from "vitest";
+import { sendGuestMessage } from "@/lib/guest-messages";
+import { DEMO_SEED } from "./demo-seed";
+import { anonClient, localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
+
+const env = await localSupabase();
+if (!env) {
+  console.warn(
+    "Skipping guest message integration test: local Supabase is not running (yarn supabase start)",
+  );
+}
+
+const REALTIME_WAIT_MS = 10_000;
+const SILENCE_MS = 2_000;
+
+function freshEmail(role: string): string {
+  return `${role}-${randomUUID()}@test.local`;
+}
+
+async function requireDemoSeed(stack: LocalSupabase): Promise<void> {
+  const seeded = await anonClient(stack).rpc("get_public_unit", {
+    unit_id: DEMO_SEED.chatUnitId,
+  });
+  if (seeded.error || !Array.isArray(seeded.data) || seeded.data.length === 0) {
+    throw new Error(
+      "The demo seed is missing: run yarn supabase db reset to load supabase/seed.sql",
+    );
+  }
+}
+
+async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return check();
+}
+
+// Subscribes as the client's user to message inserts of one conversation and collects the ids.
+async function subscribeToInserts(
+  client: SupabaseClient,
+  conversationId: string,
+  received: string[],
+): Promise<RealtimeChannel> {
+  const { data } = await client.auth.getSession();
+  if (!data.session) {
+    throw new Error("The client has no session");
+  }
+  await client.realtime.setAuth(data.session.access_token);
+  return new Promise((resolve, reject) => {
+    const channel = client
+      .channel(`message:${conversationId}:${randomUUID()}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "message",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => received.push((payload.new as { id: string }).id),
+      )
+      .subscribe((status, error) => {
+        if (status === "SUBSCRIBED") resolve(channel);
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          reject(error ?? new Error(`Realtime subscription ${status}`));
+        }
+      });
+  });
+}
+
+describe.skipIf(!env)("guest messages against local Supabase", () => {
+  it("saves a message once per client id and keeps other guests out, also on Realtime", async () => {
+    if (!env) return;
+    await requireDemoSeed(env);
+
+    const guest1 = await loginWithOtp(env, freshEmail("guest-msg-1"));
+    expect((await guest1.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const conversation = await guest1.rpc("ensure_conversation", {
+      property_unit_id: DEMO_SEED.chatUnitId,
+    });
+    expect(conversation.error).toBeNull();
+    const conversationId = conversation.data?.id as string;
+
+    // The same client id twice: one message, the same id and created_at.
+    const clientA = randomUUID();
+    const first = await sendGuestMessage(guest1, {
+      conversationId,
+      clientMessageId: clientA,
+      content: "Hello",
+    });
+    const retry = await sendGuestMessage(guest1, {
+      conversationId,
+      clientMessageId: clientA,
+      content: "Hello",
+    });
+    expect(first.status).toBe("sent");
+    expect(retry).toEqual(first);
+    const stored = await guest1.from("message").select("id").eq("client_message_id", clientA);
+    expect(stored.error).toBeNull();
+    expect(stored.data).toHaveLength(1);
+
+    // Two client ids: two messages.
+    const clientB = randomUUID();
+    const clientC = randomUUID();
+    const b = await sendGuestMessage(guest1, {
+      conversationId,
+      clientMessageId: clientB,
+      content: "One",
+    });
+    const c = await sendGuestMessage(guest1, {
+      conversationId,
+      clientMessageId: clientC,
+      content: "Two",
+    });
+    expect(b.status).toBe("sent");
+    expect(c.status).toBe("sent");
+    expect(b.status === "sent" && c.status === "sent" && b.id !== c.id).toBe(true);
+    const both = await guest1
+      .from("message")
+      .select("id")
+      .in("client_message_id", [clientB, clientC]);
+    expect(both.data).toHaveLength(2);
+
+    // Guest 2 cannot read or write guest 1's conversation.
+    const guest2 = await loginWithOtp(env, freshEmail("guest-msg-2"));
+    expect((await guest2.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const foreign = await guest2.from("message").select("id").eq("conversation_id", conversationId);
+    expect(foreign.error).toBeNull();
+    expect(foreign.data).toEqual([]);
+    expect(
+      await sendGuestMessage(guest2, {
+        conversationId,
+        clientMessageId: randomUUID(),
+        content: "Not mine",
+      }),
+    ).toEqual({ status: "refused" });
+
+    // Realtime: the owner's subscriber (the control) receives the insert, guest 2's does not.
+    const ownerReceived: string[] = [];
+    const strangerReceived: string[] = [];
+    const channels: [SupabaseClient, RealtimeChannel][] = [];
+    try {
+      channels.push([guest1, await subscribeToInserts(guest1, conversationId, ownerReceived)]);
+      channels.push([guest2, await subscribeToInserts(guest2, conversationId, strangerReceived)]);
+
+      // Realtime starts reading changes lazily on the first subscription after a restart, so an
+      // insert right after SUBSCRIBED can be missed. Send until the owner's channel is live.
+      const send = async (content: string): Promise<string> => {
+        const result = await sendGuestMessage(guest1, {
+          conversationId,
+          clientMessageId: randomUUID(),
+          content,
+        });
+        if (result.status !== "sent") throw new Error(`Not sent: ${content}`);
+        return result.id;
+      };
+      const deadline = Date.now() + REALTIME_WAIT_MS * 2;
+      let warm = false;
+      while (!warm && Date.now() < deadline) {
+        await send("Warm-up");
+        warm = await waitFor(() => ownerReceived.length > 0, 1_000);
+      }
+      expect(warm).toBe(true);
+
+      const liveId = await send("Live");
+      expect(await waitFor(() => ownerReceived.includes(liveId), REALTIME_WAIT_MS)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, SILENCE_MS));
+      expect(strangerReceived).toEqual([]);
+    } finally {
+      for (const [client, channel] of channels) {
+        await client.removeChannel(channel);
+      }
+    }
+  });
+});

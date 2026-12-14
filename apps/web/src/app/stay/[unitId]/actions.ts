@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
+import { sendGuestMessage, type SendMessageResult } from "@/lib/guest-messages";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 
@@ -36,4 +37,22 @@ export async function startChat(unitId: string): Promise<void> {
 
   revalidatePath(stayPath);
   redirect(stayPath);
+}
+
+// Saves a guest message as the logged-in user. The browser makes clientMessageId once and sends
+// it again on every retry, so a retry returns the stored message instead of a duplicate. No
+// revalidatePath: the thread updates from the result and from Realtime.
+export async function sendMessage(
+  conversationId: string,
+  clientMessageId: string,
+  content: string,
+): Promise<SendMessageResult> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { status: "refused" };
+  }
+  return sendGuestMessage(supabase, { conversationId, clientMessageId, content });
 }

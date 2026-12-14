@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { OWN_PROPERTY_TEXT } from "@/lib/stay-view";
+import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT } from "@/lib/stay-view";
 
 const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 
@@ -68,7 +68,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-vi.mock("@/app/stay/[unitId]/actions", () => ({ startChat: vi.fn() }));
+vi.mock("@/app/stay/[unitId]/actions", () => ({ startChat: vi.fn(), sendMessage: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -86,7 +86,16 @@ async function render(testCase: Case): Promise<string> {
 
 const GUEST = { id: "00000000-0000-0000-0003-0000000000d1" };
 const CONVERSATION = { id: "00000000-0000-0000-0004-00000000000a" };
-const MESSAGES = [{ id: "m1", role: "guest", content: "Hello A" }];
+const MESSAGES = [
+  {
+    id: "m1",
+    role: "guest",
+    content: "Hello A",
+    created_at: "2026-12-14T10:00:00Z",
+    client_message_id: "00000000-0000-0000-0007-00000000000a",
+  },
+];
+const SEND_BUTTON = '<button type="submit">Send</button>';
 
 describe("/stay/[unitId]", () => {
   it("shows the public unit fields and no secret", async () => {
@@ -116,6 +125,11 @@ describe("/stay/[unitId]", () => {
     });
     expect(html).toContain("Your conversation");
     expect(html).toContain("Hello A");
+    expect(html).toContain("<textarea");
+    expect(html).toContain(SEND_BUTTON);
+    expect(html).not.toContain("disabled");
+    expect(html).not.toContain("Chat arrives in M1");
+    expect(html).not.toContain(CHAT_OFF_TEXT);
     expect(html).not.toContain(OWN_PROPERTY_TEXT);
     expect(html).not.toContain("Chat with us");
   });
@@ -126,15 +140,27 @@ describe("/stay/[unitId]", () => {
     expect(html).not.toContain("Your conversation");
   });
 
-  it("shows no chat when chat is off, even for a guest with a conversation", async () => {
+  it("shows past messages read-only when chat is off", async () => {
     const html = await render({
       chatAvailable: false,
       tables: { guest: GUEST, conversation: CONVERSATION, message: MESSAGES },
     });
+    expect(html).toContain("Hello A");
+    expect(html).toContain(CHAT_OFF_TEXT);
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain(SEND_BUTTON);
     expect(html).not.toContain("Chat with us");
-    expect(html).not.toContain("Your conversation");
     expect(html).not.toContain(OWN_PROPERTY_TEXT);
-    expect(state.queried).not.toContain("conversation");
+    expect(state.queried).toContain("conversation");
+    expect(state.queried).toContain("message");
+  });
+
+  it("shows no chat when chat is off and the guest has no conversation", async () => {
+    const html = await render({ chatAvailable: false, tables: { guest: GUEST } });
+    expect(html).not.toContain("Your conversation");
+    expect(html).not.toContain(CHAT_OFF_TEXT);
+    expect(html).not.toContain("Chat with us");
+    expect(html).not.toContain("<textarea");
     expect(state.queried).not.toContain("message");
   });
 

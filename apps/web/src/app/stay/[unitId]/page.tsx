@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
-import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
+import type { MessageRow } from "@/lib/chat-thread";
+import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
 import { startChat } from "@/app/stay/[unitId]/actions";
+import { ChatThread } from "@/app/stay/[unitId]/chat-thread";
 
 type PublicUnit = {
   id: string;
@@ -46,8 +48,9 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   // Members of the unit's tenant never chat on it, so their guest reads are skipped.
   const ownUnit = user ? await isOwnUnit(supabase, unit.id) : false;
 
+  // A guest's thread is loaded even with chat off, so past messages stay visible read-only.
   let conversationId: string | null = null;
-  if (user && !ownUnit && unit.chat_available) {
+  if (user && !ownUnit) {
     const guest = await loadGuestProfile(supabase, user.id);
     if (guest) {
       // The guest_id filter picks the caller's own thread among those RLS lets them read.
@@ -61,13 +64,14 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
     }
   }
 
-  let messages: { id: string; role: string; content: string }[] = [];
+  let messages: MessageRow[] = [];
   if (conversationId) {
     const { data } = await supabase
       .from("message")
-      .select("id, role, content")
+      .select("id, role, content, created_at, client_message_id")
       .eq("conversation_id", conversationId)
-      .order("created_at");
+      .order("created_at")
+      .order("id");
     messages = data ?? [];
   }
 
@@ -108,25 +112,18 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
 
       {view === "own" ? <p>{OWN_PROPERTY_TEXT}</p> : null}
 
-      {view === "thread" ? (
+      {view === "thread" && conversationId ? (
         <section>
           <h2>Your conversation</h2>
-          {messages.length > 0 ? (
-            <ul>
-              {messages.map((message) => (
-                <li key={message.id}>
-                  {message.role}: {message.content}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No messages yet.</p>
-          )}
-          <textarea disabled aria-label="Message" placeholder="Chat arrives in M1" />
-          <button type="button" disabled>
-            Send
-          </button>
-          <p>Chat arrives in M1.</p>
+          <ChatThread conversationId={conversationId} initialMessages={messages} canSend />
+        </section>
+      ) : null}
+
+      {view === "history" && conversationId ? (
+        <section>
+          <h2>Your conversation</h2>
+          <ChatThread conversationId={conversationId} initialMessages={messages} canSend={false} />
+          <p>{CHAT_OFF_TEXT}</p>
         </section>
       ) : null}
 

@@ -83,6 +83,11 @@ procedures, not code documentation) and anything gitignored.
   - Conditions:
     - When adding or moving files under `apps/web/src/` and choosing import paths
     - When a lint error reports a restricted relative import, or when changing `apps/web/eslint.config.mjs`
+- `apps/web/app_docs/guest-messages.md`
+  - Conditions:
+    - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/stay/[unitId]`
+    - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
+    - When changing the `history` (read-only thread) view of the stay page
 
 ## apps/guest-communication-agent
 

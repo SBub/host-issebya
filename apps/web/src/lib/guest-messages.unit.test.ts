@@ -1,0 +1,88 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it, vi } from "vitest";
+import { GUEST_MESSAGE_MAX_LENGTH, sendGuestMessage } from "@/lib/guest-messages";
+
+const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
+const CLIENT_ID = "00000000-0000-0000-0008-000000000001";
+
+type RpcResult = { data: unknown; error: { code?: string; message: string } | null };
+
+function client(result: RpcResult) {
+  const rpc = vi.fn(async () => result);
+  return { supabase: { rpc } as unknown as SupabaseClient, rpc };
+}
+
+const STORED = { data: { id: "m1", created_at: "2026-12-14T10:00:00Z" }, error: null };
+
+describe("sendGuestMessage", () => {
+  it.each([
+    [
+      "a bad conversation id",
+      { conversationId: "nope", clientMessageId: CLIENT_ID, content: "Hi" },
+    ],
+    ["a bad client id", { conversationId: CONVERSATION_ID, clientMessageId: "x", content: "Hi" }],
+    [
+      "blank content",
+      { conversationId: CONVERSATION_ID, clientMessageId: CLIENT_ID, content: "  " },
+    ],
+    [
+      "content over the limit",
+      {
+        conversationId: CONVERSATION_ID,
+        clientMessageId: CLIENT_ID,
+        content: "a".repeat(GUEST_MESSAGE_MAX_LENGTH + 1),
+      },
+    ],
+  ])("refuses %s without calling Postgres", async (_label, input) => {
+    const { supabase, rpc } = client(STORED);
+    expect(await sendGuestMessage(supabase, input)).toEqual({ status: "refused" });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("sends exactly the ids and the trimmed content, never a tenant_id", async () => {
+    const { supabase, rpc } = client(STORED);
+    await sendGuestMessage(supabase, {
+      conversationId: CONVERSATION_ID,
+      clientMessageId: CLIENT_ID,
+      content: "  Hello  ",
+    });
+    expect(rpc).toHaveBeenCalledWith("send_guest_message", {
+      conversation_id: CONVERSATION_ID,
+      client_message_id: CLIENT_ID,
+      content: "Hello",
+    });
+  });
+
+  it("maps 42501 to refused", async () => {
+    const { supabase } = client({ data: null, error: { code: "42501", message: "no" } });
+    expect(
+      await sendGuestMessage(supabase, {
+        conversationId: CONVERSATION_ID,
+        clientMessageId: CLIENT_ID,
+        content: "Hi",
+      }),
+    ).toEqual({ status: "refused" });
+  });
+
+  it("throws on any other error", async () => {
+    const { supabase } = client({ data: null, error: { code: "23514", message: "check" } });
+    await expect(
+      sendGuestMessage(supabase, {
+        conversationId: CONVERSATION_ID,
+        clientMessageId: CLIENT_ID,
+        content: "Hi",
+      }),
+    ).rejects.toThrow("Could not send the message: check");
+  });
+
+  it("returns the stored id and created_at", async () => {
+    const { supabase } = client(STORED);
+    expect(
+      await sendGuestMessage(supabase, {
+        conversationId: CONVERSATION_ID,
+        clientMessageId: CLIENT_ID,
+        content: "Hi",
+      }),
+    ).toEqual({ status: "sent", id: "m1", createdAt: "2026-12-14T10:00:00Z" });
+  });
+});
