@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-26-adw-fdfdfa55-sdlc_planner-host-edits-property-units-kb.md
+- specs/issue-29-adw-4a5aab06-sdlc_planner-fix-reload-after-save-conflict.md
 
 ## Overview
 
