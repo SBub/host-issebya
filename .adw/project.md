@@ -43,6 +43,11 @@ From the worktree root, in order. The main checkout is two directories up from `
    (root, ADW configuration), `apps/guest-communication-agent/.env.development` and
    `apps/web/.env.development`. Never copy `.env.example`; never invent a value for a missing
    file, report it.
+   Also copy `supabase/signing_keys.json` (the local ES256 agent signing key, gitignored, never
+   committed) when it exists there; if it does not, report it. `supabase/config.toml` points
+   `[auth] signing_keys_path` at it, and every `yarn supabase` command fails while it is missing.
+   To make one: `echo '[]' > supabase/signing_keys.json` then
+   `yarn supabase gen signing-key --algorithm ES256` (answer yes to overwrite).
 2. `yarn install --immutable` (`postinstall` runs `lefthook install`).
 3. Verify with `yarn turbo run build` (unfiltered).
 
@@ -69,7 +74,9 @@ project's own local Docker database (`project_id = "host-issebya"`, ports 5453x)
 real data. Leave it running at the end.
 
 Test layers a plan may use: `*.unit.test.ts` (Vitest, pure logic), `*.integration.test.ts`
-(Vitest in `apps/web`, against the local Supabase; skipped when it is not running),
+(Vitest in `apps/web` and `apps/guest-communication-agent`, against the local Supabase; skipped
+when it is not running, and in `apps/guest-communication-agent` also when the running stack does
+not publish the `kid` of `supabase/signing_keys.json`),
 `supabase/tests/*.test.sql` (pgTAP: schema, constraints, RLS and tenant isolation). Design rule: a new table is not done until
 it has its isolation tests (see the testing plan in `docs/design/multi-tenant.md`).
 

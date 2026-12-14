@@ -19,6 +19,8 @@ loop, the durability model, where and why humans intercept the agent, how
 generated code is sandboxed, and how the whole thing is evaluated before it
 ships.
 
+`src/tenant-agent/` is the multi-tenant guest reply agent (agent token, `guest-reply` and its sweeper); see `app_docs/tenant-agent-guest-reply.md`.
+
 ## Setup and running
 
 See the repo root `README.md` for install, environment variables, and how to

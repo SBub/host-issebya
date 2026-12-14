@@ -28,7 +28,9 @@ select results_eq(
   'staff A reads only the memory of tenant A'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select results_eq(
   $$select tenant_id, guest_id from public.guest_memory$$,
   $$values ('00000000-0000-0000-0000-00000000000a'::uuid, '00000000-0000-0000-0003-0000000000d1'::uuid)$$,
@@ -45,7 +47,9 @@ select tests.authenticate_as_anon();
 select is_empty($$select guest_id from public.guest_memory$$, 'anon reads no memory');
 
 -- Agent writes -------------------------------------------------------------------------------
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-0000000000ab'
+);
 select lives_ok(
   $$insert into public.guest_memory (tenant_id, guest_id, preferences_summary)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0003-0000000000d2', 'Late arrival')$$,
@@ -62,6 +66,9 @@ select is_empty(
     where tenant_id = '00000000-0000-0000-0000-00000000000b' returning guest_id$$,
   'agent A updating memory of tenant B affects no row'
 );
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select isnt_empty(
   $$update public.guest_memory set preferences_summary = 'Likes tea'
     where tenant_id = '00000000-0000-0000-0000-00000000000a'
@@ -77,7 +84,9 @@ select throws_ok(
 );
 
 -- Guest X never talked to tenant B: its agent writes no memory about them.
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b'
+);
 select throws_ok(
   $$insert into public.guest_memory (tenant_id, guest_id, preferences_summary)
     values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0003-0000000000d1', 'Spy')$$,
@@ -88,7 +97,9 @@ select throws_ok(
 select tests.clear_authentication();
 insert into public.guest_memory (tenant_id, guest_id, preferences_summary)
 values ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0003-0000000000d1', 'Planted');
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b'
+);
 select is_empty(
   $$update public.guest_memory set preferences_summary = 'Spy'
     where tenant_id = '00000000-0000-0000-0000-00000000000b'

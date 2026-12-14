@@ -69,7 +69,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   if (conversationId) {
     const { data } = await supabase
       .from("message")
-      .select("id, role, content, created_at, client_message_id")
+      .select("id, role, content, created_at, client_message_id, reply_to_message_id")
       .eq("conversation_id", conversationId)
       .order("created_at")
       .order("id");

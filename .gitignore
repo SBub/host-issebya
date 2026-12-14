@@ -19,6 +19,8 @@ dist/
 .env
 .env.development
 .env.production
+# local ES256 JWT signing key (supabase gen signing-key); a private key, never committed
+supabase/signing_keys.json
 *.db
 *.db-*
 *.duckdb

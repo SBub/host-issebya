@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-28-adw-595c6452-sdlc_planner-guest-send-message-realtime.md
+- specs/issue-32-adw-4f931f8c-sdlc_planner-guest-reply-agent-token.md
 
 ## Overview
 
@@ -40,17 +41,33 @@ clientMessageId, content)`; refuses without a session; no `revalidatePath`.
 - `apps/web/src/app/stay/[unitId]/page.tsx` and `src/lib/stay-view.ts`: the page now loads the
   guest's thread even when chat is off. New view `history` shows past messages read-only with
   `CHAT_OFF_TEXT`; `thread` shows the message box.
+- `apps/web/src/lib/agent-events.ts` (issue #32): after `send_guest_message` returns the stored
+  row, `sendMessage` (`actions.ts`) calls `notifyGuestMessage`, which sends
+  `tenant-agent/guest-message.sent` with id `msg-<message_id>` and data `{tenant_id,
+conversation_id, message_id}`; `tenant_id` comes from the stored row, never the browser. It is
+  sent on every `sent` result, so a retry re-sends the same id and Inngest drops the duplicate;
+  nothing is sent on `refused`. The browser result stays `{status, id, createdAt}`. A send error
+  is logged with ids only and swallowed: the message is stored and the GCA sweeper re-sends it
+  within about 3 minutes. The event name and id rule are duplicated in
+  `apps/guest-communication-agent/src/tenant-agent/events.ts`; change both together.
+- Reply indicator (issue #32): `replyIndicator(messages, waitingSince, now)` in
+  `src/lib/chat-thread.ts` returns `typing` ("Typing...", `TYPING_TEXT`) from Send or Retry until
+  an assistant row whose `reply_to_message_id` is the last guest message arrives, `slow` ("Taking
+  longer than usual.", `SLOW_REPLY_TEXT`) after `SLOW_REPLY_AFTER_MS` (60 seconds), and null on
+  page load or after a failed or refused send. `page.tsx` loads `reply_to_message_id` and Realtime
+  rows carry it; `chat-thread.tsx` holds `waitingSince` and one timer for the 60 second switch.
 
 ## How to Use
 
 1. Log in as a guest, open `/stay/<unitId>` of a unit with chat on and press "Chat with us".
 2. Type a message and press Send. It shows "Sending..." and then the stored message.
 3. If it fails, press Retry: the same client message id is sent again, so no duplicate is saved.
-4. If chat was turned off, "Not sent: chat is not available for this unit right now." appears.
+   . The assistant's reply appears live; "Typing..." shows until then.
 
 ## Configuration
 
-No new environment variable. Realtime must be enabled in local Supabase (the default).
+`INNGEST_EVENT_KEY` (server only, production) and `INNGEST_DEV=1` (local) in
+`apps/web/.env.development`; never `NEXT_PUBLIC_`. Realtime must be enabled in local Supabase (the default).
 
 ## Testing
 
@@ -59,8 +76,12 @@ No new environment variable. Realtime must be enabled in local Supabase (the def
 - `apps/web/src/lib/guest-messages.unit.test.ts`, `chat-thread.unit.test.ts`, the `actions` and
   `page` unit tests under `src/app/stay/[unitId]/`.
 - `apps/web/tests/integration/guest-messages.integration.test.ts` (against local Supabase).
+- `apps/web/src/lib/agent-events.unit.test.ts` (issue #32) and the extended `actions`,
+  `guest-messages` and `chat-thread` unit tests (event sent once per `sent` result, the reply
+  indicator).
 
 ## Notes
 
-- The agent's reply path is not part of this feature; only guest messages are written here.
+- The reply itself is written by the GCA `guest-reply` function, see
+  `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`.
 - The UI is unstyled markup, like the rest of the stay page.

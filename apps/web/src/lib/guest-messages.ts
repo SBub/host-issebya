@@ -3,10 +3,17 @@ import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { isUuid } from "@/lib/uuid";
 
+// What the browser gets back from the server action.
 export type SendMessageResult =
   { status: "sent"; id: string; createdAt: string } | { status: "refused" };
 
-type StoredMessage = { id: string; created_at: string };
+// What the server action gets: the stored row's ids too, for the agent event. tenantId never goes
+// back to the browser.
+export type SendGuestMessageOutcome =
+  | { status: "sent"; id: string; createdAt: string; tenantId: string; conversationId: string }
+  | { status: "refused" };
+
+type StoredMessage = { id: string; created_at: string; tenant_id: string; conversation_id: string };
 
 // Saves a guest message once per (conversationId, clientMessageId) through send_guest_message,
 // as the user of the given client. Only the ids and the content leave the app; the database
@@ -15,7 +22,7 @@ type StoredMessage = { id: string; created_at: string };
 export async function sendGuestMessage(
   supabase: SupabaseClient,
   input: { conversationId: string; clientMessageId: string; content: string },
-): Promise<SendMessageResult> {
+): Promise<SendGuestMessageOutcome> {
   const content = input.content.trim();
   if (
     !isUuid(input.conversationId) ||
@@ -41,5 +48,11 @@ export async function sendGuestMessage(
   if (!row?.id) {
     return { status: "refused" };
   }
-  return { status: "sent", id: row.id, createdAt: row.created_at };
+  return {
+    status: "sent",
+    id: row.id,
+    createdAt: row.created_at,
+    tenantId: row.tenant_id,
+    conversationId: row.conversation_id,
+  };
 }

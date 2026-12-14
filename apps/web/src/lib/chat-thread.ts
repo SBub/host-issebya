@@ -9,6 +9,7 @@ export type MessageRow = {
   content: string;
   created_at: string;
   client_message_id: string | null;
+  reply_to_message_id: string | null;
 };
 
 export type MessageStatus = "sent" | "sending" | "failed" | "refused";
@@ -17,6 +18,7 @@ export type ThreadMessage = {
   key: string;
   id: string | null;
   clientMessageId: string | null;
+  replyToMessageId: string | null;
   role: string;
   content: string;
   createdAt: string | null;
@@ -40,6 +42,12 @@ export const STATUS_TEXT: Record<MessageStatus, string | null> = {
 
 export const RETRY_TEXT = "Retry";
 
+export const TYPING_TEXT = "Typing...";
+export const SLOW_REPLY_TEXT = "Taking longer than usual.";
+export const SLOW_REPLY_AFTER_MS = 60_000;
+
+export type ReplyIndicator = "typing" | "slow" | null;
+
 // A new id per message the guest types, made once on Send and reused on every retry.
 export function newClientMessageId(): string {
   return crypto.randomUUID();
@@ -50,6 +58,7 @@ function fromRow(row: MessageRow): ThreadMessage {
     key: row.id,
     id: row.id,
     clientMessageId: row.client_message_id,
+    replyToMessageId: row.reply_to_message_id ?? null,
     role: row.role,
     content: row.content,
     createdAt: row.created_at,
@@ -97,6 +106,7 @@ export function threadReducer(state: ThreadMessage[], action: ThreadAction): Thr
           key: action.clientMessageId,
           id: null,
           clientMessageId: action.clientMessageId,
+          replyToMessageId: null,
           role: "guest",
           content: action.content,
           createdAt: null,
@@ -161,4 +171,31 @@ export async function deliver(
   } catch {
     return { type: "failed", clientMessageId };
   }
+}
+
+// Whether the guest is waiting for the assistant's reply since they pressed Send or Retry
+// (waitingSince, null after a page load): "typing" until an assistant reply to their last message
+// arrives, "slow" once that takes SLOW_REPLY_AFTER_MS, nothing when their last message did not go
+// out.
+export function replyIndicator(
+  messages: ThreadMessage[],
+  waitingSince: number | null,
+  now: number,
+): ReplyIndicator {
+  if (waitingSince === null) {
+    return null;
+  }
+  const lastGuest = messages.findLast((message) => message.role === "guest");
+  if (!lastGuest || lastGuest.status === "failed" || lastGuest.status === "refused") {
+    return null;
+  }
+  if (
+    lastGuest.id !== null &&
+    messages.some(
+      (message) => message.role === "assistant" && message.replyToMessageId === lastGuest.id,
+    )
+  ) {
+    return null;
+  }
+  return now - waitingSince >= SLOW_REPLY_AFTER_MS ? "slow" : "typing";
 }

@@ -51,7 +51,9 @@ select results_eq(
   'staff A sees only the messages of tenant A'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select results_eq(
   $$select id from public.message order by id$$,
   array['00000000-0000-0000-0005-00000000000a'::uuid, '00000000-0000-0000-0005-0000000000aa'::uuid],
@@ -174,7 +176,9 @@ select throws_ok(
 );
 
 -- Agent writes -------------------------------------------------------------------------------
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select lives_ok(
   $$insert into public.message
       (id, tenant_id, conversation_id, role, content, reply_to_message_id)

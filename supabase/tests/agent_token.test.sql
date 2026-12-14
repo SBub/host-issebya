@@ -1,12 +1,15 @@
--- The agent token (D4, option 1): a JWT with role authenticated, a top-level tenant_id claim and
--- no sub. It reads and writes only its own tenant's rows, in every table, and a user token can
--- never act as an agent.
+-- The agent token (D4, option 1, narrowed per conversation in issue #32): a JWT with role
+-- authenticated, top-level tenant_id and conversation_id claims and no sub. It reads and writes
+-- only its own tenant's rows, in every table, and a user token can never act as an agent. A token
+-- without conversation_id reads only the tenant-wide tables.
 begin;
-select plan(17);
+select plan(19);
 select tests.seed_two_tenants();
 
 -- Every tenant table, in one sweep ------------------------------------------------------------
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a'
+);
 select is_empty(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000b')$$,
   'agent A sees no row of tenant B in any table'
@@ -20,7 +23,9 @@ select set_eq(
   'agent A sees its own tenant in every table it needs, and never tenant_member'
 );
 
-select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000b');
+select tests.authenticate_as_agent(
+  '00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0004-00000000000b'
+);
 select is_empty(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000a')$$,
   'agent B sees no row of tenant A in any table'
@@ -33,6 +38,15 @@ select set_eq(
   ],
   'agent B sees its own tenant in every table it needs, and never tenant_member'
 );
+
+-- A tenant-only token (no conversation_id) reads the host's facts, never a thread.
+select tests.authenticate_as_agent('00000000-0000-0000-0000-00000000000a');
+select set_eq(
+  $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000a')$$,
+  array['tenant', 'property', 'property_unit', 'kb_document'],
+  'a tenant-only agent token sees tenant, property, property_unit and kb_document only'
+);
+select is_empty($$select id from public.guest$$, 'a tenant-only agent token sees no guest');
 
 select tests.authenticate_as_anon();
 select is_empty(
