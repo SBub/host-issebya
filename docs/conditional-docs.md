@@ -135,6 +135,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the embedding job (`embed-kb-entry`), the `kb-embedding-sweeper`, `match_kb` or the `search_knowledge_base` tool
     - When minting a tenant token (no `conversation_id`)
     - When changing who may write `kb_document` columns
+    - When changing a `kb/changed` event id or anything that relies on Inngest's event dedupe
 
 ---
 
