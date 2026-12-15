@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
     unitName?: string;
   },
   queried: [] as string[],
+  hostNameCalls: [] as unknown[],
   filters: [] as { table: string; filters: Record<string, unknown> }[],
 }));
 
@@ -59,6 +60,10 @@ function query(table: string) {
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     rpc: async (name: string, args: { unit_id: string }) => {
+      if (name === "conversation_host_name") {
+        state.hostNameCalls.push(args);
+        return { data: "Tenant A", error: null };
+      }
       if (name !== "get_public_unit") throw new Error(`unexpected rpc ${name}`);
       return {
         data: [
@@ -116,6 +121,7 @@ async function render(testCase: Case, unitId = UNIT_ID): Promise<string> {
   state.current = testCase;
   state.queried = [];
   state.filters = [];
+  state.hostNameCalls = [];
   return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId }) }));
 }
 
@@ -269,5 +275,30 @@ describe("/stay/[unitId]", () => {
         tables: { guest: GUEST, conversation: CONVERSATION, message: () => JWT_EXPIRED },
       }),
     ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
+  });
+
+  it("labels a host reply with the tenant name, apart from the assistant", async () => {
+    const html = await render({
+      chatAvailable: true,
+      tables: {
+        guest: GUEST,
+        conversation: CONVERSATION,
+        message: [
+          ...MESSAGES,
+          {
+            id: "m2",
+            role: "host",
+            content: "Yes, there is a crib.",
+            created_at: "2026-12-14T11:00:00Z",
+            client_message_id: "00000000-0000-0000-0009-00000000000a",
+            reply_to_message_id: "m1",
+          },
+        ],
+      },
+    });
+    expect(html).toContain("<strong>Tenant A (host)</strong>: Yes, there is a crib.");
+    expect(html).toContain('data-role="host"');
+    expect(html).toContain("<strong>You</strong>: Hello A");
+    expect(state.hostNameCalls).toEqual([{ conversation_id: CONVERSATION.id }]);
   });
 });

@@ -26,6 +26,8 @@
 --   kb documents: A 00000000-0000-0000-0006-00000000000a (property A, whole property, entry),
 --                B 00000000-0000-0000-0006-00000000000b (property B, unit B, faq)
 --   guest memory: (tenant A, guest X), (tenant B, guest Y)
+--   unanswered questions: A 00000000-0000-0000-0008-00000000000a (open, on guest message A),
+--                B 00000000-0000-0000-0008-00000000000b (open, on guest message B)
 
 create extension if not exists pgtap with schema extensions;
 
@@ -171,7 +173,7 @@ end;
 $$;
 
 -- Two tenants, each with one property and one unit, plus a stranger, and per tenant one guest
--- with a conversation, two messages, a knowledge base entry and guest memory. Call as postgres at the top
+-- with a conversation, two messages, a knowledge base entry, guest memory and an open question. Call as postgres at the top
 -- of each test file, inside its transaction.
 create or replace function tests.seed_two_tenants()
 returns void
@@ -262,6 +264,15 @@ begin
       'Guest X likes quiet rooms.'),
     ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0003-0000000000d2',
       'Guest Y travels with a dog.');
+
+  insert into public.unanswered_question (id, tenant_id, conversation_id, message_id, question)
+  values
+    ('00000000-0000-0000-0008-00000000000a', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0004-00000000000a', '00000000-0000-0000-0005-00000000000a',
+      'Is there a crib?'),
+    ('00000000-0000-0000-0008-00000000000b', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0004-00000000000b', '00000000-0000-0000-0005-00000000000b',
+      'Can I bring a bike?');
 end;
 $$;
 

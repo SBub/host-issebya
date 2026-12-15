@@ -63,6 +63,7 @@ export const IDS = {
   unitId: "00000000-0000-0000-0002-00000000000a",
   propertyId: "00000000-0000-0000-0001-00000000000a",
   replyId: "00000000-0000-0000-0005-0000000000aa",
+  questionId: "00000000-0000-0000-0008-00000000000a",
 };
 
 export interface FakeState {
@@ -125,6 +126,8 @@ export function resolverFor(state: FakeState) {
         return ok(state.kbMatches ?? []);
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
+      case "rpc:record_unanswered_question":
+        return ok({ id: IDS.questionId, message_id: f.message_id, question: f.question });
       default:
         return { data: null, error: { message: `unexpected ${query.table}` } };
     }

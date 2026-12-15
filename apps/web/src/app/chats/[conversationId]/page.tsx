@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
+import { loadConversationHostName } from "@/lib/guest-messages";
 import { loadGuestProfile } from "@/lib/profiles";
 import { CHAT_OFF_TEXT } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
@@ -77,12 +78,18 @@ export default async function ConversationHistoryPage({
     );
   }
   const messages: MessageRow[] = data ?? [];
+  const hostName = await loadConversationHostName(supabase, conversationId);
 
   return (
     <main>
       <h1>My chats</h1>
       <p>Unit no longer listed</p>
-      <ChatThread conversationId={conversationId} initialMessages={messages} canSend={false} />
+      <ChatThread
+        conversationId={conversationId}
+        initialMessages={messages}
+        canSend={false}
+        hostName={hostName}
+      />
       <p>{CHAT_OFF_TEXT}</p>
     </main>
   );

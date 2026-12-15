@@ -18,6 +18,11 @@ import {
   guestMessageSentDataSchema,
 } from "@/tenant-agent/events";
 import { embedText } from "@/tenant-agent/embeddings";
+import {
+  ALREADY_ESCALATED_TEXT,
+  ESCALATE_TO_HOST,
+  runEscalateToHost,
+} from "@/tenant-agent/escalate-tool";
 import { buildSystemPrompt, FALLBACK_REPLY_TEXT, toModelMessages } from "@/tenant-agent/prompt";
 import { type GeneratedReply, generateReply } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
@@ -95,6 +100,37 @@ export async function runGuestReply({
   const messages: ModelMessage[] = toModelMessages(context.messages);
   const turnMessages: ModelMessage[] = [];
   const rounds: GeneratedReply[] = [];
+  // One escalation per turn: a second call gets a fixed answer without a step or a database call.
+  let escalated = false;
+
+  async function runTool(call: GeneratedReply["toolCalls"][number], stepId: string) {
+    if (call.toolName === SEARCH_KNOWLEDGE_BASE) {
+      return runSearchKnowledgeBase({
+        input: call.input,
+        step,
+        stepId,
+        traceAnchor,
+        attributes,
+        deps: { store: deps.store, embedText: deps.embedText },
+      });
+    }
+    if (call.toolName === ESCALATE_TO_HOST) {
+      if (escalated) {
+        return ALREADY_ESCALATED_TEXT;
+      }
+      escalated = true;
+      return runEscalateToHost({
+        input: call.input,
+        messageId: data.message_id,
+        step,
+        stepId,
+        traceAnchor,
+        attributes,
+        deps: { store: deps.store },
+      });
+    }
+    return `Unknown tool: ${call.toolName}`;
+  }
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
     const toolChoice = round === MAX_TOOL_ROUNDS ? "none" : "auto";
@@ -129,17 +165,7 @@ export async function runGuestReply({
 
     const results: ToolResultPart[] = [];
     for (const [index, call] of reply.toolCalls.entries()) {
-      const value =
-        call.toolName === SEARCH_KNOWLEDGE_BASE
-          ? await runSearchKnowledgeBase({
-              input: call.input,
-              step,
-              stepId: `tool-${round}-${index}`,
-              traceAnchor,
-              attributes,
-              deps: { store: deps.store, embedText: deps.embedText },
-            })
-          : `Unknown tool: ${call.toolName}`;
+      const value = await runTool(call, `tool-${round}-${index}`);
       results.push({
         type: "tool-result",
         toolCallId: call.toolCallId,

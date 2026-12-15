@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { INITIAL_FORM_STATE } from "@/lib/form-state";
+import {
+  ALREADY_ANSWERED_TEXT,
+  ANSWERED_SAVED_TEXT,
+  ANSWERED_TEXT,
+  QUESTION_NOT_FOUND_TEXT,
+} from "@/lib/inbox-form";
+import { fakeSupabase, ok, type FakeCall, type FakeHandler } from "@/testing/fake-supabase";
+
+const QUESTION_ID = "00000000-0000-0000-0008-00000000000a";
+const CLIENT_ID = "00000000-0000-0000-0009-00000000000a";
+
+const state = vi.hoisted(() => ({ client: null as unknown }));
+const notifyKbChanged = vi.hoisted(() => vi.fn(async () => undefined));
+const revalidatePath = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
+vi.mock("next/cache", () => ({ revalidatePath }));
+vi.mock("@/lib/kb-events", () => ({ notifyKbChanged }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/navigation", () => ({
+  redirect: (path: string) => {
+    throw new Error(`REDIRECT:${path}`);
+  },
+  notFound: () => {
+    throw new Error("NOT_FOUND");
+  },
+}));
+
+const { answerQuestionAction, dismissQuestionAction } =
+  await import("@/app/dashboard/inbox/actions");
+
+function use(handler: FakeHandler): FakeCall[] {
+  const fake = fakeSupabase(handler);
+  state.client = fake.client;
+  return fake.calls;
+}
+
+function answerForm(entries: Record<string, string> = {}): FormData {
+  const data = new FormData();
+  const all = {
+    answer: "Yes, in the closet.",
+    client_message_id: CLIENT_ID,
+    save_to_kb: "on",
+    faq_title: "Is there a crib?",
+    faq_body: "Yes, in the closet.",
+    faq_scope: "property",
+    ...entries,
+  };
+  for (const [key, value] of Object.entries(all)) {
+    data.set(key, value);
+  }
+  return data;
+}
+
+describe("answerQuestionAction", () => {
+  beforeEach(() => {
+    notifyKbChanged.mockClear();
+    revalidatePath.mockClear();
+  });
+
+  it("sends one kb/changed with the saved FAQ's id, hash and updated_at", async () => {
+    const calls = use(() =>
+      ok({
+        status: "answered",
+        message_id: "m1",
+        kb_document_id: "k1",
+        kb_content_hash: "hash",
+        kb_updated_at: "2026-12-15T10:00:00.123456+00:00",
+      }),
+    );
+    const result = await answerQuestionAction(QUESTION_ID, INITIAL_FORM_STATE, answerForm());
+    expect(result).toMatchObject({ status: "saved", message: ANSWERED_SAVED_TEXT });
+    expect(notifyKbChanged).toHaveBeenCalledTimes(1);
+    expect(notifyKbChanged).toHaveBeenCalledWith({
+      id: "k1",
+      contentHash: "hash",
+      updatedAt: "2026-12-15T10:00:00.123456+00:00",
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox");
+    expect(calls.map((call) => call.table)).toEqual(["rpc:answer_unanswered_question"]);
+  });
+
+  it("sends no event for an answer without FAQ", async () => {
+    use(() => ok({ status: "answered", message_id: "m1", kb_document_id: null }));
+    const result = await answerQuestionAction(
+      QUESTION_ID,
+      INITIAL_FORM_STATE,
+      answerForm({ save_to_kb: "" }),
+    );
+    expect(result).toMatchObject({ status: "saved", message: ANSWERED_TEXT });
+    expect(notifyKbChanged).not.toHaveBeenCalled();
+  });
+
+  it("tells the host when a teammate already answered, and sends nothing", async () => {
+    use(() => ok({ status: "already_answered" }));
+    const result = await answerQuestionAction(QUESTION_ID, INITIAL_FORM_STATE, answerForm());
+    expect(result).toMatchObject({ status: "error", message: ALREADY_ANSWERED_TEXT });
+    expect(notifyKbChanged).not.toHaveBeenCalled();
+  });
+
+  it("reports a question that is not the caller's", async () => {
+    use(() => ({ data: null, error: { code: "42501", message: "question not found" } }));
+    const result = await answerQuestionAction(QUESTION_ID, INITIAL_FORM_STATE, answerForm());
+    expect(result).toMatchObject({ status: "not_found", message: QUESTION_NOT_FOUND_TEXT });
+  });
+
+  it("returns a parse error without a database call", async () => {
+    const calls = use(() => ok(null));
+    const result = await answerQuestionAction(
+      QUESTION_ID,
+      INITIAL_FORM_STATE,
+      answerForm({ answer: " " }),
+    );
+    expect(result.status).toBe("error");
+    expect(result.values?.faq_title).toBe("Is there a crib?");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("answers a bad id with notFound", async () => {
+    use(() => ok(null));
+    await expect(
+      answerQuestionAction("not-a-uuid", INITIAL_FORM_STATE, answerForm()),
+    ).rejects.toThrow("NOT_FOUND");
+  });
+});
+
+describe("dismissQuestionAction", () => {
+  it("dismisses only an open question and revalidates the inbox", async () => {
+    revalidatePath.mockClear();
+    const calls = use(() => ok([{ id: QUESTION_ID }]));
+    await dismissQuestionAction(QUESTION_ID);
+    expect(calls[0]).toMatchObject({
+      table: "unanswered_question",
+      op: "update",
+      payload: { status: "dismissed" },
+      filters: [
+        ["id", QUESTION_ID],
+        ["status", "open"],
+      ],
+    });
+    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox");
+  });
+
+  it("answers a bad id with notFound", async () => {
+    await expect(dismissQuestionAction("nope")).rejects.toThrow("NOT_FOUND");
+  });
+});

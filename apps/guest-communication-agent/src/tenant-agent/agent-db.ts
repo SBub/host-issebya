@@ -79,6 +79,7 @@ export interface AgentStore {
   load(): Promise<ReplyContext>;
   saveReply(replyToMessageId: string, content: string, turn: ReplyTurn): Promise<string>;
   searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]>;
+  escalate(messageId: string, question: string): Promise<string>;
 }
 
 const THREAD_LIMIT = 20;
@@ -278,5 +279,19 @@ export function createAgentStore(
     }));
   }
 
-  return { check, load, saveReply, searchKnowledgeBase };
+  // One unanswered_question per guest message: a repeat returns the stored row's id.
+  async function escalate(messageId: string, question: string): Promise<string> {
+    const { data, error } = await client().rpc("record_unanswered_question", {
+      message_id: messageId,
+      question,
+    });
+    failOn(error, "recording the unanswered question");
+    const id = (data as { id?: string } | null)?.id;
+    if (!id) {
+      throw new Error("[tenant-agent] record_unanswered_question returned no row");
+    }
+    return id;
+  }
+
+  return { check, load, saveReply, searchKnowledgeBase, escalate };
 }

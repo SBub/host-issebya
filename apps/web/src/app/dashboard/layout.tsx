@@ -1,0 +1,34 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { loadMemberTenants } from "@/lib/profiles";
+import { inboxPath } from "@/lib/routes";
+import { countOpenQuestions } from "@/lib/open-questions-subscription";
+import { createClient } from "@/lib/supabase/server";
+import { InboxBadge } from "@/app/dashboard/inbox-badge";
+
+// The dashboard navigation, for members only. Pages keep their own login and membership
+// redirects; without a user or a membership this renders the page alone.
+export default async function DashboardLayout({ children }: { children: ReactNode }) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return children;
+  }
+  const tenants = await loadMemberTenants(supabase);
+  if (tenants.length === 0) {
+    return children;
+  }
+  const openCount = await countOpenQuestions(supabase);
+
+  return (
+    <>
+      <nav aria-label="Dashboard">
+        <Link href="/dashboard">Dashboard</Link> <Link href={inboxPath}>Inbox</Link>{" "}
+        <InboxBadge initialCount={openCount ?? 0} />
+      </nav>
+      {children}
+    </>
+  );
+}

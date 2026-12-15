@@ -4,6 +4,7 @@ import {
   initialThread,
   newClientMessageId,
   replyIndicator,
+  senderLabel,
   SLOW_REPLY_AFTER_MS,
   STATUS_TEXT,
   threadReducer,
@@ -278,5 +279,14 @@ describe("replyIndicator", () => {
     expect(replyIndicator(refused, T0, T0)).toBeNull();
     const failed = threadReducer(sending, { type: "failed", clientMessageId: ID_A });
     expect(replyIndicator(failed, T0, T0)).toBeNull();
+  });
+});
+
+describe("senderLabel", () => {
+  it("labels the guest, the assistant and the host by the tenant name", () => {
+    expect(senderLabel("guest", "Demo Host")).toBe("You");
+    expect(senderLabel("assistant", "Demo Host")).toBe("Assistant");
+    expect(senderLabel("host", "Demo Host")).toBe("Demo Host (host)");
+    expect(senderLabel("host", null)).toBe("Host (host)");
   });
 });

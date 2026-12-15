@@ -1,6 +1,7 @@
 import { generateText, type ModelMessage } from "ai";
 import { MODEL } from "@/agent/run-model";
 import { openrouter } from "@/lib/openrouter";
+import { ESCALATE_TO_HOST, escalateToHostTool } from "@/tenant-agent/escalate-tool";
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
 // A reasoning model spends thinking tokens from the same budget (see run-model.ts).
@@ -27,7 +28,7 @@ export interface GenerateReplyOptions {
   toolChoice: "auto" | "none";
 }
 
-// One model call. The tool has no execute, so the SDK stops after this call and returns the tool
+// One model call. The tools have no execute, so the SDK stops after this call and returns the tool
 // calls for the guest-reply loop to run in their own steps. An empty reply without tool calls
 // throws so the Inngest step retries it.
 export async function generateReply(
@@ -40,7 +41,10 @@ export async function generateReply(
     model: openrouter.chat(MODEL),
     system,
     messages,
-    tools: { [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool },
+    tools: {
+      [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,
+      [ESCALATE_TO_HOST]: escalateToHostTool,
+    },
     toolChoice,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     experimental_telemetry: { isEnabled: true, functionId: "tenant_agent.guest_reply" },

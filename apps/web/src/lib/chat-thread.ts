@@ -52,6 +52,14 @@ export const SLOW_REPLY_AFTER_MS = 60_000;
 
 export type ReplyIndicator = "typing" | "slow" | null;
 
+// Who wrote a message, as the guest sees it. A host reply carries the host's (tenant) name so it
+// never reads as the assistant.
+export function senderLabel(role: string, hostName: string | null): string {
+  if (role === "guest") return "You";
+  if (role === "host") return `${hostName ?? "Host"} (host)`;
+  return "Assistant";
+}
+
 // A new id per message the guest types, made once on Send and reused on every retry.
 export function newClientMessageId(): string {
   return crypto.randomUUID();

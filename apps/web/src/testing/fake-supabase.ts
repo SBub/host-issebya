@@ -8,10 +8,17 @@ export type FakeCall = {
   op: "select" | "insert" | "update" | "delete";
   payload?: unknown;
   columns?: string;
+  // The options of select(), when given (count, head).
+  selectOptions?: { count?: string; head?: boolean };
   filters: [string, unknown][];
 };
 
-export type FakeResult = { data: unknown; error: { code?: string; message: string } | null };
+// rpc() calls are recorded as table "rpc:<name>", op "select", with the args as the payload.
+export type FakeResult = {
+  data: unknown;
+  error: { code?: string; message: string } | null;
+  count?: number | null;
+};
 
 export type FakeHandler = (call: FakeCall) => FakeResult;
 
@@ -32,8 +39,11 @@ export function fakeSupabase(
       return handler(call);
     };
     const chain = {
-      select: (columns?: string) => {
+      select: (columns?: string, options?: { count?: string; head?: boolean }) => {
         call.columns = columns;
+        if (options) {
+          call.selectOptions = options;
+        }
         return chain;
       },
       insert: (payload: unknown) => {
@@ -54,6 +64,10 @@ export function fakeSupabase(
         call.filters.push([column, value]);
         return chain;
       },
+      in: (column: string, values: unknown[]) => {
+        call.filters.push([column, values]);
+        return chain;
+      },
       order: () => chain,
       limit: () => chain,
       maybeSingle: async () => run(),
@@ -66,6 +80,11 @@ export function fakeSupabase(
 
   const client = {
     from: (table: string) => query(table),
+    rpc: async (name: string, args?: unknown) => {
+      const call: FakeCall = { table: `rpc:${name}`, op: "select", payload: args, filters: [] };
+      calls.push(call);
+      return handler(call);
+    },
     auth: { getUser: async () => ({ data: { user } }) },
   } as unknown as SupabaseClient;
   return { client, calls };

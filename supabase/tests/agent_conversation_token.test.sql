@@ -66,7 +66,7 @@ select set_eq(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000a')$$,
   array[
     'tenant', 'property', 'property_unit', 'conversation', 'message', 'message_turn', 'kb_document',
-    'guest_memory'
+    'guest_memory', 'unanswered_question'
   ],
   'the agent reads tenant A in every table it needs'
 );

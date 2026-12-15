@@ -50,6 +50,7 @@ type Tables = { conversation?: FakeResult; message?: FakeResult };
 async function render(tables: Tables, conversationId = CONVERSATION_ID) {
   const { client, calls } = fakeSupabase((call: FakeCall) => {
     if (call.table === "guest") return ok(GUEST);
+    if (call.table === "rpc:conversation_host_name") return ok("Tenant A");
     const answer = tables[call.table as keyof Tables];
     if (answer) return answer;
     throw new Error(`unexpected table ${call.table}`);
@@ -70,6 +71,9 @@ describe("/chats/[conversationId]", () => {
     expect(html).toContain("Unit no longer listed");
     expect(html).toContain("Is the pool open?");
     expect(html).toContain(CHAT_OFF_TEXT);
+    expect(calls.find((call) => call.table === "rpc:conversation_host_name")?.payload).toEqual({
+      conversation_id: CONVERSATION_ID,
+    });
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain('<button type="submit">Send</button>');
     expect(calls.find((call) => call.table === "conversation")?.filters).toEqual([
