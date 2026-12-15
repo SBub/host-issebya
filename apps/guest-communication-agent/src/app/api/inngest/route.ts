@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
+import { outboxWorkerFunction } from "@/outbox/outbox-worker";
 import { embedKbEntryFunction } from "@/tenant-agent/embed-kb-entry";
 import { guestReplyFunction } from "@/tenant-agent/guest-reply";
 import { kbEmbeddingSweeperFunction } from "@/tenant-agent/kb-sweeper";
@@ -24,6 +25,7 @@ const {
     guestReplySweeperFunction,
     embedKbEntryFunction,
     kbEmbeddingSweeperFunction,
+    outboxWorkerFunction,
   ],
 });
 

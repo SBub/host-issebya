@@ -134,7 +134,7 @@ end;
 $$;
 
 -- Names of the public tables in which the current role can see at least one row of the tenant:
--- every table with a tenant_id column, plus tenant itself by id. Reads pg_catalog, not
+-- every table with a tenant_id column it may select, plus tenant itself by id. Reads pg_catalog, not
 -- information_schema, so the list does not depend on the caller's grants; new tenant tables are
 -- covered automatically.
 create or replace function tests.tables_with_rows_of_tenant(p_tenant_id uuid)
@@ -160,6 +160,8 @@ begin
       and c.relkind in ('r', 'p')
       and a.attname = 'tenant_id'
       and not a.attisdropped
+      -- A table the role may not select at all (outbox) shows it no row.
+      and pg_catalog.has_table_privilege(c.oid, 'select')
     order by c.relname
   loop
     execute pg_catalog.format(

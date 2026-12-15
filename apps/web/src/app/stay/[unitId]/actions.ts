@@ -65,3 +65,17 @@ export async function sendMessage(
   await notifyGuestMessage(outcome);
   return { status: "sent", id: outcome.id, createdAt: outcome.createdAt };
 }
+
+// Marks the assistant and host messages of the guest's own conversation read (issue #52), so the
+// outbox skips the "your host answered" email. RLS decides; no revalidatePath (nothing on the page
+// changes).
+export async function markMessagesRead(conversationId: string): Promise<void> {
+  if (!isUuid(conversationId)) {
+    return;
+  }
+  const supabase = await createClient();
+  const result = await supabase.rpc("mark_messages_read", { conversation_id: conversationId });
+  if (result.error) {
+    return failOnDbError(result, "Could not mark messages read");
+  }
+}

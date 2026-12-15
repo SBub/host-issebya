@@ -512,6 +512,12 @@ Additions after review:
   `attempts`.
 - Remaining gap: a crash after sending but before marking sent resends; the provider idempotency
   key covers it when supported, otherwise a rare duplicate is accepted.
+- Built in M2.2 (issue #52, migration `20261215164115_outbox_notifications.sql`): statuses
+  `pending`, `sending`, `sent`, `failed`, `skipped`, plus `send_after` and `locked_until`; rows are
+  written by AFTER INSERT triggers; the `outbox-worker` Inngest cron claims every minute with
+  `FOR UPDATE SKIP LOCKED` and a 5 minute lease, retries after 1, 5, 15 and 60 minutes, and marks
+  a row `failed` after 5 attempts; Resend gets `Idempotency-Key = outbox.id`. See
+  `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
 ### D7. iCal sync (proposed)
 
@@ -623,7 +629,8 @@ Detecting "no answer":
 - The guest gets the holding reply in the same turn: "The host will get back to you on this.
   Anything else I can help with meanwhile?" The turn finishes. Nothing waits.
 - The tenant is told: a dashboard badge (Realtime) and an email through the outbox,
-  **UNIQUE `dedupe_key`** `uq-notify-<id>`. Later: a digest every 15 minutes instead of one email
+  **UNIQUE `dedupe_key`** `uq-notify-<id>`, written by a trigger on `unanswered_question` insert
+  (built in M2.2). Later: a digest every 15 minutes instead of one email
   per question.
 
 Tenant answers (one transaction):
@@ -643,9 +650,12 @@ Tenant answers (one transaction):
   No outbox is needed for the in-app message itself, because the database is the delivery.
 - The answer stays in the **same conversation** as a host message ("Maria (host)"), so it sits
   next to its question and the agent sees it if the guest continues.
-- Guest notification mirrors the tenant notification: the answer transaction also inserts an
-  outbox row, **UNIQUE `dedupe_key`** `guest-notify-<message_id>`. The worker waits about 5 minutes
-  (`step.sleep`) and skips the email if the guest already read the message (`read_at`).
+- Guest notification mirrors the tenant notification: a trigger on the host message insert
+  (inside the answer transaction) writes an outbox row, **UNIQUE `dedupe_key`**
+  `guest-notify-<message_id>`, with `send_after = now() + 5 minutes` instead of `step.sleep`, so
+  the cron worker picks it up later with no long-lived run. The worker skips the email if the guest
+  already read the message (`read_at`, set by `mark_messages_read` from the guest chat). Built in
+  M2.2.
 - Notification and embedding are separate jobs: embedding only runs when "save to knowledge base"
   is ticked, and a failed embedding must not stop the guest from hearing about the answer.
 - The new `kb_document` is embedded in the background (the same event-driven embedding as every

@@ -75,6 +75,21 @@ conversation_id, message_id}`; `tenant_id` comes from the stored row, never the 
   page load or after a failed or refused send. `page.tsx` loads `reply_to_message_id` and Realtime
   rows carry it; `chat-thread.tsx` holds `waitingSince` and one timer for the 60 second switch.
 
+## Read receipts
+
+Issue #52. A host answer the guest has seen in the chat gets no email.
+
+- `markMessagesRead(conversationId)` in `src/app/stay/[unitId]/actions.ts` ignores a non-uuid,
+  calls `mark_messages_read` with the user's session and does not revalidate.
+- `src/lib/read-receipts.ts`: `createReadMarker` calls it only when the page is visible, and a
+  burst of requests collapses into at most one follow-up call; `watchVisibility` calls back each
+  time the tab becomes visible.
+- `chat-thread.tsx` requests it on load, on becoming visible and on each new host or assistant row
+  while visible.
+- The guest may set only `read_at`, once, from null, on non-guest messages of their own
+  conversation. A read answer suppresses the guest email; see
+  `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+
 ## How to Use
 
 1. Log in as a guest, open `/stay/<unitId>` of a unit with chat on and press "Chat with us".
@@ -97,6 +112,8 @@ conversation_id, message_id}`; `tenant_id` comes from the stored row, never the 
 - `apps/web/src/lib/agent-events.unit.test.ts` (issue #32) and the extended `actions`,
   `guest-messages` and `chat-thread` unit tests (event sent once per `sent` result, the reply
   indicator).
+- `apps/web/src/lib/read-receipts.unit.test.ts` and `src/app/stay/[unitId]/actions.unit.test.ts`
+  (issue #52: `markMessagesRead`, the read marker's visibility and burst handling).
 
 ## Notes
 

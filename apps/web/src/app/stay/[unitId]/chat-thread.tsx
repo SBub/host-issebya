@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
 import {
   deliver,
   initialThread,
@@ -17,9 +17,10 @@ import {
   type ThreadMessage,
 } from "@/lib/chat-thread";
 import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
+import { createReadMarker, watchVisibility } from "@/lib/read-receipts";
 import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
-import { sendMessage } from "@/app/stay/[unitId]/actions";
+import { markMessagesRead, sendMessage } from "@/app/stay/[unitId]/actions";
 
 // A host reply stands apart from the assistant's.
 const HOST_MESSAGE_STYLE = {
@@ -61,13 +62,31 @@ export function ChatThread({
   // Realtime is an external system: subscribe to inserts of this conversation only, and reload
   // the thread on every (re)join. Realtime and the reload both apply the message SELECT policies,
   // so only rows the user may read ever arrive.
-  useEffect(
+  // Read receipts (issue #52): an answer the guest has seen here gets no email. The reload on
+  // SUBSCRIBED delivers every row, which covers the page load.
+  const readMarker = useMemo(
     () =>
-      subscribeToThread(createClient(), conversationId, (row) =>
-        dispatch({ type: "received", row }),
+      createReadMarker(
+        () => markMessagesRead(conversationId),
+        () => document.visibilityState === "visible",
       ),
     [conversationId],
   );
+
+  useEffect(
+    () =>
+      subscribeToThread(createClient(), conversationId, (row) => {
+        dispatch({ type: "received", row });
+        if (row.role !== "guest") readMarker.request();
+      }),
+    [conversationId, readMarker],
+  );
+
+  // Visibility is an external system: mark on mount and each time the tab becomes visible.
+  useEffect(() => {
+    readMarker.request();
+    return watchVisibility(document, readMarker.request);
+  }, [readMarker]);
 
   async function send(message: Pick<ThreadMessage, "clientMessageId" | "content">) {
     dispatch(await deliver(message, (id, text) => sendMessage(conversationId, id, text)));

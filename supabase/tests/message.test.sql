@@ -1,6 +1,7 @@
 -- Isolation for public.message: a guest reads and writes only `guest` messages of their own
 -- threads (any status), never replies, never a backdated or pre-read message; members write `host`
--- messages, the agent `assistant` messages; nobody but the service role updates or deletes.
+-- messages, the agent `assistant` messages; nobody but the service role updates or deletes, except
+-- the guest setting read_at once (mark_messages_read.test.sql).
 -- Idempotency UNIQUEs hold (D3). A reply points only at a guest message (issue #19). Agent turn data lives in public.message_turn, never here.
 begin;
 select plan(53);

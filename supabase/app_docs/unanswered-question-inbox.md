@@ -105,6 +105,13 @@ faq_body, faq_unit_id)`: the host's answer in one transaction. A question the ca
   (guests cannot read `tenant`). Returns the tenant name only to the conversation's guest or a
   member of its tenant, null otherwise.
 
+## Host email (outbox)
+
+Inserting a question also writes one `host_new_question` outbox row (dedupe key `uq-notify-<id>`)
+through the AFTER INSERT trigger `unanswered_question_outbox` (security definer, same transaction:
+a rolled back question leaves no row). Migration `20261215164115_outbox_notifications.sql`; see
+`apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+
 ## Realtime
 
 `unanswered_question` is in the `supabase_realtime` publication. Realtime applies the select

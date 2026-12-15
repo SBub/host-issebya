@@ -1,0 +1,129 @@
+import { failureOutcome } from "@/outbox/backoff";
+import {
+  type Email,
+  type GuestAnswerContext,
+  type HostQuestionContext,
+  guestHostAnswerEmail,
+  hostNewQuestionEmail,
+} from "@/outbox/emails";
+import type { OutboxRow } from "@/outbox/outbox-db";
+import type { EmailProvider } from "@/outbox/providers";
+
+export type OutboxOutcome = "sent" | "skipped" | "retry" | "failed";
+
+export interface OutboxDeps {
+  hostContext: (questionId: string) => Promise<HostQuestionContext | null>;
+  guestContext: (messageId: string) => Promise<GuestAnswerContext | null>;
+  provider: EmailProvider;
+  webAppUrl: string;
+  markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
+  markSkipped: (row: OutboxRow, reason: string) => Promise<void>;
+  markRetry: (row: OutboxRow, retryInMinutes: number, error: string) => Promise<void>;
+  markFailed: (row: OutboxRow, error: string) => Promise<void>;
+}
+
+type NoSend = { skip: string } | { fail: string };
+type Plan = { email: Email } | NoSend;
+
+function payloadId(row: OutboxRow, key: string): string | null {
+  const value = row.payload?.[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+async function planHostNewQuestion(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const questionId = payloadId(row, "unanswered_question_id");
+  if (!questionId) {
+    return { fail: "payload has no unanswered_question_id" };
+  }
+  const ctx = await deps.hostContext(questionId);
+  if (!ctx) {
+    return { skip: "question_gone" };
+  }
+  if (ctx.questionStatus !== "open") {
+    return { skip: "question_closed" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostNewQuestionEmail(ctx, deps.webAppUrl) };
+}
+
+async function planGuestHostAnswer(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const messageId = payloadId(row, "message_id");
+  if (!messageId) {
+    return { fail: "payload has no message_id" };
+  }
+  const ctx = await deps.guestContext(messageId);
+  if (!ctx) {
+    return { skip: "message_gone" };
+  }
+  if (ctx.readAt) {
+    return { skip: "read" };
+  }
+  if (!ctx.recipient) {
+    return { skip: "no_recipients" };
+  }
+  return { email: guestHostAnswerEmail({ ...ctx, recipient: ctx.recipient }, deps.webAppUrl) };
+}
+
+function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  switch (row.kind) {
+    case "host_new_question":
+      return planHostNewQuestion(row, deps);
+    case "guest_host_answer":
+      return planGuestHostAnswer(row, deps);
+    default:
+      return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// Context and provider errors are recorded on the row (retry or failed), never thrown. Errors of
+// the mark* calls propagate so the Inngest step retries; the idempotency key (the row id) covers a
+// second send.
+export async function processOutboxRow(row: OutboxRow, deps: OutboxDeps): Promise<OutboxOutcome> {
+  let result: { noSend: NoSend } | { providerMessageId: string } | { error: unknown };
+  try {
+    const plan = await planFor(row, deps);
+    result =
+      "email" in plan
+        ? await deps.provider.send({ ...plan.email, idempotencyKey: row.id })
+        : { noSend: plan };
+  } catch (error) {
+    result = { error };
+  }
+
+  if ("providerMessageId" in result) {
+    await deps.markSent(row, result.providerMessageId);
+    return "sent";
+  }
+  if ("noSend" in result) {
+    if ("skip" in result.noSend) {
+      await deps.markSkipped(row, result.noSend.skip);
+      return "skipped";
+    }
+    await deps.markFailed(row, result.noSend.fail);
+    return "failed";
+  }
+  const outcome = failureOutcome(row.attempts);
+  if (outcome.status === "failed") {
+    await deps.markFailed(row, errorMessage(result.error));
+    return "failed";
+  }
+  await deps.markRetry(row, outcome.retryInMinutes, errorMessage(result.error));
+  return "retry";
+}
+
+export async function processOutboxBatch(
+  rows: OutboxRow[],
+  runRow: (row: OutboxRow) => Promise<OutboxOutcome>,
+): Promise<Record<OutboxOutcome, number>> {
+  const counts: Record<OutboxOutcome, number> = { sent: 0, skipped: 0, retry: 0, failed: 0 };
+  for (const row of rows) {
+    counts[await runRow(row)] += 1;
+  }
+  return counts;
+}

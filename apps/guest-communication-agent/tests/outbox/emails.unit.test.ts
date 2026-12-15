@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { guestHostAnswerEmail, hostNewQuestionEmail } from "@/outbox/emails";
+
+const hostCtx = {
+  recipients: ["owner@test.local", "staff@test.local"],
+  tenantName: "Casa <Sol> & Mar",
+  question: `Is there a "crib"?`,
+  unitName: "Unit 'A'",
+  questionStatus: "open",
+};
+
+const guestCtx = {
+  recipient: "guest@test.local",
+  hostName: "Casa <Sol>",
+  conversationId: "00000000-0000-0000-0004-00000000000a",
+  unitId: "00000000-0000-0000-0002-00000000000a",
+  unitName: "Unit A",
+  readAt: null,
+};
+
+describe("hostNewQuestionEmail", () => {
+  it("goes to every member and links to the inbox", () => {
+    const email = hostNewQuestionEmail(hostCtx, "https://app.test");
+    expect(email.to).toEqual(["owner@test.local", "staff@test.local"]);
+    expect(email.subject).toBe("New guest question for Casa <Sol> & Mar");
+    expect(email.text).toContain(`Is there a "crib"?`);
+    expect(email.text).toContain("https://app.test/dashboard/inbox");
+    expect(email.html).toContain('href="https://app.test/dashboard/inbox"');
+  });
+
+  it("escapes every value in the HTML and keeps it in the text", () => {
+    const email = hostNewQuestionEmail(hostCtx, "https://app.test");
+    expect(email.html).toContain("Is there a &quot;crib&quot;?");
+    expect(email.html).toContain("Unit &#39;A&#39;");
+    expect(email.html).not.toContain("<Sol>");
+    expect(email.text).toContain("Unit 'A'");
+  });
+
+  it("does not double a trailing slash", () => {
+    const email = hostNewQuestionEmail(hostCtx, "https://app.test/");
+    expect(email.text).toContain("https://app.test/dashboard/inbox");
+    expect(email.text).not.toContain("//dashboard");
+  });
+});
+
+describe("guestHostAnswerEmail", () => {
+  it("goes to the guest and links to the unit's chat", () => {
+    const email = guestHostAnswerEmail(guestCtx, "https://app.test");
+    expect(email.to).toEqual(["guest@test.local"]);
+    expect(email.subject).toBe("Casa <Sol> answered your question");
+    expect(email.text).toContain(`https://app.test/stay/${guestCtx.unitId}`);
+    expect(email.html).toContain("Casa &lt;Sol&gt;");
+  });
+
+  it("links to the conversation when the unit is gone", () => {
+    const email = guestHostAnswerEmail(
+      { ...guestCtx, unitId: null, unitName: null },
+      "https://app.test/",
+    );
+    expect(email.text).toContain(`https://app.test/chats/${guestCtx.conversationId}`);
+    expect(email.html).toContain(`href="https://app.test/chats/${guestCtx.conversationId}"`);
+  });
+});

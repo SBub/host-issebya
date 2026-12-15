@@ -150,6 +150,11 @@ procedures, not code documentation) and anything gitignored.
   - Conditions:
     - When changing the `escalate_to_host` tool, `AgentStore.escalate` or the per-turn escalation guard
     - When changing the prompt rule for questions the agent cannot answer
+- `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`
+  - Conditions:
+    - When changing the `outbox` table, its triggers, `claim_outbox` or the email context functions (`outbox_host_question_email`, `outbox_guest_answer_email`)
+    - When adding a new email kind (M4 booking emails reuse this outbox)
+    - When changing `mark_messages_read`, `message.read_at` privileges, or the email providers and their env vars
 
 ---
 
