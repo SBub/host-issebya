@@ -1,0 +1,92 @@
+# Host inbox: answer guest questions and save them as FAQ
+
+**ADW ID:** 2e8527d0
+**Date:** 2026-12-15
+**Specifications:**
+
+- `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
+- `specs/patch/patch-adw-2e8527d0-complete-step-24-docs.md`
+
+## Overview
+
+Issue #51, D9. Questions the agent could not answer land in the host's inbox. A member answers
+in the guest's conversation, optionally saving the answer as an FAQ so the agent can answer it
+next time, or dismisses the question. Database side: `supabase/app_docs/unanswered-question-inbox.md`.
+
+## Navigation and badge
+
+- `src/app/dashboard/layout.tsx` renders a navigation (Dashboard, Inbox) for a logged-in user
+  with a membership; otherwise it renders the page alone (pages keep their own redirects).
+- `src/app/dashboard/inbox-badge.tsx` starts from `countOpenQuestions` (server side) and updates
+  live through `subscribeToOpenQuestions` (`src/lib/open-questions-subscription.ts`): channel
+  `unanswered_question:open`, a recount on every SUBSCRIBED (first join and every rejoin) and on
+  every change of `unanswered_question`. No tenant filter: RLS and Realtime decide. It shows the
+  count only above 0, with `aria-label` "N open questions" ("1 open question").
+
+## Inbox
+
+`inboxPath` is `/dashboard/inbox` (`src/app/dashboard/inbox/page.tsx`):
+
+- Not logged in: redirect to login. No membership: redirect to the host home.
+- `loadInboxQuestions` (`src/lib/inbox.ts`) calls the RPC `inbox_questions` without a tenant
+  filter; RLS decides.
+- Empty state "No open questions.". Each card shows the tenant name (only with several tenants),
+  the unit name or "Deleted unit", the time, the guest message, the agent's question and the
+  recent conversation.
+
+## Answer and dismiss
+
+- `answer-form.tsx` uses `useActionState`; its `client_message_id` is created once per form and
+  kept across error retries, so a double submit replays and the database stores one host message.
+- `parseAnswerForm` (`src/lib/inbox-form.ts`): answer 1 to 4000, FAQ question 1 to 200, FAQ
+  answer 1 to 4000, scope `property` or a unit id.
+- `answerQuestionAction` and `dismissQuestionAction` (`src/app/dashboard/inbox/actions.ts`).
+  Outcomes: answered (`ANSWERED_TEXT` or `ANSWERED_SAVED_TEXT`), `already_answered`
+  (`ALREADY_ANSWERED_TEXT`), not found (`QUESTION_NOT_FOUND_TEXT`, a 42501 from the RPC) or a
+  database error.
+- `dismissQuestion` updates with a `status = open` filter; 0 rows is `already_closed` (a teammate
+  closed it first) and just refreshes the inbox.
+- No guest message event is ever sent: a host message never triggers the agent.
+
+## FAQ prefill and kb/changed
+
+- "Save to knowledge base" is ticked by default.
+- The FAQ question starts as the agent's question (`faqTitlePrefill`, cut to 200 characters); the
+  FAQ answer mirrors the answer until the host edits it; the scope is the whole property or the
+  conversation's unit (the database checks it again).
+- After a saved FAQ the action awaits `notifyKbChanged` with the returned id, content hash and
+  `updated_at`. A lost event is repaired by the agent's hourly kb sweeper.
+
+## Guest label
+
+- `senderLabel` in `src/lib/chat-thread.ts`: `You` for the guest, `Assistant` for the agent,
+  `<tenant name> (host)` for a host message, falling back to `Host (host)`.
+- `src/app/stay/[unitId]/chat-thread.tsx` sets `data-role` on each message and styles host
+  messages differently.
+- `src/app/stay/[unitId]/page.tsx` and `src/app/chats/[conversationId]/page.tsx` read the name
+  through `loadConversationHostName` (`src/lib/guest-messages.ts`, RPC `conversation_host_name`).
+- Live delivery is the existing `message` Realtime subscription.
+
+## Tests
+
+`src/lib/inbox.unit.test.ts`, `src/lib/inbox-form.unit.test.ts`,
+`src/lib/open-questions-subscription.unit.test.ts`,
+`src/app/dashboard/inbox/actions.unit.test.ts`, `src/lib/chat-thread.unit.test.ts`, and the stay
+and chats page tests. Tenant isolation itself is proven in pgTAP.
+
+## Manual steps
+
+For humans only; ADW never starts a dev server.
+
+1. `yarn supabase start`.
+2. Outside ADW, start the agent stack as `apps/guest-communication-agent/README.md` describes, and
+   the web app (`yarn workspace web dev`).
+3. As the demo guest, open a chat-enabled unit and ask a question the facts and the knowledge base
+   do not cover.
+4. See the agent's holding reply: the host will reply in this chat.
+5. Log in as the host and see the Inbox badge "1".
+6. Open `/dashboard/inbox` and answer with "Save to knowledge base" ticked.
+7. See the guest chat update without a reload, the answer labelled "<tenant name> (host)".
+8. See the FAQ on the property page.
+9. Ask the same question again as the guest and get the answer from the FAQ.
+10. Ask a second unknown question, then dismiss it in the inbox.

@@ -60,6 +60,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, free plan, deleted unit, member)
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
     - When relying on the conversation UNIQUE (one per guest per unit)
+- `supabase/app_docs/unanswered-question-inbox.md`
+  - Conditions:
+    - When changing `unanswered_question`, its RLS, guard trigger or Realtime publication
+    - When changing `record_unanswered_question`, `answer_unanswered_question`, `inbox_questions` or `conversation_host_name`
+    - When touching `kb_document.source_unanswered_question_id` or its foreign key
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
@@ -92,6 +97,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
     - When changing the `history` (read-only thread) view of the stay page
     - When changing `/chats/[conversationId]` (read-only history of a deleted unit) or the Realtime reload
+- `apps/web/app_docs/host-inbox.md`
+  - Conditions:
+    - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
+    - When changing how a host answer is saved as FAQ or sends `kb/changed`
+    - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
 
 ## apps/guest-communication-agent
 
@@ -136,6 +146,10 @@ procedures, not code documentation) and anything gitignored.
     - When minting a tenant token (no `conversation_id`)
     - When changing who may write `kb_document` columns
     - When changing a `kb/changed` event id or anything that relies on Inngest's event dedupe
+- `apps/guest-communication-agent/app_docs/tenant-agent-escalate-to-host.md`
+  - Conditions:
+    - When changing the `escalate_to_host` tool, `AgentStore.escalate` or the per-turn escalation guard
+    - When changing the prompt rule for questions the agent cannot answer
 
 ---
 
