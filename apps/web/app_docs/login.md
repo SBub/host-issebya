@@ -6,6 +6,7 @@
 - specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md
 - specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md
 - specs/issue-21-adw-5dbe6c7d-sdlc_planner-handle-auth-errors-jwt-skew.md
+- specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md
 
 ## Overview
 
@@ -35,7 +36,7 @@ read and write. Design references: D2, D3 and D4 in `docs/design/multi-tenant.md
 - `/chats` (`src/app/chats/page.tsx`): "My chats", the guest profile. Lists the caller's own
   conversations, filtered by their own `guest_id` (so the threads of a tenant they host stay out),
   each linking to its `/stay/<unitId>` page with the property and unit names from
-  `get_public_unit`, and its status. Without a guest profile or a conversation: "No chats yet."
+  `get_public_unit`, and its status; a thread whose unit was deleted shows "Unit no longer listed" as a link to `/chats/<conversationId>`, the read-only history (see `guest-messages.md`). A `get_public_unit` error goes through `failOnDbError`. Without a guest profile or a conversation: "No chats yet."
 - `/stay/[unitId]` (`src/app/stay/[unitId]/`): the public unit page. The unit id is checked with
   `isUuid` (a bad id is a 404) and the unit is read through `get_public_unit`, so it works without
   a session. "Chat with us" shows only when `get_public_unit` returns `chat_available`. It is a
@@ -135,8 +136,8 @@ Everything runs in server actions; no client component writes to Supabase.
   once and returns it; idempotent on the D2 UNIQUE `guest (user_id)`, and never overwrites an
   existing name.
 - `public.ensure_conversation(property_unit_id)`: authenticated, security invoker. Opens or returns
-  the caller's conversation with the unit's property; idempotent on the D2 UNIQUE
-  `conversation (guest_id, property_id)`, so a double click or two tabs never create a second row.
+  the caller's conversation about that unit; idempotent on the D2 UNIQUE
+  `conversation (guest_id, property_unit_id)` (migration 20261215104621), so a double click or two tabs never create a second row.
 
 The browser sends only the unit id; `tenant_id` and `property_id` come from the database. The
 M0.2 guest policies decide what the caller may insert and read.

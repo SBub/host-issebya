@@ -4,6 +4,7 @@
 
 - specs/issue-28-adw-595c6452-sdlc_planner-guest-send-message-realtime.md
 - specs/issue-32-adw-4f931f8c-sdlc_planner-guest-reply-agent-token.md
+- specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md
 
 ## Overview
 
@@ -34,13 +35,30 @@ clientMessageId, content)`; refuses without a session; no `revalidatePath`.
   `client_message_id` or id so it never shows twice. Sent rows sort by `created_at` then `id`;
   unsent ones follow in queue order. `deliver` turns the server action outcome into an action.
 - `apps/web/src/app/stay/[unitId]/chat-thread.tsx`: client component with the message list, the
-  Send form and a Retry button on a failed message. It subscribes to INSERTs on `message`
-  filtered by the conversation id.
+  Send form and a Retry button on a failed message. It subscribes through `subscribeToThread`
+  (`src/lib/thread-subscription.ts`).
+- `apps/web/src/lib/thread-subscription.ts` (issue #44): subscribes to INSERTs on `message`
+  filtered by the conversation id and, on every `SUBSCRIBED` status (first join and each rejoin
+  after a reconnect), reloads the conversation's messages with the browser client
+  (`MESSAGE_COLUMNS`) and hands each row to the reducer's `received` action, which merges by id
+  and `client_message_id`, so a row inserted between the server render and the join, or while
+  disconnected, still shows. A reload error is ignored on the client: the next `SUBSCRIBED` or a
+  page reload retries, and the server pages route auth errors. Returns the cleanup (removes the
+  channel).
 - `apps/web/src/lib/supabase/client.ts`: browser Supabase client (anon key plus session), used for
   Realtime only. Every write goes through the server action.
 - `apps/web/src/app/stay/[unitId]/page.tsx` and `src/lib/stay-view.ts`: the page now loads the
   guest's thread even when chat is off. New view `history` shows past messages read-only with
-  `CHAT_OFF_TEXT`; `thread` shows the message box.
+  `CHAT_OFF_TEXT`; `thread` shows the message box. The page finds the guest's thread by unit
+  (`property_unit_id = unit.id` and the caller's `guest_id`), one thread per unit, so two units of
+  one property show separate threads. An error on the conversation or message query goes through
+  `failOnDbError` (an auth error redirects to session-expired).
+- `apps/web/src/app/chats/[conversationId]/page.tsx` (issue #44): read-only history of a thread
+  whose unit was deleted, under the `/chats` protected prefix. `isUuid` check (else 404), no
+  session redirects to `/login?next=/chats/<id>`, no guest profile or no conversation with that
+  `id` and the caller's `guest_id` is a 404; a conversation that still has a unit redirects to
+  `/stay/<unitId>`; otherwise the messages render in `ChatThread` with `canSend={false}` and
+  `CHAT_OFF_TEXT`. Both queries go through `failOnDbError`. `/stay/<deleted unit id>` stays a 404.
 - `apps/web/src/lib/agent-events.ts` (issue #32): after `send_guest_message` returns the stored
   row, `sendMessage` (`actions.ts`) calls `notifyGuestMessage`, which sends
   `tenant-agent/guest-message.sent` with id `msg-<message_id>` and data `{tenant_id,
