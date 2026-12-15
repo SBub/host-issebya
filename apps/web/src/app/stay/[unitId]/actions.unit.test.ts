@@ -17,6 +17,7 @@ type RpcResult = { data: unknown; error: { code: string; message: string } | nul
 const state = vi.hoisted(() => ({
   ensureConversation: { data: null, error: null } as RpcResult,
   sendGuestMessage: { data: null, error: null } as RpcResult,
+  markMessagesRead: { data: 0, error: null } as RpcResult,
   user: { id: "00000000-0000-0000-0000-0000000000d1" } as { id: string } | null,
   rpcCalls: [] as [string, unknown][],
 }));
@@ -47,12 +48,13 @@ vi.mock("@/lib/supabase/server", () => ({
       if (name === "ensure_guest") return { data: { id: "guest" }, error: null };
       if (name === "ensure_conversation") return state.ensureConversation;
       if (name === "send_guest_message") return state.sendGuestMessage;
+      if (name === "mark_messages_read") return state.markMessagesRead;
       throw new Error(`unexpected rpc ${name}`);
     },
   }),
 }));
 
-const { sendMessage, startChat } = await import("@/app/stay/[unitId]/actions");
+const { markMessagesRead, sendMessage, startChat } = await import("@/app/stay/[unitId]/actions");
 
 describe("startChat", () => {
   beforeEach(() => {
@@ -135,5 +137,27 @@ describe("sendMessage", () => {
     state.user = null;
     expect(await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello")).toEqual({ status: "refused" });
     expect(state.rpcCalls).toEqual([]);
+  });
+});
+
+describe("markMessagesRead", () => {
+  beforeEach(() => {
+    state.rpcCalls = [];
+    state.markMessagesRead = { data: 2, error: null };
+  });
+
+  it("ignores an id that is not a uuid", async () => {
+    await markMessagesRead("not-a-uuid");
+    expect(state.rpcCalls).toEqual([]);
+  });
+
+  it("calls mark_messages_read with the conversation id", async () => {
+    await markMessagesRead(CONVERSATION_ID);
+    expect(state.rpcCalls).toEqual([["mark_messages_read", { conversation_id: CONVERSATION_ID }]]);
+  });
+
+  it("throws on a database error", async () => {
+    state.markMessagesRead = { data: null, error: { code: "XX000", message: "boom" } };
+    await expect(markMessagesRead(CONVERSATION_ID)).rejects.toThrow("Could not mark messages read");
   });
 });

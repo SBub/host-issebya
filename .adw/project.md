@@ -89,6 +89,8 @@ push. Never bypass it.
 
 - Local Supabase uses 54530 to 54539 (`supabase/config.toml`). Never change them: issebya uses
   5433x and edit-issebya 5443x on the same machine.
+- 54535 is the local mail catcher's SMTP port (`[inbucket] smtp_port`), used by the outbox worker
+  of `guest-communication-agent`; its web UI is 54534. Both sit inside that range.
 - 3005 (`guest-communication-agent`) is its default dev port; ADW never starts it.
 - 3011 (`web`) is its default dev port (`PORT` overrides it); ADW never starts it until E2E
   exists. 3010 belongs to the webhook gateway (`scripts/dev-webhook-gateway.ts`).
