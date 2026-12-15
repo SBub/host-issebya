@@ -16,6 +16,9 @@ export interface GuestMessageEvent {
   data: GuestMessageSentData;
 }
 
+// msg-<message_id> is the original send's id on purpose: a failed run never needs a re-send
+// (guest-reply's onFailure writes a fallback reply), and unanswered_guest_messages looks back only
+// 1 hour, so Inngest's 24 hour dedupe window cannot hide a message that still needs an answer.
 function toGuestMessageEvent(row: GuestMessageSentData): GuestMessageEvent {
   return {
     id: guestMessageEventId(row.message_id),

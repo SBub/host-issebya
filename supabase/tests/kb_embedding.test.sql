@@ -1,9 +1,10 @@
 -- kb_document embeddings (issue #40, D2, D4): the database computes content_hash, only the tenant
 -- token (tenant_id, no conversation_id, no sub) writes embedding and embedded_hash, and only
 -- those columns, with compare-and-set on the hash and without bumping updated_at. Members never
--- write embeddings or content_hash. The sweeper's id functions are service role only.
+-- write embeddings or content_hash. The sweeper's id functions are service role only, and
+-- stale_kb_documents lists the newest edit first.
 begin;
-select plan(31);
+select plan(32);
 select tests.seed_two_tenants();
 
 -- A one-hot vector, for writes that need any valid embedding.
@@ -215,6 +216,23 @@ select is(
 );
 
 -- Service role reads ---------------------------------------------------------------------------
+-- e4 and e5: never embedded, e5 edited later. An insert keeps the given updated_at.
+insert into public.kb_document (id, tenant_id, property_id, title, body, created_at, updated_at)
+values
+  ('00000000-0000-0000-0006-0000000000e4', '00000000-0000-0000-0000-00000000000a',
+    '00000000-0000-0000-0001-00000000000a', 'Older', 'Older edit.',
+    '2001-01-01 00:00:00+00', '2001-01-01 00:00:00+00'),
+  ('00000000-0000-0000-0006-0000000000e5', '00000000-0000-0000-0000-00000000000a',
+    '00000000-0000-0000-0001-00000000000a', 'Newer', 'Newer edit.',
+    '2002-01-01 00:00:00+00', '2002-01-01 00:00:00+00');
+select results_eq(
+  $$select s.id
+    from public.stale_kb_documents() with ordinality as s(id, tenant_id, content_hash, n)
+    where s.id in ('00000000-0000-0000-0006-0000000000e4', '00000000-0000-0000-0006-0000000000e5')
+    order by s.n$$,
+  $$values ('00000000-0000-0000-0006-0000000000e5'::uuid), ('00000000-0000-0000-0006-0000000000e4'::uuid)$$,
+  'stale_kb_documents lists the newest edit first'
+);
 select ok(
   '00000000-0000-0000-0006-0000000000e2'::uuid in (select id from public.stale_kb_documents()),
   'stale_kb_documents lists an entry that was never embedded'

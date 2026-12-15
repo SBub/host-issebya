@@ -353,8 +353,11 @@ max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the n
 - `public.match_kb(...)`: security invoker, execute to `authenticated` only; RLS
   (`kb_document_select_agent`, `kb_document_select_member`) decides the tenant. Details in
   `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`.
-- `public.stale_kb_documents(max_rows default 100)` (ids, tenant and hash; at most 500) and
-  `public.kb_document_tenant(kb_document_id)`: security invoker, execute to `service_role` only.
+- `public.stale_kb_documents(max_rows default 100)` (ids, tenant and hash; at most 500) lists the
+  newest edit first (`order by updated_at desc, id`, migration
+  `20261215115400_stale_kb_documents_newest_first.sql`, issue #48) so entries that keep failing
+  cannot starve new edits. It and `public.kb_document_tenant(kb_document_id)` are security invoker,
+  with execute to `service_role` only.
 
 ## One conversation per guest per unit (migration 20261215104621_conversation_per_unit)
 

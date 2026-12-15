@@ -65,7 +65,7 @@ const UNIT_COLUMNS =
   "id, tenant_id, property_id, name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules, chat_enabled, updated_at";
 const KB_COLUMNS = "id, tenant_id, property_id, property_unit_id, kind, title, body, updated_at";
 // content_hash (set by the database from title and body) is read back after a save only to name
-// the kb/changed event; members may read the hash of their own text.
+// the kb/changed event, together with updated_at; members may read the hash of their own text.
 const KB_SAVED_COLUMNS = `${KB_COLUMNS}, content_hash`;
 
 export type KbSavedRow = KbRow & { content_hash: string };
@@ -79,7 +79,7 @@ export type CreateResult =
 
 export type KbCreateResult =
   | Exclude<CreateResult, { status: "created" }>
-  | { status: "created"; id: string; contentHash: string };
+  | { status: "created"; id: string; contentHash: string; updatedAt: string };
 
 export type DeleteResult =
   | { status: "deleted"; propertyId: string }
@@ -296,12 +296,17 @@ export async function createKbEntry(
   const { data, error } = await supabase
     .from("kb_document")
     .insert({ ...kbPatch(value), tenant_id: parent.tenant_id, property_id: parent.id })
-    .select("id, content_hash")
+    .select("id, content_hash, updated_at")
     .single();
   if (error) {
     return { status: "error", error };
   }
-  return { status: "created", id: data.id, contentHash: data.content_hash };
+  return {
+    status: "created",
+    id: data.id,
+    contentHash: data.content_hash,
+    updatedAt: data.updated_at,
+  };
 }
 
 // Patches carry only the parsed form value: never tenant_id, property_id, id, kind, hashes or
