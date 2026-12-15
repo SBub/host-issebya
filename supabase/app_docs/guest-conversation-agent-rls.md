@@ -12,6 +12,8 @@
 - `specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md`
 - `specs/issue-32-adw-4f931f8c-sdlc_planner-guest-reply-agent-token.md`
 - `specs/patch/patch-adw-4f931f8c-complete-step-15-docs.md`
+- `specs/issue-40-adw-55c1327f-sdlc_planner-kb-embeddings-search-tool.md`
+- `specs/patch/patch-adw-55c1327f-complete-step-14-docs.md`
 
 ## Overview
 
@@ -101,13 +103,13 @@ belong to the same tenant and the same property. The M0.2b migration also adds
   dropped.
 - `kb_document`: a host's private knowledge base entry for a property, or for one unit
   (`property_unit_id` null means the whole property). `kind` is `entry` (default) or `faq`;
-  `title` 1 to 200 visible characters; `body` not blank; `embedding vector(1536)`, `content_hash`,
-  `embedded_hash`; `updated_at` maintained by `kb_document_set_updated_at`. The same two composite
+  `title` 1 to 200 visible characters; `body` not blank; `embedding vector(1536)`, `content_hash`
+  (set by `kb_document_write_guard`), `embedded_hash`; `updated_at` maintained by `kb_document_set_updated_at`. The same two composite
   foreign keys as `conversation`, except that both cascade: deleting a unit removes its entries.
   UNIQUE `source_unanswered_question_id` (the question a host
   answered to create the FAQ, D9): one knowledge base entry per answered question, even after a
   double click; its foreign key arrives with `unanswered_question` in M2. UNIQUE (`tenant_id`,
-  `id`) for future child tables. No vector index yet.
+  `id`) for future child tables. No vector index, on purpose (migration `20261215094411`).
 
 `guest_memory`, `conversation`, `message`, `message_turn` and `kb_document` each have a
 `<table>_tenant_id_immutable` trigger calling `private.prevent_tenant_id_change()` (see
@@ -197,8 +199,12 @@ is revoked and granted back on the editable columns only:
 - `message`: no update and no delete for `anon` and `authenticated`. History is append-only for
   every caller but the service role.
 - `message_turn`: no update and no delete for `anon` and `authenticated`.
-- `kb_document`: table-wide UPDATE is kept. Members edit content and scope inside their tenant;
-  the immutability trigger and the composite foreign keys hold the tenant.
+- `kb_document` (migration `20261215094411`): insert (`id`, `tenant_id`, `property_id`,
+  `property_unit_id`, `kind`, `title`, `body`, `source_unanswered_question_id`) and update
+  (`tenant_id`, `property_id`, `property_unit_id`, `kind`, `title`, `body`, `embedding`,
+  `embedded_hash`) to `authenticated`. Nobody but the trigger sets `content_hash`. Members edit
+  content and scope inside their tenant; the immutability trigger and the composite foreign keys
+  hold the tenant.
 
 Why `message_turn` is a separate table: guests, members and the agent token all connect as the
 role `authenticated`, so `revoke select (turn_messages) ... from authenticated` would hide the
@@ -232,10 +238,8 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 - The foreign key from `kb_document.source_unanswered_question_id` (M2, with
   `unanswered_question`).
 - Realtime publication of `message` (M1).
-- A vector index on `kb_document.embedding` and a public listing view (M1).
+- A public listing view of `kb_document` (M1).
 - `memory_fold` (M1 or later, when memory is ported).
-- Agent write access to `kb_document` embeddings (decide in M1 whether the embedding job uses the
-  agent token or the service role).
 
 ## Chat availability and reply rule (migration 20261214081135)
 
@@ -321,6 +325,35 @@ max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the n
 - Index `message_guest_created_at_idx` on `message (created_at) where role = 'guest'`, for the
   sweeper.
 
+## Tenant token write path for kb_document embeddings (migration 20261215094411)
+
+- Migration `supabase/migrations/20261215094411_kb_embeddings_match_kb.sql` (issue #40, D2, D4)
+  drops `property_unit.content_hash`, `embedded_hash` and `embedding`: unit facts go into the
+  prompt in full, only `kb_document` is embedded.
+- `private.kb_document_content_hash(title, body)`: sha256 hex of
+  `jsonb_build_array(title, body)::text` (the array keeps "a|b" + "c" and "a" + "b|c" apart).
+  Existing rows were backfilled with `kb_document_set_updated_at` disabled.
+- Trigger `kb_document_write_guard` (`private.kb_document_before_write()`, before insert or
+  update, sorts after `kb_document_set_updated_at`):
+  - always recomputes `content_hash`, so a forged value is overwritten;
+  - the tenant token (agent tenant id, no conversation id) gets `42501` if it changes `title`,
+    `body`, `kind`, `property_id`, `property_unit_id` or `source_unanswered_question_id`;
+  - a member or a conversation token gets `42501` if it changes `embedding` or `embedded_hash`;
+  - `service_role` and `postgres` pass;
+  - an update that changes only the embedding columns keeps `updated_at`, so the dashboard's
+    optimistic locking sees no host edit.
+- Why a trigger: members and agent tokens share the `authenticated` role, so column grants cannot
+  give the tenant token a column members lack.
+- Policy `kb_document_update_tenant_token`: update, `using` and `with check`
+  `tenant_id = private.agent_tenant_id()` and `private.agent_conversation_id() is null`. The
+  per-conversation token has no write on `kb_document`. The embedding job saves with
+  compare-and-set on `content_hash`.
+- `public.match_kb(...)`: security invoker, execute to `authenticated` only; RLS
+  (`kb_document_select_agent`, `kb_document_select_member`) decides the tenant. Details in
+  `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`.
+- `public.stale_kb_documents(max_rows default 100)` (ids, tenant and hash; at most 500) and
+  `public.kb_document_tenant(kb_document_id)`: security invoker, execute to `service_role` only.
+
 ## Tests
 
 `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` now also creates:
@@ -373,8 +406,9 @@ New test files:
 - `message_turn.test.sql`: guests read nothing; members and the agent read only their tenant's
   turn data; only the agent writes it, and only for an assistant message; no update or delete;
   tenant isolation.
-- `kb_document.test.sql`: members read, insert and update; owners delete; the agent only reads;
-  guests never see it; deleting a unit still removes its entries.
+- `kb_document.test.sql`: members read, insert and update; owners delete; the conversation token
+  only reads; the tenant token's body update throws `42501`; guests never see it; deleting a unit
+  still removes its entries.
 - `agent_token.test.sql`: an agent sees no row of the other tenant in any `public` table (from
   the catalog) and never `tenant_member`; it cannot write `tenant` or `property` nor create a
   tenant; a user token with a `tenant_id` claim does not act as an agent; a token with no `sub`
@@ -411,6 +445,13 @@ only `service_role` may execute). Adapted to the two-argument helper: `agent_tok
 (plus: a tenant-only token sees only `tenant`, `property`, `property_unit` and `kb_document`),
 `conversation.test.sql`, `guest.test.sql`, `guest_memory.test.sql`, `message.test.sql` and
 `message_turn.test.sql`.
+
+Migration `20261215094411` adds `kb_embedding.test.sql` (content hash, forged hash overwritten,
+compare-and-set, `updated_at` kept, the tenant token cannot change the text, tenant B updates 0
+rows, the conversation token updates 0 rows, members get `42501` on the embedding columns and
+`content_hash`, `stale_kb_documents` and `kb_document_tenant` executable by the service role
+only), `match_kb.test.sql` (isolation with "The gate code is 4471.", unit scoping, null embedding,
+threshold, order, limit, `anon` and guest) and `property_unit_embedding_dropped.test.sql`.
 
 ## Running the tests
 

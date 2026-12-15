@@ -8,7 +8,7 @@ import { guestReplyFunction } from "@/tenant-agent/guest-reply";
 import { kbEmbeddingSweeperFunction } from "@/tenant-agent/kb-sweeper";
 import { guestReplySweeperFunction } from "@/tenant-agent/sweeper";
 
-// Inngest's discovery/execution endpoint — the Dev Server (local) and
+// Inngest's discovery/execution endpoint: the Dev Server (local) and
 // Inngest Cloud (prod) both call this to find and invoke registered
 // functions. Must live at /api/inngest for auto-discovery to work (see the
 // inngest-setup skill's "Common Gotcha").
@@ -30,9 +30,9 @@ const {
 export { GET, PUT };
 
 // This is where runAgentTurn's steps actually run and emit spans. after()
-// schedules the flush to run once the response is sent — Vercel keeps the
-// function alive until it resolves (see flushTracing's own comment in
-// src/instrumentation.ts) — instead of blocking the response on it.
+// schedules the flush to run once the response is sent (Vercel keeps the
+// function alive until it resolves; see flushTracing's own comment in
+// src/instrumentation.ts), instead of blocking the response on it.
 export const POST: typeof servePost = (req, res) => {
   after(() => flushTracing());
   return servePost(req, res);
