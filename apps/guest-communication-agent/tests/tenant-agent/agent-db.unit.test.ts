@@ -172,3 +172,31 @@ describe("createAgentStore escalate", () => {
     await expect(empty.escalate(IDS.messageId, "Sauna?")).rejects.toThrow(/returned no row/);
   });
 });
+
+describe("createAgentStore isEscalated", () => {
+  it("reads unanswered_question by message_id and maps a row to true, none to false", async () => {
+    const queries: FakeQuery[] = [];
+    const state = happyState();
+    const resolve = resolverFor(state);
+    const store = createAgentStore(ids, key, () =>
+      fakeClient((query) => {
+        queries.push(query);
+        return resolve(query);
+      }),
+    );
+    expect(await store.isEscalated(IDS.messageId)).toBe(false);
+    state.escalated = true;
+    expect(await store.isEscalated(IDS.messageId)).toBe(true);
+    expect(queries).toEqual([
+      { table: "unanswered_question", filters: { message_id: IDS.messageId } },
+      { table: "unanswered_question", filters: { message_id: IDS.messageId } },
+    ]);
+  });
+
+  it("throws on a database error so the step retries", async () => {
+    const failing = createAgentStore(ids, key, () =>
+      fakeClient(() => ({ data: null, error: { message: "permission denied" } })),
+    );
+    await expect(failing.isEscalated(IDS.messageId)).rejects.toThrow(/reading the escalation/);
+  });
+});

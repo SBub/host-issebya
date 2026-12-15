@@ -72,6 +72,7 @@ export interface FakeState {
   newestGuestMessageId: string;
   answered: boolean;
   messageExists: boolean;
+  escalated?: boolean;
   kbMatches?: { id: string; title: string; body: string; similarity: number }[];
 }
 
@@ -127,7 +128,10 @@ export function resolverFor(state: FakeState) {
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
       case "rpc:record_unanswered_question":
+        state.escalated = true;
         return ok({ id: IDS.questionId, message_id: f.message_id, question: f.question });
+      case "unanswered_question":
+        return ok(state.escalated ? { id: IDS.questionId } : null);
       default:
         return { data: null, error: { message: `unexpected ${query.table}` } };
     }

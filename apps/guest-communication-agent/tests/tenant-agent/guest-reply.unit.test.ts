@@ -7,7 +7,7 @@ import {
   runGuestReply,
 } from "@/tenant-agent/guest-reply";
 import { ALREADY_ESCALATED_TEXT, ESCALATED_TEXT } from "@/tenant-agent/escalate-tool";
-import { FALLBACK_REPLY_TEXT } from "@/tenant-agent/prompt";
+import { FALLBACK_REPLY_TEXT, HOLDING_REPLY_TEXT } from "@/tenant-agent/prompt";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
 import {
   fakeClient,
@@ -81,6 +81,7 @@ interface Harness {
   saveReply: ReturnType<typeof vi.fn>;
   searchKnowledgeBase: ReturnType<typeof vi.fn>;
   escalate: ReturnType<typeof vi.fn>;
+  isEscalated: ReturnType<typeof vi.fn>;
   tokens: string[];
   state: FakeState;
 }
@@ -103,12 +104,14 @@ function harness(state: FakeState = happyState()): Harness {
   const escalate = vi.fn((messageId: string, question: string) =>
     real.escalate(messageId, question),
   );
+  const isEscalated = vi.fn((messageId: string) => real.isEscalated(messageId));
   const store: AgentStore = {
     check: real.check,
     load: real.load,
     saveReply,
     searchKnowledgeBase,
     escalate,
+    isEscalated,
   };
   const generateReply = vi.fn(async (): Promise<GeneratedReply> => modelReply);
   const embedText = vi.fn(async () => [0.1, 0.2, 0.3]);
@@ -119,6 +122,7 @@ function harness(state: FakeState = happyState()): Harness {
     saveReply,
     searchKnowledgeBase,
     escalate,
+    isEscalated,
     tokens,
     state,
   };
@@ -430,6 +434,30 @@ describe("handleGuestReplyFailure", () => {
     expect(h.saveReply).toHaveBeenCalledWith(
       IDS.messageId,
       FALLBACK_REPLY_TEXT,
+      expect.objectContaining({ fallback: true }),
+    );
+    expect(h.isEscalated).toHaveBeenCalledWith(IDS.messageId);
+  });
+
+  it("saves the holding reply when the escalation was saved before the model failed", async () => {
+    h.generateReply
+      .mockResolvedValueOnce(escalateReply(0))
+      .mockRejectedValueOnce(new Error("model down"));
+    await expect(runGuestReply({ data, step: memoizingStep().step, deps: h.deps })).rejects.toThrow(
+      "model down",
+    );
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).not.toHaveBeenCalled();
+
+    const { step } = memoizingStep();
+    expect(await handleGuestReplyFailure({ data, step, deps: h.deps })).toEqual({
+      status: "fallback",
+      replyId: IDS.replyId,
+    });
+    expect(h.saveReply).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      HOLDING_REPLY_TEXT,
       expect.objectContaining({ fallback: true }),
     );
   });
