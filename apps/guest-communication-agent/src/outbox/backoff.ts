@@ -1,3 +1,4 @@
+// Mirrored by the lease limit in claim_outbox (migration outbox_claim_lease_limit): change both.
 export const MAX_ATTEMPTS = 5;
 const RETRY_DELAYS_MINUTES = [1, 5, 15, 60] as const;
 

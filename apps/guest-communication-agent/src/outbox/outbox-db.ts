@@ -104,20 +104,23 @@ export async function guestAnswerEmailContext(
 }
 
 // Guarded by status and attempts: a worker whose lease expired and whose row was claimed again
-// changes nothing.
+// changes nothing. A lost lease is logged and otherwise ignored.
 async function updateClaimed(
   row: OutboxRow,
   values: Record<string, unknown>,
   what: string,
 ): Promise<void> {
-  const { error } = await createAdminClient()
+  const { error, count } = await createAdminClient()
     .from("outbox")
-    .update(values)
+    .update(values, { count: "exact" })
     .eq("id", row.id)
     .eq("status", "sending")
     .eq("attempts", row.attempts);
   if (error) {
     throw new Error(`[outbox] ${what} failed: ${error.message}`);
+  }
+  if (count === 0) {
+    console.warn(`[outbox] ${what} updated no row, lease lost: outbox ${row.id}`);
   }
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  assertEmailEnv,
   emailProviderFromEnv,
   resendProvider,
   smtpProvider,
@@ -114,6 +115,52 @@ describe("emailProviderFromEnv", () => {
   it("throws on an unknown provider", () => {
     expect(() => emailProviderFromEnv({ EMAIL_PROVIDER: "carrier-pigeon" })).toThrow(
       /Unknown EMAIL_PROVIDER/,
+    );
+  });
+});
+
+describe("production email guard", () => {
+  const resend = {
+    NODE_ENV: "production",
+    EMAIL_PROVIDER: "resend",
+    RESEND_API_KEY: "re_secret",
+    EMAIL_FROM: "a@b",
+    WEB_APP_URL: "https://x",
+  };
+
+  it("refuses production without the resend provider", () => {
+    expect(() => assertEmailEnv({ NODE_ENV: "production" })).toThrow(
+      /EMAIL_PROVIDER must be resend in production/,
+    );
+    expect(() => assertEmailEnv({ NODE_ENV: "production", EMAIL_PROVIDER: "smtp" })).toThrow(
+      /EMAIL_PROVIDER must be resend in production/,
+    );
+  });
+
+  it("refuses production without the Resend key, never printing a value", () => {
+    const error = (() => {
+      try {
+        assertEmailEnv({ ...resend, RESEND_API_KEY: undefined });
+      } catch (caught) {
+        return caught as Error;
+      }
+      return null;
+    })();
+    expect(error?.message).toBe("Missing environment variable: RESEND_API_KEY");
+  });
+
+  it("accepts a full Resend config in production", () => {
+    expect(() => assertEmailEnv(resend)).not.toThrow();
+  });
+
+  it("keeps local SMTP as the default outside production", () => {
+    expect(() => assertEmailEnv({ NODE_ENV: "development" })).not.toThrow();
+    expect(() => assertEmailEnv({})).not.toThrow();
+  });
+
+  it("guards the per-call provider too", () => {
+    expect(() => emailProviderFromEnv({ NODE_ENV: "production" })).toThrow(
+      /EMAIL_PROVIDER must be resend in production/,
     );
   });
 });

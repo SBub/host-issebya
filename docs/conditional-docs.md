@@ -157,6 +157,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the `outbox` table, its triggers, `claim_outbox` or the email context functions (`outbox_host_question_email`, `outbox_guest_answer_email`)
     - When adding a new email kind (M4 booking emails reuse this outbox)
     - When changing `mark_messages_read`, `message.read_at` privileges, or the email providers and their env vars
+    - When changing the claim's lease or attempts limit, or the production email provider requirement
 
 ---
 

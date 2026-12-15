@@ -182,6 +182,10 @@ export async function register(): Promise<void> {
   }
   shared[REGISTERED_KEY] = true;
 
+  // Production refuses to boot without Resend, like the Axiom check below.
+  const { assertEmailEnv } = await import("@/outbox/providers");
+  assertEmailEnv();
+
   const { BasicTracerProvider, BatchSpanProcessor, ConsoleSpanExporter, SimpleSpanProcessor } =
     await import("@opentelemetry/sdk-trace-base");
   const { context, trace } = await import("@opentelemetry/api");
