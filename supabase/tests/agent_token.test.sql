@@ -18,7 +18,7 @@ select set_eq(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000a')$$,
   array[
     'tenant', 'property', 'property_unit', 'conversation', 'message', 'message_turn', 'kb_document',
-    'guest_memory'
+    'guest_memory', 'unanswered_question'
   ],
   'agent A sees its own tenant in every table it needs, and never tenant_member'
 );
@@ -34,7 +34,7 @@ select set_eq(
   $$select tests.tables_with_rows_of_tenant('00000000-0000-0000-0000-00000000000b')$$,
   array[
     'tenant', 'property', 'property_unit', 'conversation', 'message', 'message_turn', 'kb_document',
-    'guest_memory'
+    'guest_memory', 'unanswered_question'
   ],
   'agent B sees its own tenant in every table it needs, and never tenant_member'
 );

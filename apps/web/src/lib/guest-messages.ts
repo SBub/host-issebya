@@ -56,3 +56,18 @@ export async function sendGuestMessage(
     conversationId: row.conversation_id,
   };
 }
+
+// The tenant name that labels host messages in a guest's thread (conversation_host_name answers
+// only the thread's guest or a member of its tenant; null otherwise).
+export async function loadConversationHostName(
+  supabase: SupabaseClient,
+  conversationId: string,
+): Promise<string | null> {
+  const { data, error, status } = await supabase.rpc("conversation_host_name", {
+    conversation_id: conversationId,
+  });
+  if (error) {
+    return failOnDbError({ status, error }, "Could not load the host name");
+  }
+  return (data as string | null) ?? null;
+}

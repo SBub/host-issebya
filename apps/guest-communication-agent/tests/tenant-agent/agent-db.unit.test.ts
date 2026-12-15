@@ -140,3 +140,35 @@ describe("createAgentStore load", () => {
     });
   });
 });
+
+describe("createAgentStore escalate", () => {
+  it("records the question with the conversation token and returns its id", async () => {
+    const queries: FakeQuery[] = [];
+    const tokens: string[] = [];
+    const resolve = resolverFor(happyState());
+    const store = createAgentStore(ids, key, (token) => {
+      tokens.push(token);
+      return fakeClient((query) => {
+        queries.push(query);
+        return resolve(query);
+      });
+    });
+    expect(await store.escalate(IDS.messageId, "Is there a sauna?")).toBe(IDS.questionId);
+    expect(queries).toEqual([
+      {
+        table: "rpc:record_unanswered_question",
+        filters: { message_id: IDS.messageId, question: "Is there a sauna?" },
+      },
+    ]);
+    expect(tokens).toHaveLength(1);
+  });
+
+  it("throws on an error or a missing row so the step retries", async () => {
+    const failing = createAgentStore(ids, key, () =>
+      fakeClient(() => ({ data: null, error: { message: "message not found" } })),
+    );
+    await expect(failing.escalate(IDS.messageId, "Sauna?")).rejects.toThrow(/message not found/);
+    const empty = createAgentStore(ids, key, () => fakeClient(() => ({ data: null, error: null })));
+    await expect(empty.escalate(IDS.messageId, "Sauna?")).rejects.toThrow(/returned no row/);
+  });
+});

@@ -72,6 +72,9 @@ export function kbPath(kbId: string): string {
   return `/dashboard/kb/${kbId}`;
 }
 
+// The host inbox of questions the agent could not answer (issue #51).
+export const inboxPath = "/dashboard/inbox";
+
 // The proxy answers this path (no page exists): it signs the session out and redirects to login.
 export const SESSION_EXPIRED_PATH = "/auth/session-expired";
 

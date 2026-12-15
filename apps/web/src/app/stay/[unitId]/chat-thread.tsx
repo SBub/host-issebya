@@ -7,6 +7,7 @@ import {
   newClientMessageId,
   replyIndicator,
   RETRY_TEXT,
+  senderLabel,
   SLOW_REPLY_AFTER_MS,
   SLOW_REPLY_TEXT,
   STATUS_TEXT,
@@ -20,14 +21,23 @@ import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
 import { sendMessage } from "@/app/stay/[unitId]/actions";
 
+// A host reply stands apart from the assistant's.
+const HOST_MESSAGE_STYLE = {
+  borderLeft: "3px solid #b45309",
+  background: "#fef3c7",
+  paddingLeft: "0.5rem",
+} as const;
+
 export function ChatThread({
   conversationId,
   initialMessages,
   canSend,
+  hostName,
 }: {
   conversationId: string;
   initialMessages: MessageRow[];
   canSend: boolean;
+  hostName: string | null;
 }) {
   const [messages, dispatch] = useReducer(threadReducer, initialMessages, initialThread);
   const [draft, setDraft] = useState("");
@@ -88,8 +98,12 @@ export function ChatThread({
           {messages.map((message) => {
             const status = STATUS_TEXT[message.status];
             return (
-              <li key={message.key}>
-                {message.role}: {message.content}
+              <li
+                key={message.key}
+                data-role={message.role}
+                style={message.role === "host" ? HOST_MESSAGE_STYLE : undefined}
+              >
+                <strong>{senderLabel(message.role, hostName)}</strong>: {message.content}
                 {status ? <span> {status}</span> : null}
                 {message.status === "failed" ? (
                   <button type="button" onClick={() => handleRetry(message)}>

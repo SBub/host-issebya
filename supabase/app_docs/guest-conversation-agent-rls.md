@@ -16,6 +16,7 @@
 - `specs/patch/patch-adw-55c1327f-complete-step-14-docs.md`
 - `specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md`
 - `specs/patch/patch-adw-d0c8f3fa-complete-step-9-docs.md`
+- `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
 
 ## Overview
 
@@ -237,11 +238,12 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 
 - Guest update of `message.read_at` (D9 guest notification, M2): a column grant
   `update (read_at)` plus a guest policy on non-guest messages.
-- The foreign key from `kb_document.source_unanswered_question_id` (M2, with
-  `unanswered_question`).
 - Realtime publication of `message` (M1).
 - A public listing view of `kb_document` (M1).
 - `memory_fold` (M1 or later, when memory is ported).
+
+The foreign key from `kb_document.source_unanswered_question_id` now exists (migration
+`20261215154834`, issue #51): see `supabase/app_docs/unanswered-question-inbox.md`.
 
 ## Chat availability and reply rule (migration 20261214081135)
 

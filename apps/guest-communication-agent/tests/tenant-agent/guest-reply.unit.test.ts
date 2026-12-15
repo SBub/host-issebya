@@ -6,6 +6,7 @@ import {
   MAX_TOOL_ROUNDS,
   runGuestReply,
 } from "@/tenant-agent/guest-reply";
+import { ALREADY_ESCALATED_TEXT, ESCALATED_TEXT } from "@/tenant-agent/escalate-tool";
 import { FALLBACK_REPLY_TEXT } from "@/tenant-agent/prompt";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
 import {
@@ -57,6 +58,15 @@ function toolCallReply(round: number, query = "parking"): GeneratedReply {
   };
 }
 
+function escalateReply(round: number, question = "Is there a sauna nearby?"): GeneratedReply {
+  return {
+    ...toolCallReply(round),
+    toolCalls: [{ toolCallId: `call-${round}`, toolName: "escalate_to_host", input: { question } }],
+  };
+}
+
+const HOLDING_TEXT = "I've asked the host; they will reply here.";
+
 const parkingMatch = {
   id: "00000000-0000-0000-0006-00000000000a",
   title: "Parking",
@@ -70,6 +80,7 @@ interface Harness {
   embedText: ReturnType<typeof vi.fn>;
   saveReply: ReturnType<typeof vi.fn>;
   searchKnowledgeBase: ReturnType<typeof vi.fn>;
+  escalate: ReturnType<typeof vi.fn>;
   tokens: string[];
   state: FakeState;
 }
@@ -89,7 +100,16 @@ function harness(state: FakeState = happyState()): Harness {
     real.saveReply(replyTo, content, turn),
   );
   const searchKnowledgeBase = vi.fn((embedding: number[]) => real.searchKnowledgeBase(embedding));
-  const store: AgentStore = { check: real.check, load: real.load, saveReply, searchKnowledgeBase };
+  const escalate = vi.fn((messageId: string, question: string) =>
+    real.escalate(messageId, question),
+  );
+  const store: AgentStore = {
+    check: real.check,
+    load: real.load,
+    saveReply,
+    searchKnowledgeBase,
+    escalate,
+  };
   const generateReply = vi.fn(async (): Promise<GeneratedReply> => modelReply);
   const embedText = vi.fn(async () => [0.1, 0.2, 0.3]);
   return {
@@ -98,6 +118,7 @@ function harness(state: FakeState = happyState()): Harness {
     embedText,
     saveReply,
     searchKnowledgeBase,
+    escalate,
     tokens,
     state,
   };
@@ -296,6 +317,90 @@ describe("runGuestReply", () => {
     expect(h.generateReply).toHaveBeenCalledTimes(2);
     expect(h.embedText).toHaveBeenCalledTimes(1);
     expect(h.searchKnowledgeBase).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledTimes(2);
+    expect(h.saveReply.mock.calls[1]).toEqual(h.saveReply.mock.calls[0]);
+  });
+
+  it("escalates to the host when the search finds nothing and saves the holding reply", async () => {
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "sauna"))
+      .mockResolvedValueOnce(escalateReply(1))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    const { step, memo } = memoizingStep();
+
+    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+      status: "replied",
+      replyId: IDS.replyId,
+    });
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Is there a sauna nearby?");
+    expect([...memo.keys()]).toEqual([
+      "start-trace",
+      "check",
+      "load",
+      "model-call-0",
+      "tool-0-0",
+      "model-call-1",
+      "tool-1-0",
+      "model-call-2",
+      "save-reply",
+    ]);
+
+    const [replyTo, content, turn] = h.saveReply.mock.calls[0] as [string, string, ReplyTurn];
+    expect(replyTo).toBe(IDS.messageId);
+    expect(content).toBe(HOLDING_TEXT);
+    const toolResults = (turn.messages as { role: string; content: unknown[] }[])
+      .filter((message) => message.role === "tool")
+      .flatMap((message) => message.content);
+    expect(toolResults).toEqual([
+      expect.objectContaining({
+        toolName: "search_knowledge_base",
+        output: { type: "text", value: "No matching entries in the knowledge base." },
+      }),
+      expect.objectContaining({
+        toolName: "escalate_to_host",
+        output: { type: "text", value: ESCALATED_TEXT },
+      }),
+    ]);
+  });
+
+  it("escalates once per turn even when the model asks twice", async () => {
+    h.generateReply
+      .mockResolvedValueOnce({
+        ...escalateReply(0),
+        toolCalls: [
+          { toolCallId: "call-a", toolName: "escalate_to_host", input: { question: "Sauna?" } },
+          { toolCallId: "call-b", toolName: "escalate_to_host", input: { question: "Spa?" } },
+        ],
+      })
+      .mockResolvedValueOnce(escalateReply(1, "Sauna again?"))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, step, deps: h.deps });
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Sauna?");
+    expect([...memo.keys()].filter((id) => id.startsWith("tool-"))).toEqual(["tool-0-0"]);
+    const secondMessages = JSON.stringify(h.generateReply.mock.calls[1][1]);
+    expect(secondMessages).toContain(ESCALATED_TEXT);
+    expect(secondMessages).toContain(ALREADY_ESCALATED_TEXT);
+    expect(JSON.stringify(h.generateReply.mock.calls[2][1])).toContain(ALREADY_ESCALATED_TEXT);
+  });
+
+  it("does not escalate again when the save is retried", async () => {
+    h.generateReply
+      .mockResolvedValueOnce(escalateReply(0))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    h.saveReply.mockRejectedValueOnce(new Error("network down"));
+    const { step, memo } = memoizingStep();
+    await expect(runGuestReply({ data, step, deps: h.deps })).rejects.toThrow("network down");
+
+    const retry = memoizingStep(memo);
+    expect(await runGuestReply({ data, step: retry.step, deps: h.deps })).toMatchObject({
+      status: "replied",
+    });
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.generateReply).toHaveBeenCalledTimes(2);
     expect(h.saveReply).toHaveBeenCalledTimes(2);
     expect(h.saveReply.mock.calls[1]).toEqual(h.saveReply.mock.calls[0]);
   });

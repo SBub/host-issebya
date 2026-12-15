@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   accountMenuItems,
   hostHomePath,
+  inboxPath,
   kbPath,
   loginRedirectFor,
   newKbPath,
@@ -91,6 +92,7 @@ describe("dashboard content paths", () => {
       newKbPath(ID),
       unitPath(ID),
       kbPath(ID),
+      inboxPath,
     ];
     expect(paths).toEqual([
       "/dashboard/properties/new",
@@ -99,6 +101,7 @@ describe("dashboard content paths", () => {
       `/dashboard/properties/${ID}/kb/new`,
       `/dashboard/units/${ID}`,
       `/dashboard/kb/${ID}`,
+      "/dashboard/inbox",
     ]);
     for (const path of paths) {
       expect(loginRedirectFor(path, "", false)).not.toBeNull();

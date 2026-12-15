@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { loadConversationHostName } from "@/lib/guest-messages";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
 import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
@@ -77,6 +78,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   }
 
   let messages: MessageRow[] = [];
+  let hostName: string | null = null;
   if (conversationId) {
     const {
       data,
@@ -95,6 +97,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
       );
     }
     messages = data ?? [];
+    hostName = await loadConversationHostName(supabase, conversationId);
   }
 
   const checkIn = formatTime(unit.check_in_time);
@@ -137,14 +140,24 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
       {view === "thread" && conversationId ? (
         <section>
           <h2>Your conversation</h2>
-          <ChatThread conversationId={conversationId} initialMessages={messages} canSend />
+          <ChatThread
+            conversationId={conversationId}
+            initialMessages={messages}
+            canSend
+            hostName={hostName}
+          />
         </section>
       ) : null}
 
       {view === "history" && conversationId ? (
         <section>
           <h2>Your conversation</h2>
-          <ChatThread conversationId={conversationId} initialMessages={messages} canSend={false} />
+          <ChatThread
+            conversationId={conversationId}
+            initialMessages={messages}
+            canSend={false}
+            hostName={hostName}
+          />
           <p>{CHAT_OFF_TEXT}</p>
         </section>
       ) : null}

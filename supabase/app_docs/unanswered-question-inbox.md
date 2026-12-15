@@ -1,0 +1,137 @@
+# Unanswered questions: table, RLS and the answer transaction
+
+**ADW ID:** 2e8527d0
+**Date:** 2026-12-15
+**Specifications:**
+
+- `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
+- `specs/patch/patch-adw-2e8527d0-complete-step-24-docs.md`
+
+## Overview
+
+Migration `supabase/migrations/20261215154834_unanswered_question_inbox.sql` (issue #51,
+`docs/design/multi-tenant.md` D2, D3, D4, D9). One row per guest message the agent could not
+answer. The agent records it, a member of the tenant answers it from the host inbox (the answer is
+a `host` message in the guest's conversation, optionally saved as an FAQ) or dismisses it.
+
+## Table public.unanswered_question
+
+| column            | type          | notes                                                           |
+| ----------------- | ------------- | --------------------------------------------------------------- |
+| `id`              | `uuid`        | primary key                                                     |
+| `tenant_id`       | `uuid`        | not null, immutable (`unanswered_question_tenant_id_immutable`) |
+| `conversation_id` | `uuid`        | not null                                                        |
+| `message_id`      | `uuid`        | not null, the guest message                                     |
+| `question`        | `text`        | 1 to 1000 characters after trim                                 |
+| `status`          | `text`        | `open` (default), `answered` or `dismissed`                     |
+| `answered_by`     | `uuid`        | references `auth.users`, on delete set null                     |
+| `answered_at`     | `timestamptz` | null while open                                                 |
+| `created_at`      | `timestamptz` | default `now()`                                                 |
+
+- Check `unanswered_question_closed_fields`: `answered_at` is null exactly when the status is
+  `open`. `answered_by` is null on a closed row only after its user was deleted.
+- Composite foreign keys: `(tenant_id, conversation_id)` to `conversation (tenant_id, id)` and
+  `(tenant_id, conversation_id, message_id)` to `message (tenant_id, conversation_id, id)`, both
+  on delete cascade. The guest message is in the same conversation and tenant.
+- UNIQUE `message_id` (`unanswered_question_message_id_key`): one escalation per guest message,
+  the idempotency key of a retried agent run (D3).
+- UNIQUE `(tenant_id, id)` (`unanswered_question_tenant_id_id_key`): the target of the
+  `kb_document` foreign key below.
+- Indexes: `unanswered_question_tenant_id_status_created_at_idx` (the inbox),
+  `unanswered_question_tenant_id_conversation_id_idx`, `unanswered_question_answered_by_idx`
+  (partial, `answered_by is not null`).
+
+## Deviation from the design doc
+
+`docs/design/multi-tenant.md` lists `property_unit_id` and `answer` on this table. This slice has
+neither: the unit comes from the conversation, and the answer is the `host` message in the
+conversation (one source of truth). It adds the status `dismissed` for a question the host closes
+without an answer.
+
+## RLS
+
+| role                     | select                                                | insert                                                                   | update                              |
+| ------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------- |
+| member of the tenant     | `unanswered_question_select_member`                   | no                                                                       | `unanswered_question_update_member` |
+| agent conversation token | `unanswered_question_select_agent` (its conversation) | `unanswered_question_insert_agent` (`status = 'open'`, its conversation) | no                                  |
+| agent tenant-only token  | no                                                    | no                                                                       | no                                  |
+| guest                    | no                                                    | no                                                                       | no                                  |
+| anon                     | no                                                    | no                                                                       | no                                  |
+
+No delete policy: rows go with their conversation (on delete cascade).
+
+## Update guard and column privileges
+
+Trigger `unanswered_question_before_write` runs `private.unanswered_question_before_write()`
+(security invoker, empty `search_path`) before insert or update:
+
+- Insert: the row must point at a `guest` message (the message read runs under the caller's RLS;
+  otherwise 23514). It forces `status = 'open'` and null `answered_by` and `answered_at`.
+- Update: `tenant_id`, `conversation_id`, `message_id`, `question` and `created_at` never change
+  (42501 "only the status of a question changes"). The status only goes from `open` to
+  `answered` or `dismissed` (23514 "the question is already closed"), and the trigger then sets
+  `answered_by = auth.uid()` and `answered_at = now()`. An update without a status change keeps
+  both for `authenticated`.
+
+Also `unanswered_question_tenant_id_immutable` (`private.prevent_tenant_id_change()`).
+
+Privileges: insert, update and delete are revoked from `anon` and `authenticated`; then
+`grant insert (tenant_id, conversation_id, message_id, question)` and `grant update (status)` to
+`authenticated`.
+
+## Functions
+
+Security invoker unless stated; execute is revoked from `public, anon` and granted to
+`authenticated`.
+
+- `record_unanswered_question(message_id, question)`: the agent's only write path. Needs an agent
+  conversation token (42501 otherwise, also when the guest message is not visible). Idempotent on
+  `message_id`: a repeat, or a racing second call, returns the first row with its question
+  unchanged.
+- `answer_unanswered_question(question_id, answer, client_message_id, save_to_kb, faq_title,
+faq_body, faq_unit_id)`: the host's answer in one transaction. A question the caller cannot see
+  is 42501. A replay with the same `client_message_id` returns the first result and changes
+  nothing. Otherwise it closes the question `open` to `answered` under the row lock, so a racing
+  teammate gets `{"status": "already_answered"}`; inserts one `host` message replying to the
+  guest message; and, when `save_to_kb`, inserts one FAQ `kb_document` per question
+  (`source_unanswered_question_id`). An FAQ unit other than the conversation's unit is 22023. Any
+  error, including a CHECK failure, rolls the whole call back. Returns jsonb with `status`,
+  `message_id`, `kb_document_id`, `kb_content_hash` and `kb_updated_at`.
+- `inbox_questions(max_rows default 50)`: the open questions of the caller's tenants, newest
+  first, capped at 200, with `tenant_name`, `unit_name` (null for a deleted unit),
+  `guest_message`, `question` and `context` (the last 6 messages of the conversation up to and
+  including the guest message, oldest first). RLS decides every row.
+- `conversation_host_name(conversation_id)`: security definer with an empty `search_path`
+  (guests cannot read `tenant`). Returns the tenant name only to the conversation's guest or a
+  member of its tenant, null otherwise.
+
+## Realtime
+
+`unanswered_question` is in the `supabase_realtime` publication. Realtime applies the select
+policies per subscriber, so the dashboard inbox badge only hears about the caller's tenants.
+
+## The kb_document foreign key
+
+The foreign key `kb_document` waited for since M0.2. First every dangling
+`source_unanswered_question_id` is set to null, with `kb_document_set_updated_at` disabled so
+`updated_at` does not move. Then `kb_document_source_unanswered_question_fkey (tenant_id,
+source_unanswered_question_id)` references `unanswered_question (tenant_id, id)`
+`on delete set null (source_unanswered_question_id)` (PostgreSQL 15+). The column list keeps
+`tenant_id`; the composite key means an FAQ never points at another tenant's question, and
+deleting a question keeps the FAQ.
+
+## Tests
+
+- `supabase/tests/unanswered_question.test.sql`: isolation per role, the insert and update guard,
+  column privileges, the `kb_document` foreign key and the Realtime publication.
+- `supabase/tests/record_unanswered_question.test.sql`: one question per guest message of the
+  token's own conversation; a repeat returns the stored row unchanged.
+- `supabase/tests/answer_unanswered_question.test.sql`: one answer per question in one
+  transaction, replay by `client_message_id`, `already_answered` for the teammate who lost,
+  rollback on any error, FAQ unit check.
+- `supabase/tests/inbox_questions.test.sql`: only the caller's tenants' open questions, newest
+  first, with context; `conversation_host_name` reaches only the thread's guest and the tenant's
+  members.
+- `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` seeds one open question
+  per tenant. The table lists in `agent_token.test.sql`, `agent_conversation_token.test.sql` and
+  `rls_enabled.test.sql` include `unanswered_question`.

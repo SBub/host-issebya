@@ -6,10 +6,10 @@ import type { inngest } from "@/lib/inngest";
 import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, KbMatch } from "@/tenant-agent/agent-db";
 
-// The guest-reply agent's one tool (issue #40). No side effect worth protecting across a crash, so
-// one steppedSpan (see AGENTS.md, tool tiers). The model chooses only the query: the property and
-// unit come from the conversation on the server (AgentStore.searchKnowledgeBase), and any other
-// key the model sends is stripped by the schema and never read.
+// The guest-reply agent's knowledge base tool (issue #40). No side effect worth protecting across
+// a crash, so one steppedSpan (see AGENTS.md, tool tiers). The model chooses only the query: the
+// property and unit come from the conversation on the server (AgentStore.searchKnowledgeBase), and
+// any other key the model sends is stripped by the schema and never read.
 
 export const SEARCH_KNOWLEDGE_BASE = "search_knowledge_base";
 
