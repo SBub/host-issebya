@@ -10,9 +10,11 @@ const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 const KB_ID = "00000000-0000-0000-0006-00000000000a";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
+const notifyKbChanged = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/kb-events", () => ({ notifyKbChanged }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -42,12 +44,13 @@ function kbForm(entries: Record<string, string>): FormData {
 describe("kb actions", () => {
   beforeEach(() => {
     state.client = null;
+    notifyKbChanged.mockClear();
   });
 
   it("stores property_unit_id null for the whole property, tenant from the parent row", async () => {
     const calls = use((call) => {
       if (call.table === "property") return ok({ id: PROPERTY_ID, tenant_id: TENANT_ID });
-      return ok({ id: KB_ID });
+      return ok({ id: KB_ID, content_hash: "hash-1" });
     });
     await expect(
       createKbAction(
@@ -63,6 +66,64 @@ describe("kb actions", () => {
       tenant_id: TENANT_ID,
       property_id: PROPERTY_ID,
     });
+    expect(calls.find((call) => call.op === "insert")?.columns).toBe("id, content_hash");
+    expect(notifyKbChanged).toHaveBeenCalledTimes(1);
+    expect(notifyKbChanged).toHaveBeenCalledWith({ id: KB_ID, contentHash: "hash-1" });
+  });
+
+  it("sends kb/changed with the saved row's hash after an update", async () => {
+    const calls = use((call) => {
+      if (call.op === "update") {
+        return ok([
+          {
+            id: KB_ID,
+            tenant_id: TENANT_ID,
+            property_id: PROPERTY_ID,
+            property_unit_id: null,
+            kind: "entry",
+            title: "T",
+            body: "B",
+            updated_at: "v2",
+            content_hash: "hash-2",
+          },
+        ]);
+      }
+      throw new Error("unexpected query");
+    });
+    const result = await updateKbAction(
+      KB_ID,
+      INITIAL_FORM_STATE,
+      kbForm({ title: "T", body: "B", applies_to: "", loaded_updated_at: "v1" }),
+    );
+    expect(result).toMatchObject({ status: "saved", updatedAt: "v2" });
+    expect(calls[0]?.columns).toContain("content_hash");
+    expect(notifyKbChanged).toHaveBeenCalledTimes(1);
+    expect(notifyKbChanged).toHaveBeenCalledWith({ id: KB_ID, contentHash: "hash-2" });
+  });
+
+  it("sends nothing on an update conflict", async () => {
+    use((call) => (call.op === "update" ? ok([]) : ok({ id: KB_ID })));
+    const result = await updateKbAction(
+      KB_ID,
+      INITIAL_FORM_STATE,
+      kbForm({ title: "T", body: "B", applies_to: "", loaded_updated_at: "v1" }),
+    );
+    expect(result).toMatchObject({ status: "conflict" });
+    expect(notifyKbChanged).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when a save fails", async () => {
+    use((call) => {
+      if (call.table === "property") return ok({ id: PROPERTY_ID, tenant_id: TENANT_ID });
+      return { data: null, error: { code: "XX000", message: "boom" } };
+    });
+    const result = await createKbAction(
+      PROPERTY_ID,
+      INITIAL_FORM_STATE,
+      kbForm({ title: "T", body: "B", applies_to: "" }),
+    );
+    expect(result).toMatchObject({ status: "error" });
+    expect(notifyKbChanged).not.toHaveBeenCalled();
   });
 
   it("refuses a unit that is not part of the property", async () => {
@@ -78,6 +139,7 @@ describe("kb actions", () => {
     );
     expect(result).toMatchObject({ status: "error", message: BAD_UNIT_TEXT });
     expect(calls.some((call) => call.op === "insert")).toBe(false);
+    expect(notifyKbChanged).not.toHaveBeenCalled();
   });
 
   it("reports not found when the property is hidden", async () => {
@@ -105,6 +167,15 @@ describe("kb actions", () => {
   it("reports not found when a delete removes no row", async () => {
     use(() => ok([]));
     await expect(deleteKbAction(KB_ID)).rejects.toThrow("NOT_FOUND");
+    expect(notifyKbChanged).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing after a delete", async () => {
+    use(() => ok([{ id: KB_ID, property_id: PROPERTY_ID }]));
+    await expect(deleteKbAction(KB_ID)).rejects.toThrow(
+      `REDIRECT:/dashboard/properties/${PROPERTY_ID}`,
+    );
+    expect(notifyKbChanged).not.toHaveBeenCalled();
   });
 
   for (const [label, extra] of [

@@ -58,6 +58,7 @@ procedures, not code documentation) and anything gitignored.
     - When touching chat availability (`chat_enabled`, `unit_chat_available`, `conversation_insert_guest`)
     - When changing the reply trigger, the conversation status set or who may open a conversation (members refused on their own units)
     - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, free plan, deleted unit, member)
+    - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
@@ -127,6 +128,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the tenant agent in `src/tenant-agent/` or its Inngest functions (`guest-reply`, `guest-reply-sweeper`)
     - When minting or verifying the agent token, or generating or rotating the signing key
     - When changing `save_assistant_reply`, the sweeper or the fallback reply
+- `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`
+  - Conditions:
+    - When changing the embedding job (`embed-kb-entry`), the `kb-embedding-sweeper`, `match_kb` or the `search_knowledge_base` tool
+    - When minting a tenant token (no `conversation_id`)
+    - When changing who may write `kb_document` columns
 
 ---
 

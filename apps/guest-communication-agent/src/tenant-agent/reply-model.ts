@@ -1,12 +1,20 @@
 import { generateText, type ModelMessage } from "ai";
 import { MODEL } from "@/agent/run-model";
 import { openrouter } from "@/lib/openrouter";
+import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
 // A reasoning model spends thinking tokens from the same budget (see run-model.ts).
 const MAX_OUTPUT_TOKENS = 1000;
 
+interface ReplyToolCall {
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+}
+
 export interface GeneratedReply {
   text: string;
+  toolCalls: ReplyToolCall[];
   model: string;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -14,25 +22,41 @@ export interface GeneratedReply {
   finishedAt: string;
 }
 
-// One model call, no tools. An empty reply throws so the Inngest step retries it.
+export interface GenerateReplyOptions {
+  // "none" forces a text reply (the last round of the tool loop).
+  toolChoice: "auto" | "none";
+}
+
+// One model call. The tool has no execute, so the SDK stops after this call and returns the tool
+// calls for the guest-reply loop to run in their own steps. An empty reply without tool calls
+// throws so the Inngest step retries it.
 export async function generateReply(
   system: string,
   messages: ModelMessage[],
+  { toolChoice }: GenerateReplyOptions,
 ): Promise<GeneratedReply> {
   const startedAt = new Date().toISOString();
   const result = await generateText({
     model: openrouter.chat(MODEL),
     system,
     messages,
+    tools: { [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool },
+    toolChoice,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     experimental_telemetry: { isEnabled: true, functionId: "tenant_agent.guest_reply" },
   });
   const text = result.text.trim();
-  if (text.length === 0) {
+  const toolCalls = result.toolCalls.map((call) => ({
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    input: call.input,
+  }));
+  if (text.length === 0 && toolCalls.length === 0) {
     throw new Error(`[tenant-agent] empty model reply (finishReason ${result.finishReason})`);
   }
   return {
     text,
+    toolCalls,
     model: MODEL,
     inputTokens: result.usage.inputTokens ?? null,
     outputTokens: result.usage.outputTokens ?? null,

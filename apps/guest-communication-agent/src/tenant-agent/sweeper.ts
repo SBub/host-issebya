@@ -43,7 +43,8 @@ export async function sweepUnansweredMessages({
   return rows.length;
 }
 
-// The only service role use in src/tenant-agent/: the function returns ids only and is executable
+// Service role in src/tenant-agent/ is for id-level reads only (this one, and kb_document_tenant and
+// stale_kb_documents for embeddings): the function returns ids only and is executable
 // by service_role alone; every read of message content goes through the agent token.
 async function findUnansweredMessages(): Promise<GuestMessageSentData[]> {
   const { data, error } = await createAdminClient().rpc("unanswered_guest_messages");

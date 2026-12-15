@@ -5,12 +5,14 @@ import { type AgentSigningKey, readAgentSigningKey } from "@/tenant-agent/agent-
 export interface FakeQuery {
   table: string;
   filters: Record<string, unknown>;
+  // The patch of an update(), when the query is one.
+  patch?: Record<string, unknown>;
 }
 
 export type FakeResult = { data: unknown; error: { message: string } | null };
 
 // A stand-in for the supabase-js query builder: records the table and eq() filters of each query
-// and answers it with resolve(). rpc() calls arrive as table "rpc:<name>" with the args as filters.
+// (and the patch of an update()) and answers it with resolve(). rpc() calls arrive as table "rpc:<name>" with the args as filters.
 export function fakeClient(resolve: (query: FakeQuery) => FakeResult): SupabaseClient {
   const client = {
     from(table: string) {
@@ -18,6 +20,10 @@ export function fakeClient(resolve: (query: FakeQuery) => FakeResult): SupabaseC
       const answer = () => Promise.resolve(resolve(query));
       const chain = {
         select: () => chain,
+        update: (patch: Record<string, unknown>) => {
+          query.patch = patch;
+          return chain;
+        },
         order: () => chain,
         limit: () => chain,
         eq: (column: string, value: unknown) => {
@@ -65,6 +71,7 @@ export interface FakeState {
   newestGuestMessageId: string;
   answered: boolean;
   messageExists: boolean;
+  kbMatches?: { id: string; title: string; body: string; similarity: number }[];
 }
 
 export function happyState(): FakeState {
@@ -114,6 +121,8 @@ export function resolverFor(state: FakeState) {
         return ok({ name: "Property A", timezone: "Europe/Lisbon" });
       case "rpc:unit_chat_available":
         return ok(state.chatAvailable);
+      case "rpc:match_kb":
+        return ok(state.kbMatches ?? []);
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
       default:

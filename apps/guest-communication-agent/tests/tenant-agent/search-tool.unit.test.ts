@@ -1,0 +1,123 @@
+import { describe, expect, it, vi } from "vitest";
+import { createAgentStore } from "@/tenant-agent/agent-db";
+import {
+  formatSearchResults,
+  NO_MATCHING_ENTRIES_TEXT,
+  runSearchKnowledgeBase,
+} from "@/tenant-agent/search-tool";
+import {
+  fakeClient,
+  type FakeQuery,
+  type FakeState,
+  happyState,
+  IDS,
+  resolverFor,
+  testSigningKey,
+} from "./fake-agent-db";
+import { memoizingStep } from "./memoizing-step";
+
+vi.mock("@/tenant-agent/embeddings", () => ({
+  embedText: vi.fn(),
+  toPgVector: (values: number[]) => JSON.stringify(values),
+}));
+
+const OTHER_PROPERTY = "00000000-0000-0000-0001-00000000000b";
+const OTHER_UNIT = "00000000-0000-0000-0002-00000000000b";
+const traceAnchor = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
+
+function decodeClaims(token: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(token.split(".")[1] as string, "base64url").toString("utf8"));
+}
+
+function harness(state: FakeState = happyState()) {
+  const queries: FakeQuery[] = [];
+  const tokens: string[] = [];
+  const resolve = resolverFor(state);
+  const store = createAgentStore(
+    { tenantId: IDS.tenantId, conversationId: IDS.conversationId },
+    testSigningKey(),
+    (token) => {
+      tokens.push(token);
+      return fakeClient((query) => {
+        queries.push(query);
+        return resolve(query);
+      });
+    },
+  );
+  const embedText = vi.fn(async () => [0.5, 0.5]);
+  const run = (input: unknown) =>
+    runSearchKnowledgeBase({
+      input,
+      step: memoizingStep().step,
+      stepId: "tool-0-0",
+      traceAnchor,
+      attributes: {},
+      deps: { store, embedText },
+    });
+  return { run, queries, tokens, embedText };
+}
+
+describe("runSearchKnowledgeBase", () => {
+  it("ignores any property or unit id in the arguments and searches the conversation's", async () => {
+    const h = harness({
+      ...happyState(),
+      kbMatches: [{ id: "k1", title: "Gate", body: "Ring twice.", similarity: 0.7 }],
+    });
+    const output = await h.run({
+      query: "gate code",
+      property_id: OTHER_PROPERTY,
+      property_unit_id: OTHER_UNIT,
+    });
+    expect(output).toBe('<entry title="Gate">\nRing twice.\n</entry>');
+    expect(h.embedText).toHaveBeenCalledWith("gate code");
+    const search = h.queries.find((query) => query.table === "rpc:match_kb");
+    expect(search?.filters).toEqual({
+      query_embedding: "[0.5,0.5]",
+      property_id: IDS.propertyId,
+      property_unit_id: IDS.unitId,
+    });
+    expect(h.queries.find((query) => query.table === "conversation")?.filters).toEqual({
+      id: IDS.conversationId,
+    });
+  });
+
+  it("searches with the conversation token", async () => {
+    const h = harness();
+    await h.run({ query: "parking" });
+    expect(h.tokens).toHaveLength(1);
+    expect(decodeClaims(h.tokens[0] as string)).toMatchObject({
+      tenant_id: IDS.tenantId,
+      conversation_id: IDS.conversationId,
+    });
+  });
+
+  it("says nothing matched when the search is empty", async () => {
+    expect(await harness().run({ query: "sauna" })).toBe(NO_MATCHING_ENTRIES_TEXT);
+  });
+
+  it("returns no entries for a conversation without a unit", async () => {
+    const h = harness({ ...happyState(), unitId: null });
+    expect(await h.run({ query: "parking" })).toBe(NO_MATCHING_ENTRIES_TEXT);
+    expect(h.queries.some((query) => query.table === "rpc:match_kb")).toBe(false);
+  });
+
+  it("refuses an invalid query without embedding it", async () => {
+    const h = harness();
+    expect(await h.run({ query: "" })).toMatch(/Invalid search/);
+    expect(await h.run({ property_id: OTHER_PROPERTY })).toMatch(/Invalid search/);
+    expect(h.embedText).not.toHaveBeenCalled();
+  });
+});
+
+describe("formatSearchResults", () => {
+  it("joins entries with their titles and escapes the title attribute", () => {
+    expect(
+      formatSearchResults([
+        { title: 'Wi-Fi "home"', body: "Password: guest123" },
+        { title: "Parking", body: "Behind the house." },
+      ]),
+    ).toBe(
+      '<entry title="Wi-Fi &quot;home&quot;">\nPassword: guest123\n</entry>\n\n<entry title="Parking">\nBehind the house.\n</entry>',
+    );
+  });
+});

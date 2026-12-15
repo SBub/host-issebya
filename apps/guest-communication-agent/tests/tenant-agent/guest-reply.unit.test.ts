@@ -1,10 +1,9 @@
-import type { GetStepTools } from "inngest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { inngest } from "@/lib/inngest";
 import { type AgentStore, createAgentStore, type ReplyTurn } from "@/tenant-agent/agent-db";
 import {
   type GuestReplyDeps,
   handleGuestReplyFailure,
+  MAX_TOOL_ROUNDS,
   runGuestReply,
 } from "@/tenant-agent/guest-reply";
 import { FALLBACK_REPLY_TEXT } from "@/tenant-agent/prompt";
@@ -17,23 +16,14 @@ import {
   resolverFor,
   testSigningKey,
 } from "./fake-agent-db";
+import { memoizingStep } from "./memoizing-step";
 
-// The real model client pulls in OpenRouter; every test injects its own generateReply.
+// The real model and embedding clients pull in OpenRouter; every test injects its own.
 vi.mock("@/tenant-agent/reply-model", () => ({ generateReply: vi.fn() }));
-
-// Like Inngest: a step that finished once returns its stored (JSON) result on every later
-// execution of the same run instead of running again; a step that threw stores nothing.
-function memoizingStep(memo = new Map<string, string>()) {
-  const run = vi.fn(async (id: string, fn: () => Promise<unknown>) => {
-    if (memo.has(id)) {
-      return JSON.parse(memo.get(id) as string);
-    }
-    const result = await fn();
-    memo.set(id, JSON.stringify(result ?? null));
-    return result;
-  });
-  return { step: { run } as unknown as GetStepTools<typeof inngest>, memo, run };
-}
+vi.mock("@/tenant-agent/embeddings", () => ({
+  embedText: vi.fn(),
+  toPgVector: (values: number[]) => JSON.stringify(values),
+}));
 
 const data = {
   tenant_id: IDS.tenantId,
@@ -43,6 +33,7 @@ const data = {
 
 const modelReply: GeneratedReply = {
   text: "Check-in is from 15:00.",
+  toolCalls: [],
   model: "test-model",
   inputTokens: 120,
   outputTokens: 12,
@@ -52,10 +43,33 @@ const modelReply: GeneratedReply = {
 
 const now = () => new Date(Date.UTC(2026, 11, 14, 12, 0, 0));
 
+function toolCallReply(round: number, query = "parking"): GeneratedReply {
+  return {
+    text: "",
+    toolCalls: [
+      { toolCallId: `call-${round}`, toolName: "search_knowledge_base", input: { query } },
+    ],
+    model: "test-model",
+    inputTokens: 100,
+    outputTokens: 5,
+    startedAt: `2026-12-14T12:00:0${round}.000Z`,
+    finishedAt: `2026-12-14T12:00:0${round}.500Z`,
+  };
+}
+
+const parkingMatch = {
+  id: "00000000-0000-0000-0006-00000000000a",
+  title: "Parking",
+  body: "Free spot behind the house.",
+  similarity: 0.6,
+};
+
 interface Harness {
   deps: GuestReplyDeps;
   generateReply: ReturnType<typeof vi.fn>;
+  embedText: ReturnType<typeof vi.fn>;
   saveReply: ReturnType<typeof vi.fn>;
+  searchKnowledgeBase: ReturnType<typeof vi.fn>;
   tokens: string[];
   state: FakeState;
 }
@@ -74,9 +88,19 @@ function harness(state: FakeState = happyState()): Harness {
   const saveReply = vi.fn((replyTo: string, content: string, turn: ReplyTurn) =>
     real.saveReply(replyTo, content, turn),
   );
-  const store: AgentStore = { check: real.check, load: real.load, saveReply };
-  const generateReply = vi.fn(async () => modelReply);
-  return { deps: { store, generateReply, now }, generateReply, saveReply, tokens, state };
+  const searchKnowledgeBase = vi.fn((embedding: number[]) => real.searchKnowledgeBase(embedding));
+  const store: AgentStore = { check: real.check, load: real.load, saveReply, searchKnowledgeBase };
+  const generateReply = vi.fn(async (): Promise<GeneratedReply> => modelReply);
+  const embedText = vi.fn(async () => [0.1, 0.2, 0.3]);
+  return {
+    deps: { store, generateReply, embedText, now },
+    generateReply,
+    embedText,
+    saveReply,
+    searchKnowledgeBase,
+    tokens,
+    state,
+  };
 }
 
 let h: Harness;
@@ -114,8 +138,9 @@ describe("runGuestReply", () => {
       replyId: IDS.replyId,
     });
     expect(h.generateReply).toHaveBeenCalledTimes(1);
-    const [system, messages] = h.generateReply.mock.calls[0];
+    const [system, messages, options] = h.generateReply.mock.calls[0];
     expect(system).toContain("Check-in time: 15:00");
+    expect(options).toEqual({ toolChoice: "auto" });
     expect(messages.at(-1)).toEqual({ role: "user", content: "What time is check-in?" });
     expect(h.saveReply).toHaveBeenCalledTimes(1);
     expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, modelReply.text, {
@@ -141,13 +166,146 @@ describe("runGuestReply", () => {
     });
     expect(h.generateReply).toHaveBeenCalledTimes(1);
     expect(h.saveReply).toHaveBeenCalledTimes(2);
-    expect([...memo.keys()]).toEqual(["start-trace", "check", "load", "model-call", "save-reply"]);
+    expect([...memo.keys()]).toEqual([
+      "start-trace",
+      "check",
+      "load",
+      "model-call-0",
+      "save-reply",
+    ]);
+  });
+
+  it("searches the knowledge base on a factual question and answers from the result", async () => {
+    h = harness({ ...happyState(), kbMatches: [parkingMatch] });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "Where can I park?"))
+      .mockResolvedValueOnce({ ...modelReply, text: "There is a free spot behind the house." });
+    const { step, memo } = memoizingStep();
+
+    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+      status: "replied",
+      replyId: IDS.replyId,
+    });
+    expect(h.embedText).toHaveBeenCalledTimes(1);
+    expect(h.embedText).toHaveBeenCalledWith("Where can I park?");
+    expect(h.generateReply).toHaveBeenCalledTimes(2);
+    const secondMessages = h.generateReply.mock.calls[1][1];
+    expect(JSON.stringify(secondMessages)).toContain("Free spot behind the house.");
+    expect([...memo.keys()]).toEqual([
+      "start-trace",
+      "check",
+      "load",
+      "model-call-0",
+      "tool-0-0",
+      "model-call-1",
+      "save-reply",
+    ]);
+
+    const [, content, turn] = h.saveReply.mock.calls[0] as [string, string, ReplyTurn];
+    expect(content).toBe("There is a free spot behind the house.");
+    expect(turn.messages).toEqual([
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "call-0",
+            toolName: "search_knowledge_base",
+            input: { query: "Where can I park?" },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call-0",
+            toolName: "search_knowledge_base",
+            output: {
+              type: "text",
+              value: '<entry title="Parking">\nFree spot behind the house.\n</entry>',
+            },
+          },
+        ],
+      },
+    ]);
+    expect(turn).toMatchObject({
+      input_tokens: 220,
+      output_tokens: 17,
+      started_at: "2026-12-14T12:00:00.000Z",
+      finished_at: modelReply.finishedAt,
+    });
+  });
+
+  it("stops after 3 tool rounds and forces a text reply", async () => {
+    h.generateReply.mockImplementation(async (_system, _messages, options) =>
+      options.toolChoice === "none" ? modelReply : toolCallReply(0),
+    );
+    const { step, memo } = memoizingStep();
+
+    expect(await runGuestReply({ data, step, deps: h.deps })).toMatchObject({
+      status: "replied",
+    });
+    expect(h.generateReply).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS + 1);
+    expect(h.generateReply.mock.calls.map((call) => call[2])).toEqual([
+      { toolChoice: "auto" },
+      { toolChoice: "auto" },
+      { toolChoice: "auto" },
+      { toolChoice: "none" },
+    ]);
+    expect(h.embedText).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS);
+    expect([...memo.keys()].filter((id) => id.startsWith("tool-"))).toEqual([
+      "tool-0-0",
+      "tool-1-0",
+      "tool-2-0",
+    ]);
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      modelReply.text,
+      expect.objectContaining({ fallback: false }),
+    );
+  });
+
+  it("answers an unknown tool without a step", async () => {
+    h.generateReply.mockResolvedValueOnce({
+      ...toolCallReply(0),
+      toolCalls: [{ toolCallId: "call-x", toolName: "delete_everything", input: {} }],
+    });
+    const { step, memo } = memoizingStep();
+    await runGuestReply({ data, step, deps: h.deps });
+    expect([...memo.keys()].some((id) => id.startsWith("tool-"))).toBe(false);
+    expect(JSON.stringify(h.generateReply.mock.calls[1][1])).toContain(
+      "Unknown tool: delete_everything",
+    );
+  });
+
+  it("reuses the memoized model and tool results when the save is retried", async () => {
+    h = harness({ ...happyState(), kbMatches: [parkingMatch] });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0))
+      .mockResolvedValueOnce({ ...modelReply, text: "Behind the house." });
+    h.saveReply.mockRejectedValueOnce(new Error("network down"));
+    const { step, memo } = memoizingStep();
+    await expect(runGuestReply({ data, step, deps: h.deps })).rejects.toThrow("network down");
+
+    const retry = memoizingStep(memo);
+    expect(await runGuestReply({ data, step: retry.step, deps: h.deps })).toMatchObject({
+      status: "replied",
+    });
+    expect(h.generateReply).toHaveBeenCalledTimes(2);
+    expect(h.embedText).toHaveBeenCalledTimes(1);
+    expect(h.searchKnowledgeBase).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledTimes(2);
+    expect(h.saveReply.mock.calls[1]).toEqual(h.saveReply.mock.calls[0]);
   });
 
   it("never stores an agent token in a step result", async () => {
+    h = harness({ ...happyState(), kbMatches: [parkingMatch] });
+    h.generateReply.mockResolvedValueOnce(toolCallReply(0));
     const { step, memo } = memoizingStep();
     await runGuestReply({ data, step, deps: h.deps });
-    expect(h.tokens.length).toBeGreaterThanOrEqual(3);
+    expect(h.tokens.length).toBeGreaterThanOrEqual(4);
     const stored = [...memo.values()].join("\n");
     for (const token of h.tokens) {
       expect(stored).not.toContain(token);

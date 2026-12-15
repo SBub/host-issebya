@@ -4,6 +4,7 @@ import {
   AGENT_TOKEN_TTL_SECONDS,
   type AgentSigningKey,
   mintAgentToken,
+  mintTenantToken,
   readAgentSigningKey,
 } from "@/tenant-agent/agent-token";
 
@@ -63,6 +64,42 @@ describe("mintAgentToken", () => {
       raw,
     );
     expect(ok).toBe(true);
+  });
+});
+
+describe("mintTenantToken", () => {
+  const { jwk, publicKey } = makeKey("tenant-kid");
+  const key = readAgentSigningKey({ SUPABASE_AGENT_JWT_PRIVATE_JWK: JSON.stringify(jwk) });
+  const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const token = mintTenantToken(ids.tenantId, key, now);
+  const [header, claims, signature] = token.split(".");
+
+  it("has the ES256 header with the key id", () => {
+    expect(decode(header)).toEqual({ alg: "ES256", typ: "JWT", kid: "tenant-kid" });
+  });
+
+  it("carries tenant_id and no conversation_id key and no sub", () => {
+    const payload = decode(claims);
+    expect(payload).toEqual({
+      role: "authenticated",
+      aud: "authenticated",
+      tenant_id: ids.tenantId,
+      iat: now / 1000,
+      exp: now / 1000 + AGENT_TOKEN_TTL_SECONDS,
+    });
+    expect(payload).not.toHaveProperty("conversation_id");
+    expect(payload).not.toHaveProperty("sub");
+  });
+
+  it("verifies with the public key", () => {
+    expect(
+      verify(
+        "sha256",
+        Buffer.from(`${header}.${claims}`),
+        { key: publicKey, dsaEncoding: "ieee-p1363" },
+        Buffer.from(signature, "base64url"),
+      ),
+    ).toBe(true);
   });
 });
 
