@@ -4,6 +4,8 @@ import type { ThreadRow, UnitFacts } from "@/tenant-agent/agent-db";
 export const FALLBACK_REPLY_TEXT =
   "Sorry, I can't answer right now. Please try again in a few minutes.";
 
+export const HOLDING_REPLY_TEXT = "The host has been asked and will reply here.";
+
 function formatPrice(cents: number, currency: string): string {
   try {
     return new Intl.NumberFormat("en", { style: "currency", currency }).format(cents / 100);

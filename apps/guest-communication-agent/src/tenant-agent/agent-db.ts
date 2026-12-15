@@ -80,6 +80,7 @@ export interface AgentStore {
   saveReply(replyToMessageId: string, content: string, turn: ReplyTurn): Promise<string>;
   searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]>;
   escalate(messageId: string, question: string): Promise<string>;
+  isEscalated(messageId: string): Promise<boolean>;
 }
 
 const THREAD_LIMIT = 20;
@@ -293,5 +294,15 @@ export function createAgentStore(
     return id;
   }
 
-  return { check, load, saveReply, searchKnowledgeBase, escalate };
+  async function isEscalated(messageId: string): Promise<boolean> {
+    const { data, error } = await client()
+      .from("unanswered_question")
+      .select("id")
+      .eq("message_id", messageId)
+      .maybeSingle();
+    failOn(error, "reading the escalation");
+    return data !== null;
+  }
+
+  return { check, load, saveReply, searchKnowledgeBase, escalate, isEscalated };
 }

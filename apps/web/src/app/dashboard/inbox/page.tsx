@@ -5,6 +5,7 @@ import { hostHomePath, inboxPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { answerQuestionAction, dismissQuestionAction } from "@/app/dashboard/inbox/actions";
 import { AnswerForm } from "@/app/dashboard/inbox/answer-form";
+import { InboxLiveRefresh } from "@/app/dashboard/inbox/inbox-live-refresh";
 
 const EMPTY_INBOX_TEXT = "No open questions.";
 const DELETED_UNIT_TEXT = "Deleted unit";
@@ -55,6 +56,7 @@ export default async function InboxPage() {
   return (
     <main>
       <h1>Inbox</h1>
+      <InboxLiveRefresh />
       {questions.length === 0 ? <p>{EMPTY_INBOX_TEXT}</p> : null}
       {questions.map((question) => (
         <article key={question.id}>

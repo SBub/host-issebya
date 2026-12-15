@@ -23,7 +23,12 @@ import {
   ESCALATE_TO_HOST,
   runEscalateToHost,
 } from "@/tenant-agent/escalate-tool";
-import { buildSystemPrompt, FALLBACK_REPLY_TEXT, toModelMessages } from "@/tenant-agent/prompt";
+import {
+  buildSystemPrompt,
+  FALLBACK_REPLY_TEXT,
+  HOLDING_REPLY_TEXT,
+  toModelMessages,
+} from "@/tenant-agent/prompt";
 import { type GeneratedReply, generateReply } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
@@ -220,7 +225,8 @@ export type GuestReplyFailureResult =
   { status: "fallback"; replyId: string } | { status: "skipped"; reason: SkipReason | "invalid" };
 
 // After every retry failed: one fixed reply, unless the guest wrote again or a reply exists. Chat
-// turned off is still answered: the guest is already waiting.
+// turned off is still answered: the guest is already waiting. When the question was already
+// escalated, the reply says the host was asked; onFailure is a fresh run, so the database tells.
 export async function handleGuestReplyFailure({
   data,
   step,
@@ -231,7 +237,9 @@ export async function handleGuestReplyFailure({
     if (checked.outcome === "skip" && checked.reason !== "chat_off") {
       return { status: "skipped", reason: checked.reason };
     }
-    const replyId = await deps.store.saveReply(data.message_id, FALLBACK_REPLY_TEXT, {
+    const escalated = await deps.store.isEscalated(data.message_id);
+    const text = escalated ? HOLDING_REPLY_TEXT : FALLBACK_REPLY_TEXT;
+    const replyId = await deps.store.saveReply(data.message_id, text, {
       messages: [],
       model: null,
       input_tokens: null,

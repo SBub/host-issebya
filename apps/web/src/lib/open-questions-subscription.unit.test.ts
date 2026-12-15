@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
-import { subscribeToOpenQuestions } from "@/lib/open-questions-subscription";
+import {
+  subscribeToOpenQuestions,
+  subscribeToQuestionChanges,
+} from "@/lib/open-questions-subscription";
 
 // A fake client: the channel records its change handler and its subscribe callback, and every
 // count answers the current count.
@@ -36,14 +39,15 @@ function fakeClient(counts: number[]) {
     };
     return chain;
   });
+  const channelFor = vi.fn((_topic: string) => channel);
   const client = {
     auth: { getSession: async () => ({ data: { session: { access_token: "token" } } }) },
     realtime: { setAuth },
-    channel: vi.fn(() => channel),
+    channel: channelFor,
     removeChannel,
     from,
   } as unknown as SupabaseClient;
-  return { client, recorded, setAuth, removeChannel };
+  return { client, recorded, setAuth, removeChannel, channelFor };
 }
 
 async function flush() {
@@ -87,5 +91,44 @@ describe("subscribeToOpenQuestions", () => {
     recorded.onChange?.();
     await flush();
     expect(onCount).not.toHaveBeenCalled();
+  });
+});
+
+describe("subscribeToQuestionChanges", () => {
+  it("joins the given topic and calls back on SUBSCRIBED and on every change", async () => {
+    const { client, recorded, setAuth, channelFor } = fakeClient([0]);
+    const onChange = vi.fn();
+    subscribeToQuestionChanges(client, "unanswered_question:inbox", onChange);
+    await flush();
+
+    expect(setAuth).toHaveBeenCalledWith("token");
+    expect(channelFor).toHaveBeenCalledWith("unanswered_question:inbox");
+    expect(recorded.filter).toEqual({ event: "*", schema: "public", table: "unanswered_question" });
+    expect(onChange).not.toHaveBeenCalled();
+
+    recorded.onStatus?.("SUBSCRIBED");
+    recorded.onChange?.();
+    recorded.onChange?.();
+    expect(onChange).toHaveBeenCalledTimes(3);
+  });
+
+  it("never calls back after cleanup and removes the channel", async () => {
+    const { client, recorded, removeChannel } = fakeClient([0]);
+    const onChange = vi.fn();
+    const cleanup = subscribeToQuestionChanges(client, "unanswered_question:inbox", onChange);
+    await flush();
+
+    cleanup();
+    expect(removeChannel).toHaveBeenCalledTimes(1);
+    recorded.onStatus?.("SUBSCRIBED");
+    recorded.onChange?.();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the badge on its own topic", async () => {
+    const { client, channelFor } = fakeClient([0]);
+    subscribeToOpenQuestions(client, vi.fn());
+    await flush();
+    expect(channelFor).toHaveBeenCalledWith("unanswered_question:open");
   });
 });

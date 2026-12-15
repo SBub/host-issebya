@@ -6,6 +6,8 @@
 
 - `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
 - `specs/patch/patch-adw-2e8527d0-complete-step-24-docs.md`
+- `specs/issue-58-adw-527cccb0-sdlc_planner-m2-1-review-follow-ups.md`
+- `specs/patch/patch-adw-527cccb0-document-m2-1-follow-ups.md`
 
 ## Overview
 
@@ -72,6 +74,11 @@ Trigger `unanswered_question_before_write` runs `private.unanswered_question_bef
   `answered` or `dismissed` (23514 "the question is already closed"), and the trigger then sets
   `answered_by = auth.uid()` and `answered_at = now()`. An update without a status change keeps
   both for `authenticated`.
+- Answered needs a reply (migration `20261215193307_unanswered_question_answer_follow_ups.sql`,
+  issue #58): for `authenticated`, an update to `answered` is refused with 23514 unless a `host`
+  message in the conversation replies to the question's guest message. So only
+  `answer_unanswered_question` closes a question as answered. Dismiss stays a direct
+  `update ... set status = 'dismissed'`, allowed by the status column grant.
 
 Also `unanswered_question_tenant_id_immutable` (`private.prevent_tenant_id_change()`).
 
@@ -89,14 +96,26 @@ Security invoker unless stated; execute is revoked from `public, anon` and grant
   `message_id`: a repeat, or a racing second call, returns the first row with its question
   unchanged.
 - `answer_unanswered_question(question_id, answer, client_message_id, save_to_kb, faq_title,
-faq_body, faq_unit_id)`: the host's answer in one transaction. A question the caller cannot see
-  is 42501. A replay with the same `client_message_id` returns the first result and changes
-  nothing. Otherwise it closes the question `open` to `answered` under the row lock, so a racing
-  teammate gets `{"status": "already_answered"}`; inserts one `host` message replying to the
-  guest message; and, when `save_to_kb`, inserts one FAQ `kb_document` per question
-  (`source_unanswered_question_id`). An FAQ unit other than the conversation's unit is 22023. Any
-  error, including a CHECK failure, rolls the whole call back. Returns jsonb with `status`,
+faq_body, faq_unit_id)`: the host's answer in one transaction. Replaced by migration
+  `20261215193307_unanswered_question_answer_follow_ups.sql` (issue #58). In order:
+  1. Check the answer: 1 to 4000 characters after `btrim`, else 22023 (the form's limit, now
+     enforced by the database too).
+  2. Read the question. One the caller cannot see is 42501.
+  3. Look up the host message by `client_message_id`. A replay returns the first result and
+     changes nothing.
+  4. Lock the row (`select ... for update`), then look the host message up again: a double submit
+     that waited on the lock returns the first result.
+  5. Check the status: a teammate who lost gets `{"status": "already_answered"}`.
+  6. Insert one `host` message replying to the guest message, then update the status to
+     `answered` (the trigger finds that message).
+  7. When `save_to_kb`, insert one FAQ `kb_document` per question
+     (`source_unanswered_question_id`). An FAQ unit other than the conversation's unit is 22023.
+     When `faq_title` is null the title falls back to `left(btrim(question), 200)`, so a long
+     question never breaks the 200-character title check.
+
+  Any error, including a CHECK failure, rolls the whole call back. Returns jsonb with `status`,
   `message_id`, `kb_document_id`, `kb_content_hash` and `kb_updated_at`.
+
 - `inbox_questions(max_rows default 50)`: the open questions of the caller's tenants, newest
   first, capped at 200, with `tenant_name`, `unit_name` (null for a deleted unit),
   `guest_message`, `question` and `context` (the last 6 messages of the conversation up to and
@@ -136,6 +155,10 @@ deleting a question keeps the FAQ.
 - `supabase/tests/answer_unanswered_question.test.sql`: one answer per question in one
   transaction, replay by `client_message_id`, `already_answered` for the teammate who lost,
   rollback on any error, FAQ unit check.
+- `supabase/tests/answer_unanswered_question_follow_ups.test.sql` (issue #58): a repeated
+  `client_message_id` returns the first result, an empty or over-long answer is refused (22023),
+  the fallback FAQ title stays within 200 characters, a direct update to `answered` without a
+  host message is refused (23514), and dismiss still works.
 - `supabase/tests/inbox_questions.test.sql`: only the caller's tenants' open questions, newest
   first, with context; `conversation_host_name` reaches only the thread's guest and the tenant's
   members.

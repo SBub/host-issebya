@@ -6,6 +6,7 @@
 
 - `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
 - `specs/patch/patch-adw-2e8527d0-complete-step-24-docs.md`
+- `specs/issue-58-adw-527cccb0-sdlc_planner-m2-1-review-follow-ups.md`
 
 ## Overview
 
@@ -22,6 +23,9 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
   `unanswered_question:open`, a recount on every SUBSCRIBED (first join and every rejoin) and on
   every change of `unanswered_question`. No tenant filter: RLS and Realtime decide. It shows the
   count only above 0, with `aria-label` "N open questions" ("1 open question").
+- `subscribeToOpenQuestions` builds on `subscribeToQuestionChanges` (same file). The badge and the
+  inbox list use separate topics (`unanswered_question:open` and `unanswered_question:inbox`)
+  because they share one browser client in the same tab.
 
 ## Inbox
 
@@ -33,6 +37,11 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 - Empty state "No open questions.". Each card shows the tenant name (only with several tenants),
   the unit name or "Deleted unit", the time, the guest message, the agent's question and the
   recent conversation.
+- The list refreshes live (issue #58): `InboxLiveRefresh`
+  (`src/app/dashboard/inbox/inbox-live-refresh.tsx`) calls `router.refresh()` through
+  `subscribeToQuestionChanges` (`src/lib/open-questions-subscription.ts`) on every SUBSCRIBED and
+  on every `unanswered_question` change the caller may see (RLS applies), so `inbox_questions`
+  re-reads the list on the server. It writes nothing.
 
 ## Answer and dismiss
 
@@ -70,7 +79,8 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 ## Tests
 
 `src/lib/inbox.unit.test.ts`, `src/lib/inbox-form.unit.test.ts`,
-`src/lib/open-questions-subscription.unit.test.ts`,
+`src/lib/open-questions-subscription.unit.test.ts` (the badge recount and
+`subscribeToQuestionChanges`),
 `src/app/dashboard/inbox/actions.unit.test.ts`, `src/lib/chat-thread.unit.test.ts`, and the stay
 and chats page tests. Tenant isolation itself is proven in pgTAP.
 

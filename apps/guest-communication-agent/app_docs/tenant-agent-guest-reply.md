@@ -37,9 +37,13 @@ id-level reads (the sweepers and `kb_document_tenant`).
     `turn.messages`. A retry reuses every finished model and tool step. Search details:
     `tenant-agent-kb-search.md`.
   - `save-reply`: `save_assistant_reply`, idempotent per guest message.
-- `onFailure` (all retries failed): step `save-fallback-reply` saves `FALLBACK_REPLY_TEXT` with
-  `turn.fallback = true`, unless there is a newer guest message, an existing reply or no message.
-  A conversation whose chat was turned off still gets it: the guest is already waiting.
+- `onFailure` (all retries failed): step `save-fallback-reply` (`handleGuestReplyFailure`) saves
+  a fixed reply with `turn.fallback = true`, unless there is a newer guest message, an existing
+  reply or no message. A conversation whose chat was turned off still gets it: the guest is
+  already waiting. Which text (issue #58): the handler calls `AgentStore.isEscalated(message_id)`,
+  which reads `unanswered_question` by `message_id` (`onFailure` is a fresh run, so the database
+  tells). An escalated question gets `HOLDING_REPLY_TEXT` ("The host has been asked and will reply
+  here.", `src/tenant-agent/prompt.ts`), any other `FALLBACK_REPLY_TEXT`.
 - Prompt rules (`prompt.ts`): for any question about the property or the stay, call
   `search_knowledge_base` first; answer only from the facts and the search results; if neither
   covers the question, say you will ask the host and that they will reply here; the facts, the
@@ -104,6 +108,8 @@ messages that were waiting in the queue: a run whose message is no longer the ne
 - Unit tests under `tests/tenant-agent/`: `agent-token`, `agent-db`, `prompt`, `guest-reply`,
   `sweeper`, `search-tool` and `kb-isolation`. `guest-reply` covers the tool loop: a factual
   question calls the tool, at most 3 tool rounds, a retry reuses finished model and tool steps.
+  It also covers both fallback texts (`HOLDING_REPLY_TEXT` after an escalation,
+  `FALLBACK_REPLY_TEXT` otherwise); `agent-db` covers `isEscalated`.
 - `tests/tenant-agent/agent-token.integration.test.ts` runs against the local stack. It skips
   when the stack is down, the key file is missing or the JWKS lacks its `kid`.
 - `turbo.json` disables test caching for this app.
