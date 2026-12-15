@@ -102,6 +102,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
     - When changing how a host answer is saved as FAQ or sends `kb/changed`
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
+    - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
 
 ## apps/guest-communication-agent
 
@@ -150,6 +151,7 @@ procedures, not code documentation) and anything gitignored.
   - Conditions:
     - When changing the `escalate_to_host` tool, `AgentStore.escalate` or the per-turn escalation guard
     - When changing the prompt rule for questions the agent cannot answer
+    - When writing an agent integration test that needs its own tenant (`fixture-tenant.ts`)
 - `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`
   - Conditions:
     - When changing the `outbox` table, its triggers, `claim_outbox` or the email context functions (`outbox_host_question_email`, `outbox_guest_answer_email`)

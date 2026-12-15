@@ -6,6 +6,7 @@
 
 - `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
 - `specs/patch/patch-adw-2e8527d0-complete-step-24-docs.md`
+- `specs/issue-58-adw-527cccb0-sdlc_planner-m2-1-review-follow-ups.md`
 
 ## Overview
 
@@ -37,6 +38,13 @@ run reuse the result. Behind it, `AgentStore.escalate` (`agent-db.ts`) calls the
 makes a repeat return the same row, and no row throws. The span carries
 `gca.unanswered_question_id`.
 
+## Holding fallback
+
+If every retry of the run fails after the question was escalated, the fallback reply must not
+contradict the escalation. `handleGuestReplyFailure` asks `AgentStore.isEscalated(message_id)` and
+saves `HOLDING_REPLY_TEXT` instead of `FALLBACK_REPLY_TEXT` (issue #58). Details:
+`tenant-agent-guest-reply.md`.
+
 ## Per-turn guard
 
 `runTool` in `guest-reply.ts` keeps an `escalated` flag for the turn. A second `escalate_to_host`
@@ -59,6 +67,13 @@ assistant message `Host: ...`. A host message never triggers an agent run.
 - `tests/tenant-agent/guest-reply.unit.test.ts`: search then escalate then the holding reply, two
   calls in one turn escalate once, a retried save does not escalate again.
 - `tests/tenant-agent/prompt.unit.test.ts`: the escalation rule.
-- `tests/tenant-agent/agent-db.unit.test.ts`: `AgentStore.escalate`.
+- `tests/tenant-agent/agent-db.unit.test.ts`: `AgentStore.escalate` and `AgentStore.isEscalated`.
 - `tests/tenant-agent/escalate.integration.test.ts`: one question per guest message and only for
-  its own conversation, against the local stack; skips like `kb-search.integration.test.ts`.
+  its own conversation; a concurrent double submit of the same answer returns `answered` twice
+  with one host message.
+- `escalate.integration.test.ts` and `kb-search.integration.test.ts` each own a fixture tenant
+  through `tests/tenant-agent/fixture-tenant.ts`: the service role of the local stack creates a
+  pro tenant, its owner and the membership; the owner's session inserts the property and the chat
+  unit; afterwards everything is deleted by cascade, so a run leaves the database as it found it.
+  The code under test still uses the anon key, agent tokens or a user session. Both skip when the
+  local stack is down.
