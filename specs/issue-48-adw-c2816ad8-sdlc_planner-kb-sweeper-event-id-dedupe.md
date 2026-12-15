@@ -270,7 +270,7 @@ contentHash; updatedAt }`). Keep the comment above `KB_SAVED_COLUMNS` accurate (
   edit first (`updated_at desc, id`) and names the new migration.
 - `docs/conditional-docs.md`: append to the `tenant-agent-kb-search.md` conditions "When changing a
   `kb/changed` event id or anything that relies on Inngest's event dedupe".
-- No em-dashes anywhere (`grep -rn "—"` over the changed files prints nothing).
+- No em-dashes anywhere (`grep -rn $'\xe2\x80\x94'` over the changed files prints nothing).
 
 ### 8. Browser coverage
 
@@ -317,7 +317,7 @@ assertion. After the fix all of them pass.
 - `yarn supabase start` - local stack (idempotent).
 - `yarn supabase db reset` - applies every migration, including the new one, to the local database only.
 - `yarn supabase test db` - pgTAP, including the new order assertion and every isolation test.
-- `grep -rn "—" apps/guest-communication-agent/src/tenant-agent apps/web/src/lib/kb-events.ts apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md supabase/app_docs/guest-conversation-agent-rls.md supabase/migrations supabase/tests/kb_embedding.test.sql specs/issue-48-adw-c2816ad8-sdlc_planner-kb-sweeper-event-id-dedupe.md` - prints nothing (no em-dashes).
+- `grep -rn $'\xe2\x80\x94' apps/guest-communication-agent/src/tenant-agent apps/web/src/lib/kb-events.ts apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md supabase/app_docs/guest-conversation-agent-rls.md supabase/migrations supabase/tests/kb_embedding.test.sql specs/issue-48-adw-c2816ad8-sdlc_planner-kb-sweeper-event-id-dedupe.md` - prints nothing (no em-dashes).
 
 ## Notes
 
