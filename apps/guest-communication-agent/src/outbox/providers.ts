@@ -112,7 +112,13 @@ function required(env: Env, name: string): string {
   return value;
 }
 
+// Production never falls back to the local SMTP default.
 function providerName(env: Env): "resend" | "smtp" {
+  if (env.NODE_ENV === "production" && env.EMAIL_PROVIDER !== "resend") {
+    throw new Error(
+      `EMAIL_PROVIDER must be resend in production (got ${env.EMAIL_PROVIDER || "unset"})`,
+    );
+  }
   const name = env.EMAIL_PROVIDER || "smtp";
   if (name !== "resend" && name !== "smtp") {
     throw new Error(`Unknown EMAIL_PROVIDER: ${name} (expected resend or smtp)`);
@@ -143,4 +149,14 @@ export function webAppUrlFromEnv(env: Env = process.env): string {
     return required(env, "WEB_APP_URL");
   }
   return env.WEB_APP_URL || DEFAULT_LOCAL_WEB_APP_URL;
+}
+
+// Startup check (src/instrumentation.ts register()): in production, throws on a missing
+// EMAIL_PROVIDER=resend, RESEND_API_KEY, EMAIL_FROM or WEB_APP_URL. Never includes a value.
+export function assertEmailEnv(env: Env = process.env): void {
+  if (env.NODE_ENV !== "production") {
+    return;
+  }
+  emailProviderFromEnv(env);
+  webAppUrlFromEnv(env);
 }

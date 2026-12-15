@@ -6,6 +6,7 @@
 
 - `specs/issue-52-adw-6c73e8bf-sdlc_planner-outbox-question-answer-emails.md`
 - `specs/patch/patch-adw-6c73e8bf-complete-step-15-docs.md`
+- `specs/issue-62-adw-bd75e05f-sdlc_planner-harden-outbox-follow-ups.md`
 
 ## Overview
 
@@ -15,7 +16,9 @@ nor sent twice. Each email is an `outbox` row written by a trigger in the same t
 cause (no dual write), and sent by the `outbox-worker` Inngest cron. See
 `tenant-agent-escalate-to-host.md` for how a question is escalated and
 `supabase/app_docs/unanswered-question-inbox.md` for the question table and the host inbox.
-Migration: `supabase/migrations/20261215164115_outbox_notifications.sql`.
+Migrations: `supabase/migrations/20261215164115_outbox_notifications.sql` and
+`supabase/migrations/20261215201023_outbox_claim_lease_limit.sql` (issue #62, the claim's lease
+limit).
 
 ## Flow
 
@@ -58,6 +61,9 @@ passed, and sets `status = 'sending'`, `locked_until = now() + 5 minutes` and `a
 
 - Two concurrent claims never get the same row.
 - A run that dies leaves its rows `sending` until the lease expires; then they are claimed again.
+- A `sending` row whose lease expired with `attempts >= 5` (mirrors `MAX_ATTEMPTS`) is set
+  `failed` with `last_error = 'lease expired too often'` and `locked_until = null` (attempts
+  unchanged) and is not returned, so a row that crashes the worker every time stops after 5 claims.
 
 ## Retries and failure
 
@@ -66,6 +72,7 @@ with `send_after` 1, 5, 15 and 60 minutes later and `last_error` (truncated to 1
 attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 
 - A payload without its id, or an unknown kind, is `failed` at once.
+- A row whose lease expired too often is `failed` by the claim itself (`lease expired too often`).
 - Errors of the outcome updates themselves are thrown, so the Inngest step retries.
 
 ## Skipped reasons
@@ -82,7 +89,8 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 
 Every outcome update (`markSent`, `markSkipped`, `markRetry`, `markFailed` in
 `src/outbox/outbox-db.ts`) matches `id`, `status = 'sending'` and the claimed `attempts`. A worker
-whose lease expired and whose row was claimed again therefore changes nothing.
+whose lease expired and whose row was claimed again therefore changes nothing; such an update
+matches no row and logs `[outbox] <what> updated no row, lease lost: outbox <id>`.
 
 ## Service role scope (D4)
 
@@ -118,6 +126,10 @@ The worker uses the service role (`createAdminClient`).
 - `resend`: `fetch` to the Resend API with header `Idempotency-Key: <outbox id>`. Requires
   `RESEND_API_KEY` (a server secret in Inngest and Vercel, never committed), `EMAIL_FROM` on a
   verified Resend domain, and `WEB_APP_URL`.
+- Production (`NODE_ENV=production`, Vercel previews included) refuses to start (`register()` in
+  `src/instrumentation.ts` calls `assertEmailEnv`) unless `EMAIL_PROVIDER=resend` with
+  `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL`; the per-call readers refuse `smtp` there too.
+  SMTP is the default only outside production.
 
 ## Read receipts
 
@@ -137,9 +149,15 @@ The guest email is skipped when `read_at` is set by the time the row is due.
 
 ## Remaining gap
 
-A crash after the provider accepted the email but before the row is marked `sent` resends it on the
-next claim. Resend's `Idempotency-Key` (the outbox id) prevents the duplicate within its 24 hour
-key window; with SMTP (local only) a rare duplicate is accepted.
+Two paths can send an email twice:
+
+1. A crash after the provider accepted the email but before the row is marked `sent` resends it on
+   the next claim.
+2. A slow send that outlives its 5 minute lease is reclaimed and sent again by the next run; the
+   late worker's update then matches no row and logs the lost lease.
+
+Resend's `Idempotency-Key` (the outbox id) covers both within its 24 hour key window; with SMTP
+(local only) a rare duplicate is accepted.
 
 ## Manual test (local)
 
@@ -159,16 +177,23 @@ Then:
 3. Answer another and open the chat within 5 minutes; no guest email, and the row is `skipped`
    (`select status, last_error from outbox where dedupe_key = 'guest-notify-<message id>'` in
    Studio at http://127.0.0.1:54533).
-4. Stop the worker (the agent dev stack), create a question, start it again; the email arrives
-   once.
+4. Stop the agent dev stack (the worker). Escalation itself runs on Inngest, so create the
+   question with SQL in Studio: insert a guest `message` into the demo conversation, then an
+   `unanswered_question` row for it (`tenant_id`, `conversation_id`, `message_id`, `question`,
+   `status 'open'`; see `supabase/app_docs/unanswered-question-inbox.md`). The trigger writes the
+   `uq-notify-<id>` row. Start the stack again; the email arrives once.
 
 ## Tests
 
 - pgTAP: `supabase/tests/outbox.test.sql`, `supabase/tests/mark_messages_read.test.sql`, and the
   updates to `rls_enabled.test.sql` and `message.test.sql`.
+- pgTAP: `supabase/tests/outbox_claim_lease_limit.test.sql` (the lease limit) and
+  `supabase/tests/outbox_claim_concurrent.test.sql` (a real overlap through `dblink`: one session
+  holds an open claim while another claims; the two sets are disjoint; runs in CI's `db` job).
 - Worker (`tests/outbox/`): `backoff.unit.test.ts`, `emails.unit.test.ts`,
-  `process-outbox.unit.test.ts`, `providers.unit.test.ts`, and `outbox.integration.test.ts`
-  (local stack only, never sends email).
+  `process-outbox.unit.test.ts`, `providers.unit.test.ts` (including the production guard),
+  `outbox-db.unit.test.ts` (the lost lease warning), and `outbox.integration.test.ts` (local stack
+  only, never sends email; owns its tenant and rows, claims only its own and deletes them).
 - Web: `src/lib/read-receipts.unit.test.ts` and `src/app/stay/[unitId]/actions.unit.test.ts`.
 
 ## Future
