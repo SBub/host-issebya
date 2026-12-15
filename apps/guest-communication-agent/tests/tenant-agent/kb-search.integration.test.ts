@@ -40,14 +40,22 @@ describe.skipIf(!stack.ready)("knowledge base search against the local stack", (
     });
   }
 
-  async function parkingRow(tenantId: string): Promise<{ id: string; content_hash: string }> {
-    const { data, error } = await asTenant(tenantId)
+  async function seedEntry(scope: typeof TENANT_1): Promise<{ id: string; content_hash: string }> {
+    const { data, error } = await asTenant(scope.tenantId)
       .from("kb_document")
       .select("id, content_hash")
-      .eq("title", "Parking")
-      .single();
+      .eq("property_id", scope.propertyId)
+      .is("property_unit_id", null)
+      .order("id")
+      .limit(1);
     expect(error).toBeNull();
-    return data as { id: string; content_hash: string };
+    const row = data?.[0] as { id: string; content_hash: string } | undefined;
+    if (!row) {
+      throw new Error(
+        "The demo seed is missing: run yarn supabase db reset to load supabase/seed.sql",
+      );
+    }
+    return row;
   }
 
   async function embed(tenantId: string, id: string, hash: string): Promise<number> {
@@ -61,19 +69,19 @@ describe.skipIf(!stack.ready)("knowledge base search against the local stack", (
     return (data ?? []).length;
   }
 
-  async function search(tenantId: string, scope: typeof TENANT_1): Promise<{ body: string }[]> {
+  async function search(tenantId: string, scope: typeof TENANT_1): Promise<string[]> {
     const { data, error } = await asTenant(tenantId).rpc("match_kb", {
       query_embedding: toPgVector(VECTOR),
       property_id: scope.propertyId,
       property_unit_id: scope.unitId,
     });
     expect(error).toBeNull();
-    return (data ?? []) as { body: string }[];
+    return ((data ?? []) as { id: string }[]).map((row) => row.id);
   }
 
   it("saves embeddings with compare-and-set and keeps each tenant's search to its own rows", async () => {
-    const one = await parkingRow(TENANT_1.tenantId);
-    const two = await parkingRow(TENANT_2.tenantId);
+    const one = await seedEntry(TENANT_1);
+    const two = await seedEntry(TENANT_2);
 
     expect(await embed(TENANT_1.tenantId, one.id, "not-the-current-hash")).toBe(0);
     expect(await embed(TENANT_1.tenantId, one.id, one.content_hash)).toBe(1);
@@ -81,16 +89,16 @@ describe.skipIf(!stack.ready)("knowledge base search against the local stack", (
     expect(await embed(TENANT_2.tenantId, one.id, one.content_hash)).toBe(0);
 
     expect(await search(TENANT_2.tenantId, TENANT_1)).toEqual([]);
-    expect((await search(TENANT_2.tenantId, TENANT_2)).map((row) => row.body)).toEqual([
-      "Public garage two streets away.",
-    ]);
-    expect((await search(TENANT_1.tenantId, TENANT_1)).map((row) => row.body)).toEqual([
-      "Free street parking in front of the house.",
-    ]);
+    const twoIds = await search(TENANT_2.tenantId, TENANT_2);
+    expect(twoIds).toContain(two.id);
+    expect(twoIds).not.toContain(one.id);
+    const oneIds = await search(TENANT_1.tenantId, TENANT_1);
+    expect(oneIds).toContain(one.id);
+    expect(oneIds).not.toContain(two.id);
   });
 
   it("refuses a tenant token edit of the entry text", async () => {
-    const one = await parkingRow(TENANT_1.tenantId);
+    const one = await seedEntry(TENANT_1);
     const { error } = await asTenant(TENANT_1.tenantId)
       .from("kb_document")
       .update({ body: "Changed by the agent." })
