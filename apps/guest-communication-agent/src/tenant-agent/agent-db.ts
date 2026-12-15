@@ -4,13 +4,14 @@ import {
   type AgentTokenIds,
   mintAgentToken,
 } from "@/tenant-agent/agent-token";
+import { toPgVector } from "@/tenant-agent/embeddings";
 
 // Every database call of a guest-reply run goes through this store as the agent of one
-// conversation: anon key as apikey, the agent token as the bearer, RLS decides. Each method mints
+// conversation (the conversation token): anon key as apikey, the agent token as the bearer, RLS decides. Each method mints
 // its own short-lived token inside the call, so a token never outlives the step that used it and a
 // step retry gets a fresh one.
 
-function createAgentClient(token: string): SupabaseClient {
+export function createAgentClient(token: string): SupabaseClient {
   const url = process.env.SUPABASE_URL;
   const anonKey = process.env.SUPABASE_ANON_KEY;
   if (!url) {
@@ -66,15 +67,23 @@ export interface ReplyTurn {
   fallback: boolean;
 }
 
+export interface KbMatch {
+  id: string;
+  title: string;
+  body: string;
+  similarity: number;
+}
+
 export interface AgentStore {
   check(messageId: string): Promise<CheckResult>;
   load(): Promise<ReplyContext>;
   saveReply(replyToMessageId: string, content: string, turn: ReplyTurn): Promise<string>;
+  searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]>;
 }
 
 const THREAD_LIMIT = 20;
 
-function failOn(error: { message: string } | null, what: string): void {
+export function failOn(error: { message: string } | null, what: string): void {
   if (error) {
     throw new Error(`[tenant-agent] ${what} failed: ${error.message}`);
   }
@@ -237,5 +246,37 @@ export function createAgentStore(
     return id;
   }
 
-  return { check, load, saveReply };
+  // The property and unit come from the conversation row under RLS, never from the model.
+  async function searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]> {
+    const db = client();
+
+    const conversation = await db
+      .from("conversation")
+      .select("property_id, property_unit_id")
+      .eq("id", ids.conversationId)
+      .maybeSingle();
+    failOn(conversation.error, "reading the conversation");
+    const scope = conversation.data as {
+      property_id: string;
+      property_unit_id: string | null;
+    } | null;
+    if (!scope?.property_unit_id) {
+      return [];
+    }
+
+    const { data, error } = await db.rpc("match_kb", {
+      query_embedding: toPgVector(queryEmbedding),
+      property_id: scope.property_id,
+      property_unit_id: scope.property_unit_id,
+    });
+    failOn(error, "searching the knowledge base");
+    return ((data ?? []) as KbMatch[]).map((row) => ({
+      id: row.id,
+      title: row.title,
+      body: row.body,
+      similarity: row.similarity,
+    }));
+  }
+
+  return { check, load, saveReply, searchKnowledgeBase };
 }

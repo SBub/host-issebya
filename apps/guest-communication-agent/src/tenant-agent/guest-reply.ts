@@ -1,4 +1,5 @@
 import type { Span } from "@opentelemetry/api";
+import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import type { GetStepTools } from "inngest";
 import { inngest } from "@/lib/inngest";
 import { startTraceRoot, steppedSpan } from "@/lib/tracing";
@@ -16,18 +17,25 @@ import {
   type GuestMessageSentData,
   guestMessageSentDataSchema,
 } from "@/tenant-agent/events";
+import { embedText } from "@/tenant-agent/embeddings";
 import { buildSystemPrompt, FALLBACK_REPLY_TEXT, toModelMessages } from "@/tenant-agent/prompt";
 import { type GeneratedReply, generateReply } from "@/tenant-agent/reply-model";
+import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
 // The tenant agent's reply to one guest message (issue #32, docs/design/multi-tenant.md D3, D4).
 // Every database call goes through the AgentStore as the agent of this one conversation. Step
-// results hold ids, facts and the model reply, never the agent token (see agent-db.ts).
+// results hold ids, facts, model replies and tool outputs, never the agent token (see agent-db.ts).
+// Each model call and each tool call is its own step, so a retry reuses them all.
+
+// After this many rounds of tool calls the last model call is forced to answer in text.
+export const MAX_TOOL_ROUNDS = 3;
 
 type StepTools = GetStepTools<typeof inngest>;
 
 export interface GuestReplyDeps {
   store: AgentStore;
   generateReply: typeof generateReply;
+  embedText: (value: string) => Promise<number[]>;
   now: () => Date;
 }
 
@@ -83,34 +91,92 @@ export async function runGuestReply({
     loadContext,
   );
 
-  async function callModel(span: Span): Promise<GeneratedReply> {
-    const reply = await deps.generateReply(
-      buildSystemPrompt(context.facts, deps.now()),
-      toModelMessages(context.messages),
+  const system = buildSystemPrompt(context.facts, deps.now());
+  const messages: ModelMessage[] = toModelMessages(context.messages);
+  const turnMessages: ModelMessage[] = [];
+  const rounds: GeneratedReply[] = [];
+
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+    const toolChoice = round === MAX_TOOL_ROUNDS ? "none" : "auto";
+    async function callModel(span: Span): Promise<GeneratedReply> {
+      const reply = await deps.generateReply(system, messages, { toolChoice });
+      span.setAttribute("braintrust.output", reply.text);
+      return reply;
+    }
+    const reply = await steppedSpan(
+      step,
+      `model-call-${round}`,
+      traceAnchor,
+      "tenant_agent.model_call",
+      attributes,
+      callModel,
     );
-    span.setAttribute("braintrust.output", reply.text);
-    return reply;
+    rounds.push(reply);
+    if (reply.toolCalls.length === 0 || round === MAX_TOOL_ROUNDS) {
+      break;
+    }
+
+    const toolCallParts: ToolCallPart[] = reply.toolCalls.map((call) => ({
+      type: "tool-call",
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      input: call.input,
+    }));
+    const assistantMessage: ModelMessage = {
+      role: "assistant",
+      content: reply.text ? [{ type: "text", text: reply.text }, ...toolCallParts] : toolCallParts,
+    };
+
+    const results: ToolResultPart[] = [];
+    for (const [index, call] of reply.toolCalls.entries()) {
+      const value =
+        call.toolName === SEARCH_KNOWLEDGE_BASE
+          ? await runSearchKnowledgeBase({
+              input: call.input,
+              step,
+              stepId: `tool-${round}-${index}`,
+              traceAnchor,
+              attributes,
+              deps: { store: deps.store, embedText: deps.embedText },
+            })
+          : `Unknown tool: ${call.toolName}`;
+      results.push({
+        type: "tool-result",
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        output: { type: "text", value },
+      });
+    }
+    const toolMessage: ModelMessage = { role: "tool", content: results };
+
+    messages.push(assistantMessage, toolMessage);
+    turnMessages.push(assistantMessage, toolMessage);
   }
-  const reply = await steppedSpan(
-    step,
-    "model-call",
-    traceAnchor,
-    "tenant_agent.model_call",
-    attributes,
-    callModel,
-  );
+
+  const first = rounds[0] as GeneratedReply;
+  const last = rounds.at(-1) as GeneratedReply;
+  if (last.text.length === 0) {
+    throw new Error("[tenant-agent] the final model call returned no text");
+  }
+
+  function sumTokens(pick: (reply: GeneratedReply) => number | null): number | null {
+    const counts = rounds.map(pick);
+    return counts.some((count) => count === null)
+      ? null
+      : counts.reduce<number>((sum, count) => sum + (count as number), 0);
+  }
 
   async function saveReply(): Promise<string> {
     const turn: ReplyTurn = {
-      messages: [],
-      model: reply.model,
-      input_tokens: reply.inputTokens,
-      output_tokens: reply.outputTokens,
-      started_at: reply.startedAt,
-      finished_at: reply.finishedAt,
+      messages: turnMessages,
+      model: last.model,
+      input_tokens: sumTokens((reply) => reply.inputTokens),
+      output_tokens: sumTokens((reply) => reply.outputTokens),
+      started_at: first.startedAt,
+      finished_at: last.finishedAt,
       fallback: false,
     };
-    return deps.store.saveReply(data.message_id, reply.text, turn);
+    return deps.store.saveReply(data.message_id, last.text, turn);
   }
   const replyId = await steppedSpan(
     step,
@@ -159,6 +225,7 @@ function buildDeps(data: GuestMessageSentData): GuestReplyDeps {
       readAgentSigningKey(),
     ),
     generateReply,
+    embedText,
     now: () => new Date(),
   };
 }

@@ -3,7 +3,9 @@ import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
+import { embedKbEntryFunction } from "@/tenant-agent/embed-kb-entry";
 import { guestReplyFunction } from "@/tenant-agent/guest-reply";
+import { kbEmbeddingSweeperFunction } from "@/tenant-agent/kb-sweeper";
 import { guestReplySweeperFunction } from "@/tenant-agent/sweeper";
 
 // Inngest's discovery/execution endpoint — the Dev Server (local) and
@@ -16,7 +18,13 @@ const {
   PUT,
 } = serve({
   client: inngest,
-  functions: [runGuestTurnFunction, guestReplyFunction, guestReplySweeperFunction],
+  functions: [
+    runGuestTurnFunction,
+    guestReplyFunction,
+    guestReplySweeperFunction,
+    embedKbEntryFunction,
+    kbEmbeddingSweeperFunction,
+  ],
 });
 
 export { GET, PUT };

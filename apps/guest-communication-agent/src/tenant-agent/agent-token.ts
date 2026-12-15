@@ -2,10 +2,12 @@ import { createPrivateKey, sign, type webcrypto } from "node:crypto";
 
 type JsonWebKey = webcrypto.JsonWebKey;
 
-// The agent token (docs/design/multi-tenant.md D4, issue #32): an ES256 JWT with
-// role = authenticated, tenant_id and conversation_id, no sub, signed with a key Supabase Auth
-// trusts. Never log it, put it on a span or return it from an Inngest step (step results are
-// persisted).
+// The agent tokens (docs/design/multi-tenant.md D4): ES256 JWTs with role = authenticated, a
+// tenant_id and no sub, signed with a key Supabase Auth trusts. Two shapes:
+// - the conversation token (issue #32): also conversation_id; the guest-reply agent of one chat.
+// - the tenant token (issue #40): no conversation_id claim at all; tenant-wide reads and the
+//   kb_document embedding write path, never a guest's thread.
+// Never log one, put it on a span or return it from an Inngest step (step results are persisted).
 
 export const AGENT_TOKEN_TTL_SECONDS = 300;
 
@@ -57,18 +59,13 @@ function base64url(input: string | Buffer): string {
   return Buffer.from(input).toString("base64url");
 }
 
-export function mintAgentToken(
-  ids: AgentTokenIds,
-  key: AgentSigningKey,
-  now: number = Date.now(),
-): string {
+function signToken(extraClaims: Record<string, string>, key: AgentSigningKey, now: number): string {
   const iat = Math.floor(now / 1000);
   const header = { alg: "ES256", typ: "JWT", kid: key.kid };
   const claims = {
     role: "authenticated",
     aud: "authenticated",
-    tenant_id: ids.tenantId,
-    conversation_id: ids.conversationId,
+    ...extraClaims,
     iat,
     exp: iat + AGENT_TOKEN_TTL_SECONDS,
   };
@@ -80,4 +77,20 @@ export function mintAgentToken(
     dsaEncoding: "ieee-p1363",
   });
   return `${signingInput}.${base64url(signature)}`;
+}
+
+export function mintAgentToken(
+  ids: AgentTokenIds,
+  key: AgentSigningKey,
+  now: number = Date.now(),
+): string {
+  return signToken({ tenant_id: ids.tenantId, conversation_id: ids.conversationId }, key, now);
+}
+
+export function mintTenantToken(
+  tenantId: string,
+  key: AgentSigningKey,
+  now: number = Date.now(),
+): string {
+  return signToken({ tenant_id: tenantId }, key, now);
 }

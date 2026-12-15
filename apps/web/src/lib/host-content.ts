@@ -64,6 +64,11 @@ const PROPERTY_COLUMNS = "id, tenant_id, name, address, timezone, updated_at";
 const UNIT_COLUMNS =
   "id, tenant_id, property_id, name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules, chat_enabled, updated_at";
 const KB_COLUMNS = "id, tenant_id, property_id, property_unit_id, kind, title, body, updated_at";
+// content_hash (set by the database from title and body) is read back after a save only to name
+// the kb/changed event; members may read the hash of their own text.
+const KB_SAVED_COLUMNS = `${KB_COLUMNS}, content_hash`;
+
+export type KbSavedRow = KbRow & { content_hash: string };
 
 export type CreateResult =
   | { status: "created"; id: string }
@@ -71,6 +76,10 @@ export type CreateResult =
   | { status: "not_allowed" }
   | { status: "bad_unit" }
   | { status: "error"; error: DbError };
+
+export type KbCreateResult =
+  | Exclude<CreateResult, { status: "created" }>
+  | { status: "created"; id: string; contentHash: string };
 
 export type DeleteResult =
   | { status: "deleted"; propertyId: string }
@@ -267,7 +276,7 @@ export async function createKbEntry(
   supabase: SupabaseClient,
   propertyId: string,
   value: KbValue,
-): Promise<CreateResult> {
+): Promise<KbCreateResult> {
   const parent = await readParentProperty(supabase, propertyId);
   if (isDbError(parent)) {
     return { status: "error", error: parent };
@@ -287,16 +296,16 @@ export async function createKbEntry(
   const { data, error } = await supabase
     .from("kb_document")
     .insert({ ...kbPatch(value), tenant_id: parent.tenant_id, property_id: parent.id })
-    .select("id")
+    .select("id, content_hash")
     .single();
   if (error) {
     return { status: "error", error };
   }
-  return { status: "created", id: data.id };
+  return { status: "created", id: data.id, contentHash: data.content_hash };
 }
 
 // Patches carry only the parsed form value: never tenant_id, property_id, id, kind, hashes or
-// embeddings.
+// embeddings (the database refuses those for kb_document anyway).
 function unitPatch(value: UnitValue): Record<string, unknown> {
   return {
     name: value.name,
@@ -354,7 +363,7 @@ export async function updateKbEntry(
   kbId: string,
   loadedUpdatedAt: string,
   value: KbValue,
-): Promise<VersionedResult<KbRow> | { status: "bad_unit" }> {
+): Promise<VersionedResult<KbSavedRow> | { status: "bad_unit" }> {
   if (value.property_unit_id !== null) {
     const { data: entry, error } = await supabase
       .from("kb_document")
@@ -375,13 +384,13 @@ export async function updateKbEntry(
       return { status: "bad_unit" };
     }
   }
-  return updateWithVersion<KbRow>(
+  return updateWithVersion<KbSavedRow>(
     supabase,
     "kb_document",
     kbId,
     loadedUpdatedAt,
     kbPatch(value),
-    KB_COLUMNS,
+    KB_SAVED_COLUMNS,
   );
 }
 

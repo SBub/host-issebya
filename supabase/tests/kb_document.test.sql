@@ -1,5 +1,5 @@
 -- Isolation for public.kb_document: members read, insert and update their tenant's knowledge base,
--- only owners delete, the agent only reads it, and guests never see it (it holds door codes).
+-- only owners delete, the agent never edits its text, and guests never see it (it holds door codes).
 begin;
 select plan(32);
 select tests.seed_two_tenants();
@@ -97,10 +97,11 @@ select throws_ok(
   '42501', null,
   'agent A cannot insert a knowledge base entry (read only)'
 );
-select is_empty(
+select throws_ok(
   $$update public.kb_document set body = 'Agent edit'
     where id = '00000000-0000-0000-0006-00000000000a' returning id$$,
-  'agent A updating kb A affects no row (read only)'
+  '42501', null,
+  'the tenant token of A cannot change the body of kb A (only embedding columns)'
 );
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');

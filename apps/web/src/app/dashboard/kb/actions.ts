@@ -6,6 +6,7 @@ import { BAD_UNIT_TEXT, dbErrorText, type DbError } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parseKbForm } from "@/lib/form-values";
 import { createKbEntry, deleteKbEntry, updateKbEntry } from "@/lib/host-content";
+import { notifyKbChanged } from "@/lib/kb-events";
 import {
   CONFLICT_TEXT,
   NOT_FOUND_TEXT,
@@ -23,7 +24,8 @@ function errorText(error: DbError): string {
 }
 
 // Adds a knowledge base entry to the property the user picked (owners and staff). The property
-// id is re-read under RLS; tenant_id comes from that row, never from the form.
+// id is re-read under RLS; tenant_id comes from that row, never from the form. Every successful
+// save sends kb/changed so the agent re-embeds the entry (before redirect, which throws).
 export async function createKbAction(
   propertyId: string,
   prev: FormState,
@@ -41,6 +43,7 @@ export async function createKbAction(
   const result = await createKbEntry(supabase, propertyId, parsed.value);
   switch (result.status) {
     case "created":
+      await notifyKbChanged({ id: result.id, contentHash: result.contentHash });
       revalidatePath(propertyPath(propertyId));
       redirect(propertyPath(propertyId));
     case "bad_unit":
@@ -95,6 +98,7 @@ export async function updateKbAction(
   const result = await updateKbEntry(supabase, kbId, loaded, parsed.value);
   switch (result.status) {
     case "saved":
+      await notifyKbChanged({ id: result.row.id, contentHash: result.row.content_hash });
       revalidatePath(kbPath(kbId));
       revalidatePath(propertyPath(result.row.property_id));
       return nextFormState(prev, {
