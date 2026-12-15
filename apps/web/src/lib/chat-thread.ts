@@ -12,6 +12,10 @@ export type MessageRow = {
   reply_to_message_id: string | null;
 };
 
+// The message columns a thread loads, in the server pages and in the Realtime reload.
+export const MESSAGE_COLUMNS =
+  "id, role, content, created_at, client_message_id, reply_to_message_id";
+
 export type MessageStatus = "sent" | "sending" | "failed" | "refused";
 
 export type ThreadMessage = {

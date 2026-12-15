@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
-import type { MessageRow } from "@/lib/chat-thread";
+import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
 import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
@@ -54,25 +54,46 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   if (user && !ownUnit) {
     const guest = await loadGuestProfile(supabase, user.id);
     if (guest) {
-      // The guest_id filter picks the caller's own thread among those RLS lets them read.
-      const { data: conversation } = await supabase
+      // One thread per guest per unit. The guest_id filter picks the caller's own thread among
+      // those RLS lets them read (a host also reads their tenant's threads).
+      const {
+        data: conversation,
+        error: conversationError,
+        status: conversationStatus,
+      } = await supabase
         .from("conversation")
         .select("id")
         .eq("guest_id", guest.id)
-        .eq("property_id", unit.property_id)
+        .eq("property_unit_id", unit.id)
         .maybeSingle();
+      if (conversationError) {
+        return failOnDbError(
+          { status: conversationStatus, error: conversationError },
+          "Could not load the conversation",
+        );
+      }
       conversationId = conversation?.id ?? null;
     }
   }
 
   let messages: MessageRow[] = [];
   if (conversationId) {
-    const { data } = await supabase
+    const {
+      data,
+      error: messageError,
+      status: messageStatus,
+    } = await supabase
       .from("message")
-      .select("id, role, content, created_at, client_message_id, reply_to_message_id")
+      .select(MESSAGE_COLUMNS)
       .eq("conversation_id", conversationId)
       .order("created_at")
       .order("id");
+    if (messageError) {
+      return failOnDbError(
+        { status: messageStatus, error: messageError },
+        "Could not load the messages",
+      );
+    }
     messages = data ?? [];
   }
 
