@@ -59,6 +59,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the reply trigger, the conversation status set or who may open a conversation (members refused on their own units)
     - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, free plan, deleted unit, member)
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
+    - When relying on the conversation UNIQUE (one per guest per unit)
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
@@ -90,6 +91,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/stay/[unitId]`
     - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
     - When changing the `history` (read-only thread) view of the stay page
+    - When changing `/chats/[conversationId]` (read-only history of a deleted unit) or the Realtime reload
 
 ## apps/guest-communication-agent
 

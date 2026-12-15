@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { createAgentStore } from "@/tenant-agent/agent-db";
-import { fakeClient, happyState, IDS, resolverFor, testSigningKey } from "./fake-agent-db";
+import {
+  fakeClient,
+  type FakeQuery,
+  type FakeResult,
+  happyState,
+  IDS,
+  resolverFor,
+  testSigningKey,
+} from "./fake-agent-db";
 
 const key = testSigningKey();
 const ids = { tenantId: IDS.tenantId, conversationId: IDS.conversationId };
@@ -82,5 +90,53 @@ describe("createAgentStore load", () => {
       timezone: "Europe/Lisbon",
     });
     expect(context.messages.map((m) => m.content)).toEqual(["Hello!", "What time is check-in?"]);
+  });
+
+  it("loads the facts of the conversation's own unit", async () => {
+    // One guest, two units of one property, one conversation per unit (issue #44).
+    const units: Record<string, { conversationId: string; name: string }> = {
+      [IDS.unitId]: { conversationId: IDS.conversationId, name: "Sea View Apartment" },
+      "00000000-0000-0000-0002-0000000000bb": {
+        conversationId: "00000000-0000-0000-0004-0000000000bb",
+        name: "Garden Apartment",
+      },
+    };
+    const queries: FakeQuery[] = [];
+    const base = resolverFor(happyState());
+    const resolve = (query: FakeQuery): FakeResult => {
+      queries.push(query);
+      if (query.table === "conversation") {
+        const unitId = Object.keys(units).find(
+          (id) => units[id].conversationId === query.filters.id,
+        );
+        return {
+          data: { property_id: IDS.propertyId, property_unit_id: unitId ?? null },
+          error: null,
+        };
+      }
+      if (query.table === "property_unit") {
+        const answer = base(query);
+        const unit = units[query.filters.id as string];
+        return { data: { ...(answer.data as object), name: unit.name }, error: null };
+      }
+      return base(query);
+    };
+    const loadFor = (conversationId: string) =>
+      createAgentStore({ tenantId: IDS.tenantId, conversationId }, key, () =>
+        fakeClient(resolve),
+      ).load();
+
+    const garden = await loadFor("00000000-0000-0000-0004-0000000000bb");
+    expect(garden.facts.unitName).toBe("Garden Apartment");
+    expect(queries.find((query) => query.table === "property_unit")?.filters).toEqual({
+      id: "00000000-0000-0000-0002-0000000000bb",
+    });
+
+    queries.length = 0;
+    const seaView = await loadFor(IDS.conversationId);
+    expect(seaView.facts.unitName).toBe("Sea View Apartment");
+    expect(queries.find((query) => query.table === "property_unit")?.filters).toEqual({
+      id: IDS.unitId,
+    });
   });
 });

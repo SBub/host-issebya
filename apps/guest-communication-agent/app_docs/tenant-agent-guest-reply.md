@@ -7,6 +7,7 @@
 - `specs/issue-32-adw-4f931f8c-sdlc_planner-guest-reply-agent-token.md`
 - `specs/patch/patch-adw-4f931f8c-complete-step-15-docs.md`
 - `specs/issue-40-adw-55c1327f-sdlc_planner-kb-embeddings-search-tool.md`
+- `specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md`
 
 ## Overview
 
@@ -25,7 +26,9 @@ id-level reads (the sweepers and `kb_document_tenant`).
   - `start-trace`: opens the trace root.
   - `check`: skips on `chat_off`, `newer_message`, `already_answered` or `not_found`, with no
     model call.
-  - `load`: unit and property facts and the last 20 messages of the thread.
+  - `load`: unit and property facts and the last 20 messages of the thread. The facts come from
+    the conversation's own `property_unit_id`, which since issue #44 is the unit of the page the
+    guest wrote on (one thread per guest per unit); `agent-db.unit.test.ts` guards it.
   - `model-call-<n>` and `tool-<n>-<i>`: up to `MAX_TOOL_ROUNDS = 3` tool rounds. Each model call
     (`reply-model.ts`) is its own memoized step `model-call-<round>` (`toolChoice` `auto`, `none`
     on `model-call-3`, so the last call must answer). Each `search_knowledge_base` call is its own
@@ -88,6 +91,13 @@ this sweeper, `stale_kb_documents` (`kb-embedding-sweeper`) and `kb_document_ten
 Fallback if importing fails on hosted: a direct Postgres connection through the pooler with
 `SET LOCAL ROLE authenticated` and `set_config('request.jwt.claims', ..., true)` inside each
 transaction.
+
+## Accepted behavior
+
+Two quick guest messages may get two replies (accepted, no change, issue #44). Runs are serialized
+per conversation (concurrency 1), and each run's `load` reads the thread including the previous
+reply, so the second reply is coherent. The `newer_message` check at the start still merges
+messages that were waiting in the queue: a run whose message is no longer the newest skips.
 
 ## Tests
 

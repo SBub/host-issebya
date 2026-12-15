@@ -1,5 +1,5 @@
--- public.ensure_conversation: one conversation per guest and property however often it is called
--- and whichever unit of the property is asked about; tenant_id and property_id come from the unit,
+-- public.ensure_conversation: one conversation per guest and unit however often it is called, and
+-- another unit of the same property opens its own (issue #44); tenant_id and property_id come from the unit,
 -- never from the caller; unknown units, callers without a guest row and anon are refused; human and
 -- waiting_for_host stay as they are (issue #19). There is no closed status and no reopen function
 -- (issue #22); own_unit_chat.test.sql covers the refusal of members on their own units.
@@ -39,10 +39,10 @@ select is(
   (select id from ids where label = 'second'),
   'calling twice for the same unit returns the same conversation'
 );
-select is(
+select isnt(
   (select id from ids where label = 'first'),
   (select id from ids where label = 'other_unit'),
-  'another unit of the same property returns the same conversation'
+  'another unit of the same property opens its own conversation'
 );
 
 select tests.clear_authentication();
@@ -50,15 +50,15 @@ select is(
   (select count(*)::int from public.conversation
     where guest_id = '00000000-0000-0000-0003-0000000000c1'
       and property_id = '00000000-0000-0000-0001-00000000000a'),
-  1,
-  'exactly one conversation exists for the stranger and property A'
+  2,
+  'the stranger has one conversation per unit of property A'
 );
 select results_eq(
   $$select tenant_id, property_id, property_unit_id, status from public.conversation
     where id = (select id from ids where label = 'first')$$,
   $$values ('00000000-0000-0000-0000-00000000000a'::uuid, '00000000-0000-0000-0001-00000000000a'::uuid,
     '00000000-0000-0000-0002-00000000000a'::uuid, 'open'::text)$$,
-  'the conversation is tenant A''s, on property A, keeps the first unit and is open'
+  'the conversation is tenant A''s, on property A and unit A, and is open'
 );
 
 -- A host of tenant B opening a chat on tenant A's unit -----------------------------------------
@@ -82,7 +82,7 @@ select throws_ok(
 select tests.clear_authentication();
 select is(
   (select count(*)::int from public.conversation where guest_id = '00000000-0000-0000-0003-0000000000c1'),
-  1,
+  2,
   'the refused call added no conversation'
 );
 
@@ -112,7 +112,7 @@ select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select is(
   (public.ensure_conversation('00000000-0000-0000-0002-00000000000a')).id,
   '00000000-0000-0000-0004-00000000000a'::uuid,
-  'guest X gets their existing conversation on property A'
+  'guest X gets their existing conversation on unit A'
 );
 select results_eq(
   $$select id from public.conversation order by id$$,
@@ -179,8 +179,8 @@ select ok(
   'anon may execute get_public_unit, the only one of these functions'
 );
 select col_is_unique(
-  'public', 'conversation', array['guest_id', 'property_id'],
-  'conversation (guest_id, property_id) is unique'
+  'public', 'conversation', array['guest_id', 'property_unit_id'],
+  'conversation (guest_id, property_unit_id) is unique'
 );
 
 select * from finish();

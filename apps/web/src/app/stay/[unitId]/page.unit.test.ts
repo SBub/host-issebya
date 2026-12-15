@@ -1,28 +1,52 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { sessionExpiredPath } from "@/lib/routes";
 import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT } from "@/lib/stay-view";
 
 const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 
-type Result = { data: unknown; error: null };
-type Case = { chatAvailable: boolean; tables: Record<string, unknown>; noTimes?: boolean };
+type Result = {
+  data: unknown;
+  error: { code?: string; message: string } | null;
+  status?: number;
+};
+type Filters = Record<string, unknown>;
+// A table answers its data, or a function of the eq filters that returns the whole result.
+type Answer = unknown;
+type Case = {
+  chatAvailable: boolean;
+  tables: Record<string, Answer>;
+  noTimes?: boolean;
+  unitName?: string;
+};
 
 const state = vi.hoisted(() => ({
   current: { chatAvailable: true, tables: {} } as {
     chatAvailable: boolean;
     tables: Record<string, unknown>;
     noTimes?: boolean;
+    unitName?: string;
   },
   queried: [] as string[],
+  filters: [] as { table: string; filters: Record<string, unknown> }[],
 }));
 
-// A chainable stand-in for a PostgREST query: every filter returns the chain, and both
-// maybeSingle() and awaiting the chain resolve to the table's data for the current case.
+// A chainable stand-in for a PostgREST query: eq() records its filter, and both maybeSingle() and
+// awaiting the chain resolve to the table's answer for the current case.
 function query(table: string) {
-  const result = (): Result => ({ data: state.current.tables[table] ?? null, error: null });
+  const filters: Filters = {};
+  state.filters.push({ table, filters });
+  const result = (): Result => {
+    const answer = state.current.tables[table];
+    if (typeof answer === "function") return (answer as (filters: Filters) => Result)(filters);
+    return { data: answer ?? null, error: null };
+  };
   const chain = {
     select: () => chain,
-    eq: () => chain,
+    eq: (column: string, value: unknown) => {
+      filters[column] = value;
+      return chain;
+    },
     order: () => chain,
     limit: () => chain,
     maybeSingle: async () => result(),
@@ -34,13 +58,13 @@ function query(table: string) {
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
-    rpc: async (name: string) => {
+    rpc: async (name: string, args: { unit_id: string }) => {
       if (name !== "get_public_unit") throw new Error(`unexpected rpc ${name}`);
       return {
         data: [
           {
-            id: UNIT_ID,
-            name: "Unit A",
+            id: args.unit_id,
+            name: state.current.unitName ?? "Unit A",
             property_id: "00000000-0000-0000-0001-00000000000a",
             property_name: "Property A",
             chat_available: state.current.chatAvailable,
@@ -74,14 +98,25 @@ vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NOT_FOUND");
   },
+  redirect: (path: string) => {
+    throw new Error(`REDIRECT:${path}`);
+  },
 }));
+
+vi.mock("next/headers", async () => {
+  const { CURRENT_PATH_HEADER } = await import("@/lib/routes");
+  return {
+    headers: async () => new Headers({ [CURRENT_PATH_HEADER]: `/stay/${UNIT_ID}` }),
+  };
+});
 
 const { default: StayPage } = await import("@/app/stay/[unitId]/page");
 
-async function render(testCase: Case): Promise<string> {
+async function render(testCase: Case, unitId = UNIT_ID): Promise<string> {
   state.current = testCase;
   state.queried = [];
-  return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId: UNIT_ID }) }));
+  state.filters = [];
+  return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId }) }));
 }
 
 const GUEST = { id: "00000000-0000-0000-0003-0000000000d1" };
@@ -174,5 +209,65 @@ describe("/stay/[unitId]", () => {
     expect(state.queried).not.toContain("guest");
     expect(state.queried).not.toContain("conversation");
     expect(state.queried).not.toContain("message");
+  });
+
+  it("shows each unit's own thread for two units of one property", async () => {
+    const SEA_VIEW = "5eed0000-0000-4000-8000-000000000021";
+    const GARDEN = "5eed0000-0000-4000-8000-000000000022";
+    const threads: Record<string, { conversation: string; content: string }> = {
+      [SEA_VIEW]: { conversation: "c-sea-view", content: "Hello Sea View" },
+      [GARDEN]: { conversation: "c-garden", content: "Hello Garden" },
+    };
+    const tables = {
+      guest: GUEST,
+      conversation: (filters: Filters): Result => {
+        const thread = threads[filters.property_unit_id as string];
+        return { data: thread ? { id: thread.conversation } : null, error: null };
+      },
+      message: (filters: Filters): Result => {
+        const thread = Object.values(threads).find(
+          (candidate) => candidate.conversation === filters.conversation_id,
+        );
+        return {
+          data: thread
+            ? [{ ...MESSAGES[0], id: thread.conversation, content: thread.content }]
+            : [],
+          error: null,
+        };
+      },
+    };
+
+    const seaView = await render({ chatAvailable: true, tables, unitName: "Sea View" }, SEA_VIEW);
+    expect(seaView).toContain("Hello Sea View");
+    expect(seaView).not.toContain("Hello Garden");
+
+    const garden = await render({ chatAvailable: true, tables, unitName: "Garden" }, GARDEN);
+    expect(garden).toContain("Hello Garden");
+    expect(garden).not.toContain("Hello Sea View");
+    expect(state.filters.find((query) => query.table === "conversation")?.filters).toEqual({
+      guest_id: GUEST.id,
+      property_unit_id: GARDEN,
+    });
+  });
+
+  const JWT_EXPIRED: Result = {
+    data: null,
+    error: { code: "PGRST301", message: "JWT expired" },
+    status: 401,
+  };
+
+  it("signs the user out when the conversation query hits an auth error", async () => {
+    await expect(
+      render({ chatAvailable: true, tables: { guest: GUEST, conversation: () => JWT_EXPIRED } }),
+    ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
+  });
+
+  it("signs the user out when the message query hits an auth error", async () => {
+    await expect(
+      render({
+        chatAvailable: true,
+        tables: { guest: GUEST, conversation: CONVERSATION, message: () => JWT_EXPIRED },
+      }),
+    ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
   });
 });

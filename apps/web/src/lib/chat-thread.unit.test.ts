@@ -249,6 +249,23 @@ describe("replyIndicator", () => {
     expect(replyIndicator(state, T0, T0 + 3000)).toBeNull();
   });
 
+  it("a reload re-delivering known rows plus a missed reply adds only the reply and clears", () => {
+    let state = sentGuest(initialThread([HELLO]), ID_A, "m2", "2026-12-14T10:00:01Z");
+    const guestRow: MessageRow = {
+      id: "m2",
+      role: "guest",
+      content: "Question",
+      created_at: "2026-12-14T10:00:01Z",
+      client_message_id: ID_A,
+      reply_to_message_id: null,
+    };
+    for (const row of [HELLO, guestRow, reply("r2", "m2", "2026-12-14T10:00:03Z")]) {
+      state = threadReducer(state, { type: "received", row });
+    }
+    expect(state.map((message) => message.id)).toEqual(["m1", "m2", "r2"]);
+    expect(replyIndicator(state, T0, T0 + 3000)).toBeNull();
+  });
+
   it("switches to slow after 60 seconds", () => {
     const state = sentGuest(initialThread([HELLO]), ID_A, "m2", "2026-12-14T10:00:01Z");
     expect(replyIndicator(state, T0, T0 + SLOW_REPLY_AFTER_MS - 1)).toBe("typing");

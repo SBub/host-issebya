@@ -43,17 +43,28 @@ export default async function ChatsPage() {
   }
   const conversations = data as GuestConversation[];
 
-  const rows = await Promise.all(
+  const lookups = await Promise.all(
     conversations.map(async (conversation) => {
       if (!conversation.property_unit_id) {
-        return { conversation, unit: null };
+        return { conversation, result: null };
       }
-      const { data: units } = await supabase.rpc("get_public_unit", {
+      const result = await supabase.rpc("get_public_unit", {
         unit_id: conversation.property_unit_id,
       });
-      return { conversation, unit: (units as PublicUnit[] | null)?.[0] ?? null };
+      return { conversation, result };
     }),
   );
+  const failed = lookups.find(({ result }) => result?.error);
+  if (failed?.result?.error) {
+    return failOnDbError(
+      { status: failed.result.status, error: failed.result.error },
+      "Could not load the unit",
+    );
+  }
+  const rows = lookups.map(({ conversation, result }) => ({
+    conversation,
+    unit: (result?.data as PublicUnit[] | null | undefined)?.[0] ?? null,
+  }));
 
   return (
     <main>
@@ -67,7 +78,8 @@ export default async function ChatsPage() {
                   {unit.property_name}, {unit.name}
                 </Link>
               ) : (
-                <span>Unit no longer listed</span>
+                // A deleted unit's thread stays readable as history.
+                <Link href={`/chats/${conversation.id}`}>Unit no longer listed</Link>
               )}{" "}
               ({conversation.status})
             </li>

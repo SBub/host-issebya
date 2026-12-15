@@ -17,6 +17,7 @@ import {
 } from "@/lib/chat-thread";
 import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
 import { createClient } from "@/lib/supabase/client";
+import { subscribeToThread } from "@/lib/thread-subscription";
 import { sendMessage } from "@/app/stay/[unitId]/actions";
 
 export function ChatThread({
@@ -47,38 +48,16 @@ export function ChatThread({
     return () => clearTimeout(timer);
   }, [wait]);
 
-  // Realtime is an external system: subscribe to inserts of this conversation only. Realtime
-  // applies the message SELECT policies, so only rows the user may read ever arrive.
-  useEffect(() => {
-    const supabase = createClient();
-    let channel: ReturnType<typeof supabase.channel> | null = null;
-    let cancelled = false;
-
-    void supabase.auth.getSession().then(({ data: { session } }) => {
-      if (cancelled || !session) return;
-      void supabase.realtime.setAuth(session.access_token);
-      channel = supabase
-        .channel(`message:${conversationId}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "message",
-            filter: `conversation_id=eq.${conversationId}`,
-          },
-          (payload) => dispatch({ type: "received", row: payload.new as MessageRow }),
-        )
-        .subscribe();
-    });
-
-    return () => {
-      cancelled = true;
-      if (channel) {
-        void supabase.removeChannel(channel);
-      }
-    };
-  }, [conversationId]);
+  // Realtime is an external system: subscribe to inserts of this conversation only, and reload
+  // the thread on every (re)join. Realtime and the reload both apply the message SELECT policies,
+  // so only rows the user may read ever arrive.
+  useEffect(
+    () =>
+      subscribeToThread(createClient(), conversationId, (row) =>
+        dispatch({ type: "received", row }),
+      ),
+    [conversationId],
+  );
 
   async function send(message: Pick<ThreadMessage, "clientMessageId" | "content">) {
     dispatch(await deliver(message, (id, text) => sendMessage(conversationId, id, text)));

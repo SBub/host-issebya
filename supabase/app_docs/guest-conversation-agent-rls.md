@@ -14,6 +14,8 @@
 - `specs/patch/patch-adw-4f931f8c-complete-step-15-docs.md`
 - `specs/issue-40-adw-55c1327f-sdlc_planner-kb-embeddings-search-tool.md`
 - `specs/patch/patch-adw-55c1327f-complete-step-14-docs.md`
+- `specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md`
+- `specs/patch/patch-adw-d0c8f3fa-complete-step-9-docs.md`
 
 ## Overview
 
@@ -63,8 +65,8 @@ belong to the same tenant and the same property. The M0.2b migration also adds
   another host's notes. Primary key (`tenant_id`, `guest_id`): one memory row per guest per tenant.
   `preferences_summary` defaults to `''`; `updated_at` maintained by `guest_memory_set_updated_at`
   (`moddatetime`). Index on `guest_id` for the cascade from `guest`.
-- `conversation`: one thread between a guest and a host about one property. `status` is `open`
-  (default), `waiting_for_host` or `human`. One thread per guest per property, kept forever. Composite foreign keys (`tenant_id`,
+- `conversation`: one thread between a guest and a host about one unit. `status` is `open`
+  (default), `waiting_for_host` or `human`. One thread per guest per unit (UNIQUE `conversation_guest_id_property_unit_id_key`), kept forever; `property_id` stays for the composite foreign keys and the host inbox. Composite foreign keys (`tenant_id`,
   `property_id`) to `property (tenant_id, id)` and (`tenant_id`, `property_id`,
   `property_unit_id`) to `property_unit (tenant_id, property_id, id)`. The second is MATCH SIMPLE,
   so it is skipped while `property_unit_id` is null and otherwise requires a unit of the same
@@ -276,7 +278,7 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
   (a member without a guest row still gets P0002) and before the chat availability check.
   `conversation_insert_guest` adds `tenant_id not in (select private.member_tenant_ids())`, so a
   direct insert cannot bypass it. A host still chats as a guest on other tenants' units.
-- The status set is `open`, `waiting_for_host`, `human`: one thread per guest per property, kept
+- The status set is `open`, `waiting_for_host`, `human`: one thread per guest per unit (since migration 20261215104621), kept
   forever. Existing `closed` rows became `open`, `conversation_status_check` was recreated,
   `message_insert_guest` no longer checks the status, `ensure_conversation` no longer reopens
   and `private.reopen_closed_conversation` was dropped.
@@ -353,6 +355,29 @@ max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the n
   `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`.
 - `public.stale_kb_documents(max_rows default 100)` (ids, tenant and hash; at most 500) and
   `public.kb_document_tenant(kb_document_id)`: security invoker, execute to `service_role` only.
+
+## One conversation per guest per unit (migration 20261215104621_conversation_per_unit)
+
+`supabase/migrations/20261215104621_conversation_per_unit.sql` (issue #44, D2, D3):
+
+- Chat availability, the guest insert policies and the agent's facts all read
+  `conversation.property_unit_id`, but the UNIQUE was per property, so a second unit of a
+  property reused the first unit's thread.
+- `conversation_guest_id_property_id_key` is dropped and
+  `conversation_guest_id_property_unit_id_key UNIQUE (guest_id, property_unit_id)` added.
+  `property_id` stays (composite foreign keys, host inbox by property, existing indexes).
+- Null rule: nulls never collide in the UNIQUE, so a guest may hold several threads whose unit
+  was deleted. That is fine: such a thread accepts no new message (`message_insert_guest`
+  requires `unit_chat_available`), it is history only.
+- `private.assert_unique_unit_conversations()`: security invoker, revoked from `public`, `anon`
+  and `authenticated`. Raises if any non-null `(guest_id, property_unit_id)` pair has more than
+  one row; the migration calls it before swapping the constraint, so it refuses to apply until
+  duplicates are merged by hand. A function so pgTAP can prove it fires.
+- `public.ensure_conversation(property_unit_id)`: `create or replace` with the same signature,
+  security and checks; the insert now uses
+  `on conflict on constraint conversation_guest_id_property_unit_id_key do nothing` (named,
+  because the parameter name makes a column list ambiguous) and the final select is by
+  `guest_id` and `property_unit_id`. Two racing first messages on one unit still open one thread.
 
 ## Tests
 
@@ -452,6 +477,12 @@ rows, the conversation token updates 0 rows, members get `42501` on the embeddin
 `content_hash`, `stale_kb_documents` and `kb_document_tenant` executable by the service role
 only), `match_kb.test.sql` (isolation with "The gate code is 4471.", unit scoping, null embedding,
 threshold, order, limit, `anon` and guest) and `property_unit_embedding_dropped.test.sql`.
+
+Migration `20261215104621` adds `conversation_per_unit.test.sql`: same guest and unit give one
+conversation, two units of one property give two, another guest on the same unit gets their own,
+the `(guest_id, property_unit_id)` UNIQUE, and the duplicate guard raises. Adapted:
+`conversation.test.sql` and `ensure_conversation.test.sql` assert the new UNIQUE (another unit of
+the same property now returns a different conversation).
 
 ## Running the tests
 

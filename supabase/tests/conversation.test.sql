@@ -218,11 +218,11 @@ select throws_ok(
   'a conversation cannot point at a unit of another property of the same tenant'
 );
 select throws_ok(
-  $$insert into public.conversation (tenant_id, guest_id, property_id)
+  $$insert into public.conversation (tenant_id, guest_id, property_id, property_unit_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0003-0000000000d1',
-      '00000000-0000-0000-0001-00000000000a')$$,
+      '00000000-0000-0000-0001-00000000000a', '00000000-0000-0000-0002-00000000000a')$$,
   '23505', null,
-  'one conversation per guest per property'
+  'one conversation per guest per unit'
 );
 select throws_ok(
   $$update public.conversation set status = 'archived'
@@ -237,8 +237,8 @@ select throws_ok(
   'tenant_id of a conversation is immutable'
 );
 select col_is_unique(
-  'public', 'conversation', array['guest_id', 'property_id'],
-  'conversation (guest_id, property_id) is unique'
+  'public', 'conversation', array['guest_id', 'property_unit_id'],
+  'conversation (guest_id, property_unit_id) is unique'
 );
 
 -- Deleting a unit keeps its conversations (guest history survives) -----------------------------
