@@ -43,7 +43,11 @@ export async function createKbAction(
   const result = await createKbEntry(supabase, propertyId, parsed.value);
   switch (result.status) {
     case "created":
-      await notifyKbChanged({ id: result.id, contentHash: result.contentHash });
+      await notifyKbChanged({
+        id: result.id,
+        contentHash: result.contentHash,
+        updatedAt: result.updatedAt,
+      });
       revalidatePath(propertyPath(propertyId));
       redirect(propertyPath(propertyId));
     case "bad_unit":
@@ -98,7 +102,11 @@ export async function updateKbAction(
   const result = await updateKbEntry(supabase, kbId, loaded, parsed.value);
   switch (result.status) {
     case "saved":
-      await notifyKbChanged({ id: result.row.id, contentHash: result.row.content_hash });
+      await notifyKbChanged({
+        id: result.row.id,
+        contentHash: result.row.content_hash,
+        updatedAt: result.row.updated_at,
+      });
       revalidatePath(kbPath(kbId));
       revalidatePath(propertyPath(result.row.property_id));
       return nextFormState(prev, {

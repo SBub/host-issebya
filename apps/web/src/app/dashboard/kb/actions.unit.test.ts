@@ -50,7 +50,7 @@ describe("kb actions", () => {
   it("stores property_unit_id null for the whole property, tenant from the parent row", async () => {
     const calls = use((call) => {
       if (call.table === "property") return ok({ id: PROPERTY_ID, tenant_id: TENANT_ID });
-      return ok({ id: KB_ID, content_hash: "hash-1" });
+      return ok({ id: KB_ID, content_hash: "hash-1", updated_at: "v1" });
     });
     await expect(
       createKbAction(
@@ -66,9 +66,15 @@ describe("kb actions", () => {
       tenant_id: TENANT_ID,
       property_id: PROPERTY_ID,
     });
-    expect(calls.find((call) => call.op === "insert")?.columns).toBe("id, content_hash");
+    expect(calls.find((call) => call.op === "insert")?.columns).toBe(
+      "id, content_hash, updated_at",
+    );
     expect(notifyKbChanged).toHaveBeenCalledTimes(1);
-    expect(notifyKbChanged).toHaveBeenCalledWith({ id: KB_ID, contentHash: "hash-1" });
+    expect(notifyKbChanged).toHaveBeenCalledWith({
+      id: KB_ID,
+      contentHash: "hash-1",
+      updatedAt: "v1",
+    });
   });
 
   it("sends kb/changed with the saved row's hash after an update", async () => {
@@ -98,7 +104,11 @@ describe("kb actions", () => {
     expect(result).toMatchObject({ status: "saved", updatedAt: "v2" });
     expect(calls[0]?.columns).toContain("content_hash");
     expect(notifyKbChanged).toHaveBeenCalledTimes(1);
-    expect(notifyKbChanged).toHaveBeenCalledWith({ id: KB_ID, contentHash: "hash-2" });
+    expect(notifyKbChanged).toHaveBeenCalledWith({
+      id: KB_ID,
+      contentHash: "hash-2",
+      updatedAt: "v2",
+    });
   });
 
   it("sends nothing on an update conflict", async () => {

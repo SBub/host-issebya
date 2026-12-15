@@ -139,6 +139,17 @@ describe("runEmbedKbEntry", () => {
     expect(h.embedText).not.toHaveBeenCalled();
   });
 
+  it("a duplicate kb/changed event makes no model call", async () => {
+    expect(await runEmbedKbEntry({ data, step: memoizingStep().step, deps: h.deps })).toEqual({
+      status: "embedded",
+    });
+    expect(await runEmbedKbEntry({ data, step: memoizingStep().step, deps: h.deps })).toEqual({
+      status: "skipped",
+      reason: "up_to_date",
+    });
+    expect(h.embedText).toHaveBeenCalledTimes(1);
+  });
+
   it("reuses the embed step when the save is retried", async () => {
     const { step, memo } = memoizingStep();
     h.saveEmbedding.mockRejectedValueOnce(new Error("network down"));
