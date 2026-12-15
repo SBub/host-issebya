@@ -69,6 +69,9 @@ procedures, not code documentation) and anything gitignored.
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
   `20261214094327_hosts_no_self_chat_drop_closed_status.sql`).
+- `apps/guest-communication-agent/app_docs/outbox-email-notifications.md` - when changing `outbox`,
+  `claim_outbox`, the outbox triggers or `mark_messages_read` (migration
+  `20261215164115_outbox_notifications.sql`).
 
 ## apps/web
 
@@ -150,6 +153,11 @@ procedures, not code documentation) and anything gitignored.
   - Conditions:
     - When changing the `escalate_to_host` tool, `AgentStore.escalate` or the per-turn escalation guard
     - When changing the prompt rule for questions the agent cannot answer
+- `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`
+  - Conditions:
+    - When changing the `outbox` table, its triggers, `claim_outbox` or the email context functions (`outbox_host_question_email`, `outbox_guest_answer_email`)
+    - When adding a new email kind (M4 booking emails reuse this outbox)
+    - When changing `mark_messages_read`, `message.read_at` privileges, or the email providers and their env vars
 
 ---
 
