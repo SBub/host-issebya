@@ -2,7 +2,7 @@ import type { ModelMessage } from "ai";
 import type { MessageRow } from "@/lib/db";
 
 // Shared shapes between executors.ts (the task) and evaluators.ts (the
-// scorers) — this dataset row's `input` shape (messages so far, including
+// scorers): this dataset row's `input` shape (messages so far, including
 // this turn's newest guest message last, plus the rolling memory summary
 // that feeds the system prompt's {guest_memory_block}).
 //
@@ -37,7 +37,7 @@ export interface SingleTurnResult {
   text: string;
 }
 
-// This dataset's real `expected` field, one to one. Pure oracle data only —
+// This dataset's real `expected` field, one to one. Pure oracle data only:
 // no prose; the row's human-readable summary lives in dataset metadata's
 // `description` instead, not part of `expected`.
 export interface ExpectedShape {

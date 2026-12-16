@@ -25,7 +25,7 @@ function messageOfLength(role: "user" | "assistant", chars: number, tag: string)
 
 describe("estimateTokens", () => {
   // Exact counts below are gpt-tokenizer's real o200k_base BPE token
-  // counts for this exact text (not chars/4) — verified by running the
+  // counts for this exact text (not chars/4), verified by running the
   // tokenizer directly, not derived from a formula.
   it("counts real BPE tokens for string content", () => {
     const messages: ModelMessage[] = [
@@ -43,7 +43,7 @@ describe("estimateTokens", () => {
     const content = [{ type: "text", text: "hi" }];
     const messages: ModelMessage[] = [{ role: "user", content } as unknown as ModelMessage];
     // Real tokenizer count of the JSON.stringify'd fallback text, not
-    // chars/4 — this app's ModelMessage[] content is always plain text in
+    // chars/4: this app's ModelMessage[] content is always plain text in
     // practice (see run-agent-turn.ts's comment on GCA never sending/receiving
     // file attachments), so this branch only exists to satisfy
     // ModelMessage's `string | Array<ContentPart>` type.

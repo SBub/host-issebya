@@ -1,13 +1,13 @@
 # Event Space
 
-The house is available for intimate gatherings. A place to cook, share a meal, or spend time together — held in a quiet, layered space by the Atlantic.
+The house is available for intimate gatherings. A place to cook, share a meal, or spend time together, held in a quiet, layered space by the Atlantic.
 
 ## Spaces
 
 - Dining table for 8 in the open kitchen
-- Terrace seating for 6, with distant ocean views — perfect for slow lunches
+- Terrace seating for 6, with distant ocean views, perfect for slow lunches
 - Ground floor: front garden with a firepit
-- Living room with a fireplace — cozy spot to gather between courses
+- Living room with a fireplace, cozy spot to gather between courses
 - Dining area and bar setup flows between kitchen, terrace, living room, and garden
 
 ## Capacity

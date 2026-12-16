@@ -17,7 +17,7 @@ trace.setGlobalTracerProvider(
 );
 
 // Isolates requestOwnerNudge directly, rather than driving it indirectly
-// through runAgentTurn's step-cap branch. No more Supabase mocking here —
+// through runAgentTurn's step-cap branch. No more Supabase mocking here,
 // requestOwnerNudge no longer touches the DB at all (the escalations table
 // is gone); it only pushes a nudge through telegram-router. `step` is a
 // hand-rolled mock (run-turn.ts now threads it in as a plain explicit
@@ -32,7 +32,7 @@ const { requestOwnerNudge } = await import("@/agent/tools/owner-nudge.js");
 
 type StepTools = GetStepTools<typeof inngest>;
 
-// Only `run` is exercised by real code here — the rest of the real
+// Only `run` is exercised by real code here: the rest of the real
 // StepTools surface is cast away rather than stubbed out, since nothing
 // under test calls it.
 function makeStepMock() {

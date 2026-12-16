@@ -2,12 +2,12 @@ import type { ModelMessage } from "ai";
 import { encode } from "gpt-tokenizer";
 
 // Token-budget-aware trimming of recent conversation history. Pure
-// hydration mechanics over turn groups of ModelMessage — summary
+// hydration mechanics over turn groups of ModelMessage, summary
 // orchestration and turn grouping live in ../agent/memory.ts
 // (loadMemory/foldMemory, via their shared loadMemoryState).
 
 // KEEP_CONTEXT_TOKENS must stay below MAX_CONTEXT_TOKENS: trimToTokenBudget
-// only trims once total tokens exceed MAX, down to KEEP — if KEEP were ever
+// only trims once total tokens exceed MAX, down to KEEP, if KEEP were ever
 // >= MAX, the trim loop would no-op and MAX would stop being an effective
 // ceiling.
 //
@@ -21,7 +21,7 @@ export const KEEP_CONTEXT_TOKENS = 6000;
 // DeepSeek (this app's model, see run-model.ts's MODEL) has no
 // maintained JS/TS tokenizer binding, so this counts via gpt-tokenizer's
 // default o200k_base BPE encoding (OpenAI's, not DeepSeek's) as the
-// closest well-maintained approximation — real subword counts, not an
+// closest well-maintained approximation, real subword counts, not an
 // exact match to DeepSeek's own vocabulary.
 export function estimateTokens(messages: ModelMessage[]): number {
   return messages.reduce((n, m) => {

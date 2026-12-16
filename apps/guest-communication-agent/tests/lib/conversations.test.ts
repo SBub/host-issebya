@@ -58,7 +58,7 @@ describe("getOrCreateActiveConversation", () => {
 
   it("picks the most-recently-started active conversation when more than one row matches", async () => {
     // Ordered newest-first + limit(1) is exactly how this degrades
-    // gracefully instead of erroring on >1 row — the mock only needs to
+    // gracefully instead of erroring on >1 row: the mock only needs to
     // return the one row the query itself would have narrowed down to.
     maybeSingleMock.mockResolvedValueOnce({ data: { id: "conv-newest" }, error: null });
 

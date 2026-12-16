@@ -26,7 +26,7 @@ const answerPropertyQuestionSchema = z.object({
   query: z.string().describe("The search query based on what the guest is asking"),
 });
 
-// Schema-only — run-tool.ts dispatches to runAnswerPropertyQuestion below by
+// Schema-only: run-tool.ts dispatches to runAnswerPropertyQuestion below by
 // name.
 export const answerPropertyQuestion = tool({
   description:
@@ -34,10 +34,10 @@ export const answerPropertyQuestion = tool({
   inputSchema: answerPropertyQuestionSchema,
 });
 
-// Always searches unfiltered — a prior `filter.type` param was dropped after
+// Always searches unfiltered: a prior `filter.type` param was dropped after
 // the model guessing a wrong type silently excluded relevant content.
 //
-// The inner withSpan is a plain OTel span, no step/Inngest — nests
+// The inner withSpan is a plain OTel span, no step/Inngest, nests
 // automatically under runAnswerPropertyQuestion's own execution span,
 // giving fine-grained timing on the DB query alone.
 async function queryPropertyKnowledgeBase(args: z.infer<typeof answerPropertyQuestionSchema>) {

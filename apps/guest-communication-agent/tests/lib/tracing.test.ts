@@ -26,7 +26,7 @@ trace.setGlobalTracerProvider(
 // this test's startActiveSpan call made active). @opentelemetry/api's
 // default context manager is a no-op that doesn't actually propagate
 // context across awaits, so without registering a real one here, this would
-// always read back as "no active span" — see instrumentation.ts's own
+// always read back as "no active span", see instrumentation.ts's own
 // AsyncHooksContextManager registration/comment for the production
 // equivalent of this.
 const contextManager = new AsyncHooksContextManager();
@@ -53,7 +53,7 @@ const { isValidTraceAnchor, recordMissingInfoTraceAnchor, startTraceRoot, update
 
 const TEST_ANCHOR = { traceId: "1".repeat(32), spanId: "1".repeat(16) };
 
-describe("tracing.ts best-effort helpers — failure visibility", () => {
+describe("tracing.ts best-effort helpers, failure visibility", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     spanExporter.reset();
@@ -102,7 +102,7 @@ describe("tracing.ts best-effort helpers — failure visibility", () => {
 
     expect(consoleErrorSpy).toHaveBeenCalled();
     // No active span existed at the call site, so nothing should have been
-    // exported with our event — just confirming this path stays a no-op
+    // exported with our event, just confirming this path stays a no-op
     // rather than throwing or fabricating a span.
     const eventfulSpans = spanExporter
       .getFinishedSpans()

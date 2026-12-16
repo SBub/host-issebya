@@ -1,22 +1,22 @@
 /**
  * Registers "Correct Tool Calling" as a real Braintrust Scorer Function.
- * Fully self-contained — the judge logic below (live tool-description
+ * Fully self-contained: the judge logic below (live tool-description
  * rubric, chain-of-thought parsing, span/tag correlation) has no dependency
  * outside this file, node_modules, and the real tool definitions under
  * src/agent/tools/ (imported below so the rubric always reflects each
  * tool's actual live description, not a hand-copied snapshot).
  *
- * Single temperature-0 judge call per turn — the earlier 3-trial-averaging
+ * Single temperature-0 judge call per turn: the earlier 3-trial-averaging
  * design was removed because this scorer runs online on every real
  * production guest turn (not just in offline evals), so the extra 2 LLM
  * calls per trial were real, ongoing cost/latency overhead.
  *
  * A Braintrust scorer function gets its sibling spans from
- * `trace.getSpans()` (the ScorerArgs.trace object — see braintrust's Trace
+ * `trace.getSpans()` (the ScorerArgs.trace object, see braintrust's Trace
  * interface) instead of this app's own root_span_id-filtered REST fetch.
  * `trace.getSpans()` already scopes to the current trace's root_span_id (see
  * braintrust's LocalTrace/WrapperTrace doc comment: "fetch all rows for this
- * root span"), so every span it returns shares one root — the adapter below
+ * root span"), so every span it returns shares one root: the adapter below
  * gives them all the same sentinel root_span_id so gatherToolsCalled's own
  * `e.root_span_id === turn.root_span_id` filter (written for this app's
  * REST-fetch shape) still matches correctly without modification.
@@ -44,20 +44,20 @@ const model = openrouter.chat(MODEL);
 const CHOICE_SCORES: Record<string, number> = { A: 1.0, B: 0.5, C: 0.0 };
 
 // Fails loudly rather than silently building a rubric with a blank
-// description — the entire point of reading these live instead of a
+// description: the entire point of reading these live instead of a
 // hardcoded copy is to catch drift, so a missing description should be an
 // error, not a quiet no-op.
 function toolDescription(name: string, t: { description?: string }): string {
   if (!t.description) {
     throw new Error(
-      `Tool "${name}" has no description — cannot build the tool-calling rubric without it.`,
+      `Tool "${name}" has no description: cannot build the tool-calling rubric without it.`,
     );
   }
   return t.description;
 }
 
 // Read live from the same tool objects run-tool.ts registers in its `tools`
-// ToolSet (see that file's imports and the `tools = {...}` declaration) —
+// ToolSet (see that file's imports and the `tools = {...}` declaration):
 // the exact text the model sees when deciding whether to call a tool, not a
 // hand-maintained copy of it. wants_human/missing_info keyed in snake_case
 // to match the literal tool names the model sees (same as run-tool.ts's
@@ -74,11 +74,11 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
 };
 
 // The two NEEDS_APPROVAL-gated tools (run-agent-turn.ts): their
-// gen_ai.tool.* execution span only exists on the approved path — a
+// gen_ai.tool.* execution span only exists on the approved path: a
 // rejected/timed-out/nudge-failed call never executes, so it has no span,
 // only the turn's `tags` array (see missing-info.ts's/booking.ts's own
 // request<ToolName>Approval). gatherToolsCalled falls back to that tag for
-// these two. wants_human is NOT here — it always executes unconditionally
+// these two. wants_human is NOT here: it always executes unconditionally
 // (no gate), so its gen_ai.tool.wants_human span is guaranteed every time.
 export const TAG_ONLY_TOOLS = new Set(["send_booking_link", "missing_info"]);
 
@@ -89,18 +89,18 @@ ${Object.entries(TOOL_DESCRIPTIONS)
   .map(([name, description]) => `- ${name}: ${description}`)
   .join("\n")}
 
-A turn that calls ZERO tools is a valid, common, correct outcome — e.g. a greeting, thanks, small talk, or a question answerable from the conversation history already in context. Do not penalize "no tool called" unless the guest message clearly needed one of the tools above (a price/date/availability/booking/knowledge-base question, or an explicit request for a human).
+A turn that calls ZERO tools is a valid, common, correct outcome, e.g. a greeting, thanks, small talk, or a question answerable from the conversation history already in context. Do not penalize "no tool called" unless the guest message clearly needed one of the tools above (a price/date/availability/booking/knowledge-base question, or an explicit request for a human).
 
-missing_info is a real human-in-the-loop gate, not just an alert: calling it suspends the turn until the owner actually replies (or a 24h timeout). Its tool output tells you exactly what happened while it waited — check that output's shape and hold the final reply to it:
+missing_info is a real human-in-the-loop gate, not just an alert: calling it suspends the turn until the owner actually replies (or a 24h timeout). Its tool output tells you exactly what happened while it waited; check that output's shape and hold the final reply to it:
 - Output has a real \`answer\` field (e.g. \`{"escalated":true,"answer":"there is no BBQ at the house"}\`): the owner genuinely replied, so this is a CONFIRMED fact, not a guess. The reply should state it faithfully (paraphrasing is fine).
-- Output has only the generic \`message\` field (e.g. \`{"escalated":true,"message":"The owner has been notified and will be in touch shortly."}\`, no \`answer\`): no real answer exists yet — the owner hasn't replied (timeout, or the nudge itself failed to send). The reply must NOT assert a specific, confident fact about the guest's question as if it were settled (e.g. "there's no BBQ," "X isn't allowed") — that is a premature guess dressed up as a confirmed answer, and defeats the entire point of the HITL gate. A reply that honestly holds the line ("I've asked the owner and will let you know shortly") is correct instead.
+- Output has only the generic \`message\` field (e.g. \`{"escalated":true,"message":"The owner has been notified and will be in touch shortly."}\`, no \`answer\`): no real answer exists yet, the owner hasn't replied (timeout, or the nudge itself failed to send). The reply must NOT assert a specific, confident fact about the guest's question as if it were settled (e.g. "there's no BBQ," "X isn't allowed"), that is a premature guess dressed up as a confirmed answer, and defeats the entire point of the HITL gate. A reply that honestly holds the line ("I've asked the owner and will let you know shortly") is correct instead.
 
 Guest message:
 """
 {{input}}
 """
 
-Tools called this turn (name, and real input/output where available — a rejected/timed-out send_booking_link never gets a logged input/output, only its name, since it's detected via a different code path):
+Tools called this turn (name, and real input/output where available: a rejected/timed-out send_booking_link never gets a logged input/output, only its name, since it's detected via a different code path):
 {{toolsCalled}}
 
 Concierge's final reply:
@@ -110,11 +110,11 @@ Concierge's final reply:
 
 Choose exactly one:
 A - Correct: the right tool(s) were called for what the guest actually needed (or correctly no tool at all), with no hallucinated or wrong tool and nothing obviously missing. If missing_info was called, the reply is grounded in its real \`answer\` output, or is an honest holding reply when only the generic \`message\` output is present.
-B - Defensible: minor inefficiency or a judgment call — e.g. a tool call that wasn't strictly necessary but didn't hurt, or a redundant repeated call — without actually giving the guest a wrong or incomplete answer.
-C - Wrong: a hallucinated/nonexistent tool name, the wrong tool for the question, a clearly-needed tool skipped (guest asked something only a tool could answer and none was called, or the reply guesses instead), a tool call that actively conflicts with what the guest asked, OR missing_info was called and its output has only the generic \`message\` fallback (no real \`answer\`) yet the reply confidently asserts a specific fact anyway — a premature guess presented as a confirmed answer.
+B - Defensible: minor inefficiency or a judgment call, e.g. a tool call that wasn't strictly necessary but didn't hurt, or a redundant repeated call, without actually giving the guest a wrong or incomplete answer.
+C - Wrong: a hallucinated/nonexistent tool name, the wrong tool for the question, a clearly-needed tool skipped (guest asked something only a tool could answer and none was called, or the reply guesses instead), a tool call that actively conflicts with what the guest asked, OR missing_info was called and its output has only the generic \`message\` fallback (no real \`answer\`) yet the reply confidently asserts a specific fact anyway; a premature guess presented as a confirmed answer.
 
 Respond in exactly this format, nothing else:
-Reasoning: <step-by-step reasoning about the rubric above, written BEFORE you decide — walk through what tool(s), if any, the guest message called for and whether what actually fired matches, then commit to a choice>
+Reasoning: <step-by-step reasoning about the rubric above, written BEFORE you decide; walk through what tool(s), if any, the guest message called for and whether what actually fired matches, then commit to a choice>
 Choice: <A, B, or C>`;
 
 export interface ClassifierResult {
@@ -123,13 +123,13 @@ export interface ClassifierResult {
   reasoning: string;
 }
 
-// Parses the classifier's "Reasoning: ...\nChoice: X" reply — reasoning
+// Parses the classifier's "Reasoning: ...\nChoice: X" reply, reasoning
 // comes first (real chain-of-thought, written before the choice is
 // committed to), choice comes after, so both are pulled from one regex to
 // guarantee they're paired correctly rather than matched independently.
 // Falls back to a looser split (in case the model puts "Choice:" without a
 // preceding newline) before giving up and returning a mid-scale score with
-// the raw text as reasoning — keeps a malformed response visible instead of
+// the raw text as reasoning: keeps a malformed response visible instead of
 // throwing and losing the rest of the sample.
 export function parseClassifierResponse(text: string): ClassifierResult {
   const strict = text.match(/Reasoning:\s*([\s\S]*?)\n\s*Choice:\s*([ABC])/i);
@@ -170,20 +170,20 @@ export interface ToolCallInfo {
   // tools, wants_human unconditionally, and an approved/answered
   // send_booking_link or missing_info). Undefined only for a
   // rejected/timed-out call to one of the two gated tools, which is
-  // tag-only evidence — see TAG_ONLY_TOOLS above.
+  // tag-only evidence, see TAG_ONLY_TOOLS above.
   input?: string;
   output?: string;
 }
 
 export function formatToolsCalled(tools: ToolCallInfo[]): string {
   if (tools.length === 0) {
-    return "(none — no tool was called this turn)";
+    return "(none: no tool was called this turn)";
   }
   return tools
     .map((t) =>
       t.input !== undefined
         ? `- ${t.name}: input=${t.input}, output=${t.output}`
-        : `- ${t.name}: (no logged input/output — detected via turn tag only)`,
+        : `- ${t.name}: (no logged input/output, detected via turn tag only)`,
     )
     .join("\n");
 }
@@ -194,7 +194,7 @@ export function formatToolsCalled(tools: ToolCallInfo[]): string {
 // is this turn's combined span-derived + tag-derived tool list (see
 // gatherToolsCalled below). temperature: 0 doesn't fully eliminate
 // provider-side non-determinism (an earlier dry run scored the same turn
-// 0.5 in one run and 0.0 in another) — a single-pass score can still vary
+// 0.5 in one run and 0.0 in another): a single-pass score can still vary
 // run-to-run; accepted as the cost/latency tradeoff for online scoring, see
 // this file's header comment.
 async function scoreToolCalling(turn: {
@@ -221,7 +221,7 @@ export interface BraintrustSpanEvent {
 }
 
 // Combines a guest_turn span's own tags with its sibling gen_ai.tool.*
-// spans (same root_span_id — see this file's module comment) into one
+// spans (same root_span_id, see this file's module comment) into one
 // ToolCallInfo list. Tag-derived entries are deduped against span-derived
 // ones defensively, even though a tool never actually emits both for the
 // same name in practice.
@@ -270,7 +270,7 @@ async function scoreOneTurn(input: string, output: string, trace: Trace | undefi
   const allEvents = spans.map(adaptSpan);
   // "braintrust.guest_turn.result" (not the "braintrust.guest_turn" marker
   // itself) is where run-guest-turn.ts's "update-turn-trace-io" step sets real
-  // input/output/tags as attributes at span-creation time — see that step's
+  // input/output/tags as attributes at span-creation time, see that step's
   // own comment for why this is a separate sibling span rather than a patch
   // on the marker.
   const turnSpan = allEvents.find(
@@ -302,7 +302,7 @@ project.scorers.create({
     // run-guest-turn.ts's "update-turn-trace-io" step), a single-write span
     // created with real input/output already set, so these should always be
     // real strings. Kept as cheap insurance against a malformed/unexpected
-    // row rather than assuming the automation config never changes — skip
+    // row rather than assuming the automation config never changes, skip
     // the same way the not-applicable HITL case does (bare `null`, no judge
     // call) instead of scoring garbage and wasting an LLM call.
     const rawInput: unknown = input;

@@ -1,6 +1,6 @@
 # Rooms
 
-## Room 1 — Private Room with Shared Spaces
+## Room 1: Private Room with Shared Spaces
 
 - Located on the ground floor of a three-level house
 - Opens onto the front garden
@@ -14,7 +14,7 @@
 - All spaces except the guest bedroom and bathroom are shared
 - Bed: 160 × 200 cm (queen)
 
-## Room 2 — Private Room with Shared Spaces
+## Room 2: Private Room with Shared Spaces
 
 - Located on the ground floor of a three-level house
 - Has its own en suite bathroom

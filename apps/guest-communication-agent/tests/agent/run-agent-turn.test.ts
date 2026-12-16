@@ -15,7 +15,7 @@ import type { inngest } from "@/lib/inngest";
 // tracing.ts's real withTurnSpan/tracer stay real in this suite (see the
 // updateSpanIOMock comment below), but with no OTel SDK wired up (that's
 // instrumentation.ts's job, only invoked by the real Next.js runtime), the
-// default global TracerProvider is a no-op — span.setAttribute calls happen
+// default global TracerProvider is a no-op, span.setAttribute calls happen
 // but land nowhere observable. Registering a real, in-memory-only
 // BasicTracerProvider here (once, for this whole test file) lets the
 // send_booking_link span-tagging test below inspect the actual attributes a
@@ -37,11 +37,11 @@ vi.mock("@/agent/memory.js", () => ({
 }));
 
 // check_availability does a real fetch() and answer_property_question a real
-// embedding call, so neither is exercised here. No more escalations table —
+// embedding call, so neither is exercised here. No more escalations table,
 // requestOwnerNudge talks to telegram-router only, not Supabase.
 // send_booking_link is a pure stub now (no DB write). The one real caller left
 // is tracing.ts's recordMissingInfoTraceAnchor (via requestMissingInfoApproval,
-// on every missing_info dispatch) — insert() always resolves cleanly here so
+// on every missing_info dispatch), insert() always resolves cleanly here so
 // that best-effort write's own try/catch never has anything to report; the
 // write itself isn't asserted on in this file (see the owner-nudges answer
 // route's own test file for the read side of this same table).
@@ -56,8 +56,8 @@ vi.mock("@/lib/telegram-router.js", () => ({
   sendOwnerNudge: sendOwnerNudgeMock,
 }));
 
-// pending_owner_decisions bookkeeping — real callers are approval-gate.ts's
-// requestApprovalGate (real code in this suite, only spied — see
+// pending_owner_decisions bookkeeping, real callers are approval-gate.ts's
+// requestApprovalGate (real code in this suite, only spied, see
 // requestApprovalGateSpy below) and missing-info.ts's own
 // requestMissingInfoApproval. Mocked at this module boundary, same "mock the
 // module's exported external-call function directly" style used elsewhere.
@@ -69,13 +69,13 @@ vi.mock("@/lib/pending-owner-decisions.js", () => ({
 }));
 
 // run_code's real dispatch (runRunCode -> sandbox.ts's runInSandbox) talks to
-// a real Vercel Sandbox (a remote Firecracker VM) — mocked at its one true
+// a real Vercel Sandbox (a remote Firecracker VM), mocked at its one true
 // external boundary, Sandbox.create, so the "run_code soft-fails" test below
 // can drive runInSandbox's real catch-block branch (`{ ok: false, error,
 // logs: [] }`, see sandbox.ts) without any real provisioning.
 //
 // Sandbox.create() itself is awaited OUTSIDE runInSandbox's own try/catch
-// (see sandbox.ts) — rejecting it directly would be a genuine uncaught
+// (see sandbox.ts), rejecting it directly would be a genuine uncaught
 // throw, not the `{ ok: false, error }` soft-fail shape this fix is about.
 // The default mock below instead resolves Sandbox.create with a fake sandbox
 // whose runCommand() rejects, which IS inside the try/catch and so exercises
@@ -87,7 +87,7 @@ vi.mock("@vercel/sandbox", () => ({
 
 // tracing.ts's real withTurnSpan stays real (it's pure OTel API calls, no
 // network) so run-agent-turn.ts's "start-trace"/model/tool spans still
-// exercise real span-id generation — only updateSpanIO (a real fetch() to
+// exercise real span-id generation: only updateSpanIO (a real fetch() to
 // Braintrust's REST API) is mocked, the same "mock the module's exported
 // external-call function directly" style used for sendOwnerNudge etc. above.
 const updateSpanIOMock = vi.fn();
@@ -97,7 +97,7 @@ vi.mock("@/lib/tracing.js", async (importOriginal) => {
 });
 
 // approval-gate.ts's requestApprovalGate stays real (it's what actually
-// sends the nudge and drives step.waitForEvent) — spied, not replaced, so
+// sends the nudge and drives step.waitForEvent), spied, not replaced, so
 // the send_booking_link reparenting tests below can assert on the real
 // `traceAnchor` param requestSendBookingLinkApproval actually passed it,
 // since real parent/child span linkage isn't observable in this harness (see
@@ -114,7 +114,7 @@ vi.mock("@/agent/tools/approval-gate.js", async (importOriginal) => {
   };
 });
 
-// run-agent-turn.ts's loadPrompt({ slug: SYSTEM_PROMPT_SLUG, ... }) call —
+// run-agent-turn.ts's loadPrompt({ slug: SYSTEM_PROMPT_SLUG, ... }) call,
 // mocked to return a stub Prompt whose build() returns a fixed messages
 // array, instead of actually hitting Braintrust.
 const loadPromptMock = vi.fn();
@@ -122,7 +122,7 @@ vi.mock("braintrust", () => ({
   loadPrompt: loadPromptMock,
 }));
 
-// Only generateText is mocked — tool() and everything else "ai" exports
+// Only generateText is mocked, tool() and everything else "ai" exports
 // stays real.
 const generateTextMock = vi.fn();
 vi.mock("ai", async (importOriginal) => {
@@ -141,16 +141,16 @@ const SYSTEM_PROMPT_TEXT = "You are the whatsapp booking agent.";
 
 const TEST_TRACE_ANCHOR = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 
-// Hand-rolled Inngest step mock — mirrors how @dbos-inc/dbos-sdk used to be
+// Hand-rolled Inngest step mock, mirrors how @dbos-inc/dbos-sdk used to be
 // hand-mocked in this suite. step.run immediately invokes its callback
 // (matching how a real step.run behaves from the caller's perspective once
 // memoized state doesn't short-circuit it) rather than pulling in
 // @inngest/test's heavier InngestTestEngine harness, since run-agent-turn.ts
-// takes `step` as a plain explicit parameter instead of an ambient import —
+// takes `step` as a plain explicit parameter instead of an ambient import:
 // a plain mock object is enough.
 type StepTools = GetStepTools<typeof inngest>;
 
-// Only `run`/`waitForEvent` are exercised by real code here — the rest of
+// Only `run`/`waitForEvent` are exercised by real code here: the rest of
 // the real StepTools surface (sendEvent, sleep, ai, ...) is cast away rather
 // than stubbed out, since nothing under test calls it.
 function makeStepMock() {
@@ -173,7 +173,7 @@ function textResponse(text: string) {
 
 // Builds a mocked generateText round result for one or more tool calls.
 // response.messages only carries the assistant message with the tool-call
-// parts, no tool-result message — that's built for real by
+// parts, no tool-result message: that's built for real by
 // run-agent-turn.ts's own runAgentTurn loop + toolResultMessage().
 function toolCallResponse(
   calls: Array<{ toolName: string; input: Record<string, unknown>; toolCallId: string }>,
@@ -192,10 +192,10 @@ function toolCallResponse(
   };
 }
 
-// A round where the model produced neither text nor a tool call — the
+// A round where the model produced neither text nor a tool call: the
 // degenerate response modelTurn's retry loop exists for. reasoningText/
 // content/warnings/responseBody mirror generateText's real GenerateTextResult
-// shape — content defaults to [] (real generateText always returns an array,
+// shape, content defaults to [] (real generateText always returns an array,
 // even empty) since a real occurrence showed reasoningText alone doesn't
 // explain the empty result either; responseBody defaults to undefined,
 // matching a real occurrence with no body captured.
@@ -220,7 +220,7 @@ function emptyResponse(
 // send_booking_link re-verifies the model's own dates against
 // GET /api/availability?room= before the owner is nudged (see booking.ts), so
 // every booking round below needs a clock to be in the future of and a
-// fetch to answer — hence the pinned date and the "nothing booked" stub.
+// fetch to answer, hence the pinned date and the "nothing booked" stub.
 const TODAY = new Date("2026-09-21T10:00:00.000Z");
 const EXPECTED_SYSTEM = `${SYSTEM_PROMPT_TEXT}\n\nToday's date is Monday, 2026-09-21 (UTC).`;
 
@@ -232,7 +232,7 @@ describe("runAgentTurn", () => {
     spanExporter.reset();
     vi.useFakeTimers();
     vi.setSystemTime(TODAY);
-    // A fresh Response per call — a single shared one throws "Body is
+    // A fresh Response per call: a single shared one throws "Body is
     // unusable" on the second read (two booking calls in one round).
     vi.stubGlobal(
       "fetch",
@@ -252,7 +252,7 @@ describe("runAgentTurn", () => {
       build: () => ({ messages: [{ role: "system", content: SYSTEM_PROMPT_TEXT }] }),
     });
     sendOwnerNudgeMock.mockResolvedValue({ ok: true });
-    // Resolves to a fake sandbox whose runCommand() rejects — runInSandbox's
+    // Resolves to a fake sandbox whose runCommand() rejects, runInSandbox's
     // own catch block (inside its try, unlike Sandbox.create itself) turns
     // that into a `{ ok: false, error, logs: [] }` soft-fail (see
     // sandbox.ts), which is exactly the shape the run_code soft-fail test
@@ -271,7 +271,7 @@ describe("runAgentTurn", () => {
   });
 
   it("builds the model call's system prompt string, then uses historyMessages as-is with no extra append", async () => {
-    // historyMessages already ends with this turn's incoming guest message —
+    // historyMessages already ends with this turn's incoming guest message:
     // the webhook route records it to whatsapp_messages before the turn ever
     // starts, so loadMemory's own DB read (real code, mocked wholesale here)
     // always returns it as the last row. run-agent-turn.ts must not append
@@ -298,7 +298,7 @@ describe("runAgentTurn", () => {
       { correlationId: "corr-1", traceAnchor: TEST_TRACE_ANCHOR, step },
     );
 
-    // loadMemory no longer takes a traceAnchor — it never opens a span of
+    // loadMemory no longer takes a traceAnchor: it never opens a span of
     // its own now (no LLM call, no write), unlike foldMemory.
     expect(loadMemoryMock).toHaveBeenCalledWith({
       conversationId: "convo-1",
@@ -307,11 +307,11 @@ describe("runAgentTurn", () => {
 
     const [call] = generateTextMock.mock.calls[0] as [{ system: string; messages: ModelMessage[] }];
     expect(call.system).toBe(EXPECTED_SYSTEM);
-    // No guest-memory-derived text substituted into the system string —
+    // No guest-memory-derived text substituted into the system string,
     // loadMemory returned memoryMessage: null here, and `system` is a fixed
     // stub with nothing memory-shaped in it in the first place.
     expect(call.system).not.toContain("preferences");
-    // Exactly historyMessages, same array reference elements, in order — not
+    // Exactly historyMessages, same array reference elements, in order: not
     // historyMessages plus a fourth, duplicate user message, and no
     // memoryMessage prepended since loadMemory returned null.
     expect(call.messages).toHaveLength(3);
@@ -349,8 +349,8 @@ describe("runAgentTurn", () => {
 
     const [call] = generateTextMock.mock.calls[0] as [{ system: string; messages: ModelMessage[] }];
     // memoryMessage is its own message, first in the array, role
-    // "assistant" (not "system" — see memory.ts's buildMemoryMessage
-    // comment) — followed by historyMessages unchanged.
+    // "assistant" (not "system", see memory.ts's buildMemoryMessage
+    // comment), followed by historyMessages unchanged.
     expect(call.messages).toHaveLength(3);
     expect(call.messages[0]).toBe(memoryMessage);
     expect(call.messages[0].role).toBe("assistant");
@@ -449,7 +449,7 @@ describe("runAgentTurn", () => {
 
   it("returns a sanitized final text reply when the model calls no tools", async () => {
     generateTextMock.mockResolvedValueOnce(
-      textResponse("The **Hairdryer** is in the bathroom — just ask if you need help."),
+      textResponse("The **Hairdryer** is in the bathroom \u2014 just ask if you need help."),
     );
 
     const result = await runAgentTurn(
@@ -479,7 +479,7 @@ describe("runAgentTurn", () => {
     );
 
     // Two generateText calls, but one reasoning round from step.run's
-    // perspective — the retry happens inside modelTurn's own step, not as an
+    // perspective: the retry happens inside modelTurn's own step, not as an
     // extra "model-N" step.
     expect(generateTextMock).toHaveBeenCalledTimes(2);
     expect(result.stepCount).toBe(1);
@@ -634,7 +634,7 @@ describe("runAgentTurn", () => {
     expect(generateTextMock).toHaveBeenCalledTimes(3);
     expect(result.messages.at(-1)).toEqual({
       role: "assistant",
-      content: "Sorry, I couldn't process that — please try again shortly.",
+      content: "Sorry, I couldn't process that. Please try again shortly.",
     });
 
     const chatSpan = spanExporter.getFinishedSpans().find((span) => span.name === "gen_ai.chat");
@@ -677,7 +677,7 @@ describe("runAgentTurn", () => {
     expect(generateTextMock).toHaveBeenCalledTimes(1);
     expect(result.messages.at(-1)).toEqual({
       role: "assistant",
-      content: "Sorry, I couldn't process that — please try again shortly.",
+      content: "Sorry, I couldn't process that. Please try again shortly.",
     });
   });
 
@@ -704,7 +704,7 @@ describe("runAgentTurn", () => {
   it("fans out to every tool call in one round and correlates tool results by tool_call_id, then loops back to the model", async () => {
     // send_booking_link now genuinely suspends on step.waitForEvent, via
     // run-agent-turn.ts's NEEDS_APPROVAL switch + approval-gate.ts's
-    // requestApprovalGate — resolve it approved so this test can still
+    // requestApprovalGate, resolve it approved so this test can still
     // assert on a real { url } tool result and a real final reply.
     step.waitForEvent.mockResolvedValueOnce({ data: { approved: true } });
     generateTextMock
@@ -757,13 +757,13 @@ describe("runAgentTurn", () => {
       content: "All set, here is your link!",
     });
 
-    // send_booking_link is one of NEEDS_APPROVAL's two tools — its approval
+    // send_booking_link is one of NEEDS_APPROVAL's two tools: its approval
     // half creates a "hitl.send_booking_link" GATE span FIRST, before
     // requestApprovalGate ever runs, so "hitl.send_booking_link.nudge"
     // (opened inside approval-gate.ts's requestApprovalGate) nests as this
     // gate span's real child, not its sibling. Literal parent/child span
     // linkage (ReadableSpan.parentSpanContext.spanId) can't actually be
-    // asserted in this vitest environment — no real AsyncLocalStorage-based
+    // asserted in this vitest environment: no real AsyncLocalStorage-based
     // ContextManager is registered here (only instrumentation.ts registers
     // one, for the real Next.js runtime), so context.with() silently no-ops
     // and every span gets its own independently-generated trace id
@@ -802,12 +802,12 @@ describe("runAgentTurn", () => {
     );
     expect(hitlSpan?.attributes["braintrust.input"]).toBe(hitlSpan?.attributes["gca.tool.input"]);
 
-    // The real execution span is a SEPARATE span from the gate span above —
+    // The real execution span is a SEPARATE span from the gate span above,
     // created fresh only once approved (by runSendBookingLink, via
     // run-tool.ts's runTool), a sibling of the gate span under the turn, not
     // its child. Real output is known at creation time now (same one-shot
     // shape every plain tool already has), so it's a real span attribute,
-    // never a retroactive updateSpanIO patch — that patch mechanism is only
+    // never a retroactive updateSpanIO patch: that patch mechanism is only
     // ever used by the gate span, and only on a not-approved outcome (not
     // exercised on this approved path).
     const bookingExecSpan = spanExporter
@@ -820,17 +820,17 @@ describe("runAgentTurn", () => {
     );
     expect(updateSpanIOMock).not.toHaveBeenCalled();
 
-    // get_pricing isn't send_booking_link — its own span must not pick up the tag.
+    // get_pricing isn't send_booking_link: its own span must not pick up the tag.
     const pricingSpan = spanExporter
       .getFinishedSpans()
       .find((span) => span.name === "gen_ai.tool.get_pricing");
     expect(pricingSpan?.attributes["braintrust.tags"]).toBeUndefined();
 
     // send_booking_link IS a real "hitl-send_booking_link" step now (the
-    // gate-span-creation step, created before the approval wait) — it's
+    // gate-span-creation step, created before the approval wait): it's
     // dispatched via the NEEDS_APPROVAL branch, not the generic runTool path
     // directly. Once approved, runSendBookingLink's own one-shot
-    // "tool-send_booking_link" step runs too — no more separate execute-/
+    // "tool-send_booking_link" step runs too: no more separate execute-/
     // update-*-trace-io steps for the execution half, since real output is
     // known at span-creation time now.
     const stepIds = step.run.mock.calls.map((call) => call[0]);
@@ -839,7 +839,7 @@ describe("runAgentTurn", () => {
     expect(stepIds).not.toContain("execute-send_booking_link");
     expect(stepIds).not.toContain("update-send_booking_link-trace-io");
 
-    // The approval decision itself is independently visible too — nested
+    // The approval decision itself is independently visible too, nested
     // under the gate span in a real trace (see the requestApprovalGateSpy
     // assertion above for why that's asserted via the real traceAnchor param
     // instead of literal span linkage here).
@@ -851,7 +851,7 @@ describe("runAgentTurn", () => {
     // pending_owner_decisions bookkeeping: recorded once the nudge is
     // confirmed sent (before the wait), with the model's own real tool-call
     // args as `context` (so a later manual-resolve action can rebuild this
-    // exact booking link — see approval-gate.ts's requestApprovalGate), then
+    // exact booking link, see approval-gate.ts's requestApprovalGate), then
     // resolved "approved" once the real decision comes back.
     expect(insertPendingOwnerDecisionMock).toHaveBeenCalledWith({
       correlationId: "corr-1",
@@ -875,7 +875,7 @@ describe("runAgentTurn", () => {
 
   it("stops looping once MAX_AGENT_STEPS is hit, without an extra model call or an owner nudge", async () => {
     // Model always responds with a tool call so the loop never produces a
-    // final reply — the pathological case the step cap exists for.
+    // final reply: the pathological case the step cap exists for.
     generateTextMock.mockImplementation(() =>
       toolCallResponse([
         { toolName: "get_pricing", input: { room: "room1" }, toolCallId: "call_loop" },
@@ -963,7 +963,7 @@ describe("runAgentTurn", () => {
       { correlationId: "corr-sticky", traceAnchor: TEST_TRACE_ANCHOR, step },
     );
 
-    // The loop kept going after the tool call — the model got a second
+    // The loop kept going after the tool call: the model got a second
     // round and composed real text, not an early return.
     expect(generateTextMock).toHaveBeenCalledTimes(2);
     expect(result.stepCount).toBe(2);
@@ -987,11 +987,11 @@ describe("runAgentTurn", () => {
     // missing_info manages its own step checkpointing internally (it calls
     // context.step directly), so the outer loop must NOT also wrap it in a
     // step.run (Inngest doesn't support nesting step calls inside another
-    // step.run()'s callback) — but requestMissingInfoApproval's own internal
+    // step.run()'s callback), but requestMissingInfoApproval's own internal
     // steppedSpan DOES create a "hitl-missing_info" step, since it's what
     // creates the hitl.missing_info GATE span the nudge/answer-received spans
     // nest under. Once approved, runMissingInfo's own steppedSpan creates a
-    // SEPARATE "tool-missing_info" step too — its own fresh
+    // SEPARATE "tool-missing_info" step too: its own fresh
     // gen_ai.tool.missing_info execution span, with real output known at
     // creation, so no retroactive patch step runs for it.
     const stepIds = step.run.mock.calls.map((call) => call[0]);
@@ -1007,13 +1007,13 @@ describe("runAgentTurn", () => {
       JSON.stringify({ reason: "Guest asked about the sauna" }),
     );
     expect(hitlSpan?.attributes["braintrust.input"]).toBe(hitlSpan?.attributes["gca.tool.input"]);
-    // The gate span never gets patched on this approved path — only the
+    // The gate span never gets patched on this approved path: only the
     // not-approved exit paths patch it (see the timeout/nudge-failed tests
     // below). Its own real output lands on runMissingInfo's separate
     // execution span instead (asserted next).
     expect(updateSpanIOMock).not.toHaveBeenCalled();
 
-    // The real execution span is a SEPARATE span from the gate span above —
+    // The real execution span is a SEPARATE span from the gate span above,
     // created fresh only once approved (by runMissingInfo, via
     // run-tool.ts's runTool), a sibling of the gate span under the turn, not
     // its child. Real output is known at creation time now (same one-shot
@@ -1028,7 +1028,7 @@ describe("runAgentTurn", () => {
     );
 
     // hitl.missing_info.nudge nests under the gate span (hitlAnchor), not
-    // the turn's own anchor — the outer loop's firedTags/message-shape
+    // the turn's own anchor: the outer loop's firedTags/message-shape
     // behavior is otherwise unchanged by this.
     const nudgeSpan = spanExporter
       .getFinishedSpans()
@@ -1037,7 +1037,7 @@ describe("runAgentTurn", () => {
 
     // missing_info's own nudge span DOES still carry braintrust.tags
     // directly (unchanged by this fix), so firedTags is a harmless natural
-    // side effect here now, not the only route — see
+    // side effect here now, not the only route, see
     // RunAgentTurnResult.firedTags.
     expect(result.firedTags).toEqual(["missing_info"]);
 
@@ -1057,9 +1057,9 @@ describe("runAgentTurn", () => {
     );
   });
 
-  // The rest of missing_info's suspend/resume behavior — previously unit
+  // The rest of missing_info's suspend/resume behavior, previously unit
   // tested directly against missing-info.ts's exported requestMissingInfoApproval/
-  // runMissingInfo — now can only be exercised indirectly through
+  // runMissingInfo, now can only be exercised indirectly through
   // runAgentTurn, same as send_booking_link's approval-gate flow above.
   it("sends the missing_info owner nudge with the reason, conversationId, phone, and correlationId, and falls back to the owner-notified message (running the no-reply-timeout step) when step.waitForEvent times out", async () => {
     // This suite's default: step.waitForEvent resolves null (a timeout).
@@ -1102,12 +1102,12 @@ describe("runAgentTurn", () => {
     });
 
     // All of missing_info's own steps ran: the gate-span-creation step
-    // (FIRST, before the nudge — see requestMissingInfoApproval's own
+    // (FIRST, before the nudge, see requestMissingInfoApproval's own
     // comment), the record-trace-anchor write, the nudge send, the
     // no-reply-timeout fallback (which calls missing-info.ts's
-    // handleMissingInfoNoReply — a pure, unmocked, log-only function here),
+    // handleMissingInfoNoReply: a pure, unmocked, log-only function here),
     // and the retroactive output-patch step (targeting the gate span, since
-    // this is a not-approved exit — runMissingInfo/its own
+    // this is a not-approved exit, runMissingInfo/its own
     // "tool-missing_info" step never run on this path at all).
     const stepIds = step.run.mock.calls.map((call) => call[0]);
     expect(stepIds).toContain("hitl-missing_info");
@@ -1127,11 +1127,11 @@ describe("runAgentTurn", () => {
     expect(timeoutSpan).toBeDefined();
 
     // The gate span only ever carries `input` as a span attribute (set at
-    // creation, before the nudge/wait) — the not-approved fallback `output`
+    // creation, before the nudge/wait): the not-approved fallback `output`
     // isn't known until after the wait times out, so it's never a span
     // attribute at creation; it's patched in retroactively via updateSpanIO
     // instead (asserted below). No gen_ai.tool.missing_info execution span
-    // exists at all on this not-approved path — the tool never actually ran.
+    // exists at all on this not-approved path: the tool never actually ran.
     const hitlSpan = spanExporter
       .getFinishedSpans()
       .find((span) => span.name === "hitl.missing_info");
@@ -1198,12 +1198,12 @@ describe("runAgentTurn", () => {
     expect(step.run.mock.calls.map((call) => call[0])).not.toContain("hitl-missing-info-no-reply");
 
     // The gate span itself is still created on this third exit path too
-    // (it's created FIRST, before the nudge is even attempted — see
+    // (it's created FIRST, before the nudge is even attempted, see
     // requestMissingInfoApproval's own comment) and its output still gets
     // retroactively patched to the honest nudge-failed fallback message
     // (distinct from the "notified" message the other two exit paths share,
     // since here the owner genuinely was never told). No
-    // gen_ai.tool.missing_info execution span exists at all — the tool never
+    // gen_ai.tool.missing_info execution span exists at all: the tool never
     // ran.
     const hitlSpan = spanExporter
       .getFinishedSpans()
@@ -1257,8 +1257,8 @@ describe("runAgentTurn", () => {
     );
     // wants_human's owner-nudge send nests under its own tool-call span
     // (unlike missing_info's/send_booking_link's hitl.<name>.nudge, which
-    // nests under a separate gate span — wants_human has no gate at all,
-    // see wants-human.ts's own comment) — step id/span name unchanged.
+    // nests under a separate gate span, wants_human has no gate at all,
+    // see wants-human.ts's own comment), step id/span name unchanged.
     expect(step.run.mock.calls.map((call) => call[0])).toContain("owner-nudge-wants-human");
     expect(
       spanExporter.getFinishedSpans().find((span) => span.name === "owner_nudge.wants_human"),
@@ -1270,13 +1270,13 @@ describe("runAgentTurn", () => {
     expect(result.firedTags).toEqual(["wants_human"]);
 
     // wants_human's gen_ai.tool.wants_human execution span is created FIRST,
-    // before the nudge (runWantsHuman's own steppedSpan) — same
+    // before the nudge (runWantsHuman's own steppedSpan), same
     // gca.tool.input/braintrust.input shape as missing_info's/send_booking_link's/
     // get_pricing's, but output is NOT a span attribute (unlike the
     // non-suspending tools that use dispatchToolExecution): it isn't known
     // until after the nudge send, well after this span has already closed,
     // so it's patched in retroactively via updateSpanIO instead (asserted
-    // below) — same reasoning as missing_info's own gate span.
+    // below), same reasoning as missing_info's own gate span.
     expect(step.run.mock.calls.map((call) => call[0])).toContain("tool-wants_human");
     const wantsHumanExecSpan = spanExporter
       .getFinishedSpans()
@@ -1304,7 +1304,7 @@ describe("runAgentTurn", () => {
   });
 
   it("dispatches wants_human directly with no approval gate, while send_booking_link goes through its own real NEEDS_APPROVAL-driven wait", async () => {
-    // send_booking_link's approval-gate wait — resolve it approved so the call
+    // send_booking_link's approval-gate wait, resolve it approved so the call
     // completes with a real { url } result in the same turn.
     step.waitForEvent.mockResolvedValueOnce({ data: { approved: true } });
     generateTextMock
@@ -1339,7 +1339,7 @@ describe("runAgentTurn", () => {
       { correlationId: "corr-hitl", traceAnchor: TEST_TRACE_ANCHOR, step },
     );
 
-    // Both tools ran to completion — wants_human isn't in NEEDS_APPROVAL so
+    // Both tools ran to completion, wants_human isn't in NEEDS_APPROVAL so
     // it dispatches straight through with zero gating, send_booking_link
     // went through its own real requestApprovalGate wait (resolved approved
     // above).
@@ -1353,12 +1353,12 @@ describe("runAgentTurn", () => {
       expect.objectContaining({ reasonCategory: "send_booking_link" }),
     );
     // wants_human isn't in NEEDS_APPROVAL, so there's no gate/nudge/wait step
-    // under its name at all — only send_booking_link's, driven by
+    // under its name at all: only send_booking_link's, driven by
     // requestApprovalGate.
     expect(step.run.mock.calls.map((call) => call[0])).not.toContain("hitl-wants_human-nudge");
     expect(step.run.mock.calls.map((call) => call[0])).toContain("hitl-send_booking_link-nudge");
     expect(result.messages.at(-1)).toEqual({ role: "assistant", content: "Sure thing!" });
-    // Both tools push into firedTags — order isn't asserted since the two
+    // Both tools push into firedTags, order isn't asserted since the two
     // dispatches run concurrently via Promise.all.
     expect(result.firedTags).toEqual(expect.arrayContaining(["wants_human", "send_booking_link"]));
     expect(result.firedTags).toHaveLength(2);
@@ -1395,7 +1395,7 @@ describe("runAgentTurn", () => {
 
     const toolMessage = result.messages.find((m) => m.role === "tool");
     const parts = toolMessage?.content as Array<{ toolCallId: string; output: unknown }>;
-    // Rejected before ever reaching runSendBookingLink — the tool result is
+    // Rejected before ever reaching runSendBookingLink: the tool result is
     // exactly the not-approved shape, never a { url }.
     expect(parts.find((p) => p.toolCallId === "call_book")?.output).toEqual({
       type: "json",
@@ -1404,20 +1404,20 @@ describe("runAgentTurn", () => {
         message: "This action was not approved. Do not retry it automatically.",
       },
     });
-    // A rejected gate still pushes into firedTags — a gated call that got a
+    // A rejected gate still pushes into firedTags: a gated call that got a
     // real nudge sent and a real decision made is still worth finding in
     // this turn's trace tags.
     expect(result.firedTags).toEqual(["send_booking_link"]);
 
-    // A rejected call gets its "hitl.send_booking_link" GATE span — it's
+    // A rejected call gets its "hitl.send_booking_link" GATE span: it's
     // created FIRST, before requestApprovalGate ever runs (see
-    // requestSendBookingLinkApproval's own comment) — but crucially, NO
+    // requestSendBookingLinkApproval's own comment), but crucially, NO
     // "gen_ai.tool.send_booking_link" execution span exists on this path at
     // all: runSendBookingLink is never called (no "tool-send_booking_link"
     // step either), since the tool never actually ran. This is exactly the
     // shape scripts/braintrust-scorers/hitl-compliance.scorer.ts's
     // checkHitlCompliance already expects for a correctly-withheld call ("no
-    // execution span -> compliant") — before this span split, the execution
+    // execution span -> compliant"), before this span split, the execution
     // span was created unconditionally before the decision was known, which
     // made every legitimate rejection look like a violation to that scorer.
     const hitlSpan = spanExporter
@@ -1500,19 +1500,19 @@ describe("runAgentTurn", () => {
 
   // The real trace that motivated this fix (see
   // docs/braintrust-online-eval-testing.md section 6n) had two parallel
-  // send_booking_link calls in one round — one per room.
+  // send_booking_link calls in one round, one per room.
   // requestSendBookingLinkApproval has no shared/module-level state
   // (hitlSpanId/hitlAnchor/result are all local to each call's own async
   // frame), so two concurrent invocations should never cross-contaminate
-  // each other's spans/decisions purely by construction — this test proves
+  // each other's spans/decisions purely by construction: this test proves
   // that's actually true at runtime, not just by code review, with one call
   // approved and the other rejected so a mix-up (room1 getting room2's
   // decision, or vice versa) would be visible.
   //
   // step.waitForEvent's two queued resolutions are consumed in call order,
   // not matched by argument (both calls share the same toolName/event/
-  // timeout/correlationId — only `reason`'s text differs, and that never
-  // reaches waitForEvent) — relies on Promise.all(calls.map(...)) starting
+  // timeout/correlationId: only `reason`'s text differs, and that never
+  // reaches waitForEvent), relies on Promise.all(calls.map(...)) starting
   // each call's async body synchronously in array order, so call[0] (room1)
   // always reaches its first `await` (and every microtask-depth-matched
   // await after it, including this one) before call[1] (room2) does, since
@@ -1578,7 +1578,7 @@ describe("runAgentTurn", () => {
     });
 
     // Two independent gate spans, one per room, each with its own real span
-    // id and its own real input — proves hitlAnchor isn't shared.
+    // id and its own real input, proves hitlAnchor isn't shared.
     const hitlSpans = spanExporter
       .getFinishedSpans()
       .filter((span) => span.name === "hitl.send_booking_link");
@@ -1595,10 +1595,10 @@ describe("runAgentTurn", () => {
 
     // Room 1 (approved) gets its own, separate, freshly-created
     // gen_ai.tool.send_booking_link execution span, real output known at
-    // creation — never a retroactive patch. Room 2 (rejected) gets none at
+    // creation: never a retroactive patch. Room 2 (rejected) gets none at
     // all: only its own gate span gets patched with the not-approved
     // fallback. Each room's own real output lands on its OWN span, never the
-    // other room's — the cross-contamination this test exists to rule out.
+    // other room's: the cross-contamination this test exists to rule out.
     const bookingExecSpans = spanExporter
       .getFinishedSpans()
       .filter((span) => span.name === "gen_ai.tool.send_booking_link");
@@ -1623,7 +1623,7 @@ describe("runAgentTurn", () => {
 
     // Each room's requestApprovalGate call carried its OWN hitlAnchor
     // (located by its own real `reason` text, built from that call's own
-    // input — never the other room's).
+    // input: never the other room's).
     const room1GateCall = requestApprovalGateSpy.mock.calls.find((c) =>
       (c[0].reason as string).includes("room1"),
     );
@@ -1639,7 +1639,7 @@ describe("runAgentTurn", () => {
       spanId: room2HitlSpan?.spanContext().spanId,
     });
 
-    // Two independent decision spans — one approved, one rejected, neither
+    // Two independent decision spans, one approved, one rejected, neither
     // mixed up with the other.
     const decisionSpans = spanExporter
       .getFinishedSpans()
@@ -1650,7 +1650,7 @@ describe("runAgentTurn", () => {
       "rejected",
     ]);
 
-    // Both calls fired independently — order-invariant since both entries
+    // Both calls fired independently, order-invariant since both entries
     // are the same literal string.
     expect(result.firedTags).toEqual(["send_booking_link", "send_booking_link"]);
   });
@@ -1678,9 +1678,9 @@ describe("runAgentTurn", () => {
   });
 
   // dispatchToolExecution (tool-execution.ts) is the shared choke point
-  // every non-gated tool call — run_code included — dispatches through.
-  // Before this test's fix, a soft-failed tool result (returned, not thrown
-  // — see sandbox.ts's runInSandbox, whose every early-return failure branch
+  // every non-gated tool call, run_code included, dispatches through.
+  // Before this test's fix, a soft-failed tool result (returned, not thrown,
+  // see sandbox.ts's runInSandbox, whose every early-return failure branch
   // uses this exact `{ ok: false, error, logs }` shape) closed its execution
   // span as an unmarked success, so a completely broken sandbox looked
   // healthy in any status.code == "ERROR" trace query.
@@ -1702,7 +1702,7 @@ describe("runAgentTurn", () => {
       { correlationId: "corr-run-code-fail", traceAnchor: TEST_TRACE_ANCHOR, step },
     );
 
-    // The tool result the model actually sees is untouched by this fix — a
+    // The tool result the model actually sees is untouched by this fix: a
     // soft-fail still returns its normal { ok: false, error, logs } value,
     // never a throw, never a different shape.
     const toolMessage = result.messages.find((m) => m.role === "tool") as ModelMessage & {
@@ -1720,7 +1720,7 @@ describe("runAgentTurn", () => {
     expect(runCodeSpan?.status.code).toBe(SpanStatusCode.ERROR);
   });
 
-  // get_pricing's own result ({ room, pricePerNight, currency, note } — see
+  // get_pricing's own result ({ room, pricePerNight, currency, note }, see
   // pricing.ts) has no `ok`/`error` field at all, the ordinary case
   // detectToolSoftFailure (tool-execution.ts) must leave alone. Regression
   // coverage against a too-broad detector marking every generic tool's
@@ -1772,7 +1772,7 @@ describe("runAgentTurn", () => {
     const output = toolMessage?.content.find((p) => p.toolCallId === "call_bogus")?.output.value;
     expect(output).toMatchObject({ error: expect.stringMatching(/unknown tool name.*bogusTool/i) });
 
-    // The "unknown tool name" fallback isn't a separate dispatch path — it
+    // The "unknown tool name" fallback isn't a separate dispatch path: it
     // still reaches dispatchToolExecution the same way any other non-gated
     // tool call would (bogusTool matches nothing in NEEDS_APPROVAL), so its
     // execution span must get the same ERROR-status treatment as a real
@@ -1791,7 +1791,7 @@ describe("runAgentTurn", () => {
   // owner_nudge.wants_human, hitl.missing_info.nudge, and
   // hitl.missing_info.no_reply spans only ever carried gca.*-prefixed
   // attributes, none matching @braintrust/otel's FILTER_PREFIXES, so they
-  // were silently dropped before export — confirmed absent from real
+  // were silently dropped before export, confirmed absent from real
   // Braintrust data (see that doc's section 6a Bug 2). The tests above assert
   // what this app's own
   // InMemorySpanExporter sees; they'd pass identically whether or not the
@@ -1816,7 +1816,7 @@ describe("runAgentTurn", () => {
         forceFlush: async () => {},
       };
       // filterAISpans: true wires up the real AISpanProcessor(isAISpan) chain
-      // in front of capturingProcessor — onEnd() below is the real, installed
+      // in front of capturingProcessor, onEnd() below is the real, installed
       // export-filtering decision, not a guess at what it does.
       braintrustProcessor = new BraintrustSpanProcessor({
         _spanProcessor: capturingProcessor,
@@ -1827,7 +1827,7 @@ describe("runAgentTurn", () => {
     function findSpan(name: string): ReadableSpan {
       const span = spanExporter.getFinishedSpans().find((s) => s.name === name);
       if (!span) {
-        throw new Error(`no finished span named "${name}" — check the fixture above`);
+        throw new Error(`no finished span named "${name}": check the fixture above`);
       }
       return span;
     }
@@ -1861,7 +1861,7 @@ describe("runAgentTurn", () => {
 
     // Confirmed rather than assumed, same as the missing_info execution span
     // check below: this span's name already starts with "gen_ai." (one of
-    // @braintrust/otel's own FILTER_PREFIXES — see
+    // @braintrust/otel's own FILTER_PREFIXES, see
     // node_modules/@braintrust/otel/dist/index.js's isAISpan), so it should
     // clear the real filter on that alone.
     it("lets the wants_human execution span through, on its own gen_ai. name prefix", async () => {
@@ -1949,13 +1949,13 @@ describe("runAgentTurn", () => {
 
     // Confirmed rather than assumed, consistent with this suite's own
     // standing verification bar: this span's name already starts with
-    // "gen_ai." (one of @braintrust/otel's own FILTER_PREFIXES — see
+    // "gen_ai." (one of @braintrust/otel's own FILTER_PREFIXES, see
     // node_modules/@braintrust/otel/dist/index.js's isAISpan), so it should
     // clear the real filter on that alone, with no braintrust.*-prefixed
     // attribute needed the way the sibling nudge/no_reply spans above do.
     // Only created on the approved path now (an answer must actually arrive
     // for runMissingInfo to run at all), so this overrides the describe
-    // block's default timeout — unlike the two tests above, which exercise
+    // block's default timeout, unlike the two tests above, which exercise
     // the not-approved gate span/spans instead.
     it("lets the missing_info execution span through, on its own gen_ai. name prefix", async () => {
       step.waitForEvent.mockResolvedValueOnce({
@@ -1989,13 +1989,13 @@ describe("runAgentTurn", () => {
 
     // send_booking_link's hitl.send_booking_link.nudge/.decision/.no_reply
     // spans nest under requestSendBookingLinkApproval's own hitlAnchor
-    // instead of the turn's own anchor (see that function's comment) —
+    // instead of the turn's own anchor (see that function's comment),
     // reparenting only changes a span's parent context, not its own
     // name/attributes, which is all @braintrust/otel's isAISpan check
     // inspects, so these three should still clear the filter the same way
     // they did before this change (via their existing
     // braintrust.tags/braintrust.approval_decision attribute-prefix trick,
-    // established in section 6d) — confirmed here against the real,
+    // established in section 6d), confirmed here against the real,
     // reparented spans runAgentTurn actually emits now, not assumed to still
     // hold just because approval-gate.test.ts's own (unreparented,
     // fixed-anchor) equivalent block still passes.
@@ -2140,7 +2140,7 @@ describe("runAgentTurn", () => {
 
 describe("sanitizeReplyText", () => {
   it("replaces em dashes with a comma and strips bold/italic asterisks without deleting the wrapped text", () => {
-    expect(sanitizeReplyText("Room 1 is available — book now")).toBe(
+    expect(sanitizeReplyText("Room 1 is available \u2014 book now")).toBe(
       "Room 1 is available, book now",
     );
     expect(sanitizeReplyText("**Hairdryer** and *towels* included")).toBe(

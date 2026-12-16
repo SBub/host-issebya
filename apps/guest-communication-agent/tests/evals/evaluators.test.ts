@@ -3,7 +3,7 @@ import { aiDisclosure, toolCallMatch } from "../../evals/evaluators";
 import type { SingleTurnResult } from "../../evals/types";
 
 // Covers the expectedAlternative acceptance path when expected.toolCall
-// names a specific tool (not just the pre-existing null-toolCall case) —
+// names a specific tool (not just the pre-existing null-toolCall case),
 // e.g. get_current_date is a legitimate first step toward resolving a
 // relative date ("next available weekend") before run_code/check_availability
 // becomes reachable.

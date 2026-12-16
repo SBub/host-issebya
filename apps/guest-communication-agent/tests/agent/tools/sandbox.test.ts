@@ -15,7 +15,7 @@ trace.setGlobalTracerProvider(
   new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] }),
 );
 
-// runInSandbox's one true external boundary — mocked the same way
+// runInSandbox's one true external boundary, mocked the same way
 // run-turn.test.ts mocks it, so these tests can drive both a clean stop()
 // and a failing stop() without any real Vercel Sandbox provisioning.
 const sandboxCreateMock = vi.fn();
@@ -38,7 +38,7 @@ function makeFakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-describe("runInSandbox — sandbox.stop teardown span", () => {
+describe("runInSandbox, sandbox.stop teardown span", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     spanExporter.reset();
@@ -68,7 +68,7 @@ describe("runInSandbox — sandbox.stop teardown span", () => {
     const result = await runInSandbox("return 1;", {});
 
     // The guest's real run_code result must be unaffected by a teardown
-    // failure — this stays fire-and-forget from the caller's perspective.
+    // failure: this stays fire-and-forget from the caller's perspective.
     expect(result).toEqual({ ok: true, result: 1, logs: [] });
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       "[sandbox] failed to stop sandbox after runCode:",
@@ -85,13 +85,13 @@ describe("runInSandbox — sandbox.stop teardown span", () => {
 });
 
 // The script buildScript emits runs on a different machine, so nothing in the
-// normal call path ever executes it here — the mangled-escape class of bug
+// normal call path ever executes it here: the mangled-escape class of bug
 // (\d collapsing to a bare "d" inside the untagged template literal) is
 // invisible to prettier, lint and typecheck alike. These tests therefore
 // evaluate the emitted checkAvailability shim and compare it against
 // availability.ts's computeCheckAvailability, the thing it mirrors. Asserting
 // the generated *text* instead would let the same bug back in.
-describe("buildScript — generated checkAvailability shim", () => {
+describe("buildScript, generated checkAvailability shim", () => {
   const RESULT_SENTINEL = "__RUNCODE_RESULT__";
   let fetchMock: ReturnType<typeof vi.fn>;
 

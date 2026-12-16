@@ -15,7 +15,7 @@ import { type StayRangeProblem, validateStayRange } from "./stay-range";
 // requestApprovalGate (this tool genuinely IS approve/reject-shaped, unlike
 // missing_info); runSendBookingLink ("tool call") builds the URL, run only
 // once approved, in its own fresh gen_ai.tool.send_booking_link EXECUTION
-// span. Two different spans, not one shared span — see each function's own
+// span. Two different spans, not one shared span, see each function's own
 // comment.
 
 const sendBookingLinkSchema = z.object({
@@ -37,12 +37,12 @@ export const sendBookingLink = tool({
 export const BOOKING_LINK_APPROVAL_EVENT = "gca/booking-link.approval";
 
 // Inngest's step.waitForEvent requires a bounded timeout (see
-// requestApprovalGate's doc comment) — the owner must be able to
+// requestApprovalGate's doc comment): the owner must be able to
 // approve/reject whenever they get to it, so "52w" (~1 year) stands in for
 // "forever".
 const BOOKING_LINK_APPROVAL_TIMEOUT = "52w";
 
-// Owner-facing Telegram text only — the tool's own args/URL stay ISO.
+// Owner-facing Telegram text only: the tool's own args/URL stay ISO.
 function toEuropeanDate(isoDate: string): string {
   const [year, month, day] = isoDate.split("-");
   return year && month && day ? `${day}-${month}-${year}` : isoDate;
@@ -100,12 +100,12 @@ async function verifyBookingRequest(
 }
 
 // send_booking_link's "calls human" half: creates the hitl.send_booking_link
-// GATE span first (not gen_ai.tool.send_booking_link — see run-agent-turn.ts's
+// GATE span first (not gen_ai.tool.send_booking_link, see run-agent-turn.ts's
 // RULE comment for why nesting the wait under a span literally named "the
 // tool call" would misrepresent the sequence), whose id becomes hitlAnchor,
 // passed to requestApprovalGate so its nudge/decision/timeout spans nest as
 // this gate span's real children. Patches its own span with the
-// not-approved fallback on reject/timeout only — never on approval, since
+// not-approved fallback on reject/timeout only: never on approval, since
 // that result belongs to runSendBookingLink's own separate execution span.
 // `payload` stays undefined: unlike missing_info's answer, `call.input`
 // already has everything runSendBookingLink needs.
@@ -133,7 +133,7 @@ export async function requestSendBookingLinkApproval(
   const hitlAnchor: TraceAnchor = { traceId: traceAnchor.traceId, spanId: hitlSpanId };
 
   // After the gate span (so hitlSpanId/hitlAnchor are honest and the refusal
-  // shows up as the gate's own output), before requestApprovalGate — the
+  // shows up as the gate's own output), before requestApprovalGate: the
   // owner is never nudged about a link that could not be built anyway.
   const refusal = await step.run("verify-send_booking_link-availability", () =>
     verifyBookingRequest(call.input as z.infer<typeof sendBookingLinkSchema>),
@@ -177,7 +177,7 @@ export async function requestSendBookingLinkApproval(
   return { approved: true, hitlSpanId, hitlAnchor };
 }
 
-// Guarded URL builder, no tracing — kept separate from runSendBookingLink so
+// Guarded URL builder, no tracing, kept separate from runSendBookingLink so
 // src/app/api/admin/pending-decisions/[id]/actions/resolve/route.ts can
 // rebuild the same URL to resend a stuck booking link, outside any live run.
 export function computeSendBookingLink(
@@ -199,7 +199,7 @@ export function computeSendBookingLink(
   return { url };
 }
 
-// send_booking_link's "tool call" half — only reached once approved. A
+// send_booking_link's "tool call" half: only reached once approved. A
 // one-shot dispatch, the same shape any plain tool's run<ToolName> has: no
 // pre-created span, unlike the GATE span above.
 export async function runSendBookingLink(
@@ -218,7 +218,7 @@ export async function runSendBookingLink(
 }
 
 // Thin wrapper around approval-gate.ts's generic resolveToolApproval. Unlike
-// missing_info's reply handler, there's no KB/embedding write here — the
+// missing_info's reply handler, there's no KB/embedding write here: the
 // event just carries a plain approved boolean.
 export async function handleBookingLinkApprovalReceived(params: {
   correlationId: string;

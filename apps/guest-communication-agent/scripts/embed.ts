@@ -11,13 +11,13 @@
  * from that repo; this port survives at
  * .claude/worktrees/agent-a491dc5e9fde14139/packages/agent-concierge/scripts/embed.ts
  * in that repo, read-only reference). The chunking logic (chunkByHeaders) is
- * unchanged from that original — it's proven against the real content.
+ * unchanged from that original: it's proven against the real content.
  *
  * Three deliberate differences from the original:
  *
  * 1. Client/model wiring matches this app's own conventions rather than the
  *    source repo's: `createAdminClient` from "@/lib/supabase" (this app's
- *    own inlined factory, not `@issebya/shared/supabase` — this monorepo has
+ *    own inlined factory, not `@issebya/shared/supabase`: this monorepo has
  *    no packages/* workspace), and the OpenRouter-as-OpenAI-compatible-
  *    endpoint pattern from src/agent/tools/property-question.ts and
  *    src/app/api/owner-nudges/[id]/answer/route.ts (`createOpenAI` from
@@ -26,19 +26,19 @@
  *
  * 2. Real diff-based upsert instead of "delete everything, reinsert
  *    everything" every run. The original computed a `content_hash` per
- *    chunk but never used it to skip unchanged work — it unconditionally
+ *    chunk but never used it to skip unchanged work: it unconditionally
  *    ran `DELETE FROM documents WHERE id != 0` followed by a full
  *    re-insert + re-embed + re-categorize of every chunk, on every run.
  *    This version:
  *      - Parses every .md file into the desired chunk list (cheap, local,
- *        no API calls — always done in full).
+ *        no API calls, always done in full).
  *      - Reads only the existing `documents` rows whose `metadata->>source`
  *        is one of the knowledge-base filenames being processed here (see
- *        `KNOWLEDGE_BASE_SOURCES` below) — scoped so this script never
+ *        `KNOWLEDGE_BASE_SOURCES` below), scoped so this script never
  *        touches, reads as relevant, or deletes rows from other sources,
  *        in particular the `owner_nudge_answer` rows written by
  *        POST /api/owner-nudges/[id]/answer (src/app/api/owner-nudges/[id]/answer/route.ts).
- *      - Diffs desired vs. existing keyed on `(source, section)` — the
+ *      - Diffs desired vs. existing keyed on `(source, section)`: the
  *        stable identity for a chunk, since `content_hash` changes
  *        whenever the content does and so can't be the identity key
  *        itself:
@@ -58,7 +58,7 @@
  *    enum and 1-3 `topics` tags, stored alongside `source`/`section` in
  *    `metadata`. Nothing in this app ever reads those fields:
  *    src/agent/tools/property-question.ts's `runAnswerPropertyQuestion`
- *    always calls `match_documents` with `filter: {}` (unfiltered) —
+ *    always calls `match_documents` with `filter: {}` (unfiltered),
  *    deliberately, per that function's own header comment, after a confirmed
  *    bug in issebya-homes-website (commit 04e1f91) where a `type`-based
  *    filter caused real false negatives: the model's guessed category didn't
@@ -215,7 +215,7 @@ async function main() {
     process.exit(1);
   }
 
-  // Load only the existing rows for the sources we're about to process —
+  // Load only the existing rows for the sources we're about to process:
   // never touch rows from other sources (e.g. owner_nudge_answer).
   const { data: existingData, error: selectError } = await supabase
     .from("documents")
@@ -343,7 +343,7 @@ async function main() {
   console.log("Summary:");
   console.log(`  new:       ${toInsert.length}`);
   console.log(`  changed:   ${toUpdate.length}`);
-  console.log(`  unchanged: ${skipped} (skipped — no embedding call)`);
+  console.log(`  unchanged: ${skipped} (skipped; no embedding call)`);
   console.log(`  deleted:   ${toDelete.length}`);
 }
 

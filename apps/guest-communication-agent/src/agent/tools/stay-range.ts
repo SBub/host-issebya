@@ -12,7 +12,7 @@ function isCalendarDate(value: string): boolean {
     return false;
   }
   const parsed = new Date(value);
-  // LANDMINE: a NaN check alone is not enough — V8 silently rolls an
+  // LANDMINE: a NaN check alone is not enough; V8 silently rolls an
   // impossible day over ("2026-02-31" parses as 2026-03-03) instead of
   // rejecting it, so the parsed date has to round-trip back to the input.
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
@@ -20,7 +20,7 @@ function isCalendarDate(value: string): boolean {
 
 /**
  * Returns the first problem with a requested stay, or null when it is
- * usable. `checkIn === today` is valid — same-day bookings must keep
+ * usable. `checkIn === today` is valid: same-day bookings must keep
  * working. `today` defaults to current-date.ts's computeCurrentDate, the
  * single source of "now" in this app (including its UTC caveat).
  */

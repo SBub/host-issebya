@@ -10,12 +10,12 @@ import type { ToolContext } from "@/agent/tools/config";
 import type { inngest } from "@/lib/inngest";
 
 // booking.ts's runSendBookingLink/buildBookingApprovalReason stay pure URL/
-// reason-string builders — but requestSendBookingLinkApproval (this app's
+// reason-string builders, but requestSendBookingLinkApproval (this app's
 // run<ToolName> "calls human" half, see missing-info.ts's
 // requestMissingInfoApproval for the model this follows) is a deliberate
 // exception to that purity, reusing the real approve/reject HITL mechanism
 // in approval-gate.ts (see approval-gate.test.ts for that mechanism's own
-// coverage — kept real here, not mocked, since it's genuinely reused, not
+// coverage, kept real here, not mocked, since it's genuinely reused, not
 // reimplemented). Same in-memory OTel wiring as missing-info.test.ts/
 // wants-human.test.ts, so its span assertions inspect a real span's
 // attributes instead of a no-op.
@@ -34,7 +34,7 @@ vi.mock("@/lib/telegram-router.js", () => ({
   sendOwnerNudge: sendOwnerNudgeMock,
 }));
 
-// updateSpanIO is a real fetch() to Braintrust's REST API — mocked the same
+// updateSpanIO is a real fetch() to Braintrust's REST API, mocked the same
 // way missing-info.test.ts/run-turn.test.ts mock it, everything else in
 // tracing.ts (steppedSpan, etc.) stays real. Needed now that
 // requestSendBookingLinkApproval/runSendBookingLink each patch their own
@@ -63,7 +63,7 @@ const {
 
 const TEST_TRACE_ANCHOR = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 
-// Minimal real ToolContext for runSendBookingLink's own tests below — only
+// Minimal real ToolContext for runSendBookingLink's own tests below: only
 // phone/step are actually read by that function's body, the rest just
 // satisfies the type.
 function bookingToolContext(step: GetStepTools<typeof inngest>): ToolContext {
@@ -75,7 +75,7 @@ function bookingToolContext(step: GetStepTools<typeof inngest>): ToolContext {
   };
 }
 
-// Every date below is relative to this pinned clock — requestSendBookingLinkApproval
+// Every date below is relative to this pinned clock, requestSendBookingLinkApproval
 // re-verifies the range through computeCheckAvailability now, so a hardcoded
 // "future" range would rot into a past_date refusal the day it passes.
 const TODAY = new Date("2026-09-21T10:00:00.000Z");
@@ -101,7 +101,7 @@ function bookingUrl(result: ReturnType<typeof computeSendBookingLink>): string {
   return result.url;
 }
 
-// That re-check is a real fetch() to GET /api/availability?room= — stubbed
+// That re-check is a real fetch() to GET /api/availability?room=, stubbed
 // file-wide, defaulting to "nothing booked", so the happy paths below reach
 // the owner nudge exactly as they did before the guard existed.
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -109,7 +109,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(TODAY);
-  // A fresh Response per call — a single shared one throws "Body is
+  // A fresh Response per call: a single shared one throws "Body is
   // unusable" on the second read.
   fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ bookings: [] }))));
   vi.stubGlobal("fetch", fetchMock);
@@ -265,7 +265,7 @@ describe("handleBookingLinkApprovalReceived", () => {
 describe("requestSendBookingLinkApproval", () => {
   type StepTools = GetStepTools<typeof inngest>;
 
-  // Only `run`/`waitForEvent` are exercised by real code here — see
+  // Only `run`/`waitForEvent` are exercised by real code here, see
   // approval-gate.test.ts's own makeStepMock comment for why the rest of the
   // real StepTools surface is cast away rather than stubbed out.
   function makeStepMock() {
@@ -436,7 +436,7 @@ describe("requestSendBookingLinkApproval", () => {
     expect(stepIds).not.toContain("update-send_booking_link-trace-io");
   });
 
-  it("creates the hitl.send_booking_link gate span first, as the nudge/decision spans' real parent — no gen_ai.tool.send_booking_link span exists on this path", async () => {
+  it("creates the hitl.send_booking_link gate span first, as the nudge/decision spans' real parent: no gen_ai.tool.send_booking_link span exists on this path", async () => {
     step.waitForEvent.mockResolvedValueOnce({ data: { approved: true } });
 
     await requestSendBookingLinkApproval(call, "corr-1", {
@@ -466,7 +466,7 @@ describe("requestSendBookingLinkApproval", () => {
     expect(decisionSpan?.attributes["gca.approval.decision"]).toBe("approved");
 
     // The real execution span only gets created by runSendBookingLink, once
-    // run-tool.ts's runTool is actually called with the approved decision —
+    // run-tool.ts's runTool is actually called with the approved decision,
     // requestSendBookingLinkApproval on its own never creates one.
     expect(
       spanExporter.getFinishedSpans().find((span) => span.name === "gen_ai.tool.send_booking_link"),

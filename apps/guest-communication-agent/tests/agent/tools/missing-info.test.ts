@@ -10,11 +10,11 @@ import type { inngest } from "@/lib/inngest";
 
 // missing-info.ts holds the full missing_info flow: the tool schema/
 // declaration, the shared event/timeout constants, the real suspend/resume
-// dispatch (requestMissingInfoApproval — this app's run<ToolName>
+// dispatch (requestMissingInfoApproval: this app's run<ToolName>
 // convention, see wants-human.test.ts for the sibling coverage this
-// mirrors), the post-approval execution half (runMissingInfo — a genuine
+// mirrors), the post-approval execution half (runMissingInfo: a genuine
 // one-shot dispatch, same shape a plain tool's own run<ToolName> has), and
-// both non-step branches of what happens once a nudge is settled — reply
+// both non-step branches of what happens once a nudge is settled, reply
 // arrives (handleMissingInfoReplyReceived) or doesn't
 // (handleMissingInfoNoReply).
 //
@@ -28,12 +28,12 @@ trace.setGlobalTracerProvider(
 
 // Mocks every real external boundary this file touches: Postgres (the
 // documents insert AND runMissingInfo's own missing_info_trace_anchors
-// insert — see recordMissingInfoTraceAnchor's own best-effort/try-catch
+// insert, see recordMissingInfoTraceAnchor's own best-effort/try-catch
 // doc comment in tracing.ts for why an unhandled table would otherwise only
 // log, not throw, but stubbing it keeps this suite's output clean), the
 // embedding call, inngest.send, telegram-router (the owner nudge send),
 // pending_owner_decisions bookkeeping, and tracing.ts's updateSpanIO (a real
-// fetch() to Braintrust's REST API) — everything else in tracing.ts (like
+// fetch() to Braintrust's REST API), everything else in tracing.ts (like
 // steppedSpan, recordMissingInfoTraceAnchor's own span-side calls) stays
 // real.
 const mockSingle = vi.fn();
@@ -96,7 +96,7 @@ const TEST_TRACE_ANCHOR = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 
 type StepTools = GetStepTools<typeof inngest>;
 
-// Only `run`/`waitForEvent` are exercised by real code here — see
+// Only `run`/`waitForEvent` are exercised by real code here, see
 // approval-gate.test.ts's own makeStepMock comment for why the rest of the
 // real StepTools surface is cast away rather than stubbed out. Shared by
 // every describe block below that drives requestMissingInfoApproval.
@@ -115,7 +115,7 @@ describe("handleMissingInfoNoReply", () => {
     vi.restoreAllMocks();
   });
 
-  it("resolves after logging — no DB side effects", async () => {
+  it("resolves after logging: no DB side effects", async () => {
     const consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await expect(
@@ -185,7 +185,7 @@ describe("handleMissingInfoReplyReceived", () => {
     expect(inngestSendMock).not.toHaveBeenCalled();
   });
 
-  it("rethrows an inngest.send failure rather than swallowing it — there's no equivalent to DBOS's 'workflow doesn't exist' case to catch", async () => {
+  it("rethrows an inngest.send failure rather than swallowing it, there's no equivalent to DBOS's 'workflow doesn't exist' case to catch", async () => {
     inngestSendMock.mockRejectedValueOnce(new Error("connection reset"));
 
     await expect(
@@ -198,7 +198,7 @@ describe("handleMissingInfoReplyReceived", () => {
 });
 
 describe("requestMissingInfoApproval / runMissingInfo", () => {
-  // The two halves of missing_info's dispatch — see missing-info.ts's own
+  // The two halves of missing_info's dispatch, see missing-info.ts's own
   // comment on the split. Covers the HitlDecision shape directly; the
   // span/step-order assertions for the full approve-then-execute sequence
   // (as run-tool.ts's runTool + run-agent-turn.ts's loop actually drive it)
@@ -280,7 +280,7 @@ describe("requestMissingInfoApproval / runMissingInfo", () => {
     });
   });
 
-  it("creates the hitl.missing_info gate span first, as the nudge/answer-received spans' real parent — no gen_ai.tool.missing_info span exists on this path", async () => {
+  it("creates the hitl.missing_info gate span first, as the nudge/answer-received spans' real parent: no gen_ai.tool.missing_info span exists on this path", async () => {
     step.waitForEvent.mockResolvedValueOnce({
       data: { correlationId: "corr-1", answer: "The AC is above the bed" },
     });
@@ -312,14 +312,14 @@ describe("requestMissingInfoApproval / runMissingInfo", () => {
         .find((span) => span.name === "hitl.missing_info.answer_received"),
     ).toBeDefined();
     // The real execution span only gets created by runMissingInfo, once
-    // run-tool.ts's runTool is actually called with the approved decision —
+    // run-tool.ts's runTool is actually called with the approved decision,
     // requestMissingInfoApproval on its own never creates one.
     expect(
       spanExporter.getFinishedSpans().find((span) => span.name === "gen_ai.tool.missing_info"),
     ).toBeUndefined();
   });
 
-  it("runMissingInfo embeds the approval's payload into its result — args unused, only the answer matters", async () => {
+  it("runMissingInfo embeds the approval's payload into its result, args unused, only the answer matters", async () => {
     await expect(
       runMissingInfo(
         { reason: "Where is the AC unit?" },

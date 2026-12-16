@@ -10,12 +10,12 @@ import { createAdminClient } from "./supabase";
 //   dispatch path (approval-gate.ts's requestApprovalGate, missing-info.ts's
 //   requestMissingInfoApproval) and the owner-nudges answer/approve routes. Same
 //   best-effort posture as tracing.ts's recordMissingInfoTraceAnchor: never
-//   throw, only log — a failed write here must never break the real nudge-
+//   throw, only log: a failed write here must never break the real nudge-
 //   send/KB-embed/event-wake-up flow it's attached to, only degrade what an
 //   admin recovery UI can later see.
 // - Everything else (lookups/updates keyed by the row's own `id`, used by
 //   the admin API routes) throws on error, same as every other real DB
-//   accessor in this app (missing-info.ts's documents insert, db.ts) — for
+//   accessor in this app (missing-info.ts's documents insert, db.ts), for
 //   those routes, the DB call IS the point of the request, not incidental
 //   bookkeeping, so a failure should surface as a real error response.
 
@@ -56,7 +56,7 @@ function toRow(data: Record<string, unknown>): PendingOwnerDecisionRow {
 // --- Best-effort writes (never throw) --------------------------------------
 
 // Inserted right after a gated tool's/missing_info's nudge is confirmed
-// sent — see approval-gate.ts's requestApprovalGate and missing-info.ts's
+// sent, see approval-gate.ts's requestApprovalGate and missing-info.ts's
 // requestMissingInfoApproval for the two call sites. `context` is only ever supplied by
 // the send_booking_link gate (the tool call's real args, so the manual
 // resolve action can rebuild the booking URL later); missing_info has
@@ -93,7 +93,7 @@ export async function insertPendingOwnerDecision(params: {
 }
 
 // Marks the real decision/answer outcome once a live run reaches it on its
-// own (approved/rejected/answered) or gives up waiting (timeout) — called
+// own (approved/rejected/answered) or gives up waiting (timeout), called
 // from the same two call sites as insertPendingOwnerDecision above, keyed by
 // correlationId since that's what's in scope at every one of those sites.
 export async function resolvePendingOwnerDecisionByCorrelationId(
@@ -121,10 +121,10 @@ export async function resolvePendingOwnerDecisionByCorrelationId(
 
 // Called by the owner-nudges answer/approve routes once the owner's real
 // decision/answer has actually been relayed into the (possibly-dead)
-// suspended run via its wake event — see the migration's own comment for why
+// suspended run via its wake event, see the migration's own comment for why
 // this is distinct from resolved_at. `context` carries the owner's actual
 // answer text for missing_info (merged in, not replacing any existing
-// context) — send_booking_link's approve route has nothing new to capture
+// context), send_booking_link's approve route has nothing new to capture
 // here, since its context was already written at insert time.
 export async function markPendingOwnerDecisionRelayed(
   correlationId: string,
@@ -166,7 +166,7 @@ export async function getPendingOwnerDecisionById(
   return data ? toRow(data) : null;
 }
 
-// The manual-resolve action's own write — distinct function from
+// The manual-resolve action's own write, distinct function from
 // resolvePendingOwnerDecisionByCorrelationId above (keyed by the row's own
 // id, not correlationId; throws instead of swallowing, since this IS the
 // point of the request that called it) even though both ultimately set the

@@ -11,7 +11,7 @@ import { sendWhatsAppMessage } from "@/lib/twilio-send";
 // send_booking_link's context is written at insert time by
 // approval-gate.ts's requestApprovalGate (booking.ts's
 // requestSendBookingLinkApproval passes the model's own tool-call args
-// straight through) — the exact same shape sendBookingLinkSchema declares
+// straight through): the exact same shape sendBookingLinkSchema declares
 // (see booking.ts).
 interface BookingContext {
   guestName?: string;
@@ -23,13 +23,13 @@ interface BookingContext {
 
 // missing_info's context is written later, by the owner-nudges answer route
 // (markPendingOwnerDecisionRelayed's `context` param), once the owner's real
-// answer is known — never present at insert time.
+// answer is known: never present at insert time.
 interface MissingInfoContext {
   answer?: string;
 }
 
 /**
- * Manual fix for a stuck pending_owner_decisions row — failure class 3
+ * Manual fix for a stuck pending_owner_decisions row, failure class 3
  * (the owner's decision/answer was relayed but the suspended run that
  * should have consumed it is dead). Rebuilds whatever that dead run would
  * have sent the guest and sends it directly, bypassing Inngest entirely.
@@ -37,17 +37,17 @@ interface MissingInfoContext {
  * Branches on tool_name:
  * - send_booking_link: rebuilds the same deterministic booking URL
  *   computeSendBookingLink would have produced, from the row's own `context`
- *   (guestName/email/room/checkIn/checkOut, captured at insert time — see
+ *   (guestName/email/room/checkIn/checkOut, captured at insert time, see
  *   BookingContext above). Inherits that function's date guard, so a row
  *   whose stay has since started or passed is refused rather than resent.
  * - missing_info: sends a short plain-text message containing the owner's
  *   actual answer, from the row's own `context.answer` (captured once the
- *   owner-nudges answer route received it — see MissingInfoContext above).
- *   No model call — the owner's own words are used as-is.
+ *   owner-nudges answer route received it, see MissingInfoContext above).
+ *   No model call: the owner's own words are used as-is.
  *
  * Either branch, on a real send success: records the sent text as an
  * assistant whatsapp_messages row with delivery_status "sent" (skipped if
- * conversation_id is null — a whatsapp_conversations cascade-delete already
+ * conversation_id is null: a whatsapp_conversations cascade-delete already
  * cleared it, see the migration's own ON DELETE SET NULL comment) and marks
  * the row resolved with resolution: "manually_resolved", distinct from the
  * resolutions a live run can reach on its own (answered/approved/rejected/
@@ -60,7 +60,7 @@ interface MissingInfoContext {
  * - 400 if the row's tool_name-specific context needed to act is missing, or
  *   if its stored dates no longer pass computeSendBookingLink's date guard
  *   (an unexpected state for a real row, but not something to 500 over).
- * - 502 if the WhatsApp send itself fails — the row is left unresolved so
+ * - 502 if the WhatsApp send itself fails: the row is left unresolved so
  *   this action can be retried.
  * - Otherwise 200 with `{ ok: true, resolution: "manually_resolved", sentMessage }`.
  */
@@ -91,7 +91,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         return NextResponse.json(
           {
             error:
-              "Missing room/checkIn/checkOut in this row's context — cannot rebuild the booking link",
+              "Missing room/checkIn/checkOut in this row's context: cannot rebuild the booking link",
           },
           { status: 400 },
         );
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const answer = (decision.context as MissingInfoContext | null)?.answer;
       if (!answer) {
         return NextResponse.json(
-          { error: "No answer captured on this row yet — nothing to send" },
+          { error: "No answer captured on this row yet; nothing to send" },
           { status: 400 },
         );
       }
@@ -131,7 +131,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     if (decision.conversationId) {
       // Same two-step recordMessage-then-updateMessageDeliveryStatus
-      // sequence run-guest-turn.ts's sendGuestWhatsAppReply uses — sendResult.ok
+      // sequence run-guest-turn.ts's sendGuestWhatsAppReply uses, sendResult.ok
       // is already confirmed true here (the !sendResult.ok branch above
       // already returned), so this always writes "sent", never "failed".
       const messageId = await recordMessage(decision.conversationId, "assistant", messageText);

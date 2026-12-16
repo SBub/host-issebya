@@ -13,13 +13,13 @@ export interface OwnerNudgeResult {
  * correlationId (missing_info only) gets embedded by that route as a
  * `[ref:<correlationId>]` tag at the end of the nudge text, so a later owner
  * reply can be correlated back to the exact suspended run-guest-turn Inngest
- * function via Telegram's own `reply_to_message.text` — no DB round-trip
+ * function via Telegram's own `reply_to_message.text`: no DB round-trip
  * involved.
  *
  * A missing config or delivery failure returns a result object rather than
- * throwing — this is a best-effort notification, not something worth
+ * throwing: this is a best-effort notification, not something worth
  * failing the whole tool call over. Missing config is reported as `{ ok:
- * false }`, the same shape a real delivery failure uses — requestOwnerNudge
+ * false }`, the same shape a real delivery failure uses; requestOwnerNudge
  * (owner-nudge.ts) already logs and marks its span failed on `!ok`; this
  * used to return `{ ok: true }` instead, a false positive that made every
  * nudge attempt look successful while silently notifying nobody.
@@ -35,7 +35,7 @@ export async function sendOwnerNudge(params: {
   const apiKey = process.env.TELEGRAM_ROUTER_API_KEY;
   if (!baseUrl || !apiKey) {
     const error =
-      "TELEGRAM_ROUTER_API_URL/TELEGRAM_ROUTER_API_KEY not configured — owner nudge not sent";
+      "TELEGRAM_ROUTER_API_URL/TELEGRAM_ROUTER_API_KEY not configured: owner nudge not sent";
     console.error(`[guest-communication-agent] ${error}`);
     return { ok: false, error };
   }

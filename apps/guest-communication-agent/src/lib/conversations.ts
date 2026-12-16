@@ -5,18 +5,18 @@ import { withSpan } from "./tracing";
 
 export interface ActiveConversation {
   conversationId: string;
-  /** True only on the insert branch — used to fire a one-time registerGuestContact() call on a guest's first message. */
+  /** True only on the insert branch, used to fire a one-time registerGuestContact() call on a guest's first message. */
   isNew: boolean;
 }
 
 /**
  * Finds the guest's currently-active conversation, or starts a new one.
- * `phone` is the bare (non-"whatsapp:"-prefixed) form — every caller has
- * already normalized it — and whatsapp_conversations.phone_number is stored
+ * `phone` is the bare (non-"whatsapp:"-prefixed) form: every caller has
+ * already normalized it, and whatsapp_conversations.phone_number is stored
  * bare too, so this is a single, unqualified lookup.
  *
  * `.order(...).limit(1)` instead of bare `.maybeSingle()`, since a past
- * fragmentation bug can leave >1 "active" row for the same guest —
+ * fragmentation bug can leave >1 "active" row for the same guest,
  * `.maybeSingle()` would error on that instead of degrading gracefully.
  */
 export async function getOrCreateActiveConversation(phone: string): Promise<ActiveConversation> {
@@ -130,7 +130,7 @@ export async function recordMessage(
 
 // Only ever set on a role="assistant" row (see the delivery_status column's
 // own migration comment for why a guest's own inbound row has no delivery
-// status) — called by run-guest-turn.ts's runGuestTurn right after
+// status), called by run-guest-turn.ts's runGuestTurn right after
 // sendGuestWhatsAppReply resolves, using recordMessage's own return value
 // (the row id) as `messageId`, so it's a plain follow-up update rather than
 // a change to recordMessage's insert shape itself.

@@ -2,7 +2,7 @@
  * Registers "Tool Call Match" as a real Braintrust Scorer Function, so it's
  * selectable in the UI (Playground / manually-created experiments) against
  * any dataset with an `expected.toolCall`/`expected.expectedAlternative`
- * shape — currently "Send Booking Link — Golden Dataset" (project
+ * shape, currently "Send Booking Link, Golden Dataset" (project
  * "issebya-homes-ai-system", id 84950d66-e509-45cc-a50f-7dcb6352a15a).
  *
  * Ports evals/evaluators.ts's toolCallMatch logic unchanged (same deepEqual,
@@ -10,7 +10,7 @@
  * ever sees evals/executors.ts's own SingleTurnResult shape
  * ({toolCalls: [{toolName, args}]}), because that's the only task that ever
  * calls it there. A manually-created experiment running a Prompt directly
- * through Braintrust's Playground never calls that task — it produces
+ * through Braintrust's Playground never calls that task: it produces
  * Braintrust's own standard OpenAI-shaped assistant output instead
  * (tool_calls: [{function: {name, arguments: <JSON string>}}], confirmed in
  * node_modules/braintrust/dist/index.d.ts's chat-message schemas). This
@@ -74,7 +74,7 @@ function extractToolCalls(output: unknown): NormalizedToolCall[] {
 }
 
 // Same key-order-insensitive structural compare as evals/evaluators.ts's
-// deepEqual — see that file's own comment for why a naive JSON.stringify
+// deepEqual, see that file's own comment for why a naive JSON.stringify
 // compare produced a real false negative.
 function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -98,7 +98,7 @@ project.scorers.create({
   name: "Tool Call Match",
   slug: "gca-tool-call-match",
   description:
-    "Offline-eval scorer: does this row's actual tool call match expected.toolCall (exact name match; deep-equal args when expected.toolCall.name is send_booking_link)? Either expected.toolCall: null (text-only expected) or a named expected.toolCall can be paired with expected.expectedAlternative naming a second acceptable tool (e.g. get_current_date as a legitimate precursor step) — a call to that alternative also scores 1. Requires a dataset row with an expected.toolCall/expected.expectedAlternative shape — not meaningful against arbitrary production logs.",
+    "Offline-eval scorer: does this row's actual tool call match expected.toolCall (exact name match; deep-equal args when expected.toolCall.name is send_booking_link)? Either expected.toolCall: null (text-only expected) or a named expected.toolCall can be paired with expected.expectedAlternative naming a second acceptable tool (e.g. get_current_date as a legitimate precursor step), a call to that alternative also scores 1. Requires a dataset row with an expected.toolCall/expected.expectedAlternative shape, not meaningful against arbitrary production logs.",
   ifExists: "replace",
   handler: async ({ output, expected }) => {
     const expectedShape = expected as ExpectedShape | undefined;
@@ -109,7 +109,7 @@ project.scorers.create({
       const expectedAlternative = expectedShape?.expectedAlternative ?? null;
 
       // A row can set toolCall: null while naming a specific OTHER tool in
-      // expectedAlternative — that means "should call THAT tool, not this
+      // expectedAlternative: that means "should call THAT tool, not this
       // one," not "should call nothing." null/"text-only" (or anything else
       // that isn't a real tool name some row uses) keeps the original
       // zero-tool-calls check.
@@ -152,7 +152,7 @@ project.scorers.create({
       // A row can name a specific expected tool AND a specific
       // expectedAlternative (e.g. get_current_date as a legitimate first
       // step toward resolving a relative date before
-      // check_availability/run_code is reachable) — same acceptance
+      // check_availability/run_code is reachable), same acceptance
       // mechanism as the expectedCall === null branch above, just applied
       // here too instead of being null-only.
       const expectedAlternative = expectedShape?.expectedAlternative ?? null;

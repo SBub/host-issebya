@@ -1,4 +1,4 @@
-// Proactive outbound send via Twilio's REST API — separate from ./twilio.ts,
+// Proactive outbound send via Twilio's REST API, separate from ./twilio.ts,
 // which only verifies inbound requests.
 
 export interface TwilioSendResult {
@@ -9,7 +9,7 @@ export interface TwilioSendResult {
 /**
  * Sends via Twilio's Messages REST API. Requires TWILIO_ACCOUNT_SID,
  * TWILIO_AUTH_TOKEN, and TWILIO_WHATSAPP_FROM (throws if any are missing).
- * Never throws on a Twilio API failure — returns `{ ok: false, error }` so
+ * Never throws on a Twilio API failure, returns `{ ok: false, error }` so
  * the caller can surface a clean error instead of an unhandled exception.
  */
 export async function sendWhatsAppMessage(to: string, body: string): Promise<TwilioSendResult> {

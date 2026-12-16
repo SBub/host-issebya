@@ -19,7 +19,7 @@ trace.setGlobalTracerProvider(
 );
 
 // Mocks every real external boundary: telegram-router (the owner nudge send)
-// and inngest.send — this is exactly what the old booking.test.ts's
+// and inngest.send: this is exactly what the old booking.test.ts's
 // waitForBookingLinkApproval/runSendBookingLink suspend-logic coverage
 // mocked, ported here since that's the mechanism this file now owns.
 const sendOwnerNudgeMock = vi.fn();
@@ -27,7 +27,7 @@ vi.mock("@/lib/telegram-router.js", () => ({
   sendOwnerNudge: sendOwnerNudgeMock,
 }));
 
-// pending_owner_decisions bookkeeping — mocked at this module boundary, same
+// pending_owner_decisions bookkeeping, mocked at this module boundary, same
 // "mock the module's exported external-call function directly" style as
 // telegram-router/inngest above.
 const insertPendingOwnerDecisionMock = vi.fn();
@@ -48,7 +48,7 @@ const TEST_TRACE_ANCHOR = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 
 type StepTools = GetStepTools<typeof inngest>;
 
-// Only `run`/`waitForEvent` are exercised by real code here — see
+// Only `run`/`waitForEvent` are exercised by real code here, see
 // booking.test.ts's original comment for why the rest of the real StepTools
 // surface is cast away rather than stubbed out.
 function makeStepMock() {
@@ -62,7 +62,7 @@ function makeStepMock() {
 }
 
 // Stand-in for what run-agent-turn.ts's NEEDS_APPROVAL gate would pass for
-// send_booking_link — this file tests the generic mechanism, not any one
+// send_booking_link: this file tests the generic mechanism, not any one
 // tool's policy, but needs some concrete values to call it with.
 const gateParamsBase = {
   toolName: "send_booking_link",
@@ -222,7 +222,7 @@ describe("requestApprovalGate", () => {
         reason: gateParamsBase.reason,
         context: { guestName: "Ana", room: "room1", checkIn: "2026-09-01", checkOut: "2026-09-05" },
       });
-      // Recorded before the wait, not just eventually — same replay-safety
+      // Recorded before the wait, not just eventually, same replay-safety
       // spot the nudge-send step itself occupies.
       const recordOrder = step.run.mock.calls.findIndex(
         (call) => call[0] === "record-pending-decision",
@@ -306,13 +306,13 @@ describe("resolveToolApproval", () => {
 // silently dropped before ever reaching Braintrust, independent of whether
 // this app's own InMemorySpanExporter-based tests above see it. Those tests
 // above assert what this file itself does; they'd pass identically whether
-// or not the real @braintrust/otel filter would also let the span through —
+// or not the real @braintrust/otel filter would also let the span through:
 // that's exactly how this bug went unnoticed. This block exercises the real,
 // installed `@braintrust/otel` package's own BraintrustSpanProcessor
 // (constructed with its documented `_spanProcessor` test-injection option
 // and `filterAISpans: true`, the same flag src/instrumentation.ts's real
 // setup uses) against real ReadableSpan objects requestApprovalGate actually
-// emits — not a reimplementation of its filter logic.
+// emits: not a reimplementation of its filter logic.
 describe("requestApprovalGate spans pass the real @braintrust/otel export filter", () => {
   let step: ReturnType<typeof makeStepMock>;
   let captured: ReadableSpan[];
@@ -334,7 +334,7 @@ describe("requestApprovalGate spans pass the real @braintrust/otel export filter
       forceFlush: async () => {},
     };
     // filterAISpans: true wires up the real AISpanProcessor(isAISpan) chain
-    // in front of capturingProcessor — onEnd() below is the real,
+    // in front of capturingProcessor, onEnd() below is the real,
     // installed export-filtering decision, not a guess at what it does.
     braintrustProcessor = new BraintrustSpanProcessor({
       _spanProcessor: capturingProcessor,
@@ -345,7 +345,7 @@ describe("requestApprovalGate spans pass the real @braintrust/otel export filter
   function findSpan(name: string): ReadableSpan {
     const span = spanExporter.getFinishedSpans().find((s) => s.name === name);
     if (!span) {
-      throw new Error(`no finished span named "${name}" — check the fixture above`);
+      throw new Error(`no finished span named "${name}": check the fixture above`);
     }
     return span;
   }

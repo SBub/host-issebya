@@ -9,13 +9,13 @@ const getPricingSchema = z.object({
   room: z.enum(["room1", "room2"]).describe("Which room"),
 });
 
-// Schema-only — run-tool.ts dispatches to runGetPricing below by name.
+// Schema-only: run-tool.ts dispatches to runGetPricing below by name.
 export const getPricing = tool({
   description: "Get the nightly price for a room. Use when the guest asks about price or cost.",
   inputSchema: getPricingSchema,
 });
 
-// Pure lookup, no tracing — also called directly by run-code.ts's sandboxApi
+// Pure lookup, no tracing, also called directly by run-code.ts's sandboxApi
 // as an internal helper, not a dispatched tool call worth its own span.
 export function computeGetPricingResult(args: z.infer<typeof getPricingSchema>) {
   const { room } = args;

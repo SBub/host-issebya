@@ -186,7 +186,7 @@ Evaluation runs at two layers, both on Braintrust.
   decisions (`send_booking_link`, `get_pricing`, `missing_info`,
   `answer_property_question`, `check_availability`), scored with a **Tool Call
   Match** scorer, run at 3 trials per case since the model is non-deterministic.
-  The live Braintrust dataset "GCA — Golden Dataset" is the source of truth for
+  The live Braintrust dataset "GCA \u2014 Golden Dataset" is the source of truth for
   the rows (no copy lives in this repo; `scripts/push-date-resolution-rows.ts`
   upserts one reviewed batch into it and nothing else). For `send_booking_link`
   and `check_availability` the scorer also deep-compares the call's args against
@@ -238,22 +238,22 @@ worse than not booting at all.
 
 A handful of small primitives in `src/lib/tracing.ts` cover every case in this app:
 
-- **`withSpan`** — the default. Nests under whatever span is already active via
+- **`withSpan`**: the default. Nests under whatever span is already active via
   OTel's own ambient context; starts a fresh root if nothing is active. Used for
   anything running synchronously inside an already-open trace (most DB calls,
   tool-internal work).
-- **`startTraceRoot`** — deliberately starts a brand-new, unparented trace. Used at
+- **`startTraceRoot`**: deliberately starts a brand-new, unparented trace. Used at
   the very start of a real request (the webhook's own root span), and by handlers
   that genuinely can't join anything else (see next section).
-- **`withTurnSpan` + `TraceAnchor`** — nests under an explicitly-passed
+- **`withTurnSpan` + `TraceAnchor`**: nests under an explicitly-passed
   `{traceId, spanId}` rather than ambient context, because Inngest steps don't
   preserve a live in-process span across a `step.run`/replay boundary. The anchor is
   threaded through the triggering event's own data, so every stage of a turn (webhook
   → model → tools → reply) nests correctly even after a replay.
-- **`steppedSpan`** — the Inngest-specific glue, wraps `step.run` and `withTurnSpan`
+- **`steppedSpan`**: the Inngest-specific glue, wraps `step.run` and `withTurnSpan`
   together so the two different jobs they do (replay-safe memoization, span creation)
   can't accidentally duplicate on replay.
-- **`markSpanFailed`** — marks a span ERROR without throwing, for call sites that
+- **`markSpanFailed`**: marks a span ERROR without throwing, for call sites that
   already catch a failure and downgrade it to a return value rather than propagate an
   exception. Most of this app's external calls (Twilio, the Telegram relay, Supabase
   writes) follow that shape, so a failed call is still visible in Axiom even when it
@@ -323,24 +323,24 @@ Vercel Preview environment needs the Axiom config and the email env checked by
 
 Two Supabase clients exist (`src/lib/supabase.ts`): `createClient()` (anon key,
 subject to RLS) and `createAdminClient()` (service role, bypasses RLS). Which one a
-call site uses isn't a per-developer judgment call — it follows directly from each
+call site uses isn't a per-developer judgment call: it follows directly from each
 table's RLS/grant state:
 
 - `documents` has RLS enabled with one policy: unrestricted anon `SELECT`. It's the
-  property knowledge base, meant to be publicly readable — `answer_property_question`
+  property knowledge base, meant to be publicly readable, `answer_property_question`
   reads it via the anon client for that reason. Anon has no write grant on it, so the
   two paths that write to it (`scripts/embed.ts`, and `missing_info`'s owner-reply
-  handler) use the admin client — not a choice, the only way to write it.
+  handler) use the admin client: not a choice, the only way to write it.
 - Every other table this app touches (`whatsapp_conversations`, `whatsapp_messages`,
   `guest_memory`, `guest_memory_folds`, `pending_owner_decisions`,
   `missing_info_trace_anchors`, `approval_gate_trace_anchors`) has RLS enabled with
   **zero** policies and an explicit `revoke all ... from anon, authenticated`. Anon has
-  no access to these at all, by design — the admin client is the only way in, for
+  no access to these at all, by design: the admin client is the only way in, for
   reads and writes alike.
 
 Why the wide grant to a single key instead of per-table RLS policies: this app is a
 single-tenant backend, not a multi-tenant one. There's no per-guest Supabase Auth
-session to hang a policy on — a "guest" is just a phone number carried through
+session to hang a policy on: a "guest" is just a phone number carried through
 server-side application state (`conversationId`/`phone`), never issued its own DB
 credential. GCA's own backend is the sole first-party operator of this database, so
 service role is the natural fit: one trusted process, full access to its own
@@ -348,8 +348,8 @@ operational tables, no anon-facing surface on any of them.
 
 The tradeoff this implies: isolation between guests/conversations (making sure a
 query for one `conversation_id` never touches another's rows) is enforced entirely at
-the application layer — every query's own `.eq("conversation_id", ...)` /
-`.eq("phone", ...)` filter — not backstopped by Postgres. Real per-conversation RLS
+the application layer: every query's own `.eq("conversation_id", ...)` /
+`.eq("phone", ...)` filter: not backstopped by Postgres. Real per-conversation RLS
 policies would require issuing a scoped identity per request (e.g. a session variable
 set on each turn) and switching these call sites off service role, which is a real
 architecture change, not a config tweak. Not currently planned; noted here so the
@@ -362,7 +362,7 @@ tradeoff is explicit rather than accidental.
 .../branches/master/protection` returns a 403 asking for a Pro upgrade or a public
   repo). The eval gate (`.github/workflows/eval-golden.yml`) now runs as a
   `pull_request` check against `master`, so a failing gate is visible on the PR before
-  merge, but nothing currently stops a direct push or a merge with a red check — that
+  merge, but nothing currently stops a direct push or a merge with a red check: that
   needs the plan upgrade, not more code.
 - **`missing_info` no-reply timeout**: currently just logs rather than re-nudging the
   owner. Acceptable for a low-volume single-property agent, would need a retry/
@@ -370,7 +370,7 @@ tradeoff is explicit rather than accidental.
 - **telegram-router's Axiom dataset**: instrumented and verified locally (§8), but the
   dataset it exports to doesn't exist yet in Axiom, and the app's own token can't
   create one, that's a one-time manual step, not a code gap.
-- **No DB-level isolation backstop between guests/conversations**: see §9 — correctness
+- **No DB-level isolation backstop between guests/conversations**: see §9; correctness
   depends on every query's own scoping filter, not enforced by RLS.
 - **`missing_info` KB writes are unvalidated**: an owner's raw Telegram reply is
   embedded into the public `documents` table verbatim (`missing-info.ts`'s

@@ -6,7 +6,7 @@ export function requireApiKey(request: NextRequest): NextResponse | null {
   const expected = process.env.GUEST_COMMUNICATION_AGENT_API_KEY;
   if (!expected) {
     console.error(
-      "[guest-communication-agent] GUEST_COMMUNICATION_AGENT_API_KEY is not set — all requests will be rejected",
+      "[guest-communication-agent] GUEST_COMMUNICATION_AGENT_API_KEY is not set: all requests will be rejected",
     );
   }
   const provided = request.headers.get("X-API-Key");

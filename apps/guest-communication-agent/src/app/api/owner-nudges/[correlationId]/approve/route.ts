@@ -16,9 +16,9 @@ import {
  * handleBookingLinkApprovalReceived.
  *
  * The dynamic segment is the suspended run-guest-turn Inngest function's own
- * correlation id, same as .../answer/route.ts's — there is no escalations
+ * correlation id, same as .../answer/route.ts's: there is no escalations
  * DB row, so there's nothing to look up by. Unlike missing_info's
- * flow, the correlationId doesn't travel via a `[ref:...]` text tag here — it
+ * flow, the correlationId doesn't travel via a `[ref:...]` text tag here: it
  * rides directly in the Telegram button's callback_data (see
  * apps/telegram-router's owner-nudges route/webhook route), which is more
  * reliable than parsing free text.
@@ -31,11 +31,11 @@ import {
  * Tracing: same shape as .../answer/route.ts, via a separate, parallel
  * mechanism (tracing.ts's recordApprovalGateTraceAnchor/
  * consumeApprovalGateTraceAnchor, backed by its own
- * approval_gate_trace_anchors table — not missing_info_trace_anchors, which
+ * approval_gate_trace_anchors table: not missing_info_trace_anchors, which
  * this deliberately never touches). This handler can't join the original
  * guest turn's trace via Inngest's event.data (it only ever receives a plain
  * correlationId string, often much later, from a separate process, possibly
- * a different server instance) — booking.ts's requestSendBookingLinkApproval
+ * a different server instance), booking.ts's requestSendBookingLinkApproval
  * works around this by writing the real hitl.<toolName> GATE span's
  * {traceId, spanId} to that table right when the gate is invoked, key
  * by this same correlationId. consumeApprovalGateTraceAnchor below reads
@@ -48,11 +48,11 @@ import {
  * cross-referenced against the original turn's trace by that shared id.
  * - A duplicate/late POST for the same correlation id is safe to retry:
  *   sending an event nobody's waiting on isn't an error to Inngest, it's
- *   simply never consumed by anything — there's no way to honestly tell a
+ *   simply never consumed by anything: there's no way to honestly tell a
  *   late decision apart from a real resume (see
  *   handleBookingLinkApprovalReceived's own comment), so this route doesn't
- *   report a `resumed` flag either. There's no 409/already-resolved concept
- *   — there's no row to hold that state.
+ *   report a `resumed` flag either. There's no 409/already-resolved concept,
+ *   there's no row to hold that state.
  * - Otherwise `{ ok: true }`.
  */
 export async function POST(
@@ -65,7 +65,7 @@ export async function POST(
       "owner_nudges.approve.rejected",
       { "http.status_code": 401 },
       async (span) => {
-        markSpanFailed(span, "Unauthorized — invalid or missing X-API-Key");
+        markSpanFailed(span, "Unauthorized: invalid or missing X-API-Key");
       },
     );
     return unauthorized;
@@ -99,10 +99,10 @@ export async function POST(
       );
     }
     // Best-effort bookkeeping, after the real Inngest-send work above has
-    // already succeeded — never allowed to fail this request (see
+    // already succeeded: never allowed to fail this request (see
     // markPendingOwnerDecisionRelayed's own doc comment). No matching row is
     // a real, expected case (e.g. a duplicate/late POST after the row was
-    // already resolved), not something to log as an error here — the helper
+    // already resolved), not something to log as an error here: the helper
     // itself already logs any actual write failure.
     await markPendingOwnerDecisionRelayed(correlationId);
     return NextResponse.json({ ok: true });

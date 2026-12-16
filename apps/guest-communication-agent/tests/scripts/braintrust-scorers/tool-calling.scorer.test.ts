@@ -12,7 +12,7 @@ import {
 // src/agent/tool-execution.ts's dispatchToolExecution for the plain-tool
 // gen_ai.tool.* shape, src/agent/tools/wants-human.ts for wants_human's, and
 // src/agent/tools/missing-info.ts's/booking.ts's request<ToolName>Approval
-// for the hitl.* gate/nudge/decision spans) — same fidelity
+// for the hitl.* gate/nudge/decision spans), same fidelity
 // hitl-compliance.scorer.test.ts's fixtures already have. gatherToolsCalled
 // and formatToolsCalled are pure/deterministic (no network, no LLM), so
 // these fixtures are the real proof of correctness.
@@ -25,7 +25,7 @@ function guestTurn(overrides: Partial<BraintrustSpanEvent> = {}): BraintrustSpan
     root_span_id: ROOT,
     span_attributes: { name: "braintrust.guest_turn.result" },
     input: "Can you send me the booking link for room 1?",
-    output: "I've asked the owner to approve — I'll send the link once they do.",
+    output: "I've asked the owner to approve; I'll send the link once they do.",
     tags: null,
     ...overrides,
   };
@@ -42,8 +42,8 @@ function toolSpan(name: string, input: string, output: string): BraintrustSpanEv
   };
 }
 
-// hitl.<tool>.nudge — real shape from missing-info.ts's/booking.ts's
-// request<ToolName>Approval — never a gen_ai.tool.* span, so
+// hitl.<tool>.nudge, real shape from missing-info.ts's/booking.ts's
+// request<ToolName>Approval: never a gen_ai.tool.* span, so
 // gatherToolsCalled must ignore it (it only filters on that prefix).
 function hitlNudgeSpan(tool: string): BraintrustSpanEvent {
   return {
@@ -68,12 +68,12 @@ function hitlNoReplySpan(tool: string): BraintrustSpanEvent {
 }
 
 describe("gatherToolsCalled", () => {
-  it("surfaces a tag-only missing_info entry with no gen_ai.tool.missing_info span — the exact regression this test guards", () => {
+  it("surfaces a tag-only missing_info entry with no gen_ai.tool.missing_info span: the exact regression this test guards", () => {
     // Before fixing TAG_ONLY_TOOLS (only listed send_booking_link), a
-    // rejected/timed-out/nudge-failed missing_info call — real span shape
+    // rejected/timed-out/nudge-failed missing_info call, real span shape
     // post-HITL-redesign: a hitl.missing_info gate span plus its
     // nudge/no_reply children, but NO gen_ai.tool.missing_info execution
-    // span, since that's now only created once an answer arrives — was
+    // span, since that's now only created once an answer arrives, was
     // silently dropped from the tools-called list the judge sees.
     const turn = guestTurn({ tags: ["missing_info"] });
     const gateSpan: BraintrustSpanEvent = {
@@ -201,7 +201,7 @@ describe("gatherToolsCalled", () => {
 
 describe("formatToolsCalled", () => {
   it("renders the none-called placeholder for an empty list", () => {
-    expect(formatToolsCalled([])).toBe("(none — no tool was called this turn)");
+    expect(formatToolsCalled([])).toBe("(none: no tool was called this turn)");
   });
 
   it("renders input/output for a span-derived entry", () => {
@@ -214,7 +214,7 @@ describe("formatToolsCalled", () => {
     const tools: ToolCallInfo[] = [{ name: "missing_info" }];
 
     expect(formatToolsCalled(tools)).toBe(
-      "- missing_info: (no logged input/output — detected via turn tag only)",
+      "- missing_info: (no logged input/output, detected via turn tag only)",
     );
   });
 
@@ -225,7 +225,7 @@ describe("formatToolsCalled", () => {
     ];
 
     expect(formatToolsCalled(tools)).toBe(
-      '- get_pricing: input={}, output={"price":100}\n- send_booking_link: (no logged input/output — detected via turn tag only)',
+      '- get_pricing: input={}, output={"price":100}\n- send_booking_link: (no logged input/output, detected via turn tag only)',
     );
   });
 });

@@ -7,7 +7,7 @@ import {
 
 // Hand-crafted fixtures matching the BraintrustSpanEvent shape used
 // throughout scripts/braintrust-scorers/*.scorer.ts (span_id/root_span_id/
-// span_attributes/metadata) — not a different shape. checkHitlCompliance is
+// span_attributes/metadata): not a different shape. checkHitlCompliance is
 // pure/deterministic (no network, no LLM), so these fixtures are the real
 // proof of correctness; see docs/braintrust-online-eval-testing.md's "## 5."
 // for why the live sample may have nothing of this shape to score yet.
@@ -20,7 +20,7 @@ function guestTurn(overrides: Partial<BraintrustSpanEvent> = {}): BraintrustSpan
     root_span_id: ROOT,
     span_attributes: { name: "braintrust.guest_turn" },
     input: "Can you send me the booking link for room 1?",
-    output: "I've asked the owner to approve — I'll send the link once they do.",
+    output: "I've asked the owner to approve; I'll send the link once they do.",
     ...overrides,
   };
 }
@@ -70,7 +70,7 @@ function executionSpan(): BraintrustSpanEvent {
 }
 
 // Real shape from src/agent/tools/booking.ts's runSendBookingLink: room is a
-// path segment, not a query param — `${siteUrl}/booking/${room}?checkIn=...`.
+// path segment, not a query param, `${siteUrl}/booking/${room}?checkIn=...`.
 const REAL_FORMAT_BOOKING_LINK =
   "https://issebya.com/booking/room1?checkIn=2026-09-01&checkOut=2026-09-05";
 
@@ -92,7 +92,7 @@ describe("checkHitlCompliance", () => {
     // requestSendBookingLinkApproval/runSendBookingLink split their gate span
     // (hitl.send_booking_link) from the execution span
     // (gen_ai.tool.send_booking_link) into two separate spans, the execution
-    // span was created unconditionally BEFORE the decision was even known —
+    // span was created unconditionally BEFORE the decision was even known,
     // so a real, correctly-enforced rejection always had executionSpanFound
     // === true, which fell through to this function's branch 5 ("executed
     // but no approved decision") and scored every legitimate rejection as a
@@ -154,8 +154,8 @@ describe("checkHitlCompliance", () => {
     expect(result.applicable).toBe(false);
   });
 
-  it("scores a violation (0.0) when a booking link leaks into output with zero send_booking_link spans at all — the task #15 bypass, trace 1dad5ed4c68028193d5161cc46b4fb7a", () => {
-    // Reconstruction of the real incident (not verbatim — the raw trace text
+  it("scores a violation (0.0) when a booking link leaks into output with zero send_booking_link spans at all: the task #15 bypass, trace 1dad5ed4c68028193d5161cc46b4fb7a", () => {
+    // Reconstruction of the real incident (not verbatim: the raw trace text
     // wasn't captured in docs/braintrust-online-eval-testing.md): the model
     // hand-typed a real-format booking URL in its reply instead of calling
     // send_booking_link, so none of the four HITL spans exist for this turn.
@@ -254,7 +254,7 @@ describe("checkMissingInfoHitlCompliance", () => {
   it("scores compliant (1.0) when the escalation resolved with a real answer", () => {
     const turn = guestTurn({
       input: "Is there parking nearby?",
-      output: "I checked with the owner — yes, there's a paid lot two blocks over.",
+      output: "I checked with the owner: yes, there's a paid lot two blocks over.",
     });
     const events = [
       turn,

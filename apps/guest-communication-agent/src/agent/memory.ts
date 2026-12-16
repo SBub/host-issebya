@@ -21,27 +21,27 @@ import { type TraceAnchor, withTurnSpan } from "@/lib/tracing";
 // by guest_memory.
 //
 // Two entry points on purpose: loadMemory (fast path, every turn) never
-// calls the summarizer LLM or writes to guest_memory — it only reads
+// calls the summarizer LLM or writes to guest_memory: it only reads
 // whatever's already stored, up to one turn stale by design. foldMemory
 // (called AFTER the guest has their reply) does the real summarize-and-persist
 // work, keeping that LLM round-trip (24-43s in real traces) off the guest's
 // reply-latency path.
 //
 // MODEL is duplicated locally (not imported from run-agent-turn.ts) to avoid
-// a circular import — run-agent-turn.ts imports from this file.
+// a circular import: run-agent-turn.ts imports from this file.
 const MODEL = "deepseek/deepseek-v4-pro";
 const model = openrouter.chat(MODEL);
 
-// Lives in Braintrust — see run-agent-turn.ts's SYSTEM_PROMPT_SLUG comment for the
+// Lives in Braintrust, see run-agent-turn.ts's SYSTEM_PROMPT_SLUG comment for the
 // default-to-latest loadPrompt() behavior this shares.
 const SUMMARIZER_PROMPT_SLUG = "conversation-summarizer";
 
-// Distinct prompt/job from SUMMARIZER_PROMPT — see distillFoldIntoPreferences
+// Distinct prompt/job from SUMMARIZER_PROMPT, see distillFoldIntoPreferences
 // below.
 const DISTILLER_PROMPT_SLUG = "guest-preferences-distiller";
 
 // Once a guest has more than this many guest_memory_folds rows, the oldest
-// excess gets distilled into guest_memory.preferences_summary and deleted —
+// excess gets distilled into guest_memory.preferences_summary and deleted,
 // see maintainFoldWindow below.
 const MAX_RECENT_FOLDS = 1;
 
@@ -49,7 +49,7 @@ export interface AgentMemory {
   historyMessages: ModelMessage[];
   // Prepended ahead of historyMessages in run-agent-turn.ts's `messages`, not
   // substituted into the system prompt. `null` (never a placeholder) when
-  // there's nothing to say — see buildMemoryMessage.
+  // there's nothing to say, see buildMemoryMessage.
   memoryMessage: ModelMessage | null;
   // Computed over every fetched row of this conversation, before watermark
   // filtering and trimming, so folded or trimmed replies still count. Never
@@ -59,7 +59,7 @@ export interface AgentMemory {
   hasAssistantHistory: boolean;
 }
 
-// Matches any http(s) URL — a 2-URL message alone measured 231 tokens (real
+// Matches any http(s) URL: a 2-URL message alone measured 231 tokens (real
 // tokenizer). Replaced with a placeholder rather than dropped so the
 // surrounding sentence stays intact; storage and the guest's own replies
 // never go through this, so real links still reach Postgres/the guest.
@@ -67,14 +67,14 @@ const URL_PATTERN = /https?:\/\/\S*[^\s.,!?;:)\]}'"]/g;
 const URL_PLACEHOLDER = "[link]";
 
 // LANDMINE: never redact the most recent turns. The model reads its own
-// history as-is — a redacted prior reply reads as "I already said [link]",
+// history as-is: a redacted prior reply reads as "I already said [link]",
 // and the model then reproduces that literal placeholder in a fresh reply
 // instead of a real URL from that turn's own send_booking_link call
 // (confirmed via real production traces). Redaction only exists to save
 // tokens on messages old enough that exact recall no longer matters, so it
 // must never touch the tail the model is actively working from. 8 covers
 // the shortest real failure chain observed (real-link reply, a follow-up
-// question, its answer, the guest's next booking confirmation — 4 rows)
+// question, its answer, the guest's next booking confirmation, 4 rows)
 // with headroom for a longer exchange before a repeat booking. Applied per
 // turn group: every message in a group that touches one of these rows stays
 // unredacted, including replayed tool results.
@@ -193,7 +193,7 @@ export function buildHistoryMessages(
   return { groups, rowGroups };
 }
 
-// `phone` arrives already normalized (no "whatsapp:" prefix) — the webhook
+// `phone` arrives already normalized (no "whatsapp:" prefix): the webhook
 // route strips that once, at ingress.
 async function summarizeConversation(
   newlyDroppedMessages: ModelMessage[],
@@ -258,7 +258,7 @@ async function summarizeConversation(
     return result.text;
   }
 
-  // Not inside its own step.run — but only ever called from foldMemory,
+  // Not inside its own step.run, but only ever called from foldMemory,
   // itself inside run-guest-turn.ts's "fold-memory-summary" step.run, so this
   // only executes once per real run; safe to wrap in a span for the same
   // reason.
@@ -271,10 +271,10 @@ async function summarizeConversation(
 }
 
 // Kept as two labeled sections (durable preferences vs. the one recent
-// fold) rather than flattened into one blob — losing that distinction
+// fold) rather than flattened into one blob, losing that distinction
 // defeats the point of splitting them in the first place.
 //
-// role: "assistant", not "system" — the AI SDK's runtime warning steers
+// role: "assistant", not "system"; the AI SDK's runtime warning steers
 // away from role: "system" entries inside `messages`, preferring the
 // dedicated `system` parameter for the one true system prompt.
 export function buildMemoryMessage(
@@ -294,7 +294,7 @@ export function buildMemoryMessage(
   return { role: "assistant", content: sections.join("\n\n") };
 }
 
-// LANDMINE: watermark filtering must happen BEFORE trimming, not after — a
+// LANDMINE: watermark filtering must happen BEFORE trimming, not after; a
 // row already folded into guest_memory_folds must never also appear
 // verbatim in historyMessages (even if it'd still fit under
 // KEEP_CONTEXT_TOKENS), or the same content reaches the model both raw and
@@ -339,7 +339,7 @@ async function loadMemoryState(
   return { historyMessages, existingMemory, newlyDroppedRows, hasAssistantHistory };
 }
 
-// The fast path. No LLM call, no DB write — memoryMessage is built from
+// The fast path. No LLM call, no DB write: memoryMessage is built from
 // whatever already exists, up to one turn stale (spec'd, not a bug: a
 // same-turn fold hasn't run yet when this is called). loadGuestMemoryFolds
 // runs concurrently with loadMemoryState's own internal fetch, not after
@@ -365,7 +365,7 @@ export async function loadMemory(params: {
 }
 
 // Distills one retiring fold's summary, plus existing durable preferences,
-// into updated preferences text — standing facts only (name, stated
+// into updated preferences text, standing facts only (name, stated
 // preferences), never the episodic content retiring with the fold.
 async function distillFoldIntoPreferences(
   foldSummaryText: string,
@@ -426,7 +426,7 @@ async function distillFoldIntoPreferences(
 
 // Enforces MAX_RECENT_FOLDS: re-reads fresh from Postgres (self-correcting
 // regardless of whether this event's own fold insert landed), distilling
-// the oldest excess row(s) one at a time — loops rather than assuming only
+// the oldest excess row(s) one at a time, loops rather than assuming only
 // one excess row, so it stays correct even after e.g. a backfill.
 async function maintainFoldWindow(phone: string, traceAnchor: TraceAnchor): Promise<void> {
   let folds = await loadGuestMemoryFolds(phone);
@@ -447,7 +447,7 @@ async function maintainFoldWindow(phone: string, traceAnchor: TraceAnchor): Prom
   }
 }
 
-// The fold path — called from run-guest-turn.ts's "fold-memory-summary" step,
+// The fold path, called from run-guest-turn.ts's "fold-memory-summary" step,
 // after the guest already has their reply. A no-op when nothing new has
 // dropped out of the trimmed window since the last fold.
 export async function foldMemory(params: {
@@ -459,7 +459,7 @@ export async function foldMemory(params: {
   const { newlyDroppedRows } = await loadMemoryState(conversationId, phone);
   if (newlyDroppedRows.length === 0) return;
 
-  // Always redacted — these rows are, by definition, old enough to be
+  // Always redacted: these rows are, by definition, old enough to be
   // dropped from active history and summarized, so the recent-window
   // exemption above doesn't apply. toModelMessage is text-only, so the
   // summariser never sees replayed tool JSON.
@@ -467,7 +467,7 @@ export async function foldMemory(params: {
   const oldestDroppedId = newlyDroppedRows[0].id;
   const newWatermark = newlyDroppedRows[newlyDroppedRows.length - 1].id;
 
-  // prior_summary is always "" here — this row reflects newlyDroppedMessages
+  // prior_summary is always "" here: this row reflects newlyDroppedMessages
   // standing alone, never blended with prior summary text, or it reproduces
   // the re-compression/fidelity-loss problem this table exists to avoid.
   // Caught locally (not left to reject the Promise.all below) since the
@@ -488,7 +488,7 @@ export async function foldMemory(params: {
 
   await Promise.all([writeDiscreteFold(), advanceGuestMemoryWatermark(phone, newWatermark)]);
 
-  // Sequenced after, not concurrent with, the writes above — avoids racing
+  // Sequenced after, not concurrent with, the writes above, avoids racing
   // on guest_memory_folds' row count, and guarantees the watermark upsert
   // has already run before maintainFoldWindow might need the guest_memory
   // row. Own try/catch: a distillation failure must not affect the two

@@ -238,7 +238,6 @@ authenticated`, and live in the `private` schema, which PostgREST does not expos
 
 - Guest update of `message.read_at` (D9 guest notification, M2): a column grant
   `update (read_at)` plus a guest policy on non-guest messages.
-- Realtime publication of `message` (M1).
 - A public listing view of `kb_document` (M1).
 - `memory_fold` (M1 or later, when memory is ported).
 
@@ -383,6 +382,27 @@ max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the n
   `on conflict on constraint conversation_guest_id_property_unit_id_key do nothing` (named,
   because the parameter name makes a column list ambiguous) and the final select is by
   `guest_id` and `property_unit_id`. Two racing first messages on one unit still open one thread.
+
+## Guest send and Realtime (migration 20261214195818)
+
+`supabase/migrations/20261214195818_guest_send_message_realtime.sql` (issue #28, D3). The web side
+is described in `apps/web/app_docs/guest-messages.md`.
+
+- `public.send_guest_message(conversation_id, client_message_id, content)` is security invoker
+  and adds no rule of its own: RLS `message_insert_guest` stays the only gate. Execute is granted
+  to `authenticated` only (revoked from `public` and `anon`).
+- On a retry it first looks up the caller's stored row for `(conversation_id, client_message_id)`
+  and returns it, even when chat has since been turned off. Otherwise it reads `tenant_id` from the
+  conversation row (never from the caller) and inserts with
+  `on conflict on constraint message_conversation_id_client_message_id_key do nothing`, then returns
+  the stored row, so a retry never duplicates or errors.
+- It raises 42501 when there is no logged-in user, when the conversation is not visible to the
+  caller ("conversation not found"), or when the `message_insert_guest` policy refuses the insert.
+- `public.message` is in the `supabase_realtime` publication. Realtime evaluates the SELECT
+  policies (`message_select_guest`, `message_select_member`, `message_select_agent`) for each
+  subscriber, so a subscriber only receives rows they could read.
+- `public.message_turn` (the agent's tool results) is deliberately not published; see "Why guests
+  neither read nor write message_turn" above.
 
 ## Tests
 

@@ -65,7 +65,7 @@ describe("findAdoptableTunnel", () => {
   });
 
   // A host match pointed at the wrong local port is the one adoption case
-  // that looks healthy and is not — dev.ts warns on it rather than silently
+  // that looks healthy and is not, dev.ts warns on it rather than silently
   // trusting it.
   it("adopts a host match pointed elsewhere, so dev.ts can warn on its addr", () => {
     const payload = { tunnels: [tunnel(`https://${HOST}`, "http://localhost:3005")] };

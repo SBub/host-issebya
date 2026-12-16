@@ -6,7 +6,7 @@ Towels are provided.
 
 ## Coffee machine
 
-A Nespresso-compatible coffee machine is available in the shared kitchen — it is not an in-room amenity.
+A Nespresso-compatible coffee machine is available in the shared kitchen: it is not an in-room amenity.
 
 ## Air conditioning
 
