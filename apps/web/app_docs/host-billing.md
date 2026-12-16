@@ -1,5 +1,9 @@
 # Host billing: a Stripe subscription sets the tenant plan
 
+**Specifications:**
+
+- specs/issue-60-adw-2e804397-sdlc_planner-stripe-billing-tenant-plan.md
+
 Issue #60 (M2.4). Design: `docs/design/multi-tenant.md` D2, D4 and D8.
 
 ## Overview

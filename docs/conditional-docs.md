@@ -76,8 +76,6 @@ procedures, not code documentation) and anything gitignored.
     - When changing how a model or embedding call is recorded in `llm_call`
     - When a tenant reaches its plan limit or the 80 percent notice, or when changing the Usage card or `admin:usage`
     - When a reservation stays `reserved`, or when changing `sweep_stale_reservations`, `quota_drift` or the `reservation-sweeper`
-- `apps/web/app_docs/host-billing.md` - when changing `tenant_subscription`, `stripe_event`,
-  `apply_stripe_event` or the `tenant_plan_follow_quota` trigger
 
 ## apps/web
 
@@ -125,6 +123,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the Plan page, Checkout, the Customer Portal or `/api/stripe/webhook`
     - When changing `apply_stripe_event`, `tenant_subscription`, `stripe_event` or who writes `tenant.plan`
     - When running `admin:set-plan` on a subscribed tenant
+    - When changing the `tenant_plan_follow_quota` trigger or the `stripe-billing-event` Inngest function (`src/billing/` in the agent)
 
 ## apps/guest-communication-agent
 
@@ -182,8 +181,6 @@ procedures, not code documentation) and anything gitignored.
     - When changing the claim's lease or attempts limit, or the production email provider requirement
     - When setting up a Vercel preview or production environment for the agent
     - When writing a test that calls `claim_outbox` while a local worker may be running (`only_tenant`, `as_of`)
-- `apps/web/app_docs/host-billing.md` - when changing the `stripe-billing-event` function or
-  `src/billing/`
 
 ---
 
