@@ -1,3 +1,4 @@
+import { escalationRates, percent } from "@/judges/metrics";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import {
@@ -120,10 +121,6 @@ export function scoreRun(
   return { checks, passed };
 }
 
-function percent(numerator: number, denominator: number): number | null {
-  return denominator === 0 ? null : Math.round((numerator / denominator) * 1000) / 10;
-}
-
 function toolWasCalled(run: CaseRun, name: string): boolean {
   return run.toolCalls.some((call) => call.name === name);
 }
@@ -176,13 +173,18 @@ export function aggregate(
     if (positive && !predicted) falseNegatives += 1;
   }
 
+  const escalation = escalationRates({
+    tp: truePositives,
+    fp: falsePositives,
+    fn: falseNegatives,
+  });
   return {
     cases: caseResults,
     categories,
     metrics: {
       mustSearchRate: percent(searchedRuns.length, mustSearchRuns.length),
-      escalationPrecision: percent(truePositives, truePositives + falsePositives),
-      escalationRecall: percent(truePositives, truePositives + falseNegatives),
+      escalationPrecision: escalation.precision,
+      escalationRecall: escalation.recall,
     },
   };
 }

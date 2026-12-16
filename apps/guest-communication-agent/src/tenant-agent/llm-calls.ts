@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // What we pay (issue #59, D8): one llm_call row per model or embedding call, failed calls and
 // retries included, written by the step that made the call (agent token, RLS decides).
 
-type LlmPurpose = "guest_reply" | "embedding";
+// eval_judge: an online eval judge call, platform cost, never charged to the tenant (issue #93).
+type LlmPurpose = "guest_reply" | "embedding" | "eval_judge";
 
 type LlmCallStatus = "ok" | "error" | "timeout";
 
@@ -33,13 +34,16 @@ export function llmCallError(error: unknown): string {
   return (message || "unknown error").slice(0, ERROR_MAX);
 }
 
-// Without returning: the agent token may insert llm_call rows but not read them back.
+// Without returning: the agent token may insert llm_call rows but not read them back. A caller that
+// needs the row id passes its own.
 export async function insertLlmCall(
   client: SupabaseClient,
   tenantId: string,
   record: LlmCallRecord,
+  id?: string,
 ): Promise<void> {
   const { error } = await client.from("llm_call").insert({
+    ...(id ? { id } : {}),
     tenant_id: tenantId,
     conversation_id: record.conversationId,
     run_id: record.runId,

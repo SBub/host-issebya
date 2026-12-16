@@ -1,10 +1,11 @@
 import { parseArgs } from "node:util";
+import { DEFAULT_JUDGE_MODEL } from "@/judges/groundedness";
 import { createGenerateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { CASES } from "./cases";
 import { createCachedEmbedText, keywordEmbedText } from "./embedding";
 import { installEvalTracer } from "./eval-tracer";
 import { FIXTURES } from "./fixtures";
-import { createJudge, DEFAULT_JUDGE_MODEL } from "./judge";
+import { createJudge } from "./judge";
 import {
   BASELINE_PATH,
   baselineFromReport,

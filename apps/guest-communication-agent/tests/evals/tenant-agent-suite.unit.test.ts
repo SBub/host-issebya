@@ -3,13 +3,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { factsBlock } from "@/judges/inputs";
 import { CASES } from "../../evals/tenant-agent/cases";
 import { keywordEmbedding, keywordEmbedText } from "../../evals/tenant-agent/embedding";
 import { installEvalTracer } from "../../evals/tenant-agent/eval-tracer";
 import { cosineSimilarity, findUnit, unitFacts } from "../../evals/tenant-agent/fixture-store";
 import { FIXTURES } from "../../evals/tenant-agent/fixtures";
 import { formatReport, writeReport } from "../../evals/tenant-agent/report";
-import { EVAL_NOW, factsBlock, runSuite, validateCases } from "../../evals/tenant-agent/runner";
+import { EVAL_NOW, runSuite, validateCases } from "../../evals/tenant-agent/runner";
 import { compareToBaseline, scoreRun } from "../../evals/tenant-agent/scoring";
 import {
   CATEGORIES,

@@ -23,14 +23,25 @@ function planPrice(plan: string): number {
   return (PLAN_PRICE_USD as Record<string, number>)[plan] ?? 0;
 }
 
+export interface UsageCall {
+  tenant_id: string;
+  cost_usd: number | string | null;
+  purpose?: string;
+}
+
+// Online eval judge calls are platform cost, never a tenant's (issue #93).
+const PLATFORM_PURPOSES = new Set(["eval_judge"]);
+
 // A missing cost (OpenRouter returned none) counts as 0.
 export function summarizeUsage(
   tenants: UsageTenant[],
   charged: { tenant_id: string }[],
-  calls: { tenant_id: string; cost_usd: number | string | null }[],
+  calls: UsageCall[],
 ): UsageRow[] {
   return tenants.map((tenant) => {
-    const tenantCalls = calls.filter((call) => call.tenant_id === tenant.id);
+    const tenantCalls = calls.filter(
+      (call) => call.tenant_id === tenant.id && !PLATFORM_PURPOSES.has(call.purpose ?? ""),
+    );
     const costUsd = tenantCalls.reduce((sum, call) => sum + (Number(call.cost_usd) || 0), 0);
     return {
       tenant: tenant.name,

@@ -60,6 +60,17 @@ describe("summarizeUsage", () => {
     ]);
   });
 
+  it("leaves eval_judge calls out of a tenant's calls, cost and margin", () => {
+    const charged = [{ tenant_id: "a" }];
+    const calls = [{ tenant_id: "a", cost_usd: 0.5, purpose: "guest_reply" }];
+    const withJudge = summarizeUsage(tenants, charged, [
+      ...calls,
+      { tenant_id: "a", cost_usd: 0.2, purpose: "eval_judge" },
+    ]);
+    expect(withJudge).toEqual(summarizeUsage(tenants, charged, calls));
+    expect(withJudge[0]).toMatchObject({ llmCalls: 1, costUsd: 0.5 });
+  });
+
   it("formats one aligned line per tenant under a header", () => {
     const table = formatUsageTable(summarizeUsage(tenants, [], []));
     const lines = table.split("\n");

@@ -4,6 +4,8 @@ import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
 import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
+import { onlineEvalSamplerFunction } from "@/online-evals/sampler";
+import { onlineEvalScoreFunction } from "@/online-evals/score-reply";
 import { outboxWorkerFunction } from "@/outbox/outbox-worker";
 import { embedKbEntryFunction } from "@/tenant-agent/embed-kb-entry";
 import { guestReplyFunction } from "@/tenant-agent/guest-reply";
@@ -30,6 +32,8 @@ const {
     kbEmbeddingSweeperFunction,
     outboxWorkerFunction,
     stripeBillingEventFunction,
+    onlineEvalSamplerFunction,
+    onlineEvalScoreFunction,
   ],
 });
 

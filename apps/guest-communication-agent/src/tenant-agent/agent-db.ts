@@ -102,6 +102,68 @@ export function failOn(error: { message: string } | null, what: string): void {
   }
 }
 
+// The unit and property facts of a conversation, read under the caller's RLS (a conversation token).
+export async function readUnitFacts(
+  db: SupabaseClient,
+  conversationId: string,
+): Promise<UnitFacts> {
+  const conversation = await db
+    .from("conversation")
+    .select("property_id, property_unit_id")
+    .eq("id", conversationId)
+    .single();
+  failOn(conversation.error, "reading the conversation");
+  const { property_id: propertyId, property_unit_id: unitId } = conversation.data as {
+    property_id: string;
+    property_unit_id: string | null;
+  };
+  if (!unitId) {
+    throw new Error("[tenant-agent] the conversation has no unit");
+  }
+
+  const [unit, property] = await Promise.all([
+    db
+      .from("property_unit")
+      .select(
+        "name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules",
+      )
+      .eq("id", unitId)
+      .single(),
+    db.from("property").select("name, timezone").eq("id", propertyId).single(),
+  ]);
+  failOn(unit.error, "reading the unit");
+  failOn(property.error, "reading the property");
+
+  const u = unit.data as {
+    name: string;
+    type: string;
+    description: string | null;
+    max_guests: number;
+    nightly_price_cents: number;
+    currency: string;
+    check_in_time: string | null;
+    check_out_time: string | null;
+    amenities: string[] | null;
+    house_rules: string | null;
+  };
+  const p = property.data as { name: string; timezone: string };
+
+  return {
+    unitName: u.name,
+    unitType: u.type,
+    description: u.description,
+    maxGuests: u.max_guests,
+    nightlyPriceCents: u.nightly_price_cents,
+    currency: u.currency,
+    checkInTime: u.check_in_time,
+    checkOutTime: u.check_out_time,
+    amenities: u.amenities ?? [],
+    houseRules: u.house_rules,
+    propertyName: p.name,
+    timezone: p.timezone,
+  };
+}
+
 export function createAgentStore(
   ids: AgentTokenIds,
   key: AgentSigningKey,
@@ -172,30 +234,8 @@ export function createAgentStore(
 
   async function load(): Promise<ReplyContext> {
     const db = client();
-
-    const conversation = await db
-      .from("conversation")
-      .select("property_id, property_unit_id")
-      .eq("id", ids.conversationId)
-      .single();
-    failOn(conversation.error, "reading the conversation");
-    const { property_id: propertyId, property_unit_id: unitId } = conversation.data as {
-      property_id: string;
-      property_unit_id: string | null;
-    };
-    if (!unitId) {
-      throw new Error("[tenant-agent] the conversation has no unit");
-    }
-
-    const [unit, property, thread] = await Promise.all([
-      db
-        .from("property_unit")
-        .select(
-          "name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules",
-        )
-        .eq("id", unitId)
-        .single(),
-      db.from("property").select("name, timezone").eq("id", propertyId).single(),
+    const [facts, thread] = await Promise.all([
+      readUnitFacts(db, ids.conversationId),
       db
         .from("message")
         .select("role, content, created_at")
@@ -204,41 +244,8 @@ export function createAgentStore(
         .order("id", { ascending: false })
         .limit(THREAD_LIMIT),
     ]);
-    failOn(unit.error, "reading the unit");
-    failOn(property.error, "reading the property");
     failOn(thread.error, "reading the thread");
-
-    const u = unit.data as {
-      name: string;
-      type: string;
-      description: string | null;
-      max_guests: number;
-      nightly_price_cents: number;
-      currency: string;
-      check_in_time: string | null;
-      check_out_time: string | null;
-      amenities: string[] | null;
-      house_rules: string | null;
-    };
-    const p = property.data as { name: string; timezone: string };
-
-    return {
-      facts: {
-        unitName: u.name,
-        unitType: u.type,
-        description: u.description,
-        maxGuests: u.max_guests,
-        nightlyPriceCents: u.nightly_price_cents,
-        currency: u.currency,
-        checkInTime: u.check_in_time,
-        checkOutTime: u.check_out_time,
-        amenities: u.amenities ?? [],
-        houseRules: u.house_rules,
-        propertyName: p.name,
-        timezone: p.timezone,
-      },
-      messages: [...((thread.data ?? []) as ThreadRow[])].reverse(),
-    };
+    return { facts, messages: [...((thread.data ?? []) as ThreadRow[])].reverse() };
   }
 
   async function saveReply(
