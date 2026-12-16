@@ -13,6 +13,11 @@ vi.mock("@/app/dashboard/units/actions", () => ({
   updateUnitAction: vi.fn(),
   deleteUnitAction: vi.fn(),
 }));
+vi.mock("@/app/dashboard/units/[unitId]/calendars/actions", () => ({
+  addIcalFeedAction: vi.fn(),
+  removeIcalFeedAction: vi.fn(),
+  syncIcalFeedNowAction: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -24,8 +29,30 @@ vi.mock("next/navigation", () => ({
 
 const { default: UnitPage } = await import("@/app/dashboard/units/[unitId]/page");
 
-async function render(role: "owner" | "staff", unitId = UNIT_ID): Promise<string> {
+const FEED_ID = "00000000-0000-0000-0009-00000000000a";
+
+const feedRows = [
+  {
+    id: FEED_ID,
+    source: "airbnb",
+    url: "https://www.airbnb.com/calendar/ical/123.ics?s=secret-token",
+    last_synced_at: "2026-12-16T10:15:00+00:00",
+    last_success_at: "2026-12-15T10:15:00+00:00",
+    last_error: "The calendar answered with HTTP 500.",
+    consecutive_failures: 3,
+  },
+];
+const blockedRows = [{ ical_feed_id: FEED_ID, start_date: "2026-12-20", end_date: "2026-12-23" }];
+
+async function render(
+  role: "owner" | "staff",
+  unitId = UNIT_ID,
+  calendars: { feeds: unknown[]; blocked: unknown[] } = { feeds: feedRows, blocked: blockedRows },
+): Promise<string> {
   state.client = fakeSupabase((call) => {
+    if (call.table === "property") return ok({ timezone: "Europe/Lisbon" });
+    if (call.table === "ical_feed") return ok(calendars.feeds);
+    if (call.table === "blocked_date") return ok(calendars.blocked);
     if (call.table === "tenant_member") return ok([{ tenant_id: TENANT_ID, role }]);
     if (call.table === "property_unit") {
       return ok({
@@ -70,6 +97,30 @@ describe("/dashboard/units/[unitId]", () => {
     expect(html).toContain("Save unit");
     expect(html).not.toContain(UNIT_DELETE_CONFIRM_TEXT);
     expect(html).not.toContain("Yes, delete this unit");
+  });
+
+  it("shows the calendars with host, last sync, last error and blocked ranges, never the URL path", async () => {
+    for (const role of ["owner", "staff"] as const) {
+      const html = await render(role);
+      expect(html).toContain("Calendars");
+      expect(html).toContain("Link calendar");
+      expect(html).toContain("Airbnb");
+      expect(html).toContain("www.airbnb.com");
+      expect(html).not.toContain("secret-token");
+      expect(html).not.toContain("/calendar/ical");
+      expect(html).toContain("Last synced: 16 Dec 2026, 10:15");
+      expect(html).toContain("Last error: The calendar answered with HTTP 500.");
+      expect(html).toContain("Sync now");
+      expect(html).toContain("Remove");
+      expect(html).toContain("Blocked dates (next 90 days)");
+      expect(html).toContain("2026-12-20 to 2026-12-23 (checkout), Airbnb");
+    }
+  });
+
+  it("says when no calendar is linked and nothing is blocked", async () => {
+    const html = await render("owner", UNIT_ID, { feeds: [], blocked: [] });
+    expect(html).toContain("No calendar linked yet.");
+    expect(html).toContain("No blocked dates in the next 90 days.");
   });
 
   it("is a 404 for an invalid id", async () => {

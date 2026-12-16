@@ -1,0 +1,184 @@
+import { describe, expect, it, vi } from "vitest";
+import type { FetchResult } from "@/ical/fetch-feed";
+import type { FeedForSync } from "@/ical/ical-db";
+import { type FeedSyncDeps, runFeedSync } from "@/ical/ical-feed-sync";
+import { contentHash } from "@/ical/sync-decision";
+
+const FEED_ID = "00000000-0000-0000-0009-00000000000a";
+const URL_WITH_TOKEN = "https://www.airbnb.com/calendar/ical/1.ics?s=secret-token";
+
+const feed: FeedForSync = {
+  id: FEED_ID,
+  source: "airbnb",
+  url: URL_WITH_TOKEN,
+  etag: '"e1"',
+  contentHash: "old-hash",
+  consecutiveFailures: 1,
+  consecutiveEmpty: 0,
+  timeZone: "Europe/Lisbon",
+  hasBlockedDates: true,
+};
+
+const CALENDAR = [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "BEGIN:VEVENT",
+  "UID:u1@airbnb.com",
+  "DTSTART;VALUE=DATE:20270102",
+  "DTEND;VALUE=DATE:20270105",
+  "SUMMARY:Reserved",
+  "END:VEVENT",
+  "END:VCALENDAR",
+].join("\r\n");
+const EMPTY = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR";
+
+function fakeDeps(fetched: FetchResult, overrides: Partial<FeedSyncDeps> = {}) {
+  const lines: string[] = [];
+  const steps: string[] = [];
+  const deps = {
+    loadFeed: vi.fn(async (): Promise<FeedForSync | null> => feed),
+    fetch: vi.fn(async () => fetched),
+    now: () => new Date("2026-12-16T12:00:00Z"),
+    syncBlockedDates: vi.fn(async () => undefined),
+    markIcalUnchanged: vi.fn(async () => undefined),
+    recordIcalEmptyHold: vi.fn(async () => undefined),
+    recordIcalFetchFailure: vi.fn(async () => undefined),
+    run: async <T>(id: string, fn: () => Promise<T>) => {
+      steps.push(id);
+      return fn();
+    },
+    log: (line: string) => lines.push(line),
+    ...overrides,
+  };
+  return { deps, lines, steps };
+}
+
+function writes(deps: ReturnType<typeof fakeDeps>["deps"]) {
+  return {
+    sync: vi.mocked(deps.syncBlockedDates).mock.calls.length,
+    unchanged: vi.mocked(deps.markIcalUnchanged).mock.calls.length,
+    hold: vi.mocked(deps.recordIcalEmptyHold).mock.calls.length,
+    failure: vi.mocked(deps.recordIcalFetchFailure).mock.calls.length,
+  };
+}
+
+describe("runFeedSync", () => {
+  it("applies a normal fetch", async () => {
+    const { deps, lines, steps } = fakeDeps({ kind: "ok", body: CALENDAR, etag: '"e2"' });
+    await expect(runFeedSync(FEED_ID, deps)).resolves.toEqual({
+      status: "done",
+      action: "apply",
+      events: 1,
+    });
+    expect(deps.fetch).toHaveBeenCalledWith(URL_WITH_TOKEN, '"e1"');
+    expect(deps.syncBlockedDates).toHaveBeenCalledWith(
+      FEED_ID,
+      [{ uid: "u1@airbnb.com", start: "2027-01-02", end: "2027-01-05" }],
+      '"e2"',
+      contentHash(CALENDAR),
+    );
+    expect(writes(deps)).toEqual({ sync: 1, unchanged: 0, hold: 0, failure: 0 });
+    expect(steps).toEqual(["fetch-and-parse", "record-apply"]);
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0$/,
+      ),
+    ]);
+  });
+
+  it("records a fetch error with the backoff of the next failure count, never syncing", async () => {
+    const { deps } = fakeDeps({ kind: "error", message: "The calendar could not be reached." });
+    await runFeedSync(FEED_ID, deps);
+    expect(deps.recordIcalFetchFailure).toHaveBeenCalledWith(
+      FEED_ID,
+      "The calendar could not be reached.",
+      30,
+    );
+    expect(writes(deps)).toEqual({ sync: 0, unchanged: 0, hold: 0, failure: 1 });
+  });
+
+  it("records a parse error as a failure", async () => {
+    const { deps } = fakeDeps({ kind: "ok", body: "<html>login</html>", etag: null });
+    await runFeedSync(FEED_ID, deps);
+    expect(deps.recordIcalFetchFailure).toHaveBeenCalledWith(
+      FEED_ID,
+      "The calendar file could not be read.",
+      30,
+    );
+    expect(writes(deps)).toEqual({ sync: 0, unchanged: 0, hold: 0, failure: 1 });
+  });
+
+  it("marks a 304 unchanged only", async () => {
+    const { deps } = fakeDeps({ kind: "not_modified" });
+    await runFeedSync(FEED_ID, deps);
+    expect(deps.markIcalUnchanged).toHaveBeenCalledWith(FEED_ID);
+    expect(writes(deps)).toEqual({ sync: 0, unchanged: 1, hold: 0, failure: 0 });
+  });
+
+  it("marks the same content hash unchanged without parsing it", async () => {
+    const { deps } = fakeDeps(
+      { kind: "ok", body: "not even a calendar", etag: '"e9"' },
+      {
+        loadFeed: vi.fn(async () => ({ ...feed, contentHash: contentHash("not even a calendar") })),
+      },
+    );
+    await runFeedSync(FEED_ID, deps);
+    expect(writes(deps)).toEqual({ sync: 0, unchanged: 1, hold: 0, failure: 0 });
+  });
+
+  it("holds a suspicious empty fetch, applies it the third time", async () => {
+    const held = fakeDeps({ kind: "ok", body: EMPTY, etag: null });
+    await runFeedSync(FEED_ID, held.deps);
+    expect(writes(held.deps)).toEqual({ sync: 0, unchanged: 0, hold: 1, failure: 0 });
+
+    const third = fakeDeps(
+      { kind: "ok", body: EMPTY, etag: null },
+      { loadFeed: vi.fn(async () => ({ ...feed, consecutiveEmpty: 2 })) },
+    );
+    await runFeedSync(FEED_ID, third.deps);
+    expect(third.deps.syncBlockedDates).toHaveBeenCalledWith(FEED_ID, [], null, contentHash(EMPTY));
+    expect(writes(third.deps)).toEqual({ sync: 1, unchanged: 0, hold: 0, failure: 0 });
+  });
+
+  it("does nothing for a removed feed", async () => {
+    const { deps, lines } = fakeDeps(
+      { kind: "not_modified" },
+      { loadFeed: vi.fn(async () => null) },
+    );
+    await expect(runFeedSync(FEED_ID, deps)).resolves.toEqual({
+      status: "skipped",
+      reason: "feed_gone",
+    });
+    expect(deps.fetch).not.toHaveBeenCalled();
+    expect(writes(deps)).toEqual({ sync: 0, unchanged: 0, hold: 0, failure: 0 });
+    expect(lines).toEqual([]);
+  });
+
+  it("lets a database error propagate so Inngest retries", async () => {
+    const { deps } = fakeDeps(
+      { kind: "not_modified" },
+      {
+        markIcalUnchanged: vi.fn(async () => {
+          throw new Error("[ical] mark_ical_unchanged failed: timeout");
+        }),
+      },
+    );
+    await expect(runFeedSync(FEED_ID, deps)).rejects.toThrow("mark_ical_unchanged failed");
+  });
+
+  it("never logs the feed URL or its token", async () => {
+    const outcomes: FetchResult[] = [
+      { kind: "ok", body: CALENDAR, etag: null },
+      { kind: "error", message: "The calendar answered with HTTP 500." },
+      { kind: "not_modified" },
+    ];
+    for (const fetched of outcomes) {
+      const { deps, lines } = fakeDeps(fetched);
+      await runFeedSync(FEED_ID, deps);
+      for (const line of lines) {
+        expect(line).not.toContain("secret-token");
+        expect(line).not.toContain("/calendar/");
+      }
+    }
+  });
+});

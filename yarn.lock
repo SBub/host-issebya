@@ -6658,6 +6658,7 @@ __metadata:
     eslint-plugin-no-secrets: "npm:^2.3.3"
     eslint-plugin-security: "npm:^4.0.0"
     gpt-tokenizer: "npm:^4.0.0"
+    ical.js: "npm:^2.2.1"
     inngest: "npm:^4.15.0"
     inngest-cli: "npm:^1.41.1"
     next: "npm:^16.2.1"
@@ -6814,6 +6815,13 @@ __metadata:
     agent-base: "npm:^7.1.2"
     debug: "npm:4"
   checksum: 10c0/f729219bc735edb621fa30e6e84e60ee5d00802b8247aac0d7b79b0bd6d4b3294737a337b93b86a0bd9e68099d031858a39260c976dc14cdbba238ba1f8779ac
+  languageName: node
+  linkType: hard
+
+"ical.js@npm:^2.2.1":
+  version: 2.2.1
+  resolution: "ical.js@npm:2.2.1"
+  checksum: 10c0/f08e896d613fe7dc737ca2cc5254b5413586c6f2d4c90568cdf077eff757051f8443d3b8705548e3dd7c3771e26aa3fdf7a2534b763242a9cf90a4150efefd85
   languageName: node
   linkType: hard
 

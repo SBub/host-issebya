@@ -24,6 +24,19 @@ export interface HostQuotaContext {
   overagePercent: number;
 }
 
+export interface HostIcalFeedFailingContext {
+  recipients: string[];
+  tenantName: string;
+  unitId: string;
+  unitName: string;
+  source: string;
+  // The feed's host only: the URL may carry a private token.
+  feedHost: string | null;
+  lastError: string | null;
+  failingSince: string;
+  consecutiveFailures: number;
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -97,5 +110,32 @@ export function hostQuotaWarningEmail(ctx: HostQuotaContext, webAppUrl: string):
     subject: `${ctx.tenantName} has used 80 percent of its AI replies this month`,
     text: `${usage}\n\n${overage}\n\nSee your usage: ${link}\n`,
     html: htmlPage([usage, overage], link, "Open your dashboard"),
+  };
+}
+
+const ICAL_SOURCE_LABELS: Record<string, string> = {
+  airbnb: "Airbnb",
+  booking: "Booking.com",
+  vrbo: "VRBO",
+  other: "an external",
+};
+
+// The feed host, never the feed URL.
+export function hostIcalFeedFailingEmail(
+  ctx: HostIcalFeedFailingContext,
+  webAppUrl: string,
+): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/units/${ctx.unitId}`;
+  const label = ICAL_SOURCE_LABELS[ctx.source] ?? "an external";
+  const host = ctx.feedHost ? ` (${ctx.feedHost})` : "";
+  const since = new Date(ctx.failingSince).toISOString().slice(0, 16).replace("T", " ");
+  const intro = `The ${label} calendar${host} linked to ${ctx.unitName} has not synced since ${since} UTC. Its blocked dates stay as they were at the last successful sync.`;
+  const error = `Last error: ${ctx.lastError ?? "unknown"}`;
+  const next = "Check that the calendar link is still valid, or remove it and link it again.";
+  return {
+    to: ctx.recipients,
+    subject: `A calendar for ${ctx.unitName} has not synced for 24 hours`,
+    text: `${intro}\n\n${error}\n\n${next}\n\nOpen the unit: ${link}\n`,
+    html: htmlPage([intro, error, next], link, "Open the unit"),
   };
 }

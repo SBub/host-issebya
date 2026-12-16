@@ -41,6 +41,7 @@
     "ai": "^6.0.138",
     "braintrust": "^3.27.0",
     "gpt-tokenizer": "^4.0.0",
+    "ical.js": "^2.2.1",
     "inngest": "^4.15.0",
     "next": "^16.2.1",
     "nodemailer": "^10.6.7",

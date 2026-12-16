@@ -12,6 +12,14 @@ export function isDuplicateUnitName(error: DbError | null | undefined): boolean 
   return error?.code === "23505" && error.message.includes(`"${UNIT_NAME_CONSTRAINT}"`);
 }
 
+const ICAL_FEED_URL_CONSTRAINT = "ical_feed_property_unit_id_url_key";
+export const DUPLICATE_ICAL_FEED_TEXT = "This calendar is already linked.";
+
+// supabase/tests/ical_feed.test.sql pins the constraint name.
+export function isDuplicateIcalFeed(error: DbError | null | undefined): boolean {
+  return error?.code === "23505" && error.message.includes(`"${ICAL_FEED_URL_CONSTRAINT}"`);
+}
+
 // A generic form message for any other database error.
 export function dbErrorText(error: DbError): string {
   if (error.code === "23514") {

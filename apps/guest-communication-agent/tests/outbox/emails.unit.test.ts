@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { guestHostAnswerEmail, hostNewQuestionEmail, hostQuotaWarningEmail } from "@/outbox/emails";
+import {
+  guestHostAnswerEmail,
+  hostIcalFeedFailingEmail,
+  hostNewQuestionEmail,
+  hostQuotaWarningEmail,
+} from "@/outbox/emails";
 
 const hostCtx = {
   recipients: ["owner@test.local", "staff@test.local"],
@@ -95,5 +100,39 @@ describe("hostQuotaWarningEmail", () => {
     expect(email.text).toContain(
       "At the limit the assistant asks guests to wait for your personal reply.",
     );
+  });
+});
+
+describe("hostIcalFeedFailingEmail", () => {
+  const feedCtx = {
+    recipients: ["owner@test.local"],
+    tenantName: "Casa <Sol>",
+    unitId: "00000000-0000-0000-0002-00000000000a",
+    unitName: "Unit <A>",
+    source: "airbnb",
+    feedHost: "www.airbnb.com",
+    lastError: "The calendar answered with HTTP 500.",
+    failingSince: "2026-12-14T10:00:00Z",
+    consecutiveFailures: 9,
+  };
+
+  it("goes to the owners, names the source and host and links to the unit", () => {
+    const email = hostIcalFeedFailingEmail(feedCtx, "https://app.test/");
+    expect(email.to).toEqual(["owner@test.local"]);
+    expect(email.subject).toBe("A calendar for Unit <A> has not synced for 24 hours");
+    expect(email.text).toContain("The Airbnb calendar (www.airbnb.com)");
+    expect(email.text).toContain("since 2026-12-14 10:00 UTC");
+    expect(email.text).toContain("Last error: The calendar answered with HTTP 500.");
+    expect(email.text).toContain(`https://app.test/dashboard/units/${feedCtx.unitId}\n`);
+    expect(email.html).toContain(`href="https://app.test/dashboard/units/${feedCtx.unitId}"`);
+    expect(email.html).toContain("Unit &lt;A&gt;");
+  });
+
+  it("never contains a feed URL, only the host", () => {
+    const email = hostIcalFeedFailingEmail(feedCtx, "https://app.test");
+    for (const part of [email.subject, email.text, email.html]) {
+      expect(part).not.toContain("https://www.airbnb.com");
+      expect(part).not.toContain("/calendar/");
+    }
   });
 });

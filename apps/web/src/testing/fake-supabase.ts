@@ -64,6 +64,15 @@ export function fakeSupabase(
         call.filters.push([column, value]);
         return chain;
       },
+      // Range filters are recorded as "<column> gt" / "<column> lt".
+      gt: (column: string, value: unknown) => {
+        call.filters.push([`${column} gt`, value]);
+        return chain;
+      },
+      lt: (column: string, value: unknown) => {
+        call.filters.push([`${column} lt`, value]);
+        return chain;
+      },
       in: (column: string, values: unknown[]) => {
         call.filters.push([column, values]);
         return chain;
