@@ -79,8 +79,16 @@ id-level reads (the sweepers and `kb_document_tenant`).
 `sweeper.ts`, function `guest-reply-sweeper`, cron `*/2 * * * *`. With the service role it reads
 `unanswered_guest_messages` (ids only) and re-sends each event with the same id, so Inngest drops
 the ones that already arrived. Service role uses in `src/tenant-agent/` are id-level reads only:
-this sweeper, `stale_kb_documents` (`kb-embedding-sweeper`) and `kb_document_tenant`
-(`embed-kb-entry`).
+this sweeper, `stale_kb_documents` (`kb-embedding-sweeper`), `kb_document_tenant`
+(`embed-kb-entry`) and `sweep_stale_reservations` (`reservation-sweeper`, counts only).
+
+## Reservation sweeper
+
+`reservation-sweeper.ts`, function `reservation-sweeper`, cron `15 * * * *`, registered in
+`src/app/api/inngest/route.ts`. One step `sweep-reservations` calls `sweep_stale_reservations`
+with the service role (counts only, no guest data): every reservation untouched for 2 hours is
+charged when the message was answered, else released and given back to its month. The function
+and `quota_drift` are described in `supabase/app_docs/plan-limits-cost-tracking.md`.
 
 ## Local setup
 
@@ -118,10 +126,11 @@ messages that were waiting in the queue: a run whose message is no longer the ne
 ## Tests
 
 - Unit tests under `tests/tenant-agent/`: `agent-token`, `agent-db`, `prompt`, `guest-reply`,
-  `sweeper`, `search-tool` and `kb-isolation`. `guest-reply` covers the tool loop: a factual
+  `sweeper`, `search-tool`, `kb-isolation`, `reservation-sweeper` and `reply-model`. `guest-reply` covers the tool loop: a factual
   question calls the tool, at most 3 tool rounds, a retry reuses finished model and tool steps.
   It also covers both fallback texts (`HOLDING_REPLY_TEXT` after an escalation,
   `FALLBACK_REPLY_TEXT` otherwise); `agent-db` covers `isEscalated`.
 - `tests/tenant-agent/agent-token.integration.test.ts` runs against the local stack. It skips
   when the stack is down, the key file is missing or the JWKS lacks its `kid`.
+  `tests/tenant-agent/reservation-sweeper.integration.test.ts` also runs against the local stack.
 - `turbo.json` disables test caching for this app.

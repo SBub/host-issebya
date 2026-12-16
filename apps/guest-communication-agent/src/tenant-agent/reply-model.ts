@@ -1,6 +1,7 @@
 import { generateText, type ModelMessage } from "ai";
 import { MODEL } from "@/agent/run-model";
 import { openRouterCostUsd, openrouter } from "@/lib/openrouter";
+import { PaidCallError } from "@/tenant-agent/llm-calls";
 import { ESCALATE_TO_HOST, escalateToHostTool } from "@/tenant-agent/escalate-tool";
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
@@ -33,7 +34,7 @@ export interface GenerateReplyOptions {
 
 // One model call. The tools have no execute, so the SDK stops after this call and returns the tool
 // calls for the guest-reply loop to run in their own steps. An empty reply without tool calls
-// throws so the Inngest step retries it.
+// throws a PaidCallError (its llm_call row keeps the cost) so the Inngest step retries it.
 export async function generateReply(
   system: string,
   messages: ModelMessage[],
@@ -50,6 +51,9 @@ export async function generateReply(
     },
     toolChoice,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
+    // LANDMINE: no SDK retries. Each paid HTTP attempt must be its own Inngest step attempt, so
+    // withLlmCallRecord writes one llm_call row per attempt instead of one row for up to three.
+    maxRetries: 0,
     experimental_telemetry: { isEnabled: true, functionId: "tenant_agent.guest_reply" },
   });
   const text = result.text.trim();
@@ -58,16 +62,20 @@ export async function generateReply(
     toolName: call.toolName,
     input: call.input,
   }));
-  if (text.length === 0 && toolCalls.length === 0) {
-    throw new Error(`[tenant-agent] empty model reply (finishReason ${result.finishReason})`);
-  }
-  return {
-    text,
-    toolCalls,
+  const usage = {
     model: REPLY_MODEL,
     inputTokens: result.usage.inputTokens ?? null,
     outputTokens: result.usage.outputTokens ?? null,
     costUsd: openRouterCostUsd(result.response.body),
+  };
+  if (text.length === 0 && toolCalls.length === 0) {
+    console.warn(`[tenant-agent] empty model reply (finishReason ${result.finishReason})`);
+    throw new PaidCallError("empty reply", usage);
+  }
+  return {
+    text,
+    toolCalls,
+    ...usage,
     startedAt,
     finishedAt: new Date().toISOString(),
   };

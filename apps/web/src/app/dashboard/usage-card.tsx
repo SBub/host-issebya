@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { failOnDbError } from "@/lib/supabase/db-failure";
-import { periodStart, usageMessage, usageState } from "@/lib/usage";
+import { periodStart, usageInput, usageMessage, usageState } from "@/lib/usage";
 
 // The tenant's AI replies this month (issue #59). Both reads run as the user under RLS; the
 // tenant filter picks one of the user's tenants, it does not replace RLS. Never shows cost.
@@ -33,7 +33,7 @@ export async function UsageCard({
     status: quotaStatus,
   } = await supabase
     .from("tenant_quota")
-    .select("used, included")
+    .select("used, included, overage_percent")
     .eq("tenant_id", tenantId)
     .eq("period_start", periodStart(new Date()))
     .maybeSingle();
@@ -41,11 +41,7 @@ export async function UsageCard({
     return failOnDbError({ status: quotaStatus, error: quotaError }, "Could not load usage");
   }
 
-  const state = usageState({
-    used: quota?.used ?? 0,
-    included: quota?.included ?? planRow?.included_replies ?? 0,
-    overagePercent: planRow?.overage_percent ?? 0,
-  });
+  const state = usageState(usageInput(planRow, quota));
   const message = usageMessage(state);
 
   return (

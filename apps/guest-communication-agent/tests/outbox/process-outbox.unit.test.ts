@@ -58,6 +58,7 @@ const quotaWarning: HostQuotaContext = {
   tenantName: "Tenant A",
   used: 400,
   included: 500,
+  overagePercent: 10,
 };
 
 function fakeDeps(overrides: Partial<OutboxDeps> = {}) {

@@ -68,8 +68,8 @@ select is(
   'one reserved usage event for the message'
 );
 select throws_ok(
-  $$insert into public.tenant_quota (tenant_id, period_start, included)
-    select '00000000-0000-0000-0000-00000000000a', start, 1 from period$$,
+  $$insert into public.tenant_quota (tenant_id, period_start, included, overage_percent)
+    select '00000000-0000-0000-0000-00000000000a', start, 1, 10 from period$$,
   '23505', null,
   'a second quota row for the same tenant and month is refused'
 );
@@ -363,8 +363,8 @@ select is_empty(
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(
-  $$insert into public.tenant_quota (tenant_id, period_start, included)
-    values ('00000000-0000-0000-0000-00000000000a', '2030-01-01', 1000)$$,
+  $$insert into public.tenant_quota (tenant_id, period_start, included, overage_percent)
+    values ('00000000-0000-0000-0000-00000000000a', '2030-01-01', 1000, 10)$$,
   '42501', null,
   'owner A cannot insert a quota row'
 );

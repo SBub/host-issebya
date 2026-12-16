@@ -20,6 +20,8 @@ export interface HostQuotaContext {
   tenantName: string;
   used: number;
   included: number;
+  // The month's overage, frozen on its quota row.
+  overagePercent: number;
 }
 
 export interface Email {
@@ -85,8 +87,11 @@ export function guestHostAnswerEmail(
 export function hostQuotaWarningEmail(ctx: HostQuotaContext, webAppUrl: string): Email {
   const link = `${baseUrl(webAppUrl)}/dashboard`;
   const usage = `${ctx.tenantName} has used ${ctx.used} of ${ctx.included} AI replies included this month.`;
+  const atLimit = "At the limit the assistant asks guests to wait for your personal reply.";
   const overage =
-    "A 10 percent overage keeps conversations going after that. At the limit the assistant asks guests to wait for your personal reply.";
+    ctx.overagePercent > 0
+      ? `A ${ctx.overagePercent} percent overage keeps conversations going after that. ${atLimit}`
+      : atLimit;
   return {
     to: ctx.recipients,
     subject: `${ctx.tenantName} has used 80 percent of its AI replies this month`,

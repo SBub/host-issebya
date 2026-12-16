@@ -116,7 +116,14 @@ export async function hostQuotaEmailContext(
   }
   const row = (
     data as
-      { recipients: string[] | null; tenant_name: string; used: number; included: number }[] | null
+      | {
+          recipients: string[] | null;
+          tenant_name: string;
+          used: number;
+          included: number;
+          overage_percent: number;
+        }[]
+      | null
   )?.[0];
   if (!row) {
     return null;
@@ -126,6 +133,7 @@ export async function hostQuotaEmailContext(
     tenantName: row.tenant_name,
     used: row.used,
     included: row.included,
+    overagePercent: row.overage_percent,
   };
 }
 

@@ -68,6 +68,7 @@ describe("hostQuotaWarningEmail", () => {
     tenantName: "Casa <Sol>",
     used: 400,
     included: 500,
+    overagePercent: 10,
   };
 
   it("goes to every member with the counts and links to the dashboard", () => {
@@ -79,5 +80,20 @@ describe("hostQuotaWarningEmail", () => {
     expect(email.text).toContain("https://app.test/dashboard\n");
     expect(email.html).toContain('href="https://app.test/dashboard"');
     expect(email.html).toContain("Casa &lt;Sol&gt;");
+  });
+
+  it("states the month's own overage percent", () => {
+    const email = hostQuotaWarningEmail({ ...quotaCtx, overagePercent: 25 }, "https://app.test/");
+    expect(email.text).toContain("A 25 percent overage");
+    expect(email.text).not.toContain("10 percent");
+    expect(email.html).toContain("A 25 percent overage");
+  });
+
+  it("has no overage sentence when the month has no overage", () => {
+    const email = hostQuotaWarningEmail({ ...quotaCtx, overagePercent: 0 }, "https://app.test/");
+    expect(email.text).not.toContain("overage");
+    expect(email.text).toContain(
+      "At the limit the assistant asks guests to wait for your personal reply.",
+    );
   });
 });

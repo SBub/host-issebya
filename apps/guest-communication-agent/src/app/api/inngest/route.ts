@@ -7,6 +7,7 @@ import { outboxWorkerFunction } from "@/outbox/outbox-worker";
 import { embedKbEntryFunction } from "@/tenant-agent/embed-kb-entry";
 import { guestReplyFunction } from "@/tenant-agent/guest-reply";
 import { kbEmbeddingSweeperFunction } from "@/tenant-agent/kb-sweeper";
+import { reservationSweeperFunction } from "@/tenant-agent/reservation-sweeper";
 import { guestReplySweeperFunction } from "@/tenant-agent/sweeper";
 
 // Inngest's discovery/execution endpoint: the Dev Server (local) and
@@ -23,6 +24,7 @@ const {
     runGuestTurnFunction,
     guestReplyFunction,
     guestReplySweeperFunction,
+    reservationSweeperFunction,
     embedKbEntryFunction,
     kbEmbeddingSweeperFunction,
     outboxWorkerFunction,
