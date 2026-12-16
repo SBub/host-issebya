@@ -1,9 +1,5 @@
-import {
-  type BlockedRange,
-  ICAL_SOURCE_LABELS,
-  type IcalFeedRow,
-  feedHost,
-} from "@/lib/ical-feeds";
+import { type BlockedRange, type IcalFeedRow, feedHost } from "@/lib/ical-feeds";
+import { ICAL_SOURCE_LABELS } from "@/lib/ical-sources";
 import {
   addIcalFeedAction,
   removeIcalFeedAction,

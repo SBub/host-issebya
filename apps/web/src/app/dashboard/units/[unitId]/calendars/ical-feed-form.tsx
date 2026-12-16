@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
-import { ICAL_SOURCES, ICAL_SOURCE_LABELS } from "@/lib/ical-feeds";
+import { ICAL_SOURCES, ICAL_SOURCE_LABELS } from "@/lib/ical-sources";
 import { FormMessage } from "@/app/dashboard/form-message";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;

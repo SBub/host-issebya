@@ -1,20 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DbError } from "@/lib/db-errors";
 import type { Parsed } from "@/lib/form-values";
+import { ICAL_SOURCES, type IcalSource } from "@/lib/ical-sources";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 
 // The Calendars section of a unit (issue #94): linked iCal feeds and the blocked dates the agent's
 // sync imported. Members read, add and remove feeds under RLS; blocked dates are read only.
-
-export const ICAL_SOURCES = ["airbnb", "booking", "vrbo", "other"] as const;
-export type IcalSource = (typeof ICAL_SOURCES)[number];
-
-export const ICAL_SOURCE_LABELS: Record<IcalSource, string> = {
-  airbnb: "Airbnb",
-  booking: "Booking.com",
-  vrbo: "VRBO",
-  other: "Other",
-};
 
 export const ICAL_SOURCE_TEXT = "Choose where this calendar comes from.";
 export const ICAL_URL_TEXT = "Paste the calendar's https link.";
