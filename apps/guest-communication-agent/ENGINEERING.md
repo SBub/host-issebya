@@ -315,6 +315,10 @@ elsewhere (prompt-loading throws on its own if Braintrust is unreachable), and l
 just the AI-trace layer on top of a working Axiom pipeline is far lower-stakes than
 losing Axiom itself.
 
+"Production" includes Vercel previews (they run with `NODE_ENV=production`), so the
+Vercel Preview environment needs the Axiom config and the email env checked by
+`assertEmailEnv` (`src/outbox/providers.ts`) as well.
+
 ## 9. Database access model
 
 Two Supabase clients exist (`src/lib/supabase.ts`): `createClient()` (anon key,
