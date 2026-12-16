@@ -49,3 +49,9 @@ local Supabase stack.
 
 `yarn eval` (from this directory) runs the tenant agent's offline eval suite against the real
 model (costs money); see `app_docs/tenant-agent-offline-evals.md`.
+
+The online evals score a sample of real guest replies every hour (see
+`app_docs/tenant-agent-online-evals.md`). `yarn eval:online-report [--days <1-90>]` prints the
+per-tenant scores, `yarn eval:export-candidates` writes the redacted candidate cases of consenting
+tenants as fixture JSON for a human to review, and `yarn eval:consent --tenant <uuid> --on|--off`
+sets a tenant's eval consent. All three use the service role key.

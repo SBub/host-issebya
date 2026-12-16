@@ -142,7 +142,10 @@ Details: `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`.
 `apps/guest-communication-agent/src/tenant-agent/llm-calls.ts`:
 
 - One row per paid call, written inside the step that made the call (`withLlmCallRecord`).
-- `purpose` is `guest_reply` (model call) or `embedding`.
+- `purpose` is `guest_reply` (model call), `embedding`, or `eval_judge` (online eval judge call, a
+  platform cost that is never charged to the tenant: no `usage_event`, and `admin:usage` leaves it
+  out of a tenant's calls, cost and margin through `PLATFORM_PURPOSES` in
+  `apps/web/scripts/admin-usage-report.ts`).
 - `status` is `ok` (with tokens and cost), `error` or `timeout` (`TimeoutError` or `AbortError`),
   with the error truncated to 1000 characters and no tokens or cost, except an empty reply: a
   model answer with no text and no tool calls throws `PaidCallError` (`reply-model.ts`), and its

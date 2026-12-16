@@ -186,6 +186,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
     - When adding an eval case or fixture tenant
     - When reading or updating `evals/baseline.json`
+- `apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md`
+  - Conditions:
+    - When changing the online eval sampler, scorer, caps or judges (`src/online-evals/`, `src/judges/`)
+    - When changing `eval_score`, `eval_candidate`, `tenant.eval_consent` or the `eval_judge` purpose
+    - When reading `eval:online-report` or exporting candidates with `eval:export-candidates`
 
 ---
 
