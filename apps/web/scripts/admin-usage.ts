@@ -1,6 +1,11 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { parseUsageArgs, type UsageMonth } from "./admin-usage-args";
-import { formatUsageTable, summarizeUsage, type UsageTenant } from "./admin-usage-report";
+import {
+  formatUsageTable,
+  summarizeUsage,
+  type UsageCall,
+  type UsageTenant,
+} from "./admin-usage-report";
 import { isLocalUrl, readSupabaseStatusEnv } from "./local-supabase-env";
 
 // Local-only operator report (issue #59): charged replies, llm_call count, cost and margin per
@@ -43,10 +48,10 @@ async function report(supabase: SupabaseClient, month: UsageMonth): Promise<stri
       .order("id")
       .range(from, to),
   );
-  const calls = await readAll<{ tenant_id: string; cost_usd: number | string | null }>((from, to) =>
+  const calls = await readAll<UsageCall>((from, to) =>
     supabase
       .from("llm_call")
-      .select("tenant_id, cost_usd")
+      .select("tenant_id, cost_usd, purpose")
       .gte("started_at", month.from)
       .lt("started_at", month.to)
       .order("id")

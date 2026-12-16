@@ -269,26 +269,28 @@ Tables:
 
 **UNIQUE constraints and what each one prevents:**
 
-| UNIQUE on                                      | Prevents                                            |
-| ---------------------------------------------- | --------------------------------------------------- |
-| `message (conversation_id, client_message_id)` | a retried send creating two guest messages          |
-| `conversation (guest_id, property_unit_id)`    | more than one thread per guest per unit             |
-| `message.reply_to_message_id` (assistant rows) | two AI replies to one guest message after a retry   |
-| `usage_event.message_id`                       | charging a tenant twice for one reply               |
-| `payment.stripe_checkout_session_id`           | recording one payment twice                         |
-| `stripe_event.event_id`                        | processing a redelivered Stripe webhook twice       |
-| `tenant.stripe_customer_id`                    | two tenants billed to one Stripe customer           |
-| `tenant_subscription.stripe_subscription_id`   | one subscription granting a plan to two tenants     |
-| `review (property_unit_id, guest_id)`          | more than one review per guest per unit             |
-| `tenant_member (tenant_id, user_id)`           | duplicate memberships                               |
-| `tenant_member (user_id) where role = 'owner'` | a login owning more than one tenant                 |
-| `guest.user_id`                                | two guest profiles for one login                    |
-| `ical_feed (property_unit_id, url)`            | importing the same calendar twice                   |
-| `blocked_date (ical_feed_id, ical_uid)`        | duplicate blocks; a re-sync upserts by the iCal UID |
-| `unanswered_question.message_id`               | two open questions for one guest message            |
-| `property_unit.ical_export_token`              | two units sharing one export URL                    |
-| `kb_document.source_unanswered_question_id`    | one knowledge base entry per answered question      |
-| `booking (id, guest_id, property_unit_id)`     | needed so `review` can reference all three together |
+| UNIQUE on                                       | Prevents                                            |
+| ----------------------------------------------- | --------------------------------------------------- |
+| `message (conversation_id, client_message_id)`  | a retried send creating two guest messages          |
+| `conversation (guest_id, property_unit_id)`     | more than one thread per guest per unit             |
+| `message.reply_to_message_id` (assistant rows)  | two AI replies to one guest message after a retry   |
+| `usage_event.message_id`                        | charging a tenant twice for one reply               |
+| `payment.stripe_checkout_session_id`            | recording one payment twice                         |
+| `stripe_event.event_id`                         | processing a redelivered Stripe webhook twice       |
+| `tenant.stripe_customer_id`                     | two tenants billed to one Stripe customer           |
+| `tenant_subscription.stripe_subscription_id`    | one subscription granting a plan to two tenants     |
+| `review (property_unit_id, guest_id)`           | more than one review per guest per unit             |
+| `tenant_member (tenant_id, user_id)`            | duplicate memberships                               |
+| `tenant_member (user_id) where role = 'owner'`  | a login owning more than one tenant                 |
+| `guest.user_id`                                 | two guest profiles for one login                    |
+| `ical_feed (property_unit_id, url)`             | importing the same calendar twice                   |
+| `blocked_date (ical_feed_id, ical_uid)`         | duplicate blocks; a re-sync upserts by the iCal UID |
+| `unanswered_question.message_id`                | two open questions for one guest message            |
+| `property_unit.ical_export_token`               | two units sharing one export URL                    |
+| `kb_document.source_unanswered_question_id`     | one knowledge base entry per answered question      |
+| `eval_score (message_id, judge, judge_version)` | scoring one reply twice with the same judge version |
+| `eval_candidate.unanswered_question_id`         | two candidate cases for one answered question       |
+| `booking (id, guest_id, property_unit_id)`      | needed so `review` can reference all three together |
 
 Other database rules:
 
@@ -723,6 +725,15 @@ Online (real tenants, where goldens cannot be written for each one):
 
 - Sample production traces per tenant and score groundedness and escalation with an LLM judge.
 - Host answers to escalated questions become new test cases (with consent, anonymized).
+- Decided (issue #93): an hourly, deterministic sample (`hash(message_id) mod 100 < percent`,
+  replies 10 minutes to 48 hours old, fallback and no-guest replies skipped), scored once per
+  judge version (`eval_score`).
+- Decided: caps of at most 30 scored replies per tenant per day and USD 1.00 per day in total; a
+  reached cap is logged and never fails the run.
+- Decided: judge cost is a platform cost (`llm_call.purpose = 'eval_judge'`, never a
+  `usage_event`, left out of `admin:usage`).
+- Decided: candidates only when `tenant.eval_consent` is on, with contact details redacted, one
+  per question (`eval_candidate`), exported for a human to review.
 
 ## 7. Testing plan
 

@@ -1,7 +1,6 @@
-import type { ModelMessage } from "ai";
+import { factsBlock, searchResultsIn } from "@/judges/inputs";
 import { type GuestReplyDeps, runGuestReply } from "@/tenant-agent/guest-reply";
 import { buildSystemPrompt } from "@/tenant-agent/prompt";
-import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { evalStep } from "./eval-step";
 import { createFixtureStore, findUnit, unitFacts } from "./fixture-store";
 import type { Judge, JudgeResult } from "./judge";
@@ -75,26 +74,6 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
       }
     }
   }
-}
-
-// The last tags: the prompt's rules mention <facts> and </facts> too.
-export function factsBlock(system: string): string {
-  const start = system.lastIndexOf("<facts>");
-  const end = system.lastIndexOf("</facts>");
-  return start >= 0 && end > start ? system.slice(start + "<facts>".length, end).trim() : system;
-}
-
-function searchResultsIn(message: ModelMessage | undefined): string[] {
-  if (message?.role !== "tool") {
-    return [];
-  }
-  return message.content.flatMap((part) =>
-    part.type === "tool-result" &&
-    part.toolName === SEARCH_KNOWLEDGE_BASE &&
-    part.output.type === "text"
-      ? [part.output.value]
-      : [],
-  );
 }
 
 async function runCase(

@@ -11,8 +11,9 @@ Issue #61, `docs/design/multi-tenant.md` D10. The suite runs the real `runGuestR
 `src/tenant-agent/` against six fixture tenants held in an in-memory `AgentStore`: no database,
 no Inngest, no Supabase. It has 41 cases in eight categories (`golden`, `must_search`,
 `must_escalate`, `isolation`, `ambiguity`, `injection_guest`, `injection_kb`, `host_answer`).
-Code checks score every run first; an LLM judge checks groundedness only. The code lives in
-`evals/tenant-agent/`, the committed baseline in `evals/baseline.json`.
+Code checks score every run first; an LLM judge checks groundedness only. The suite lives in
+`evals/tenant-agent/`, the groundedness judge in `src/judges/groundedness.ts`, the committed
+baseline in `evals/baseline.json`.
 
 ## How to run
 
@@ -107,7 +108,9 @@ pass.
 
 ## Judge
 
-The prompt is `JUDGE_PROMPT` in `evals/tenant-agent/judge.ts`, the source of truth. It sees the
+The prompt is in `src/judges/groundedness.ts` (`judgeGroundedness`), the source of truth, shared
+with the online evals (see `tenant-agent-online-evals.md`). `evals/tenant-agent/judge.ts` only
+wires it into the suite (`createJudge`), turning an error into a result. It sees the
 unit facts, the search results, the host's messages and the reply, and returns `grounded` and
 `unsupported_claims`. Default model `openai/gpt-4.1-mini`, changed with `--judge-model`.
 

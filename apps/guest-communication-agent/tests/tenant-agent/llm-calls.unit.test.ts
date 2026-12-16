@@ -1,5 +1,7 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import {
+  insertLlmCall,
   llmCallError,
   llmCallStatus,
   type LlmCallRecord,
@@ -150,5 +152,41 @@ describe("withLlmCallRecord", () => {
     );
     expect(result).toBe("reply");
     error.mockRestore();
+  });
+});
+
+describe("insertLlmCall", () => {
+  const row: LlmCallRecord = {
+    ...base,
+    purpose: "eval_judge",
+    inputTokens: 10,
+    outputTokens: 2,
+    costUsd: 0.001,
+    status: "ok",
+    error: null,
+    startedAt: "2026-12-16T10:00:00.000Z",
+    finishedAt: "2026-12-16T10:00:01.000Z",
+  };
+
+  function fakeClient() {
+    const insert = vi.fn(async (_values: Record<string, unknown>) => ({ error: null }));
+    const client = { from: vi.fn(() => ({ insert })) } as unknown as SupabaseClient;
+    return { client, insert };
+  }
+
+  it("sends the given id, so the caller knows the row without reading it back", async () => {
+    const { client, insert } = fakeClient();
+    await insertLlmCall(client, "tenant-a", row, "00000000-0000-0000-0000-0000000000f1");
+    expect(insert.mock.calls[0]?.[0]).toMatchObject({
+      id: "00000000-0000-0000-0000-0000000000f1",
+      tenant_id: "tenant-a",
+      purpose: "eval_judge",
+    });
+  });
+
+  it("sends no id when none is given, so the database default applies", async () => {
+    const { client, insert } = fakeClient();
+    await insertLlmCall(client, "tenant-a", row);
+    expect(insert.mock.calls[0]?.[0]).not.toHaveProperty("id");
   });
 });
