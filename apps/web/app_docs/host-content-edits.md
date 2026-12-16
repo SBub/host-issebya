@@ -40,6 +40,9 @@ Files:
   column list that adds `type, description, max_guests, nightly_price_cents, currency, check_in_time,
 check_out_time, amenities, house_rules`. Never returns `ical_export_token`, `content_hash`,
   `embedded_hash`, `embedding`, `tenant_id`.
+- `supabase/migrations/20261216225247_availability_quote_follow_ups.sql`: recreates `get_public_unit`
+  again with two more columns, `timezone` and `has_calendar_feeds` (issue #114); still never returns
+  the iCal token, hashes, embeddings or `tenant_id`.
 - `supabase/seed.sql`: richer demo units and a second host (`host-b@test.local`, tenant "Second Host").
 - `apps/web/src/lib/host-content.ts`: data functions shared by the server actions and the integration test.
 - `apps/web/src/lib/optimistic-update.ts`: `updateWithVersion`. Passes `updated_at` through untouched
