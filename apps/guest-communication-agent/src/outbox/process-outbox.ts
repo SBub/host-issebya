@@ -2,9 +2,11 @@ import { failureOutcome } from "@/outbox/backoff";
 import {
   type Email,
   type GuestAnswerContext,
+  type HostIcalFeedFailingContext,
   type HostQuestionContext,
   type HostQuotaContext,
   guestHostAnswerEmail,
+  hostIcalFeedFailingEmail,
   hostNewQuestionEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
@@ -17,6 +19,7 @@ export interface OutboxDeps {
   hostContext: (questionId: string) => Promise<HostQuestionContext | null>;
   guestContext: (messageId: string) => Promise<GuestAnswerContext | null>;
   quotaContext: (tenantId: string, periodStart: string) => Promise<HostQuotaContext | null>;
+  icalFailingContext: (feedId: string) => Promise<HostIcalFeedFailingContext | null>;
   provider: EmailProvider;
   webAppUrl: string;
   markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
@@ -85,6 +88,24 @@ async function planHostQuotaWarning(row: OutboxRow, deps: OutboxDeps): Promise<P
   return { email: hostQuotaWarningEmail(ctx, deps.webAppUrl) };
 }
 
+async function planHostIcalFeedFailing(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const feedId = payloadId(row, "ical_feed_id");
+  if (!feedId) {
+    return { fail: "payload has no ical_feed_id" };
+  }
+  const ctx = await deps.icalFailingContext(feedId);
+  if (!ctx) {
+    return { skip: "feed_gone" };
+  }
+  if (ctx.consecutiveFailures === 0) {
+    return { skip: "recovered" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostIcalFeedFailingEmail(ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -93,6 +114,8 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planGuestHostAnswer(row, deps);
     case "host_quota_warning":
       return planHostQuotaWarning(row, deps);
+    case "host_ical_feed_failing":
+      return planHostIcalFeedFailing(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

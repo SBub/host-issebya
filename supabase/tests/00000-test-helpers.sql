@@ -28,6 +28,13 @@
 --   guest memory: (tenant A, guest X), (tenant B, guest Y)
 --   unanswered questions: A 00000000-0000-0000-0008-00000000000a (open, on guest message A),
 --                B 00000000-0000-0000-0008-00000000000b (open, on guest message B)
+--   iCal feeds:  A 00000000-0000-0000-0009-00000000000a (unit A, airbnb,
+--                https://www.airbnb.com/calendar/ical/a.ics?s=secret-a),
+--                B 00000000-0000-0000-0009-00000000000b (unit B, booking,
+--                https://admin.booking.com/hotel/b.ics?t=secret-b); next_sync_at far in the future
+--                (2100), so no feed is due unless a test makes it due
+--   blocked dates: A 00000000-0000-0000-000a-00000000000a (feed A, uid-a, 2030-01-10 to
+--                2030-01-12), B 00000000-0000-0000-000a-00000000000b (feed B, uid-b, same range)
 
 create extension if not exists pgtap with schema extensions;
 
@@ -175,7 +182,8 @@ end;
 $$;
 
 -- Two tenants, each with one property and one unit, plus a stranger, and per tenant one guest
--- with a conversation, two messages, a knowledge base entry, guest memory and an open question. Call as postgres at the top
+-- with a conversation, two messages, a knowledge base entry, guest memory and an open question, and
+-- per unit one iCal feed with one blocked date. Call as postgres at the top
 -- of each test file, inside its transaction.
 create or replace function tests.seed_two_tenants()
 returns void
@@ -275,6 +283,25 @@ begin
     ('00000000-0000-0000-0008-00000000000b', '00000000-0000-0000-0000-00000000000b',
       '00000000-0000-0000-0004-00000000000b', '00000000-0000-0000-0005-00000000000b',
       'Can I bring a bike?');
+
+  insert into public.ical_feed (id, tenant_id, property_unit_id, source, url, next_sync_at)
+  values
+    ('00000000-0000-0000-0009-00000000000a', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0002-00000000000a', 'airbnb',
+      'https://www.airbnb.com/calendar/ical/a.ics?s=secret-a', '2100-01-01 00:00:00+00'),
+    ('00000000-0000-0000-0009-00000000000b', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0002-00000000000b', 'booking',
+      'https://admin.booking.com/hotel/b.ics?t=secret-b', '2100-01-01 00:00:00+00');
+
+  insert into public.blocked_date (
+    id, tenant_id, property_unit_id, ical_feed_id, ical_uid, start_date, end_date
+  ) values
+    ('00000000-0000-0000-000a-00000000000a', '00000000-0000-0000-0000-00000000000a',
+      '00000000-0000-0000-0002-00000000000a', '00000000-0000-0000-0009-00000000000a', 'uid-a',
+      '2030-01-10', '2030-01-12'),
+    ('00000000-0000-0000-000a-00000000000b', '00000000-0000-0000-0000-00000000000b',
+      '00000000-0000-0000-0002-00000000000b', '00000000-0000-0000-0009-00000000000b', 'uid-b',
+      '2030-01-10', '2030-01-12');
 end;
 $$;
 

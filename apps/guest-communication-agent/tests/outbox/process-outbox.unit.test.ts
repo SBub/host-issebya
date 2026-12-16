@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GuestAnswerContext, HostQuestionContext, HostQuotaContext } from "@/outbox/emails";
+import type {
+  GuestAnswerContext,
+  HostIcalFeedFailingContext,
+  HostQuestionContext,
+  HostQuotaContext,
+} from "@/outbox/emails";
 import type { OutboxRow } from "@/outbox/outbox-db";
 import { type OutboxDeps, processOutboxBatch, processOutboxRow } from "@/outbox/process-outbox";
 
@@ -61,12 +66,34 @@ const quotaWarning: HostQuotaContext = {
   overagePercent: 10,
 };
 
+const icalRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-000000000004",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_ical_feed_failing",
+  payload: { ical_feed_id: "00000000-0000-0000-0009-00000000000a" },
+  attempts: 1,
+  status: "sending",
+};
+
+const failingFeed: HostIcalFeedFailingContext = {
+  recipients: ["owner@test.local"],
+  tenantName: "Tenant A",
+  unitId: "00000000-0000-0000-0002-00000000000a",
+  unitName: "Unit A",
+  source: "airbnb",
+  feedHost: "www.airbnb.com",
+  lastError: "The calendar answered with HTTP 500.",
+  failingSince: "2026-12-14T10:00:00Z",
+  consecutiveFailures: 7,
+};
+
 function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
   const send = vi.fn(async () => ({ providerMessageId: "provider-1" }));
   const deps = {
     hostContext: vi.fn(async () => openQuestion),
     guestContext: vi.fn(async () => unreadAnswer),
     quotaContext: vi.fn(async (): Promise<HostQuotaContext | null> => quotaWarning),
+    icalFailingContext: vi.fn(async (): Promise<HostIcalFeedFailingContext | null> => failingFeed),
     provider: { send },
     webAppUrl: "https://app.test",
     markSent: vi.fn(async () => undefined),
@@ -115,6 +142,35 @@ describe("processOutboxRow", () => {
     const row = { ...quotaRow, payload: { tenant_id: quotaRow.tenant_id } };
     await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
     expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id or period_start");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends the failing calendar email to the owners", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(icalRow, deps)).resolves.toBe("sent");
+    expect(deps.icalFailingContext).toHaveBeenCalledWith("00000000-0000-0000-0009-00000000000a");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: icalRow.id, to: ["owner@test.local"] }),
+    );
+    expect(deps.markSent).toHaveBeenCalledWith(icalRow, "provider-1");
+  });
+
+  it.each([
+    ["feed_gone", null],
+    ["recovered", { ...failingFeed, consecutiveFailures: 0 }],
+    ["no_recipients", { ...failingFeed, recipients: [] }],
+  ])("skips the failing calendar email: %s", async (reason, ctx) => {
+    const { deps, send } = fakeDeps({ icalFailingContext: vi.fn(async () => ctx) });
+    await expect(processOutboxRow(icalRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(icalRow, reason);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fails a failing calendar email without a feed id", async () => {
+    const { deps, send } = fakeDeps();
+    const row = { ...icalRow, payload: {} };
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no ical_feed_id");
     expect(send).not.toHaveBeenCalled();
   });
 

@@ -1,0 +1,161 @@
+# iCal import schema: ical_feed, blocked_date and the sync functions
+
+**ADW ID:** 3708e250
+**Date:** 2026-12-16
+**Specifications:**
+
+- `specs/issue-94-adw-3708e250-sdlc_planner-ical-calendar-import-sync.md`
+- `specs/patch/patch-adw-3708e250-add-ical-import-docs.md`
+
+## Overview
+
+Milestone M3.1, the import half of D7 in `docs/design/multi-tenant.md`. A host links the iCal
+export of an external calendar (Airbnb, Booking.com, VRBO or other) to a unit; the agent's sync job
+fetches it and stores its busy ranges as `blocked_date` rows. Export is not part of this migration
+(M4.1).
+
+Migration: `supabase/migrations/20261216194421_ical_import_sync.sql`. The sync job itself is
+described in `apps/guest-communication-agent/app_docs/ical-import-sync.md`, the dashboard in
+`apps/web/app_docs/unit-calendars.md`.
+
+## Tables
+
+### `ical_feed`
+
+One external calendar of a unit: configuration plus sync health.
+
+| Column                 | Meaning                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| `tenant_id`            | immutable (`ical_feed_tenant_id_immutable` trigger)                                      |
+| `property_unit_id`     | composite foreign key (`tenant_id`, `property_unit_id`) to `property_unit`, cascades     |
+| `source`               | `airbnb`, `booking`, `vrbo` or `other`                                                   |
+| `url`                  | at most 2000 characters, https only (see below); may carry a private token               |
+| `etag`                 | the last `ETag` the feed answered with (at most 500 characters), sent as `If-None-Match` |
+| `content_hash`         | sha256 hex of the last applied body (at most 128 characters)                             |
+| `next_sync_at`         | when the feed is due; defaults to now plus a random 0 to 15 minutes, indexed             |
+| `last_synced_at`       | the last attempt of any outcome                                                          |
+| `last_success_at`      | the last successful fetch (applied or unchanged)                                         |
+| `last_error`           | a plain sentence for the host (at most 500 characters), never the URL                    |
+| `consecutive_failures` | failed fetches or parses in a row, `>= 0`                                                |
+| `consecutive_empty`    | suspicious empty fetches held back in a row, `>= 0`                                      |
+| `updated_at`           | maintained by a `moddatetime` trigger                                                    |
+
+Constraints:
+
+- `ical_feed_url_check`: `https://<host>` with no space or `@` in the authority, or
+  `http://localhost` / `http://127.0.0.1` with an optional port. The http form exists only to link
+  the development fixture route; the fetcher refuses it outside development and the dashboard
+  accepts it only in development.
+- `ical_feed_property_unit_id_url_key` UNIQUE (`property_unit_id`, `url`): the same calendar cannot
+  be linked twice to one unit. The web app matches this constraint name to show its duplicate
+  message, and `ical_feed.test.sql` pins it.
+- UNIQUE (`tenant_id`, `id`) and UNIQUE (`tenant_id`, `property_unit_id`, `id`): targets of
+  composite foreign keys. The second one is what makes a blocked date always belong to its feed's
+  unit.
+
+### `blocked_date`
+
+The busy ranges of the last applied sync, one row per external event. No summary or description is
+stored (guest names live there).
+
+- `ical_uid` (1 to 1000 characters), `start_date`, `end_date` (exclusive: the checkout day stays
+  free), `first_seen_at`, `updated_at`.
+- `blocked_date_end_after_start`: `end_date > start_date`.
+- `blocked_date_ical_feed_id_ical_uid_key` UNIQUE (`ical_feed_id`, `ical_uid`): one row per event
+  of a feed, so a re-sync updates the row in place and never duplicates it.
+- `blocked_date_feed_fkey` (`tenant_id`, `property_unit_id`, `ical_feed_id`) to `ical_feed`, and
+  `blocked_date_unit_fkey` (`tenant_id`, `property_unit_id`) to `property_unit`, both cascading.
+- No `moddatetime` trigger: `sync_blocked_dates` moves `updated_at` only when the dates change, so
+  an unchanged re-sync leaves the row identical. `tenant_id` is immutable.
+
+## RLS and privileges
+
+RLS is enabled on both tables; every policy is `to authenticated` with the member shape
+(`private.member_tenant_ids()`), so owners and staff are treated the same and anon reads nothing.
+
+| Table          | Read    | Insert                                                                 | Update | Delete  |
+| -------------- | ------- | ---------------------------------------------------------------------- | ------ | ------- |
+| `ical_feed`    | members | members, columns `tenant_id`, `property_unit_id`, `source`, `url` only | none   | members |
+| `blocked_date` | members | none                                                                   | none   | none    |
+
+- `ical_feed` has no update policy and no update privilege: `next_sync_at`, `etag`,
+  `content_hash`, the counters and `last_error` belong to the sync job. Members cannot set them on
+  insert either (column privileges).
+- `blocked_date` is written only by `sync_blocked_dates`.
+- There is no agent token policy: the sync job uses the service role.
+
+## Functions
+
+Every function is `security definer` with `search_path = ''`.
+
+| Function                                                      | Caller                                     | Grant           |
+| ------------------------------------------------------------- | ------------------------------------------ | --------------- |
+| `private.ical_sync_slot(ts)`                                  | the two functions below that return a slot | none (internal) |
+| `request_ical_sync(feed_id)`                                  | the dashboard's Sync now                   | `authenticated` |
+| `claim_due_ical_feeds(batch_size default 500)`                | the agent's `ical-scheduler` cron          | `service_role`  |
+| `sync_blocked_dates(feed_id, events, etag, content_hash)`     | `ical-feed-sync`, apply                    | `service_role`  |
+| `mark_ical_unchanged(feed_id)`                                | `ical-feed-sync`, 304 or same hash         | `service_role`  |
+| `record_ical_empty_hold(feed_id)`                             | `ical-feed-sync`, suspicious empty fetch   | `service_role`  |
+| `record_ical_fetch_failure(feed_id, error, retry_in_minutes)` | `ical-feed-sync`, fetch or parse error     | `service_role`  |
+| `outbox_ical_feed_failing_email(ical_feed_id)`                | the outbox worker                          | `service_role`  |
+
+- `request_ical_sync`: moves `next_sync_at` to the current minute at the latest, only for a feed of
+  the caller's tenants, and returns `(source, slot)`. No row when the feed is not the caller's.
+- `claim_due_ical_feeds`: picks up to `batch_size` (clamped to 1 to 1000) due feeds ordered by
+  `next_sync_at`, `FOR UPDATE SKIP LOCKED`, moves each 15 minutes ahead as a lease and returns
+  `(id, source, slot)` with the slot of the old `next_sync_at`. If the per-feed run never happens,
+  the feed is claimed again after the lease with a new slot.
+- `sync_blocked_dates`: one transaction scoped to one feed. Locks the feed, upserts every event
+  `[{uid, start, end}]` on the UNIQUE (`ical_feed_id`, `ical_uid`) (duplicate UIDs in one fetch:
+  the last wins), deletes the UIDs missing from this fetch, resets the health (`etag`,
+  `content_hash`, `last_success_at`, `last_error = null`, both counters 0, next sync in 15
+  minutes) and returns `(upserted, deleted)`. `events` that is not an array raises `22023`; a bad
+  range raises `23514` and rolls back everything. Idempotent, never touches another feed. No row
+  when the feed is gone.
+- `mark_ical_unchanged`: success without change. Clears the failure state, keeps the blocked
+  dates, `etag`, `content_hash` and `consecutive_empty`.
+- `record_ical_empty_hold`: keeps the blocked dates, `consecutive_empty + 1` (returned), sets
+  `last_error` to "The calendar came back empty; keeping the previous dates." Not a failure.
+- `record_ical_fetch_failure`: `consecutive_failures + 1`, `last_error` (cut to 500 characters),
+  next try in `retry_in_minutes` clamped to 1 to 360 (default 15). Blocked dates are untouched.
+  When the feed has had no success for 24 hours (`coalesce(last_success_at, created_at)`), it
+  queues the failing-feed email in the same transaction and returns true.
+- `outbox_ical_feed_failing_email`: the tenant owners' emails, tenant and unit names, unit id,
+  source, the feed host only (never the URL), last error, failing since and the failure count.
+
+## Slot and event ids
+
+The Inngest event of one feed sync has the id `ical-<feed_id>-<slot>`. The slot is
+`private.ical_sync_slot(next_sync_at)`: the UTC time to the microsecond
+(`YYYYMMDD"T"HH24MISSUS`). Both Sync now and the scheduler take it from the database, never from
+a JavaScript `Date`, so the same due time gives the same id and Inngest drops the second event.
+Two presses in one minute return the same slot, and when the scheduler then claims the feed it
+sends that same id.
+
+## Failing-feed email
+
+Outbox kind `host_ical_feed_failing` (added to `outbox_kind_check`), payload
+`{"ical_feed_id": ...}`, dedupe key `ical-failing-<feed_id>-<UTC date YYYY-MM-DD>` with
+`on conflict do nothing`: at most one email per feed per UTC day. See
+`apps/guest-communication-agent/app_docs/outbox-email-notifications.md` for how the outbox sends it.
+
+## Tests
+
+pgTAP files in `supabase/tests/`:
+
+- `ical_feed.test.sql`: member isolation (owners and staff), no write of the sync columns, the
+  UNIQUE and its name, https only, Sync now scoped to members and the same slot twice in a minute.
+- `blocked_date.test.sql`: members read and never write, the UNIQUE, end after start, a blocked
+  date always belongs to its feed's unit, cascades.
+- `sync_blocked_dates.test.sql`: idempotency, deletes, in-place updates, no other feed touched,
+  health reset, full rollback on a bad range, service role only.
+- `ical_sync_jobs.test.sql`: claim, backoff, the daily failing email, the empty hold, unchanged,
+  the email context and the grants.
+
+Run them against the local stack only:
+
+```sh
+yarn supabase start
+yarn supabase db reset
+yarn supabase test db
+```

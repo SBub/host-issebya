@@ -2,12 +2,19 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { unitFormValues } from "@/lib/form-values";
 import { UNIT_DELETE_CONFIRM_TEXT, loadMemberships, loadUnitForEdit } from "@/lib/host-content";
+import {
+  loadIcalFeeds,
+  loadPropertyTimezone,
+  loadUpcomingBlockedDates,
+  localToday,
+} from "@/lib/ical-feeds";
 import { canDelete, roleFor } from "@/lib/permissions";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { UnitForm } from "@/app/dashboard/unit-form";
 import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/actions";
+import { CalendarsSection } from "@/app/dashboard/units/[unitId]/calendars/calendars-section";
 
 export default async function UnitPage({ params }: { params: Promise<{ unitId: string }> }) {
   const { unitId } = await params;
@@ -31,6 +38,14 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
   if (!role) {
     notFound();
   }
+  const timeZone = await loadPropertyTimezone(supabase, unit.property_id);
+  const feeds = await loadIcalFeeds(supabase, unit.id);
+  const blocked = await loadUpcomingBlockedDates(
+    supabase,
+    unit.id,
+    localToday(timeZone, new Date()),
+    feeds,
+  );
 
   return (
     <main>
@@ -47,6 +62,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
         initialUpdatedAt={unit.updated_at}
         submitLabel="Save unit"
       />
+      <CalendarsSection unitId={unit.id} feeds={feeds} blocked={blocked} timeZone={timeZone} />
       {canDelete(role) ? (
         <details>
           <summary>Delete unit</summary>

@@ -4,7 +4,7 @@
 -- update or delete A's property, units or knowledge base entries. Staff A cannot delete any of
 -- them; owner A can (positive control).
 begin;
-select plan(30);
+select plan(32);
 select tests.seed_two_tenants();
 
 -- Select -------------------------------------------------------------------------------------
@@ -35,6 +35,16 @@ select results_eq(
   $$select id from public.kb_document$$,
   array['00000000-0000-0000-0006-00000000000b'::uuid],
   'owner B lists only kb entry B'
+);
+select results_eq(
+  $$select id from public.ical_feed$$,
+  array['00000000-0000-0000-0009-00000000000b'::uuid],
+  'owner B lists only feed B'
+);
+select results_eq(
+  $$select id from public.blocked_date$$,
+  array['00000000-0000-0000-000a-00000000000b'::uuid],
+  'owner B lists only blocked date B'
 );
 
 -- Insert -------------------------------------------------------------------------------------

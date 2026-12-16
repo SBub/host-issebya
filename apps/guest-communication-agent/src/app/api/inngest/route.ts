@@ -2,6 +2,8 @@ import { serve } from "inngest/next";
 import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
+import { icalFeedSyncFunction } from "@/ical/ical-feed-sync";
+import { icalSchedulerFunction } from "@/ical/ical-scheduler";
 import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
 import { onlineEvalSamplerFunction } from "@/online-evals/sampler";
@@ -34,6 +36,8 @@ const {
     stripeBillingEventFunction,
     onlineEvalSamplerFunction,
     onlineEvalScoreFunction,
+    icalSchedulerFunction,
+    icalFeedSyncFunction,
   ],
 });
 

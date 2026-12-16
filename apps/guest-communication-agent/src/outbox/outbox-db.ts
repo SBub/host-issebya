@@ -1,11 +1,17 @@
 import { createAdminClient } from "@/lib/supabase";
-import type { GuestAnswerContext, HostQuestionContext, HostQuotaContext } from "@/outbox/emails";
+import type {
+  GuestAnswerContext,
+  HostIcalFeedFailingContext,
+  HostQuestionContext,
+  HostQuotaContext,
+} from "@/outbox/emails";
 
 // Service role (docs/design/multi-tenant.md D4): the outbox is a cross-tenant system job. Every
 // call here touches the outbox row or one of the email context functions, which return only
 // what an email needs; all of them are executable by service_role alone.
 
-type OutboxKind = "host_new_question" | "guest_host_answer" | "host_quota_warning";
+type OutboxKind =
+  "host_new_question" | "guest_host_answer" | "host_quota_warning" | "host_ical_feed_failing";
 
 export interface OutboxRow {
   id: string;
@@ -134,6 +140,46 @@ export async function hostQuotaEmailContext(
     used: row.used,
     included: row.included,
     overagePercent: row.overage_percent,
+  };
+}
+
+export async function hostIcalFeedFailingEmailContext(
+  feedId: string,
+): Promise<HostIcalFeedFailingContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_ical_feed_failing_email", {
+    ical_feed_id: feedId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_ical_feed_failing_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          recipients: string[] | null;
+          tenant_name: string;
+          unit_id: string;
+          unit_name: string;
+          source: string;
+          feed_host: string | null;
+          last_error: string | null;
+          failing_since: string;
+          consecutive_failures: number;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    recipients: row.recipients ?? [],
+    tenantName: row.tenant_name,
+    unitId: row.unit_id,
+    unitName: row.unit_name,
+    source: row.source,
+    feedHost: row.feed_host,
+    lastError: row.last_error,
+    failingSince: row.failing_since,
+    consecutiveFailures: row.consecutive_failures,
   };
 }
 
