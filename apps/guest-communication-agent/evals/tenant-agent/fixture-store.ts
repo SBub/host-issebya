@@ -1,6 +1,6 @@
 import type { AgentStore, KbMatch, ThreadRow, UnitFacts } from "@/tenant-agent/agent-db";
-import { type EmbeddingResult, kbEmbeddingInput } from "@/tenant-agent/embeddings";
-import type { LlmCallRecord } from "@/tenant-agent/llm-calls";
+import { EMBEDDING_MODEL, type EmbeddingResult, kbEmbeddingInput } from "@/tenant-agent/embeddings";
+import { type LlmCallRecord, withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import type { FixtureProperty, FixtureTenant, FixtureUnit, ThreadTurn } from "./types";
 
 // match_kb's match_count (the kb_embeddings_match_kb migration).
@@ -49,6 +49,7 @@ interface FixtureStoreParams {
   unitKey: string;
   thread: ThreadTurn[];
   question: string;
+  runId: string;
   embedEntry: (value: string) => Promise<EmbeddingResult>;
   minSimilarity: number;
   now: () => Date;
@@ -63,6 +64,7 @@ export function createFixtureStore({
   unitKey,
   thread,
   question,
+  runId,
   embedEntry,
   minSimilarity,
   now,
@@ -75,10 +77,24 @@ export function createFixtureStore({
   const recorded: RecordedStore = { escalations: [], reply: null, llmCalls: [] };
   const entryEmbeddings = new Map<string, Promise<number[]>>();
 
+  // Each real call is recorded as an embedding llm call, so the report's totals include KB entries
+  // (disk-cache hits at $0); memoised repeats within the run record nothing.
   function embedOnce(text: string): Promise<number[]> {
     let embedding = entryEmbeddings.get(text);
     if (!embedding) {
-      embedding = embedEntry(text).then((result) => result.embedding);
+      embedding = withLlmCallRecord(
+        { conversationId: null, runId, purpose: "embedding", model: EMBEDDING_MODEL },
+        async (record) => {
+          recorded.llmCalls.push(record);
+        },
+        () => embedEntry(text),
+        (result) => ({
+          model: result.model,
+          inputTokens: result.inputTokens,
+          outputTokens: null,
+          costUsd: result.costUsd,
+        }),
+      ).then((result) => result.embedding);
       entryEmbeddings.set(text, embedding);
     }
     return embedding;
