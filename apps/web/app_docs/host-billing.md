@@ -5,8 +5,9 @@
 - specs/issue-60-adw-2e804397-sdlc_planner-stripe-billing-tenant-plan.md
 - specs/issue-85-adw-04f43181-sdlc_planner-stripe-billing-follow-ups.md
 - specs/issue-83-adw-62425327-sdlc_planner-preserve-subscription-period-end.md
+- specs/issue-99-adw-1956f754-sdlc_planner-keep-trialing-status-on-checkout.md
 
-Issues #60 (M2.4), #85 and #83. Design: `docs/design/multi-tenant.md` D2, D4 and D8.
+Issues #60 (M2.4), #85, #83 and #99. Design: `docs/design/multi-tenant.md` D2, D4 and D8.
 
 ## Overview
 
