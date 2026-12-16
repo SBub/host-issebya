@@ -71,8 +71,8 @@ select extensions.dblink_exec(
 -- included 2: the limit is 2 + ceil(0.2) = 3, so used 2 is limit - 1.
 select extensions.dblink_exec(
   'setup',
-  $$insert into public.tenant_quota (tenant_id, period_start, included, used, warned_at)
-    values ('00000000-0000-0000-0000-0000000000c3', private.current_period_start(), 2, 2, now())$$
+  $$insert into public.tenant_quota (tenant_id, period_start, included, overage_percent, used, warned_at)
+    values ('00000000-0000-0000-0000-0000000000c3', private.current_period_start(), 2, 10, 2, now())$$
 );
 
 select extensions.dblink_connect(

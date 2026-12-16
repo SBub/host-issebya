@@ -49,9 +49,12 @@ The payload holds ids only, never message text. Guest and assistant messages wri
 
 `host_quota_warning` is queued by `reserve_reply`, not a trigger (see
 `supabase/app_docs/plan-limits-cost-tracking.md`). Its context reader is
-`outbox_host_quota_email(tenant_id, period_start)` (service role); the email tells the owners and
-staff `used of included`, mentions the overage allowance and links `<WEB_APP_URL>/dashboard`, with
-no guest data. A payload without `tenant_id` or `period_start` fails; a missing quota row is
+`outbox_host_quota_email(tenant_id, period_start)` (service role). It returns `recipients`,
+`tenant_name`, `used`, `included` and `overage_percent` (the month's value frozen on
+`tenant_quota`), read into the context as `overagePercent` (`src/outbox/outbox-db.ts`). The email
+tells the owners and staff `used of included`, states "A <overagePercent> percent overage keeps
+conversations going" (the sentence is omitted when it is 0) and links `<WEB_APP_URL>/dashboard`,
+with no guest data. A payload without `tenant_id` or `period_start` fails; a missing quota row is
 skipped as `quota_gone`.
 
 ## Table and statuses

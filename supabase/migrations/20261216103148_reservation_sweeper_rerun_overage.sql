@@ -11,8 +11,8 @@
 -- 4. public.outbox_host_quota_email returns the month's overage_percent too.
 
 -- 1. tenant_quota.overage_percent ----------------------------------------------------------------
--- The default only covers the backfill and direct inserts; reserve_reply always sets it from the
--- tenant's plan.
+-- The default exists only for the backfill of existing rows and is dropped right after it: every
+-- new row must name its overage_percent, and reserve_reply always sets it from the tenant's plan.
 
 alter table public.tenant_quota
   add column overage_percent integer not null default 10
@@ -23,6 +23,8 @@ update public.tenant_quota q
   from public.tenant t
   join public.plan p on p.name = t.plan
   where t.id = q.tenant_id;
+
+alter table public.tenant_quota alter column overage_percent drop default;
 
 comment on table public.tenant_quota is
   'AI replies used by a tenant in one calendar month (UTC), against included plus overage_percent of its plan, both fixed when the row is created: a plan change (M2.4) updates both of the current month together. Written only by reserve_reply, release_reply and sweep_stale_reservations (issues #59, #76, D8).';

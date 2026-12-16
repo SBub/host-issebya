@@ -75,6 +75,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `plan`, `tenant_quota`, `usage_event` or `llm_call`, or `reserve_reply`, `charge_reply`, `release_reply` or the charge inside `save_assistant_reply`
     - When changing how a model or embedding call is recorded in `llm_call`
     - When a tenant reaches its plan limit or the 80 percent notice, or when changing the Usage card or `admin:usage`
+    - When a reservation stays `reserved`, or when changing `sweep_stale_reservations`, `quota_drift` or the `reservation-sweeper`
 
 ## apps/web
 
@@ -152,7 +153,7 @@ procedures, not code documentation) and anything gitignored.
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`
   - Conditions:
-    - When changing the tenant agent in `src/tenant-agent/` or its Inngest functions (`guest-reply`, `guest-reply-sweeper`)
+    - When changing the tenant agent in `src/tenant-agent/` or its Inngest functions (`guest-reply`, `guest-reply-sweeper`, `reservation-sweeper`)
     - When minting or verifying the agent token, or generating or rotating the signing key
     - When changing `save_assistant_reply`, the sweeper or the fallback reply
 - `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`
