@@ -1,6 +1,7 @@
 // Root `yarn dev`: preflight, then local Supabase (status, start if needed, the running stack's
-// signing key check, then pending migrations), then every service in SERVICES in one prefixed log stream. The only Supabase commands run here
-// are `status`, `start` and `migration up --local`; Supabase is never stopped on exit.
+// signing key check, then pending migrations), then every service in SERVICES in one prefixed
+// log stream. The only Supabase commands run here are `status`, `start` and
+// `migration up --local`; Supabase is never stopped on exit.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import net from "node:net";

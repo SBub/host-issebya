@@ -95,18 +95,23 @@ described in `apps/guest-communication-agent/app_docs/outbox-email-notifications
 
 Migrations `supabase/migrations/20261216103148_reservation_sweeper_rerun_overage.sql` (issue #76)
 and `supabase/migrations/20261216122917_sweeper_charges_ai_reply_only.sql` (issue #84).
+The header comment of `20261216122917_sweeper_charges_ai_reply_only.sql` says a rerun can
+re-reserve; that is wrong (see below). The comment sits outside the function body, so the applied
+migration is left as is and this doc is the correction.
 
 - `sweep_stale_reservations(older_than interval default '2 hours', max_rows integer default 500, only_tenant uuid default null)`
   returns `(released, charged)`. It settles `usage_event` rows still `reserved` and untouched for
   `older_than` (cancelled run, run lost without `onFailure`, failed `release_reply`): `charged`
   only when the guest message has an assistant reply that is not marked `fallback` in
   `message_turn.turn_messages` (an AI reply). A limit, fallback or holding reply does not count,
-  so such an event is `released` and `used - 1` on the event's own month. A released event
-  re-reserved by a rerun whose message holds only the limit reply is therefore given back by the
-  next sweep, never charged. At most 500 rows per call, `for update skip locked` (a row in use is left for the
-  next sweep), `older_than` must be positive (22023 otherwise). A run still in flight that saves
-  later finds its event `released`, so it is charged nothing and its `release_reply` returns
-  false: never a double give-back.
+  so such an event is `released` and `used - 1` on the event's own month. A rerun never gets
+  there: `check()` skips a guest message that already has a reply (`already_answered`) before it
+  reserves. Only a race, two runs of the same message both passing `check()` before either saves,
+  can leave a reserved event whose message holds just a limit or fallback reply; the next sweep
+  gives it back, never charges it. At most 500 rows per call, `for update skip locked` (a row in
+  use is left for the next sweep), `older_than` must be positive (22023 otherwise). A run still
+  in flight that saves later finds its event `released`, so it is charged nothing and its
+  `release_reply` returns false: never a double give-back.
 - `quota_drift(only_tenant uuid default null)` lists every tenant month whose `used` differs from
   its `reserved` plus `charged` events; empty means the invariant `used = reserved + charged`
   holds.

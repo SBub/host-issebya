@@ -31,8 +31,9 @@
   imported from `src/`.
 - Every integration test that creates users, guests, conversations or messages chats on a fixture
   tenant (`createFixtureTenant`), never on a seeded unit, records every user and tenant it creates,
-  and deletes them in `afterAll` with `deleteFixture`, asserting no leftovers. A seeded user never
-  calls `ensure_guest` or `ensure_conversation`.
+  and deletes them in `afterAll` with `cleanupFixture` (or `deleteFixture` when no email lookup is
+  needed), asserting no leftovers. A seeded user never calls `ensure_guest` or
+  `ensure_conversation`.
 - Integration tests report a skip through `skipOrFail` (`tests/integration/local-supabase.ts`),
   which fails instead under `REQUIRE_LOCAL_STACK=1` (CI). `localSupabase()` probes the stack
   through `probeFetch` (retries), never a single short-timeout fetch.

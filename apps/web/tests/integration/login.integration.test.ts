@@ -6,12 +6,11 @@ import { hostHomePath, loginRedirectFor } from "@/lib/routes";
 import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
 import { DEMO_SEED } from "./demo-seed";
 import {
+  cleanupFixture,
   createFixtureTenant,
-  deleteFixture,
   localServiceClient,
   signedInClient,
   type FixtureTenant,
-  userIdsByEmail,
 } from "./fixture-tenant";
 import {
   anonClient,
@@ -65,10 +64,11 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
 
   afterAll(async () => {
     if (!service) return;
-    const userIds = [
-      ...new Set([...createdUsers, ...(await userIdsByEmail(service, createdEmails))]),
-    ];
-    const leftovers = await deleteFixture(service, { tenantIds: createdTenants, userIds });
+    const leftovers = await cleanupFixture(service, {
+      tenantIds: createdTenants,
+      userIds: createdUsers,
+      emails: createdEmails,
+    });
     expect(leftovers).toEqual({ guest: 0, conversation: 0, message: 0, tenant: 0 });
   });
 
