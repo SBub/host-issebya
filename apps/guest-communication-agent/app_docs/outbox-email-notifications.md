@@ -7,6 +7,7 @@
 - `specs/issue-52-adw-6c73e8bf-sdlc_planner-outbox-question-answer-emails.md`
 - `specs/patch/patch-adw-6c73e8bf-complete-step-15-docs.md`
 - `specs/issue-62-adw-bd75e05f-sdlc_planner-harden-outbox-follow-ups.md`
+- `specs/issue-68-adw-2b18ee8d-sdlc_planner-outbox-tests-isolate-from-worker.md`
 
 ## Overview
 
@@ -18,7 +19,8 @@ cause (no dual write), and sent by the `outbox-worker` Inngest cron. See
 `supabase/app_docs/unanswered-question-inbox.md` for the question table and the host inbox.
 Migrations: `supabase/migrations/20261215164115_outbox_notifications.sql` and
 `supabase/migrations/20261215201023_outbox_claim_lease_limit.sql` (issue #62, the claim's lease
-limit).
+limit) and `supabase/migrations/20261216070433_outbox_claim_test_scope.sql` (issue #68, the claim's
+test scope).
 
 ## Flow
 
@@ -55,7 +57,7 @@ The payload holds ids only, never message text. Guest and assistant messages wri
 
 ## Claim
 
-`claim_outbox(batch_size default 20)`, `batch_size` clamped to 1 to 100, uses
+`claim_outbox(batch_size default 20, only_tenant default null, as_of default null)`, `batch_size` clamped to 1 to 100, uses
 `FOR UPDATE SKIP LOCKED`. It claims due `pending` rows and `sending` rows whose `locked_until` has
 passed, and sets `status = 'sending'`, `locked_until = now() + 5 minutes` and `attempts + 1`.
 
@@ -64,6 +66,10 @@ passed, and sets `status = 'sending'`, `locked_until = now() + 5 minutes` and `a
 - A `sending` row whose lease expired with `attempts >= 5` (mirrors `MAX_ATTEMPTS`) is set
   `failed` with `last_error = 'lease expired too often'` and `locked_until = null` (attempts
   unchanged) and is not returned, so a row that crashes the worker every time stops after 5 claims.
+- `only_tenant` and `as_of` are for tests only: the claim takes only that tenant's rows, judged
+  (due, lease expired, new lease) at `as_of` instead of `now()`. `as_of` without `only_tenant`
+  raises 22023. The worker passes neither
+  (`supabase/migrations/20261216070433_outbox_claim_test_scope.sql`).
 
 ## Retries and failure
 
@@ -129,6 +135,7 @@ The worker uses the service role (`createAdminClient`).
 - Production (`NODE_ENV=production`, Vercel previews included) refuses to start (`register()` in
   `src/instrumentation.ts` calls `assertEmailEnv`) unless `EMAIL_PROVIDER=resend` with
   `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL`; the per-call readers refuse `smtp` there too.
+  Those vars must therefore be set in the Vercel Preview environment as well as Production.
   SMTP is the default only outside production.
 
 ## Read receipts
@@ -190,6 +197,11 @@ Then:
 - pgTAP: `supabase/tests/outbox_claim_lease_limit.test.sql` (the lease limit) and
   `supabase/tests/outbox_claim_concurrent.test.sql` (a real overlap through `dblink`: one session
   holds an open claim while another claims; the two sets are disjoint; runs in CI's `db` job).
+- pgTAP: `supabase/tests/outbox_claim_test_scope.test.sql` (`only_tenant` and `as_of`: other
+  tenants excluded, rows due only in the future invisible to the worker's call, lease from `as_of`,
+  `as_of` without a tenant refused, grants).
+- `outbox.integration.test.ts` and `outbox_claim_concurrent.test.sql` claim only their own
+  tenant's rows, due in 2999, at an `as_of` in 2999, so a running local worker cannot interfere.
 - Worker (`tests/outbox/`): `backoff.unit.test.ts`, `emails.unit.test.ts`,
   `process-outbox.unit.test.ts`, `providers.unit.test.ts` (including the production guard),
   `outbox-db.unit.test.ts` (the lost lease warning), and `outbox.integration.test.ts` (local stack

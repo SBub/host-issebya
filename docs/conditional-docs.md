@@ -164,6 +164,7 @@ procedures, not code documentation) and anything gitignored.
     - When adding a new email kind (M4 booking emails reuse this outbox)
     - When changing `mark_messages_read`, `message.read_at` privileges, or the email providers and their env vars
     - When changing the claim's lease or attempts limit, or the production email provider requirement
+    - When setting up a Vercel preview or production environment for the agent
 
 ---
 

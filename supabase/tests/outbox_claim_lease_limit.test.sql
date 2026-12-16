@@ -65,16 +65,16 @@ select is_empty(
 reset role;
 
 select ok(
-  pg_catalog.pg_get_functiondef('public.claim_outbox(integer)'::regprocedure)
+  pg_catalog.pg_get_functiondef('public.claim_outbox(integer, uuid, timestamptz)'::regprocedure)
     ilike '%for update skip locked%',
   'claim_outbox still locks with FOR UPDATE SKIP LOCKED'
 );
 select ok(
-  not has_function_privilege('authenticated', 'public.claim_outbox(integer)', 'execute'),
+  not has_function_privilege('authenticated', 'public.claim_outbox(integer, uuid, timestamptz)', 'execute'),
   'authenticated cannot execute claim_outbox'
 );
 select ok(
-  has_function_privilege('service_role', 'public.claim_outbox(integer)', 'execute'),
+  has_function_privilege('service_role', 'public.claim_outbox(integer, uuid, timestamptz)', 'execute'),
   'service_role can execute claim_outbox'
 );
 

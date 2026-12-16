@@ -7,6 +7,10 @@
 -- 127.0.0.1 trust rule is refused, so it connects to the db container by name
 -- (supabase_db_host-issebya, from project_id in supabase/config.toml) with the local-only
 -- default password of the Supabase CLI database. Local Docker only; no real data.
+--
+-- The fixture rows are due only in 2999 and every claim is scoped to the fixture tenant at that
+-- virtual clock, so a running local worker can neither take the committed rows nor be the source of
+-- any claimed row.
 begin;
 create extension if not exists dblink with schema extensions;
 select plan(5);
@@ -28,7 +32,7 @@ select extensions.dblink_exec(
   $$insert into public.outbox (id, tenant_id, kind, dedupe_key, send_after)
     select ('00000000-0000-0000-000e-00000000000' || n)::uuid,
       '00000000-0000-0000-0000-0000000000c2', 'host_new_question',
-      'concurrent-claim-test-' || n, '2000-01-01'::timestamptz + n * interval '1 second'
+      'concurrent-claim-test-' || n, '2999-01-01'::timestamptz + n * interval '1 second'
     from generate_series(1, 6) as n$$
 );
 
@@ -44,8 +48,10 @@ select extensions.dblink_connect(
 select extensions.dblink_exec('holder', 'begin');
 select extensions.dblink_exec('holder', 'set local role service_role');
 create temp table held on commit drop as
-  select id from extensions.dblink('holder', 'select id from public.claim_outbox(3)')
-    as t (id uuid);
+  select id from extensions.dblink(
+    'holder',
+    $$select id from public.claim_outbox(3, '00000000-0000-0000-0000-0000000000c2', '2999-06-01')$$
+  ) as t (id uuid);
 
 -- The second claim runs in its own dblink session too: claimed in this test transaction, the rows
 -- would stay locked until the final rollback and block the setup session's teardown delete.
@@ -58,7 +64,7 @@ select extensions.dblink_exec('claimer', 'set local role service_role');
 create temp table mine on commit drop as
   select id from extensions.dblink(
     'claimer',
-    $$select id from public.claim_outbox(100) where id::text like '00000000-0000-0000-000e-%'$$
+    $$select id from public.claim_outbox(100, '00000000-0000-0000-0000-0000000000c2', '2999-06-01')$$
   ) as t (id uuid);
 
 select set_eq(

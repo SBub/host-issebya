@@ -32,6 +32,14 @@ Twilio: dev talks to the WhatsApp Sandbox through the ngrok webhook gateway
 Business sender on the Vercel domain. How that sender was provisioned, and
 the gotchas along the way, are in `docs/twilio-whatsapp-sender-sop.md`.
 
+Vercel previews: a preview deployment runs with `NODE_ENV=production`, so the
+boot checks that guard production apply to it too. Set these in the Vercel
+**Preview** environment, not only Production: `EMAIL_PROVIDER=resend`,
+`RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` (the preview's own web URL or
+a staging one), and the Axiom config (`AXIOM_TOKEN`, `AXIOM_DATASET`).
+Otherwise the preview fails at startup. See
+`app_docs/outbox-email-notifications.md` and `ENGINEERING.md` section 8.
+
 `yarn embed` (from this directory) chunks and embeds `knowledge-base/*.md`
 into the `documents` table. It loads `.env.development`, so it targets the
 local Supabase stack.

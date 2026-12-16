@@ -4,20 +4,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { localServiceStack } from "./local-service-stack";
 
 // claim_outbox through the service role RPC against the local stack. The test owns its tenant and
-// rows and deletes them afterwards. It claims only its own rows: they are the oldest due rows
-// (send_after in 2000) and each claim's batch_size equals the number of its own due rows, so the
-// claim's batch never reaches another row (claim_outbox changes only rows inside its batch). The
-// overlap guarantee lives in supabase/tests/outbox_claim_concurrent.test.sql. Never calls a
-// provider. A running local outbox-worker could claim these ancient rows between insert and claim;
-// it would touch only this test's rows, never others.
+// rows and deletes them afterwards. It claims through claim_outbox's test-only only_tenant and as_of,
+// so it only ever claims its own rows; they are due (and their leases expire) only in 2999, so a
+// running local outbox worker never sees or takes them. The overlap guarantee lives in
+// supabase/tests/outbox_claim_concurrent.test.sql. Never calls a provider.
 
 const stack = await localServiceStack();
 if (!stack.ready) {
   console.warn(`[outbox.integration] skipped: ${stack.reason}`);
 }
 
-const ANCIENT = Date.parse("2000-01-01T00:00:00Z");
-const ANCIENT_CUTOFF = "2001-01-01T00:00:00Z";
+const FUTURE = Date.parse("2999-01-01T00:00:00Z");
+const AS_OF = "2999-06-01T00:00:00Z";
 
 interface ClaimedRow {
   id: string;
@@ -44,7 +42,7 @@ describe.skipIf(!stack.ready)("claim_outbox against the local stack", () => {
       tenant_id: tenantId,
       kind: "host_new_question",
       dedupe_key: `test-${randomUUID()}`,
-      send_after: new Date(ANCIENT + index * 1000).toISOString(),
+      send_after: new Date(FUTURE + index * 1000).toISOString(),
       ...row,
     }));
     const { error } = await serviceClient().from("outbox").insert(values);
@@ -54,22 +52,12 @@ describe.skipIf(!stack.ready)("claim_outbox against the local stack", () => {
     return ids;
   }
 
-  // Rows of other tenants as ancient as this test's own: expected none, so a claim sized to this
-  // test's rows cannot reach them.
-  async function otherAncientRows(): Promise<unknown[]> {
-    const { data, error } = await serviceClient()
-      .from("outbox")
-      .select("id, status, attempts, locked_until, last_error")
-      .neq("tenant_id", tenantId)
-      .lt("send_after", ANCIENT_CUTOFF)
-      .in("status", ["pending", "sending"]);
-    expect(error).toBeNull();
-    return data ?? [];
-  }
-
   async function claim(batchSize: number, ownIds: string[]): Promise<ClaimedRow[]> {
-    expect(await otherAncientRows()).toEqual([]);
-    const { data, error } = await serviceClient().rpc("claim_outbox", { batch_size: batchSize });
+    const { data, error } = await serviceClient().rpc("claim_outbox", {
+      batch_size: batchSize,
+      only_tenant: tenantId,
+      as_of: AS_OF,
+    });
     expect(error).toBeNull();
     const claimed = (data ?? []) as ClaimedRow[];
     for (const row of claimed) {
@@ -111,11 +99,21 @@ describe.skipIf(!stack.ready)("claim_outbox against the local stack", () => {
     for (const row of claimed) {
       expect(row).toMatchObject({ status: "sending", attempts: 1 });
     }
+    const { data, error } = await serviceClient()
+      .from("outbox")
+      .select("locked_until")
+      .in("id", ids);
+    expect(error).toBeNull();
+    const leaseEnd = Date.parse(AS_OF) + 5 * 60 * 1000;
+    for (const row of data ?? []) {
+      expect(Date.parse(row.locked_until as string)).toBe(leaseEnd);
+    }
+    expect(data).toHaveLength(3);
   });
 
   it("claims a sending row again once its lease expired", async () => {
     const ids = await insertRows([
-      { status: "sending", attempts: 2, locked_until: new Date(Date.now() - 1000).toISOString() },
+      { status: "sending", attempts: 2, locked_until: new Date(FUTURE).toISOString() },
     ]);
     const claimed = await claim(1, ids);
     expect(claimed).toHaveLength(1);
@@ -124,7 +122,7 @@ describe.skipIf(!stack.ready)("claim_outbox against the local stack", () => {
 
   it("fails a row whose lease expired too often", async () => {
     const ids = await insertRows([
-      { status: "sending", attempts: 5, locked_until: new Date(Date.now() - 1000).toISOString() },
+      { status: "sending", attempts: 5, locked_until: new Date(FUTURE).toISOString() },
     ]);
     expect(await claim(1, ids)).toEqual([]);
     const { data, error } = await serviceClient()

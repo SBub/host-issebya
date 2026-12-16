@@ -318,7 +318,7 @@ from (values
 ) as v (n, status, attempts, due, lease);
 
 select ok(
-  pg_catalog.pg_get_functiondef('public.claim_outbox(integer)'::regprocedure)
+  pg_catalog.pg_get_functiondef('public.claim_outbox(integer, uuid, timestamptz)'::regprocedure)
     ilike '%for update skip locked%',
   'claim_outbox locks with FOR UPDATE SKIP LOCKED'
 );
