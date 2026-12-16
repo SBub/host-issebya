@@ -4,6 +4,7 @@
 
 - specs/issue-64-adw-ae4b20a9-sdlc_planner-web-integration-test-data-cleanup.md
 - specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md
+- specs/issue-87-adw-b163fc93-sdlc_planner-review-nits-cleanup.md
 
 The web integration tests that sign up users or create guests, conversations or messages run on a
 fixture tenant they create in `beforeAll` and delete in `afterAll`, never on a seeded unit. A run
