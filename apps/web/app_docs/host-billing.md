@@ -4,8 +4,9 @@
 
 - specs/issue-60-adw-2e804397-sdlc_planner-stripe-billing-tenant-plan.md
 - specs/issue-85-adw-04f43181-sdlc_planner-stripe-billing-follow-ups.md
+- specs/issue-83-adw-62425327-sdlc_planner-preserve-subscription-period-end.md
 
-Issues #60 (M2.4) and #85. Design: `docs/design/multi-tenant.md` D2, D4 and D8.
+Issues #60 (M2.4), #85 and #83. Design: `docs/design/multi-tenant.md` D2, D4 and D8.
 
 ## Overview
 
@@ -40,6 +41,10 @@ Migration `supabase/migrations/20261216113459_stripe_billing_subscription.sql`.
 Migration `supabase/migrations/20261216133707_apply_stripe_event_relookup_customer.sql` (issue #85)
 replaces `apply_stripe_event` with the same signature and body plus one re-lookup (see below).
 
+Migration `supabase/migrations/20261216144726_apply_stripe_event_keep_period_on_checkout.sql`
+(issue #83) replaces `apply_stripe_event` with the same signature and body except the checkout
+rule (see below).
+
 - `tenant.stripe_customer_id`: the tenant's Stripe customer, UNIQUE, written only by the service
   role (linked by `apply_stripe_event` from a signed event).
 - `tenant_subscription`: `tenant_id` primary key, `stripe_subscription_id` UNIQUE, `status`,
@@ -72,6 +77,9 @@ Ordering rules (from the function comment):
 - The same subscription never leaves a terminal status (`canceled`, `incomplete_expired`).
 - A different subscription replaces the stored one only when the stored status does not grant
   `pro` or the incoming one does, so the end of an old subscription never ends the current one.
+- A `checkout.session.completed` for the stored subscription keeps `current_period_end` and
+  `cancel_at_period_end`, because the checkout carries no period and Stripe usually sends it after
+  `customer.subscription.created`; every other applied event writes every column.
 
 Lock order: `tenant`, then `tenant_subscription`, then (through the trigger) `tenant_quota`. The
 tenant row lock serialises every event of a tenant. The first link of a customer is safe in two
@@ -135,7 +143,8 @@ overwrite the plan. It is a support tool now; Stripe billing is the normal path.
 ## Tests
 
 - pgTAP: `supabase/tests/stripe_billing.test.sql` (UNIQUEs, isolation, service role only writes,
-  idempotency, ordering, status mapping, unknown customer, quota follow),
+  idempotency, ordering, status mapping, unknown customer, quota follow, and a checkout after the subscription event for the same
+  subscription keeping the stored period end),
   `supabase/tests/stripe_event_concurrent.test.sql` (dblink: a second event for a customer being
   linked concurrently applies after the re-lookup),
   `supabase/tests/stripe_event_same_second.test.sql` (documents the arrival-order result of two
