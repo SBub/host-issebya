@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireReadyWhenFlagged } from "../tenant-agent/require-local-stack";
 
 // Test-only, local-only service role access for outbox.integration.test.ts (the outbox and
 // claim_outbox are for the service role alone). Reads the API URL and the service role key from
@@ -47,7 +48,7 @@ function isLocalUrl(raw: string): boolean {
   }
 }
 
-export async function localServiceStack(): Promise<LocalServiceStack> {
+async function probeLocalServiceStack(): Promise<LocalServiceStack> {
   const status = await readStatusEnv();
   if (!status?.API_URL || !status.SERVICE_ROLE_KEY) {
     return { ready: false, reason: "local Supabase is not running" };
@@ -61,4 +62,8 @@ export async function localServiceStack(): Promise<LocalServiceStack> {
     return { ready: false, reason: "the local Supabase API is not reachable" };
   }
   return { ready: true, url: status.API_URL, serviceRoleKey: status.SERVICE_ROLE_KEY };
+}
+
+export async function localServiceStack(): Promise<LocalServiceStack> {
+  return requireReadyWhenFlagged(await probeLocalServiceStack(), "local-service-stack");
 }

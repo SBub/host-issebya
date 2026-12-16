@@ -1,17 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isAuthError } from "@/lib/auth-errors";
 import { CURRENT_PATH_HEADER, SESSION_EXPIRED_PATH, sessionExpiredPath } from "@/lib/routes";
 import { updateSession } from "@/lib/supabase/proxy";
 import { DEMO_SEED } from "./demo-seed";
-import { localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
+import { deleteFixture, localServiceClient, trackUser } from "./fixture-tenant";
+import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
 import { createClient, type Session } from "@supabase/supabase-js";
 
 const env = await localSupabase();
 if (!env) {
-  console.warn(
+  skipOrFail(
     "Skipping auth errors integration test: local Supabase is not running (yarn supabase start)",
+  );
+}
+const service = env ? await localServiceClient() : null;
+if (env && !service) {
+  skipOrFail(
+    "Skipping auth errors integration test: no local service role key in yarn supabase status -o env",
   );
 }
 
@@ -63,20 +70,33 @@ function isCleared(setCookie: string): boolean {
   return /sb-[^=]+-auth-token=(;|$)/.test(setCookie) || /max-age=0/i.test(setCookie);
 }
 
-describe.skipIf(!env)("auth errors against local Supabase", () => {
+describe.skipIf(!env || !service)("auth errors against local Supabase", () => {
+  // Every user this file logs in is deleted in afterAll.
+  const createdUsers: string[] = [];
   let session: Session;
 
   beforeAll(async () => {
-    if (!env) return;
+    if (!env || !service) return;
     // updateSession reads the env through supabaseEnv().
     process.env.NEXT_PUBLIC_SUPABASE_URL ||= env.url;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= env.anonKey;
     const client = await loginWithOtp(env, `auth-errors-${randomUUID()}@test.local`);
+    createdUsers.push(await trackUser(client));
     const { data } = await client.auth.getSession();
     if (!data.session) {
       throw new Error("The OTP login returned no session");
     }
     session = data.session;
+  });
+
+  afterAll(async () => {
+    if (!service) return;
+    expect(await deleteFixture(service, { tenantIds: [], userIds: createdUsers })).toEqual({
+      guest: 0,
+      conversation: 0,
+      message: 0,
+      tenant: 0,
+    });
   });
 
   it("classifies the real PostgREST answer to a broken token as an auth error", async () => {

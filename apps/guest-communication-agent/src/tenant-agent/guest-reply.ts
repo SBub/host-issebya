@@ -22,6 +22,7 @@ import { type EmbeddingResult, embedText } from "@/tenant-agent/embeddings";
 import {
   ALREADY_ESCALATED_TEXT,
   ESCALATE_TO_HOST,
+  ESCALATED_TEXT,
   runEscalateToHost,
 } from "@/tenant-agent/escalate-tool";
 import {
@@ -155,7 +156,8 @@ export async function runGuestReply({
   const messages: ModelMessage[] = toModelMessages(context.messages);
   const turnMessages: ModelMessage[] = [];
   const rounds: GeneratedReply[] = [];
-  // One escalation per turn: a second call gets a fixed answer without a step or a database call.
+  // One successful escalation per turn: a later call gets a fixed answer without a step or a
+  // database call. An invalid call does not count, so the model can correct its input.
   let escalated = false;
 
   async function runTool(call: GeneratedReply["toolCalls"][number], stepId: string) {
@@ -175,8 +177,7 @@ export async function runGuestReply({
       if (escalated) {
         return ALREADY_ESCALATED_TEXT;
       }
-      escalated = true;
-      return runEscalateToHost({
+      const text = await runEscalateToHost({
         input: call.input,
         messageId: data.message_id,
         step,
@@ -185,6 +186,10 @@ export async function runGuestReply({
         attributes,
         deps: { store: deps.store },
       });
+      if (text === ESCALATED_TEXT) {
+        escalated = true;
+      }
+      return text;
     }
     return `Unknown tool: ${call.toolName}`;
   }

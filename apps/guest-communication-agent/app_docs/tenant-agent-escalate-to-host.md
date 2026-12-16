@@ -47,8 +47,10 @@ saves `HOLDING_REPLY_TEXT` instead of `FALLBACK_REPLY_TEXT` (issue #58). Details
 
 ## Per-turn guard
 
-`runTool` in `guest-reply.ts` keeps an `escalated` flag for the turn. A second `escalate_to_host`
-call in the same turn returns `ALREADY_ESCALATED_TEXT` with no step and no database call.
+`runTool` in `guest-reply.ts` keeps an `escalated` flag for the turn. Only a successful escalation
+(the tool returned `ESCALATED_TEXT`) sets it; an invalid input (`INVALID_QUESTION_TEXT`) does not,
+so the model's corrected call still escalates. A later `escalate_to_host` call in the same turn
+returns `ALREADY_ESCALATED_TEXT` with no step and no database call.
 
 ## Prompt rule
 
@@ -65,7 +67,8 @@ assistant message `Host: ...`. A host message never triggers an agent run.
   message, ignores a model-sent message id, refuses invalid input without a store call, runs in
   its own step and is not repeated on replay.
 - `tests/tenant-agent/guest-reply.unit.test.ts`: search then escalate then the holding reply, two
-  calls in one turn escalate once, a retried save does not escalate again.
+  calls in one turn escalate once, a retried save does not escalate again, an invalid first call
+  then a corrected one escalates once (also on replay).
 - `tests/tenant-agent/prompt.unit.test.ts`: the escalation rule.
 - `tests/tenant-agent/agent-db.unit.test.ts`: `AgentStore.escalate` and `AgentStore.isEscalated`.
 - `tests/tenant-agent/escalate.integration.test.ts`: one question per guest message and only for

@@ -7,7 +7,11 @@ import {
   MAX_TOOL_ROUNDS,
   runGuestReply,
 } from "@/tenant-agent/guest-reply";
-import { ALREADY_ESCALATED_TEXT, ESCALATED_TEXT } from "@/tenant-agent/escalate-tool";
+import {
+  ALREADY_ESCALATED_TEXT,
+  ESCALATED_TEXT,
+  INVALID_QUESTION_TEXT,
+} from "@/tenant-agent/escalate-tool";
 import {
   FALLBACK_REPLY_TEXT,
   HOLDING_REPLY_TEXT,
@@ -428,6 +432,50 @@ describe("runGuestReply", () => {
     expect(secondMessages).toContain(ESCALATED_TEXT);
     expect(secondMessages).toContain(ALREADY_ESCALATED_TEXT);
     expect(JSON.stringify(h.generateReply.mock.calls[2][1])).toContain(ALREADY_ESCALATED_TEXT);
+  });
+
+  it("escalates on the corrected call after an invalid escalate_to_host input", async () => {
+    h.generateReply
+      .mockResolvedValueOnce(escalateReply(0, ""))
+      .mockResolvedValueOnce(escalateReply(1))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    const { step, memo } = memoizingStep();
+
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
+      status: "replied",
+      replyId: IDS.replyId,
+    });
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Is there a sauna nearby?");
+    expect([...memo.keys()].filter((id) => id.startsWith("tool-"))).toEqual([
+      "tool-0-0",
+      "tool-1-0",
+    ]);
+    expect(JSON.stringify(h.generateReply.mock.calls[1][1])).toContain(INVALID_QUESTION_TEXT);
+    const thirdMessages = JSON.stringify(h.generateReply.mock.calls[2][1]);
+    expect(thirdMessages).toContain(ESCALATED_TEXT);
+    expect(thirdMessages).not.toContain(ALREADY_ESCALATED_TEXT);
+  });
+
+  it("escalates once after an invalid input also when the save is retried", async () => {
+    h.generateReply
+      .mockResolvedValueOnce(escalateReply(0, ""))
+      .mockResolvedValueOnce(escalateReply(1))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    h.saveReply.mockRejectedValueOnce(new Error("network down"));
+    const { step, memo } = memoizingStep();
+    await expect(runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).rejects.toThrow(
+      "network down",
+    );
+
+    const retry = memoizingStep(memo);
+    expect(
+      await runGuestReply({ data, runId: RUN_ID, step: retry.step, deps: h.deps }),
+    ).toMatchObject({ status: "replied" });
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.generateReply).toHaveBeenCalledTimes(3);
+    expect(h.saveReply).toHaveBeenCalledTimes(2);
+    expect(h.saveReply.mock.calls[1]).toEqual(h.saveReply.mock.calls[0]);
   });
 
   it("does not escalate again when the save is retried", async () => {

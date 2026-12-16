@@ -13,7 +13,7 @@
     },
     "apps/web": {
       "next": true,
-      "entry": ["tests/**/*.ts", "src/**/*.test.ts", "scripts/**/*.ts"],
+      "entry": ["tests/**/*.ts", "src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.ts"],
       "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts", "scripts/**/*.ts"],
       "ignoreDependencies": [
         "eslint-config-prettier",

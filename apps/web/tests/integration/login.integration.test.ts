@@ -13,17 +13,21 @@ import {
   trackUser,
   type FixtureTenant,
 } from "./fixture-tenant";
-import { anonClient, localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
+import {
+  anonClient,
+  localSupabase,
+  loginWithOtp,
+  type LocalSupabase,
+  skipOrFail,
+} from "./local-supabase";
 
 const env = await localSupabase();
 if (!env) {
-  console.warn(
-    "Skipping web integration test: local Supabase is not running (yarn supabase start)",
-  );
+  skipOrFail("Skipping web integration test: local Supabase is not running (yarn supabase start)");
 }
 const service = env ? await localServiceClient() : null;
 if (env && !service) {
-  console.warn(
+  skipOrFail(
     "Skipping web integration test: no local service role key in yarn supabase status -o env",
   );
 }

@@ -81,8 +81,11 @@ Test layers a plan may use: `*.unit.test.ts` (Vitest, pure logic), `*.integratio
 (Vitest in `apps/web` and `apps/guest-communication-agent`, against the local Supabase; skipped
 when it is not running, and in `apps/guest-communication-agent` also when the running stack does
 not publish the `kid` of `supabase/signing_keys.json`),
+`*.dom.test.tsx` (Vitest jsdom project in `apps/web`, component tests with `@testing-library/react`),
 `supabase/tests/*.test.sql` (pgTAP: schema, constraints, RLS and tenant isolation). Design rule: a new table is not done until
-it has its isolation tests (see the testing plan in `docs/design/multi-tenant.md`).
+it has its isolation tests (see the testing plan in `docs/design/multi-tenant.md`). With
+`REQUIRE_LOCAL_STACK=1` the integration tests fail instead of skipping, and with `REQUIRE_OTP_CODE=1`
+the web login never falls back to the token hash; both are set only in the CI `db` job.
 
 E2E: none yet.
 

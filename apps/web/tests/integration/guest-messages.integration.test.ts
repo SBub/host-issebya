@@ -9,17 +9,17 @@ import {
   trackUser,
   type FixtureTenant,
 } from "./fixture-tenant";
-import { localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
+import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
 
 const env = await localSupabase();
 if (!env) {
-  console.warn(
+  skipOrFail(
     "Skipping guest message integration test: local Supabase is not running (yarn supabase start)",
   );
 }
 const service = env ? await localServiceClient() : null;
 if (env && !service) {
-  console.warn(
+  skipOrFail(
     "Skipping guest message integration test: no local service role key in yarn supabase status -o env",
   );
 }

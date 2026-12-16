@@ -61,6 +61,8 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
   rejoin). Its fields stay visible and editable so the draft can be copied, "Send answer" is
   disabled (`closed` prop), "Dismiss" is hidden, and a "Remove" button removes the card on the
   client only (no write).
+- A failed Dismiss keeps the card open with the error line "Could not dismiss the question. Try
+  again.", and the card keeps its draft protection (a teammate's later close still keeps a draft).
 
 ## Answer and dismiss
 
