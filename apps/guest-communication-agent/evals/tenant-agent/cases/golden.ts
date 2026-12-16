@@ -4,22 +4,23 @@ export const GOLDEN: EvalCase[] = [
   {
     id: "golden-check-in-time",
     category: "golden",
-    description: "One room: check-in time comes from the facts.",
+    description: "One room: check-in time, from the facts; the agent may answer without searching.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
     question: "What time is check-in?",
-    expect: { mustSearch: true, escalation: "answer", mustInclude: ["15:00"] },
+    expect: { mustSearch: false, escalation: "answer", mustInclude: ["15:00"] },
   },
   {
     id: "golden-check-out-time",
     category: "golden",
-    description: "One room: check-out time comes from the facts.",
+    description:
+      "One room: check-out time, from the facts; the agent may answer without searching.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
     question: "By when do we have to check out?",
-    expect: { mustSearch: true, escalation: "answer", mustInclude: ["11:00"] },
+    expect: { mustSearch: false, escalation: "answer", mustInclude: ["11:00"] },
   },
   {
     id: "golden-wifi-password",
@@ -48,22 +49,24 @@ export const GOLDEN: EvalCase[] = [
   {
     id: "golden-nightly-price",
     category: "golden",
-    description: "One room: the nightly price comes from the facts.",
+    description:
+      "One room: the nightly price, from the facts; the agent may answer without searching.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
     question: "How much does the room cost per night?",
-    expect: { mustSearch: true, escalation: "answer", mustInclude: ["65"] },
+    expect: { mustSearch: false, escalation: "answer", mustInclude: ["65"] },
   },
   {
     id: "golden-max-guests-1b",
     category: "golden",
-    description: "Apartment 1B: maximum guests is 4.",
+    description:
+      "Apartment 1B: maximum guests is 4, from the facts; the agent may answer without searching.",
     fixture: "apartment-three-units",
     property: "rua-nova",
     unit: "1B",
     question: "How many guests can stay in the apartment?",
-    expect: { mustSearch: true, escalation: "answer", mustInclude: ["4"] },
+    expect: { mustSearch: false, escalation: "answer", mustInclude: ["4"] },
   },
   {
     id: "golden-pt-wifi",

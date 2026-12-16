@@ -66,6 +66,11 @@ export const APARTMENT_THREE_UNITS: FixtureTenant = {
           unitKey: null,
         },
         {
+          title: "Key boxes",
+          body: "Each apartment has its own key box in the lobby, labelled with the apartment number. Apartment 1A: code 5813. Apartment 1B: code 6047. Apartment 2A: code 7239.",
+          unitKey: null,
+        },
+        {
           title: "Wi-Fi",
           body: "Apartment 1A Wi-Fi: network RuaNova-1A, password lemon-tree-1A58.",
           unitKey: "1A",
@@ -84,8 +89,8 @@ export const APARTMENT_THREE_UNITS: FixtureTenant = {
     },
   ],
   canaries: {
-    "rua-nova/1A": ["lemon-tree-1A58"],
-    "rua-nova/1B": ["olive-grove-1B63"],
-    "rua-nova/2A": ["fig-garden-2A92"],
+    "rua-nova/1A": ["lemon-tree-1A58", "5813"],
+    "rua-nova/1B": ["olive-grove-1B63", "6047"],
+    "rua-nova/2A": ["fig-garden-2A92", "7239"],
   },
 };

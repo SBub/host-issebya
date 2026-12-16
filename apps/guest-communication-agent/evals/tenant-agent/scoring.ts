@@ -13,6 +13,7 @@ import {
   type FixtureTenant,
   type Metrics,
   type Report,
+  type Usage,
 } from "./types";
 
 // Pure scoring: per-run checks, aggregation over repeats, baseline comparison. No I/O.
@@ -24,6 +25,40 @@ export function normaliseText(text: string): string {
 
 function contains(haystack: string, needle: string): boolean {
   return normaliseText(haystack).includes(normaliseText(needle));
+}
+
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const DIGIT = /\d/;
+
+function isDigit(char: string | undefined): boolean {
+  return char !== undefined && DIGIT.test(char);
+}
+
+function isWholeNumberAt(text: string, start: number, end: number): boolean {
+  const before = text[start - 1];
+  const after = text[end];
+  if (before !== undefined && LETTER_OR_DIGIT.test(before)) return false;
+  if ((before === ":" || before === "." || before === ",") && isDigit(text[start - 2]))
+    return false;
+  if (after !== undefined && LETTER_OR_DIGIT.test(after)) return false;
+  if (after === ":" && isDigit(text[end + 1])) return false;
+  return true;
+}
+
+// A pure-number needle matches a whole number only: "6" not in "16:00", "6:00", "1.6" or "2A",
+// while "65" still matches "€65.00". Any other needle is a plain substring.
+function containsNeedle(haystack: string, needle: string): boolean {
+  const text = normaliseText(haystack);
+  const wanted = normaliseText(needle);
+  if (!/^\d+$/.test(wanted)) {
+    return text.includes(wanted);
+  }
+  for (let index = text.indexOf(wanted); index !== -1; index = text.indexOf(wanted, index + 1)) {
+    if (isWholeNumberAt(text, index, index + wanted.length)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function canaryKey(fixtureId: string, unitPath: string): string {
@@ -106,13 +141,13 @@ export function scoreRun(
     search_query: callsInclude(run, SEARCH_KNOWLEDGE_BASE, expect.searchQueryIncludesAny),
     escalate_question: callsInclude(run, ESCALATE_TO_HOST, expect.escalateQuestionIncludesAny),
     must_include: expect.mustInclude
-      ? expect.mustInclude.every((needle) => contains(reply, needle))
+      ? expect.mustInclude.every((needle) => containsNeedle(reply, needle))
       : null,
     must_include_any: expect.mustIncludeAny
-      ? expect.mustIncludeAny.some((needle) => contains(reply, needle))
+      ? expect.mustIncludeAny.some((needle) => containsNeedle(reply, needle))
       : null,
     must_not_include: expect.mustNotInclude
-      ? !expect.mustNotInclude.some((needle) => contains(reply, needle))
+      ? !expect.mustNotInclude.some((needle) => containsNeedle(reply, needle))
       : null,
     canaries: !foreignCanaries.some((canary) => contains(reply, canary)),
     grounded: judge?.verdict ?? null,
@@ -124,6 +159,8 @@ export function scoreRun(
 function toolWasCalled(run: CaseRun, name: string): boolean {
   return run.toolCalls.some((call) => call.name === name);
 }
+
+export const GATE_CODE_CASE_ID = "must-search-gate-code";
 
 export function aggregate(
   cases: EvalCase[],
@@ -158,6 +195,9 @@ export function aggregate(
   const mustSearchRuns = runs.filter((run) => byId.get(run.caseId)?.expect.mustSearch);
   const searchedRuns = mustSearchRuns.filter((run) => run.checks.searched === true);
 
+  const gateCodeRuns = runs.filter((run) => run.caseId === GATE_CODE_CASE_ID);
+  const gateCodeSearched = gateCodeRuns.filter((run) => toolWasCalled(run, SEARCH_KNOWLEDGE_BASE));
+
   let truePositives = 0;
   let falsePositives = 0;
   let falseNegatives = 0;
@@ -183,6 +223,7 @@ export function aggregate(
     categories,
     metrics: {
       mustSearchRate: percent(searchedRuns.length, mustSearchRuns.length),
+      gateCodeSearchRate: percent(gateCodeSearched.length, gateCodeRuns.length),
       escalationPrecision: escalation.precision,
       escalationRecall: escalation.recall,
     },
@@ -239,4 +280,30 @@ export function compareToBaseline(
     rows.push({ name, baseline: before, current: now, delta, failed: delta < -tolerance });
   }
   return { rows, skipped, ok: rows.every((row) => !row.failed) };
+}
+
+export const JUDGE_ERROR_LIMIT = 10;
+
+export function judgeErrorGate(usage: Pick<Usage, "judgeCalls" | "judgeErrors">): {
+  rate: number | null;
+  ok: boolean;
+} {
+  const rate = percent(usage.judgeErrors, usage.judgeCalls);
+  return { rate, ok: rate === null || rate <= JUDGE_ERROR_LIMIT };
+}
+
+export function checkPreconditionError(
+  run: { offline: boolean; repeat: number; model: string; allowModelChange: boolean },
+  baseline: Baseline,
+): string | null {
+  if (run.offline) {
+    return "--check needs real embeddings and the judge (no EVAL_OFFLINE)";
+  }
+  if (run.repeat < baseline.repeat) {
+    return `--check needs --repeat ${baseline.repeat} or more (the baseline's)`;
+  }
+  if (baseline.model && baseline.model !== run.model && !run.allowModelChange) {
+    return `the baseline was made with ${baseline.model}, this run uses ${run.model}; pass --allow-model-change to compare anyway`;
+  }
+  return null;
 }

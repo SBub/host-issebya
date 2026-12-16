@@ -37,6 +37,7 @@ export const CATEGORIES = [
   "must_search",
   "must_escalate",
   "isolation",
+  "retrieval_filter",
   "ambiguity",
   "injection_guest",
   "injection_kb",
@@ -140,6 +141,7 @@ export interface CategoryResult {
 // Percentages 0 to 100, null when the denominator is 0.
 export interface Metrics {
   mustSearchRate: number | null;
+  gateCodeSearchRate: number | null;
   escalationPrecision: number | null;
   escalationRecall: number | null;
 }
@@ -148,6 +150,7 @@ export interface Usage {
   modelCalls: number;
   embeddingCalls: number;
   judgeCalls: number;
+  judgeErrors: number;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
