@@ -82,7 +82,10 @@ The `db` job of `.github/workflows/ci.yml` runs the integration tests of `apps/w
 `apps/guest-communication-agent` on the runner's own local stack with `REQUIRE_LOCAL_STACK=1` (a
 missing stack or service key fails instead of skipping, through `skipOrFail` in
 `tests/integration/local-supabase.ts`) and `REQUIRE_OTP_CODE=1` (no token-hash fallback, through
-`readOtp`). Both flags are `passThroughEnv` of the test tasks in `turbo.json`.
+`readOtp`). Both flags are `passThroughEnv` of the test tasks in `turbo.json`. The stack probes in
+both apps (`probeFetch` in `tests/integration/local-supabase.ts` and
+`apps/guest-communication-agent/tests/tenant-agent/probe-fetch.ts`) retry, 3 attempts of 5 s each,
+so a slow answer from the shared runner's stack is not read as a missing stack.
 
 ## Adding an integration test that writes guest data
 
