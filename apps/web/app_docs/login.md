@@ -87,7 +87,10 @@ yarn workspace web admin:set-plan --tenant <uuid> --plan free|pro
   reads it only from `yarn supabase status -o env` (through `scripts/local-supabase-env.ts`),
   never from an env file, and refuses a URL that is not `127.0.0.1` or `localhost`.
 - Argument parsing is in `scripts/admin-set-plan-args.ts`. The script lives in `scripts/` and is
-  never imported by `src/`. M2 billing replaces it.
+  never imported by `src/`. Stripe billing is now the normal path; this is a support tool
+  (`app_docs/host-billing.md`).
+- When the tenant has a `tenant_subscription` that grants `pro`, the script prints a warning to
+  stderr (the next webhook may overwrite the plan) and still applies the update.
 
 ## Demo seed and click-through
 

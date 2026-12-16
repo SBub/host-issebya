@@ -32,9 +32,10 @@ where the table has a tenant); `tenant_quota`, `usage_event` and `llm_call` have
   first reservation of the month. `included` and `overage_percent` (integer 0 to 100, no default,
   added by issue 76 and backfilled from each tenant's plan) are both copied from the plan when the
   row is created, so the month's limit never mixes one plan's `included` with another's overage; when
-  M2.4 changes a plan mid-month it must update both on the current month together. `used`,
-  `warned_at`, `updated_at`. Written only by `reserve_reply`, `release_reply` and
-  `sweep_stale_reservations`.
+  the plan changes mid-month the trigger `tenant_plan_follow_quota` moves both on the current
+  month's row together and keeps `used` (Stripe webhook and `admin:set-plan` alike). `used`,
+  `warned_at`, `updated_at`. Written only by `reserve_reply`, `release_reply`,
+  `sweep_stale_reservations` and the `tenant_plan_follow_quota` trigger.
 - `usage_event`: `tenant_id`, `conversation_id`, `message_id` (composite foreign keys keep the
   message in the same conversation and tenant), `period_start`, `status`. UNIQUE `message_id`
   (`usage_event_message_id_key`). No direct writes by `authenticated`.
@@ -164,7 +165,8 @@ yet. It never shows cost.
 with the same guard as `admin-set-plan.ts`: the service role key comes from
 `yarn supabase status -o env`, and a non-local URL is refused. Prints per tenant: plan, charged
 replies, `llm_call` count, cost in USD and margin in USD. The plan price is a constant
-(`PLAN_PRICE_USD` in `admin-usage-report.ts`) until Stripe comes with M2.4.
+(`PLAN_PRICE_USD` in `admin-usage-report.ts`); it stays the report's price now that Stripe
+billing is built (see `apps/web/app_docs/host-billing.md`).
 
 ## Manual steps (local)
 
@@ -194,4 +196,5 @@ replies, `llm_call` count, cost in USD and margin in USD. The plan price is a co
 
 ## Known limits
 
-- Stripe, plan prices and top-up are M2.4.
+- Stripe billing (`pro` subscription) is built, see `apps/web/app_docs/host-billing.md`; top-up
+  and plans beyond `pro` are still open.
