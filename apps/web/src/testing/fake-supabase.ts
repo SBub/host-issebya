@@ -64,13 +64,17 @@ export function fakeSupabase(
         call.filters.push([column, value]);
         return chain;
       },
-      // Range filters are recorded as "<column> gt" / "<column> lt".
+      // Range filters are recorded as "<column> gt" / "<column> lt" (and neq as "<column> neq").
       gt: (column: string, value: unknown) => {
         call.filters.push([`${column} gt`, value]);
         return chain;
       },
       lt: (column: string, value: unknown) => {
         call.filters.push([`${column} lt`, value]);
+        return chain;
+      },
+      neq: (column: string, value: unknown) => {
+        call.filters.push([`${column} neq`, value]);
         return chain;
       },
       in: (column: string, values: unknown[]) => {

@@ -23,9 +23,12 @@ select is(
   pg_catalog.jsonb_build_object(
     'nights', 3,
     'nightly', pg_catalog.jsonb_build_array(
-      pg_catalog.jsonb_build_object('date', tests.local_day(10), 'price_cents', 10000),
-      pg_catalog.jsonb_build_object('date', tests.local_day(11), 'price_cents', 10000),
-      pg_catalog.jsonb_build_object('date', tests.local_day(12), 'price_cents', 10000)
+      pg_catalog.jsonb_build_object(
+        'date', tests.local_day(10), 'price_cents', 10000, 'period', null),
+      pg_catalog.jsonb_build_object(
+        'date', tests.local_day(11), 'price_cents', 10000, 'period', null),
+      pg_catalog.jsonb_build_object(
+        'date', tests.local_day(12), 'price_cents', 10000, 'period', null)
     ),
     'total_cents', 30000,
     'currency', 'EUR'

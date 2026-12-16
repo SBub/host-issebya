@@ -8,7 +8,7 @@ export const CONFLICT_TEXT = "Someone else changed this. Reload to see their ver
 export const NOT_FOUND_TEXT = "This item was not found. It may have been deleted.";
 export const STALE_FORM_TEXT = "This form is out of date. Reload and try again.";
 
-export type VersionedTable = "property" | "property_unit" | "kb_document";
+export type VersionedTable = "property" | "property_unit" | "kb_document" | "price_period";
 
 export type VersionedResult<T> =
   | { status: "saved"; row: T }

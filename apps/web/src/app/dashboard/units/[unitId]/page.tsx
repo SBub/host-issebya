@@ -9,12 +9,14 @@ import {
   localToday,
 } from "@/lib/ical-feeds";
 import { canDelete, roleFor } from "@/lib/permissions";
+import { loadPricePeriods } from "@/lib/price-periods";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { UnitForm } from "@/app/dashboard/unit-form";
 import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/actions";
 import { CalendarsSection } from "@/app/dashboard/units/[unitId]/calendars/calendars-section";
+import { SeasonalPricesSection } from "@/app/dashboard/units/[unitId]/prices/seasonal-prices-section";
 
 export default async function UnitPage({ params }: { params: Promise<{ unitId: string }> }) {
   const { unitId } = await params;
@@ -39,6 +41,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
     notFound();
   }
   const timeZone = await loadPropertyTimezone(supabase, unit.property_id);
+  const periods = await loadPricePeriods(supabase, unit.id);
   const feeds = await loadIcalFeeds(supabase, unit.id);
   const blocked = await loadUpcomingBlockedDates(
     supabase,
@@ -62,6 +65,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
         initialUpdatedAt={unit.updated_at}
         submitLabel="Save unit"
       />
+      <SeasonalPricesSection unitId={unit.id} currency={unit.currency} periods={periods} />
       <CalendarsSection unitId={unit.id} feeds={feeds} blocked={blocked} timeZone={timeZone} />
       {canDelete(role) ? (
         <details>

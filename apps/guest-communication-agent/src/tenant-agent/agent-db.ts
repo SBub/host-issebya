@@ -115,7 +115,8 @@ export type QuoteResult =
   | {
       ok: true;
       nights: number;
-      nightly: { date: string; priceCents: number }[];
+      // period: the seasonal price that applied to the night, null for the unit's base price.
+      nightly: { date: string; priceCents: number; period: string | null }[];
       totalCents: number;
       currency: string;
     }
@@ -153,7 +154,13 @@ const quoteRowSchema = z.union([
   z.object({ error: z.enum(QUOTE_ERROR_CODES) }).strict(),
   z.object({
     nights: z.number().int().min(1),
-    nightly: z.array(z.object({ date: isoDay, price_cents: z.number().int().min(0) })),
+    nightly: z.array(
+      z.object({
+        date: isoDay,
+        price_cents: z.number().int().min(0),
+        period: z.string().nullable(),
+      }),
+    ),
     total_cents: z.number().int().min(0),
     currency: z.string(),
   }),
@@ -432,7 +439,11 @@ export function createAgentStore(
     return {
       ok: true,
       nights: row.nights,
-      nightly: row.nightly.map((night) => ({ date: night.date, priceCents: night.price_cents })),
+      nightly: row.nightly.map((night) => ({
+        date: night.date,
+        priceCents: night.price_cents,
+        period: night.period,
+      })),
       totalCents: row.total_cents,
       currency: row.currency,
     };

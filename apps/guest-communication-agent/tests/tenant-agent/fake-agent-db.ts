@@ -103,9 +103,9 @@ export const FRESH_AVAILABILITY = {
 export const THREE_NIGHT_QUOTE = {
   nights: 3,
   nightly: [
-    { date: "2027-02-03", price_cents: 10000 },
-    { date: "2027-02-04", price_cents: 10000 },
-    { date: "2027-02-05", price_cents: 10000 },
+    { date: "2027-02-03", price_cents: 10000, period: null },
+    { date: "2027-02-04", price_cents: 10000, period: null },
+    { date: "2027-02-05", price_cents: 10000, period: null },
   ],
   total_cents: 30000,
   currency: "EUR",

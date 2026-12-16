@@ -326,9 +326,9 @@ describe("createAgentStore availability and quote", () => {
       totalCents: 30000,
       currency: "EUR",
       nightly: [
-        { date: "2027-02-03", priceCents: 10000 },
-        { date: "2027-02-04", priceCents: 10000 },
-        { date: "2027-02-05", priceCents: 10000 },
+        { date: "2027-02-03", priceCents: 10000, period: null },
+        { date: "2027-02-04", priceCents: 10000, period: null },
+        { date: "2027-02-05", priceCents: 10000, period: null },
       ],
     });
     expect(h.queries.at(-1)).toEqual({
@@ -340,6 +340,42 @@ describe("createAgentStore availability and quote", () => {
         guests: 2,
       },
     });
+  });
+
+  it("maps the seasonal period of each night", async () => {
+    const quote = {
+      nights: 2,
+      nightly: [
+        { date: "2027-02-19", price_cents: 6500, period: null },
+        { date: "2027-02-20", price_cents: 9000, period: "Carnival" },
+      ],
+      total_cents: 15500,
+      currency: "EUR",
+    };
+    const result = await recording({ ...happyState(), quote }).store.quoteStay(
+      "2027-02-19",
+      "2027-02-21",
+      2,
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      nightly: [
+        { date: "2027-02-19", priceCents: 6500, period: null },
+        { date: "2027-02-20", priceCents: 9000, period: "Carnival" },
+      ],
+    });
+  });
+
+  it("refuses a nightly row without period as an unexpected result", async () => {
+    const quote = {
+      nights: 1,
+      nightly: [{ date: "2027-02-03", price_cents: 10000 }],
+      total_cents: 10000,
+      currency: "EUR",
+    };
+    await expect(
+      recording({ ...happyState(), quote }).store.quoteStay("2027-02-03", "2027-02-04", 2),
+    ).rejects.toThrow(/quote_stay returned an unexpected result/);
   });
 
   it("maps an error code to a refusal", async () => {

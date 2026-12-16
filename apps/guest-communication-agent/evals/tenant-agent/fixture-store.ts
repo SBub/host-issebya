@@ -45,8 +45,8 @@ export function unitFacts(property: FixtureProperty, unit: FixtureUnit): UnitFac
   return { ...unit.facts, propertyName: property.name, timezone: property.timezone };
 }
 
-// The SQL rules of check_availability and quote_stay (the availability_quote migration), in the
-// same order: invalid_dates, check_out_not_after_check_in, in_the_past, too_far_ahead.
+// The SQL rules of check_availability and quote_stay (the availability_quote and
+// seasonal_price_period migrations), in the same order: invalid_dates, check_out_not_after_check_in, in_the_past, too_far_ahead.
 function stayError(checkIn: string, checkOut: string, today: string): StayErrorCode | null {
   if (!isIsoDate(checkIn) || !isIsoDate(checkOut)) return "invalid_dates";
   if (checkOut <= checkIn) return "check_out_not_after_check_in";
@@ -199,9 +199,16 @@ export function createFixtureStore({
       if (guests > unit.facts.maxGuests) {
         return { ok: false, error: "too_many_guests" };
       }
-      const nightly: { date: string; priceCents: number }[] = [];
+      // Like the seasonal quote_stay: the period containing the night (start <= date < end),
+      // otherwise the base price with period null.
+      const nightly: { date: string; priceCents: number; period: string | null }[] = [];
       for (let date = checkIn; date < checkOut; date = addDays(date, 1)) {
-        nightly.push({ date, priceCents: unit.facts.nightlyPriceCents });
+        const period = unit.pricePeriods?.find((p) => p.start <= date && date < p.end);
+        nightly.push({
+          date,
+          priceCents: period?.nightlyPriceCents ?? unit.facts.nightlyPriceCents,
+          period: period?.name ?? null,
+        });
       }
       return {
         ok: true,
