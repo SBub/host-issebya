@@ -8,9 +8,23 @@
 -- LANDMINE: a second session cannot see this test transaction's uncommitted rows, so the fixture is
 -- committed through a dblink session ('setup') and deleted at the end (and at the start, in case a
 -- previous run aborted). dblink as a non-superuser needs a password connection, and the
--- 127.0.0.1 trust rule is refused, so it connects to the db container by name
--- (supabase_db_host-issebya, from project_id in supabase/config.toml) with the local-only
--- default password of the Supabase CLI database. Local Docker only; no real data.
+-- 127.0.0.1 trust rule is refused, so it connects to the db container by the host `supabase test
+-- db` gives pg_prove in PGHOST (the container's network alias), with PGPASSWORD. When they are
+-- unset it defaults to supabase_db_host-issebya (from project_id in supabase/config.toml) and the
+-- local-only default password postgres of the Supabase CLI database. Local Docker only; no real
+-- data.
+
+-- The dblink connection string, from the environment `supabase test db` gives pg_prove (PGHOST,
+-- PGPORT, PGPASSWORD), defaulting to this project's local db container and the local-only
+-- Supabase CLI password.
+\getenv dblink_host PGHOST
+\getenv dblink_port PGPORT
+\getenv dblink_password PGPASSWORD
+\if :{?dblink_host} \else \set dblink_host supabase_db_host-issebya \endif
+\if :{?dblink_port} \else \set dblink_port 5432 \endif
+\if :{?dblink_password} \else \set dblink_password postgres \endif
+\set dblink_conn 'host=' :dblink_host ' port=' :dblink_port ' dbname=postgres user=postgres password=' :dblink_password
+
 begin;
 create extension if not exists dblink with schema extensions;
 select plan(8);
@@ -34,10 +48,7 @@ begin
 end;
 $$;
 
-select extensions.dblink_connect(
-  'setup',
-  'host=supabase_db_host-issebya port=5432 dbname=postgres user=postgres password=postgres'
-);
+select extensions.dblink_connect('setup', :'dblink_conn');
 select extensions.dblink_exec(
   'setup',
   $$delete from public.stripe_event where event_id like 'evt_race_%' or event_id like 'evt_dup_%'$$
@@ -55,14 +66,8 @@ select extensions.dblink_exec(
     ('00000000-0000-0000-0000-0000000000c4', 'Stripe duplicate event race test')$$
 );
 
-select extensions.dblink_connect(
-  'holder',
-  'host=supabase_db_host-issebya port=5432 dbname=postgres user=postgres password=postgres'
-);
-select extensions.dblink_connect(
-  'racer',
-  'host=supabase_db_host-issebya port=5432 dbname=postgres user=postgres password=postgres'
-);
+select extensions.dblink_connect('holder', :'dblink_conn');
+select extensions.dblink_connect('racer', :'dblink_conn');
 select extensions.dblink_exec('racer', 'set role service_role');
 create temp table racer_pid on commit drop as
   select pid from extensions.dblink('racer', 'select pg_backend_pid()') as t (pid int);

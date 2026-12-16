@@ -24,5 +24,5 @@
 - CI sets `REQUIRE_LOCAL_STACK=1`, so there `localAgentStack()` and `localServiceStack()` throw the
   reason instead of skipping (`tests/tenant-agent/require-local-stack.ts`).
 - The stack probes (`localAgentStack()`, `localServiceStack()`) go through `probeFetch`
-  (`tests/tenant-agent/probe-fetch.ts`, 3 attempts of 5 s). Never call a bare `fetch` with a short
+  (`test-utils`, `packages/test-utils`, 3 attempts of 5 s). Never call a bare `fetch` with a short
   timeout in a new probe, or a loaded machine fails CI under `REQUIRE_LOCAL_STACK=1`.

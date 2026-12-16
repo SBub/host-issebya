@@ -1,13 +1,11 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { probeFetch } from "test-utils";
 import { isLocalUrl, readSupabaseStatusEnv } from "../../scripts/local-supabase-env";
 
 export type LocalSupabase = { url: string; anonKey: string; mailpitUrl: string };
 
 const DEFAULT_MAILPIT_URL = "http://127.0.0.1:54534";
 const MAIL_WAIT_MS = 10_000;
-const PROBE_ATTEMPTS = 3;
-const PROBE_TIMEOUT_MS = 5_000;
-const PROBE_RETRY_DELAY_MS = 1_000;
 
 // The anon URL and key from the environment when both are set, else from
 // `yarn supabase status -o env`. Never the service role key.
@@ -26,42 +24,6 @@ async function configuredStack(): Promise<LocalSupabase | null> {
     anonKey: status.ANON_KEY,
     mailpitUrl: status.MAILPIT_URL || status.INBUCKET_URL || DEFAULT_MAILPIT_URL,
   };
-}
-
-// The stack probe runs while other suites load the same local Supabase, so one short timeout
-// skips (or, under REQUIRE_LOCAL_STACK=1, fails) on a stack that is up. Retry first.
-export async function probeFetch(
-  url: string,
-  init: RequestInit = {},
-  options: {
-    attempts?: number;
-    timeoutMs?: number;
-    delayMs?: number;
-    fetchImpl?: typeof fetch;
-  } = {},
-): Promise<Response> {
-  const {
-    attempts = PROBE_ATTEMPTS,
-    timeoutMs = PROBE_TIMEOUT_MS,
-    delayMs = PROBE_RETRY_DELAY_MS,
-    fetchImpl = fetch,
-  } = options;
-  let failure: Error = new Error("the probe made no attempt");
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-      if (response.ok) {
-        return response;
-      }
-      failure = new Error(`HTTP ${response.status}`);
-    } catch (error) {
-      failure = error instanceof Error ? error : new Error(String(error));
-    }
-    if (attempt < attempts) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
-  throw failure;
 }
 
 // The local stack when it is answering, else null. Never a hosted project.

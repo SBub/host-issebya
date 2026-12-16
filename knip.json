@@ -24,6 +24,10 @@
     "packages/dev-stack": {
       "entry": ["src/**/*.unit.test.ts"],
       "project": ["src/**/*.ts"]
+    },
+    "packages/test-utils": {
+      "entry": ["src/**/*.unit.test.ts"],
+      "project": ["src/**/*.ts"]
     }
   },
   "ignoreBinaries": ["ngrok"]

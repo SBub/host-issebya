@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { probeFetch } from "../tenant-agent/probe-fetch";
+import { probeFetch } from "test-utils";
 import { requireReadyWhenFlagged } from "../tenant-agent/require-local-stack";
 
 // Test-only, local-only service role access for outbox.integration.test.ts (the outbox and

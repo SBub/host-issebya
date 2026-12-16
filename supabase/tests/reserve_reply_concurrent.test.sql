@@ -7,14 +7,23 @@
 -- committed through the 'setup' session with its own fixed ids and deleted at the start and the
 -- end. A running local outbox worker may claim the queued warning; the assertions count rows by
 -- dedupe_key, not by status.
+
+-- The dblink connection string, from the environment `supabase test db` gives pg_prove (PGHOST,
+-- PGPORT, PGPASSWORD), defaulting to this project's local db container and the local-only
+-- Supabase CLI password.
+\getenv dblink_host PGHOST
+\getenv dblink_port PGPORT
+\getenv dblink_password PGPASSWORD
+\if :{?dblink_host} \else \set dblink_host supabase_db_host-issebya \endif
+\if :{?dblink_port} \else \set dblink_port 5432 \endif
+\if :{?dblink_password} \else \set dblink_password postgres \endif
+\set dblink_conn 'host=' :dblink_host ' port=' :dblink_port ' dbname=postgres user=postgres password=' :dblink_password
+
 begin;
 create extension if not exists dblink with schema extensions;
 select plan(13);
 
-select extensions.dblink_connect(
-  'setup',
-  'host=supabase_db_host-issebya port=5432 dbname=postgres user=postgres password=postgres'
-);
+select extensions.dblink_connect('setup', :'dblink_conn');
 select extensions.dblink_exec(
   'setup', $$delete from public.tenant where id = '00000000-0000-0000-0000-0000000000c3'$$
 );
@@ -75,14 +84,8 @@ select extensions.dblink_exec(
     values ('00000000-0000-0000-0000-0000000000c3', private.current_period_start(), 2, 10, 2, now())$$
 );
 
-select extensions.dblink_connect(
-  'holder',
-  'host=supabase_db_host-issebya port=5432 dbname=postgres user=postgres password=postgres'
-);
-select extensions.dblink_connect(
-  'claimer',
-  'host=supabase_db_host-issebya port=5432 dbname=postgres user=postgres password=postgres'
-);
+select extensions.dblink_connect('holder', :'dblink_conn');
+select extensions.dblink_connect('claimer', :'dblink_conn');
 
 -- Case 1: two reservations at limit - 1 -----------------------------------------------------------
 

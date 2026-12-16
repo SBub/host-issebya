@@ -24,6 +24,8 @@ Design phase. The copied code still assumes a single property and is being resha
 - `packages/dev-stack`: root `yarn dev` (preflight, local Supabase, every dev service in one log
   stream). See its `README.md`.
 - `packages/pricing`: pricing helpers (single-property today).
+- `packages/test-utils`: shared test helpers for the apps (the stack probe's `probeFetch`). See its
+  `README.md`.
 
 ## Setup
 
