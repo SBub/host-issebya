@@ -12,7 +12,7 @@ import type { MessageRow } from "@/lib/db.js";
 // Same in-memory OTel wiring as run-turn.test.ts/approval-gate.test.ts: real
 // tracing.ts's withTurnSpan stays real here (only loadPrompt/generateText are
 // mocked below), but with no OTel SDK registered the default global
-// TracerProvider is a no-op — span.setAttribute/recordException/setStatus
+// TracerProvider is a no-op, span.setAttribute/recordException/setStatus
 // calls happen but land nowhere observable. Registering a real,
 // in-memory-only BasicTracerProvider lets the loadPrompt-failure tests below
 // inspect the actual "gen_ai.chat" span's status, confirming the span
@@ -45,7 +45,7 @@ vi.mock("@/lib/db.js", () => ({
   updateGuestMemoryPreferences: updateGuestMemoryPreferencesMock,
 }));
 
-// summarizeConversation's two external calls — generateText mocked the same
+// summarizeConversation's two external calls, generateText mocked the same
 // way run-turn.test.ts mocks it, at the "ai" module boundary; loadPrompt
 // (Braintrust) mocked to return a stub Prompt whose build() renders
 // {{prior_summary}}/{{transcript}} the same way the real Braintrust prompt
@@ -116,7 +116,7 @@ function overflowingRows() {
 // Two distinct prompts now live behind loadPrompt: conversation-summarizer
 // (summarizeConversation, {{prior_summary}}/{{transcript}}) and
 // guest-preferences-distiller (distillFoldIntoPreferences,
-// {{prior_preferences}}/{{fold_summary}}) — branches on the requested slug
+// {{prior_preferences}}/{{fold_summary}}), branches on the requested slug
 // so both foldMemory's own two summarizer calls and maintainFoldWindow's
 // distillation call each get their own real-shaped template rendering.
 function mockLoadPrompt() {
@@ -158,7 +158,7 @@ describe("loadMemory", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockLoadPrompt();
-    // Default: no discrete folds — individual tests override this to cover
+    // Default: no discrete folds, individual tests override this to cover
     // the fold-bearing combinations below.
     loadGuestMemoryFoldsMock.mockResolvedValue([]);
   });
@@ -181,7 +181,7 @@ describe("loadMemory", () => {
   });
 
   // The fast path never summarizes or writes, even when this turn's trim
-  // drops rows past the existing watermark — that's foldMemory's job now
+  // drops rows past the existing watermark: that's foldMemory's job now
   // (see the "foldMemory" describe block below), called later by
   // run-guest-turn.ts, off this turn's own critical path.
   it("returns the trimmed history without summarizing or writing, even when overflow drops rows past the watermark", async () => {
@@ -191,12 +191,12 @@ describe("loadMemory", () => {
 
     const result = await loadMemory({
       conversationId: "convo-2",
-      // Already-normalized (bare) form — the webhook route normalizes
+      // Already-normalized (bare) form: the webhook route normalizes
       // once, at the ingress boundary, before loadMemory ever sees `phone`.
       phone: "+351900000002",
     });
 
-    // Trimmed to the newest 3 rows (msg-5, msg-6, msg-7) exactly as before —
+    // Trimmed to the newest 3 rows (msg-5, msg-6, msg-7) exactly as before:
     // the trim logic itself is unchanged by the loadMemory/foldMemory split.
     expect(result.historyMessages).toHaveLength(3);
     expect(generateTextMock).not.toHaveBeenCalled();
@@ -206,14 +206,14 @@ describe("loadMemory", () => {
 
   // Regression test for the raw-history/fold overlap bug: loadMemoryState
   // used to trim to the token budget FIRST and only consult the watermark
-  // afterward (purely to decide what's eligible to fold) — so a message
+  // afterward (purely to decide what's eligible to fold), so a message
   // already folded into guest_memory_folds could still sit inside the
   // trailing token window and get sent to the model verbatim, on top of the
   // fold-derived summary already covering the same content. Fixed by
   // filtering to unfolded rows before trimming, so a folded row can never
   // reappear in historyMessages regardless of how much budget is left.
   it("excludes rows at/before the watermark from historyMessages even when the whole fetched window would still fit under the token budget", async () => {
-    // 5 short rows — nowhere near MAX_CONTEXT_TOKENS as a whole, so under
+    // 5 short rows, nowhere near MAX_CONTEXT_TOKENS as a whole, so under
     // the old (trim-first) logic none of them would get trimmed at all and
     // msg-0..msg-2 would still show up verbatim in historyMessages despite
     // already being folded (watermark at msg-2).
@@ -235,7 +235,7 @@ describe("loadMemory", () => {
 
     const result = await loadMemory({ conversationId: "convo-overlap", phone: "+351900000030" });
 
-    // Only the rows strictly after the watermark (msg-3, msg-4) survive —
+    // Only the rows strictly after the watermark (msg-3, msg-4) survive,
     // msg-0..msg-2 are excluded even though the full 5-row set fits
     // comfortably under KEEP_CONTEXT_TOKENS.
     expect(result.historyMessages).toHaveLength(2);
@@ -336,7 +336,7 @@ describe("loadMemory", () => {
 
   // loadGuestMemoryFolds must run concurrently with loadMemoryState's own
   // internal loadRecentMessages/getGuestMemory fetch, not serially after
-  // it — resolves all three mocks off a shared "still pending" flag so a
+  // it, resolves all three mocks off a shared "still pending" flag so a
   // serial implementation (awaiting loadMemoryState fully before calling
   // loadGuestMemoryFolds) would deadlock this test via fake timers instead
   // of silently passing.
@@ -362,7 +362,7 @@ describe("loadMemory", () => {
       const resultPromise = loadMemory({ conversationId: "convo-7", phone: "+351900000007" });
 
       // Let microtasks/the initial synchronous portion of both calls run
-      // before either timer fires — if loadGuestMemoryFolds were called only
+      // before either timer fires, if loadGuestMemoryFolds were called only
       // after loadMemoryState resolves, foldsStarted would still be false
       // here.
       await vi.advanceTimersByTimeAsync(0);
@@ -490,7 +490,7 @@ describe("foldMemory", () => {
     mockLoadPrompt();
     // Default: fold count already at/under MAX_RECENT_FOLDS, so
     // maintainFoldWindow (run unconditionally after every foldMemory call)
-    // is a true no-op unless a test overrides this — see the "maintains the
+    // is a true no-op unless a test overrides this, see the "maintains the
     // MAX_RECENT_FOLDS cap" describe block below for the cases that do.
     loadGuestMemoryFoldsMock.mockResolvedValue([]);
   });
@@ -505,13 +505,13 @@ describe("foldMemory", () => {
 
     await foldMemory({
       conversationId: "convo-2",
-      // Already-normalized (bare) form — the webhook route normalizes
+      // Already-normalized (bare) form: the webhook route normalizes
       // once, at the ingress boundary, before foldMemory ever sees `phone`.
       phone: "+351900000002",
       traceAnchor: TEST_TRACE_ANCHOR,
     });
 
-    // Exactly one summarizer call per fold event — the discrete-fold-row
+    // Exactly one summarizer call per fold event: the discrete-fold-row
     // call, prior_summary forced to "" (renders as the template's "(none)"
     // fallback) regardless of what existingMemory carries. Sees the
     // newly-dropped rows (msg-0..msg-4); not msg-5, which stayed in the
@@ -533,15 +533,15 @@ describe("foldMemory", () => {
     });
 
     // The watermark advances under exactly the phone value foldMemory was
-    // given — it does no normalization of its own — to the newest of the
-    // newly-folded-in dropped rows (msg-4 — the last of msg-0..msg-4).
+    // given, it does no normalization of its own, to the newest of the
+    // newly-folded-in dropped rows (msg-4: the last of msg-0..msg-4).
     expect(advanceGuestMemoryWatermarkMock).toHaveBeenCalledWith("+351900000002", "msg-4");
   });
 
   it("skips the model call and the writes when every dropped row is already covered by the existing watermark", async () => {
     const rows = overflowingRows();
     loadRecentMessagesMock.mockResolvedValue(rows);
-    // Watermark already covers msg-0..msg-4 (all 5 rows this turn drops) —
+    // Watermark already covers msg-0..msg-4 (all 5 rows this turn drops):
     // the mechanism should be fully self-throttling here.
     getGuestMemoryMock.mockResolvedValue({
       summarizedThroughMessageId: "msg-4",
@@ -558,7 +558,7 @@ describe("foldMemory", () => {
     expect(insertGuestMemoryFoldMock).not.toHaveBeenCalled();
   });
 
-  it("is a cheap no-op — no model call, no write — when nothing overflows at all", async () => {
+  it("is a cheap no-op, no model call, no write, when nothing overflows at all", async () => {
     const rows = [
       messageRow("msg-1", "user", 50, "2026-08-01T00:00:00Z"),
       messageRow("msg-2", "assistant", 50, "2026-08-01T00:01:00Z"),
@@ -594,7 +594,7 @@ describe("foldMemory", () => {
     ).resolves.toBeUndefined();
 
     // The watermark advance must complete even though the discrete-fold
-    // table's write rejected — a guest_memory_folds failure is no worse
+    // table's write rejected: a guest_memory_folds failure is no worse
     // than a fold not having happened for that table, recoverable next fold.
     expect(advanceGuestMemoryWatermarkMock).toHaveBeenCalledWith("+351900000002", "msg-4");
     expect(consoleErrorSpy).toHaveBeenCalled();
@@ -609,7 +609,7 @@ describe("foldMemory", () => {
   // (tracing.ts) marks the span ERROR before writeDiscreteFold's
   // console.error-only catch swallows the exception. The swallow-and-continue
   // behavior itself is unchanged and intentional (see writeDiscreteFold's
-  // own comment) — this only asserts the span is no longer silently unmarked.
+  // own comment): this only asserts the span is no longer silently unmarked.
   it("marks the gen_ai.chat span ERROR when loadPrompt rejects for the discrete-fold summarizer, even though writeDiscreteFold's own catch still swallows the error", async () => {
     const rows = overflowingRows();
     loadRecentMessagesMock.mockResolvedValue(rows);
@@ -627,7 +627,7 @@ describe("foldMemory", () => {
     ).resolves.toBeUndefined();
 
     // loadPrompt threw before generateText was ever reached, and before the
-    // discrete-fold row was ever written — but the watermark still advances
+    // discrete-fold row was ever written, but the watermark still advances
     // (writeDiscreteFold's failure is isolated from advanceGuestMemoryWatermark
     // by their shared Promise.all in foldMemory), exactly like the
     // insertGuestMemoryFold-rejects test above.
@@ -645,12 +645,12 @@ describe("foldMemory", () => {
   });
 
   // maintainFoldWindow (MAX_RECENT_FOLDS = 1) runs after every real fold
-  // event — these exercise that cap enforcement specifically, independent of
+  // event: these exercise that cap enforcement specifically, independent of
   // the writeDiscreteFold/advanceGuestMemoryWatermark assertions above.
   describe("maintains the MAX_RECENT_FOLDS cap", () => {
     // Minimal fixture that always overflows the trim budget so
-    // writeDiscreteFold actually runs (see overflowingRows()'s own comment)
-    // — the cap-enforcement behavior under test here is orthogonal to that
+    // writeDiscreteFold actually runs (see overflowingRows()'s own comment):
+    // the cap-enforcement behavior under test here is orthogonal to that
     // overflow logic, this fixture is just what makes foldMemory do real
     // work per call.
     function setUpBasicFold() {
@@ -689,7 +689,7 @@ describe("foldMemory", () => {
         traceAnchor: TEST_TRACE_ANCHOR,
       });
 
-      // Only the one discrete-fold summarizer call — no distillation call
+      // Only the one discrete-fold summarizer call: no distillation call
       // on top.
       expect(generateTextMock).toHaveBeenCalledTimes(1);
       expect(deleteGuestMemoryFoldMock).not.toHaveBeenCalled();
@@ -722,7 +722,7 @@ describe("foldMemory", () => {
       });
 
       // The 1 discrete-fold summarizer call, plus exactly 1 distillation
-      // call — not one per excess row's worth of possible confusion, just
+      // call: not one per excess row's worth of possible confusion, just
       // the single row that's actually over the cap here.
       expect(generateTextMock).toHaveBeenCalledTimes(2);
       const distillCall = (
@@ -733,7 +733,7 @@ describe("foldMemory", () => {
       expect(distillCall?.[0].messages[1].content).not.toContain("Newest fold summary text.");
 
       // Persisted via .update() (updateGuestMemoryPreferences), never via
-      // advanceGuestMemoryWatermark — advanceGuestMemoryWatermark's only
+      // advanceGuestMemoryWatermark, advanceGuestMemoryWatermark's only
       // call here is the watermark advance, which never carries preferences.
       expect(updateGuestMemoryPreferencesMock).toHaveBeenCalledExactlyOnceWith(
         "+351900000021",
@@ -744,14 +744,14 @@ describe("foldMemory", () => {
         "msg-4",
       );
 
-      // Only the oldest row is deleted — the cap is restored to exactly
+      // Only the oldest row is deleted: the cap is restored to exactly
       // MAX_RECENT_FOLDS (1) by removing the single excess row, not by
       // clearing the table.
       expect(deleteGuestMemoryFoldMock).toHaveBeenCalledExactlyOnceWith("fold-oldest");
     });
 
     // Same regression coverage as the discrete-fold summarizer test above,
-    // but for distillFoldIntoPreferences's own loadPrompt call — moved
+    // but for distillFoldIntoPreferences's own loadPrompt call, moved
     // inside its withTurnSpan callback by the same fix. Overrides
     // mockLoadPrompt()'s slug-branching (set in the outer beforeEach) so the
     // discrete-fold summarizer call still succeeds normally and only the
@@ -808,7 +808,7 @@ describe("foldMemory", () => {
         }),
       ).resolves.toBeUndefined();
 
-      // Only the discrete-fold summarizer's own generateText call happened —
+      // Only the discrete-fold summarizer's own generateText call happened:
       // the distillation call's loadPrompt threw before its generateText was
       // ever reached, so preferences are never updated/deleted, but the
       // watermark (unrelated to maintainFoldWindow) still advances.
@@ -863,12 +863,12 @@ describe("foldMemory", () => {
 });
 
 // URLs (booking links, Google Maps links, etc.) are redacted by
-// toModelMessage before DB rows become ModelMessage[] — see memory.ts's
-// URL_PATTERN/URL_PLACEHOLDER comment for why — but ONLY for rows older than
+// toModelMessage before DB rows become ModelMessage[], see memory.ts's
+// URL_PATTERN/URL_PLACEHOLDER comment for why, but ONLY for rows older than
 // RECENT_MESSAGES_KEPT_UNREDACTED; the tail is always left real (see that
 // constant's own comment for why: redacting a message the model just sent
 // makes it read its own reply back as "I said [link]" and reproduce that
-// literal placeholder in a fresh reply instead of a real URL — a real,
+// literal placeholder in a fresh reply instead of a real URL: a real,
 // confirmed production bug). These tests exercise that indirectly through
 // loadMemory (historyMessages, the fast path) and foldMemory (the
 // summarizer's transcript input), since toModelMessage itself isn't
@@ -884,12 +884,12 @@ describe("URL redaction in toModelMessage", () => {
     "Here's your booking link for Room 1, September 18-20, 2026:\n\nhttps://issebya.com/booking?room=room1&checkIn=2026-09-18&checkOut=2026-09-20";
   const MAPS_LINK_TEXT = "Here's how to find us: https://maps.app.goo.gl/abc123XYZ, see you soon!";
   const PLAIN_TEXT =
-    "Sure thing! Check-in is at 3pm, and there's a $50 deposit (refundable) — see you then :)";
+    "Sure thing! Check-in is at 3pm, and there's a $50 deposit (refundable). See you then :)";
 
   // Short, low-token filler rows appended AFTER a target row to push it
   // outside the RECENT_MESSAGES_KEPT_UNREDACTED window without tripping
   // trimToTokenBudget (which would drop the target row entirely rather than
-  // just redact it — a different code path, not what these tests exercise).
+  // just redact it: a different code path, not what these tests exercise).
   function trailingFillerRows(count: number, startIndex: number) {
     return Array.from({ length: count }, (_, i) =>
       messageRow(
@@ -938,7 +938,7 @@ describe("URL redaction in toModelMessage", () => {
     expect(result.historyMessages[0].content).not.toContain("https://");
   });
 
-  it("leaves non-URL content — including punctuation and special characters — completely unchanged", async () => {
+  it("leaves non-URL content, including punctuation and special characters, completely unchanged", async () => {
     const rows = [
       { ...messageRow("msg-1", "user", 10, "2026-08-01T00:00:00Z"), content: PLAIN_TEXT },
     ];
@@ -970,7 +970,7 @@ describe("URL redaction in toModelMessage", () => {
   it("regression: a real link sent 3 rows back (real-link reply, follow-up question, its answer, then a new booking confirmation) stays real, not [link]", async () => {
     // Mirrors the exact reported failure: guest books room2 (gets a real
     // link), asks a follow-up about room1, gets an answer, then says "yep"
-    // to book room1 too — the room2 link is only 3 rows back from "yep" and
+    // to book room1 too: the room2 link is only 3 rows back from "yep" and
     // must still read as a real URL in this turn's own history, not
     // "[link]" (which the model was reproducing verbatim before this fix).
     const rows = [

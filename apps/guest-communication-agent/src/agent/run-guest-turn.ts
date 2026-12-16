@@ -17,11 +17,11 @@ import { sendWhatsAppMessage } from "@/lib/twilio-send";
 
 // Delivery orchestrator for one guest turn (runGuestTurn) plus its Inngest
 // registration (runGuestTurnFunction below). Separate from
-// run-agent-turn.ts's reasoning loop — see that file's own comment — so this
+// run-agent-turn.ts's reasoning loop, see that file's own comment, so this
 // file is purely "what happens once a reply exists": record it, send it,
 // fold memory.
 
-// The event that triggers a guest turn — sent (fire-and-forget) by the
+// The event that triggers a guest turn, sent (fire-and-forget) by the
 // webhook route, consumed by runGuestTurnFunction below.
 export const GUEST_TURN_REQUESTED_EVENT = "gca/guest-turn.requested";
 
@@ -31,7 +31,7 @@ interface GuestTurnRequestedEventData {
   incomingMessage: string;
   // Only set for real webhook calls.
   triggerMessageId?: string;
-  // Set once in the webhook route, before request validation — lets
+  // Set once in the webhook route, before request validation, lets
   // step.waitForEvent (missing-info.ts) find this suspended run when the
   // owner's reply arrives as a separate event. Not used for tracing.
   correlationId: string;
@@ -46,12 +46,12 @@ export interface RunGuestTurnParams extends GuestTurnRequestedEventData {
 }
 
 // Delivery orchestrator: drives runAgentTurn, then records and sends the
-// reply. By the time this reaches those side effects — 200ms or, after a
-// missing_info suspend, hours later — the inbound webhook request has
+// reply. By the time this reaches those side effects, 200ms or, after a
+// missing_info suspend, hours later: the inbound webhook request has
 // already returned its ack, so every reply is delivered proactively.
 //
-// Kept as a plain function — not the inngest.createFunction() call itself
-// (see runGuestTurnFunction below) — so tests can drive it with a
+// Kept as a plain function: not the inngest.createFunction() call itself
+// (see runGuestTurnFunction below), so tests can drive it with a
 // hand-rolled `step` mock instead of a real Inngest engine.
 export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
   const {
@@ -69,7 +69,7 @@ export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
     { triggerMessageId, correlationId, traceAnchor, step },
   );
 
-  // Deliberately back at traceAnchor, not runAgentTurn's turnAnchor — this
+  // Deliberately back at traceAnchor, not runAgentTurn's turnAnchor: this
   // and the following two spans are post-reasoning delivery/bookkeeping, so
   // they sit as siblings of "braintrust.guest_turn" rather than its children.
   const lastMessage = result.messages.at(-1);
@@ -81,7 +81,7 @@ export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
   const turnMessages = finalizeTurnMessages(result.turnMessages, replyText);
 
   // A real, single-write span rather than an updateSpanIO patch on
-  // "braintrust.guest_turn" — input/output are already known here, so a
+  // "braintrust.guest_turn", input/output are already known here, so a
   // patch's write-ordering race (see updateSpanIO's doc comment, tracing.ts)
   // doesn't apply. The online-scoring automation targets this span's name.
   // Deduped: a turn can call missing_info more than once across rounds, but
@@ -144,7 +144,7 @@ export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
     sendGuestWhatsAppReply,
   );
 
-  // Distinct from record-reply above — persists whether the send actually
+  // Distinct from record-reply above, persists whether the send actually
   // landed, so an admin recovery UI can find a reply that was generated but
   // never delivered.
   await step.run("update-message-delivery-status", () =>
@@ -152,7 +152,7 @@ export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
   );
 
   // Folds whatever this turn dropped out of the trimmed history window into
-  // guest_memory's rolling summary — moved here (out of loadMemory's inline
+  // guest_memory's rolling summary, moved here (out of loadMemory's inline
   // path) so its LLM round-trip doesn't sit on the guest's reply-latency
   // critical path. Passes this step's own span id (not traceAnchor) so
   // foldMemory's internal "gen_ai.chat" span nests under "fold-memory-summary".
@@ -164,7 +164,7 @@ export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
         traceAnchor: { traceId: traceAnchor.traceId, spanId: span.spanContext().spanId },
       });
     } catch (err) {
-      // The guest already has their reply by this point — a summarization
+      // The guest already has their reply by this point: a summarization
       // failure must never crash an otherwise-successful turn. A lost fold
       // is harmless (memory.ts's loadMemoryState watermark just sees a
       // bigger backlog next time).
@@ -184,7 +184,7 @@ export async function runGuestTurn(params: RunGuestTurnParams): Promise<void> {
   );
 }
 
-// Thin adapter registered with /api/inngest — pulls the typed payload off
+// Thin adapter registered with /api/inngest, pulls the typed payload off
 // the triggering event and hands it to runGuestTurn above.
 export const runGuestTurnFunction = inngest.createFunction(
   { id: "run-guest-turn", triggers: [{ event: GUEST_TURN_REQUESTED_EVENT }] },

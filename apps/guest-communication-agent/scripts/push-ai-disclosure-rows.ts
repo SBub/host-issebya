@@ -1,6 +1,6 @@
 /**
  * Upserts the `ai-disclosure-*` rows into the live Braintrust dataset
- * "GCA — Golden Dataset" (the one evals/golden-dataset.eval.ts runs). Same
+ * "GCA \u2014 Golden Dataset" (the one evals/golden-dataset.eval.ts runs). Same
  * shape as scripts/push-date-resolution-rows.ts: this file only holds the
  * rows it inserts, so they can be reviewed in a PR before they land.
  * Idempotent: Dataset.insert with an explicit `id` upserts.
@@ -31,7 +31,7 @@ import type { EvalInput, ExpectedShape } from "../evals/types";
 import type { MessageRow } from "../src/lib/db";
 
 const PROJECT = "issebya-homes-ai-system";
-const DATASET_NAME = "GCA — Golden Dataset";
+const DATASET_NAME = "GCA \u2014 Golden Dataset";
 
 interface GoldenRow {
   id: string;

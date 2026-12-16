@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeCheckAvailability } from "@/agent/tools/availability.js";
 
 // The date guard runs before the GET /api/availability?room= fetch, so every
-// refusal below also asserts the fetch never happened — that early return is
+// refusal below also asserts the fetch never happened: that early return is
 // the whole point (nothing is booked in the past, so the endpoint would
 // happily report a past range as free).
 describe("computeCheckAvailability", () => {
@@ -76,7 +76,7 @@ describe("computeCheckAvailability", () => {
     expect(fetchMock).toHaveBeenCalledWith("http://localhost:3000/api/availability?room=room1");
   });
 
-  it("reports a future range overlapping a booked range as unavailable, with no `reason` — booked and refused stay distinguishable", async () => {
+  it("reports a future range overlapping a booked range as unavailable, with no `reason`, booked and refused stay distinguishable", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ bookings: [{ start: "2026-10-12", end: "2026-10-15" }] })),
     );

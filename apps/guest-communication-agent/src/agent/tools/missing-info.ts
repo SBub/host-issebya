@@ -21,18 +21,18 @@ import type { ToolContext } from "./config";
 import { requestOwnerNudge } from "./owner-nudge";
 
 // The missing_info tool: its schema, requestMissingInfoApproval ("calls
-// human") + runMissingInfo ("tool call") — split into two spans, not one
+// human") + runMissingInfo ("tool call"), split into two spans, not one
 // shared span. requestMissingInfoApproval creates its own hitl.missing_info
 // GATE span up front and patches it with the not-approved outcome on
 // reject/timeout; runMissingInfo creates a fresh gen_ai.tool.missing_info
 // EXECUTION span, only once an answer exists, one-shot with real output at
-// creation — same shape every plain tool's run<ToolName> already has. Also
+// creation, same shape every plain tool's run<ToolName> already has. Also
 // holds handleMissingInfoReplyReceived/handleMissingInfoNoReply, the two
 // non-step branches of what happens once a nudge settles (POST
 // /api/owner-nudges/[correlationId]/answer is a thin trigger for the
 // former).
 //
-// No escalations DB row — the correlation id, embedded in the Telegram
+// No escalations DB row: the correlation id, embedded in the Telegram
 // nudge as `[ref:<correlationId>]` and echoed back via the owner's reply,
 // is the only correlation key.
 
@@ -51,7 +51,7 @@ export const missingInfo = tool({
 });
 
 // The event requestMissingInfoApproval below waits for and
-// handleMissingInfoReplyReceived sends — shared as a constant so the two
+// handleMissingInfoReplyReceived sends, shared as a constant so the two
 // ends can't drift apart.
 export const OWNER_NUDGE_ANSWERED_EVENT = "gca/owner-nudge.answered";
 
@@ -61,7 +61,7 @@ const MISSING_INFO_REPLY_TIMEOUT = "24h";
 
 // Embeds the owner's answer into the KB, then sends OWNER_NUDGE_ANSWERED_EVENT
 // so a suspended step.waitForEvent (if still waiting) picks it up. Embed
-// happens first, deliberately — by the time the event sends, the answer is
+// happens first, deliberately, by the time the event sends, the answer is
 // already searchable. Throws if the KB write fails, before the event ever
 // sends; a duplicate/late call is a safe no-op (inngest.send() gives no
 // signal about whether a matching waiter still exists).
@@ -107,7 +107,7 @@ export async function handleMissingInfoReplyReceived(params: {
 export async function handleMissingInfoNoReply(params: { correlationId: string }): Promise<void> {
   const { correlationId } = params;
   console.warn(
-    `[missing-info] handleMissingInfoNoReply called for correlationId ${correlationId} — no reply arrived within ${MISSING_INFO_REPLY_TIMEOUT}, falling back to the owner-notified response for this turn.`,
+    `[missing-info] handleMissingInfoNoReply called for correlationId ${correlationId}: no reply arrived within ${MISSING_INFO_REPLY_TIMEOUT}, falling back to the owner-notified response for this turn.`,
   );
 }
 
@@ -115,13 +115,13 @@ export async function handleMissingInfoNoReply(params: { correlationId: string }
 // first, sends the nudge, and suspends via step.waitForEvent until the owner
 // replies (handleMissingInfoReplyReceived, via the API route) or times out.
 // Patches its own span with the not-approved fallback on either non-approved
-// exit — never on approval, since that output belongs to runMissingInfo's
+// exit: never on approval, since that output belongs to runMissingInfo's
 // own separate execution span instead. HitlDecision<string>'s `payload` is
 // the owner's real answer when `approved` is true.
 //
 // Two distinct not-approved messages: a failed nudge gets "couldn't reach
 // the owner" (no point suspending on a reply never asked for); a
-// sent-but-timed-out nudge still gets "owner has been notified" — true even
+// sent-but-timed-out nudge still gets "owner has been notified", true even
 // though this specific answer never arrived in time.
 export async function requestMissingInfoApproval(
   args: { reason: string },
@@ -130,7 +130,7 @@ export async function requestMissingInfoApproval(
   const { conversationId, phone, step, correlationId, traceAnchor } = context;
 
   // Created FIRST so hitl.missing_info.nudge/.no_reply below nest as its
-  // real children. This is the HITL gate span, not the execution span —
+  // real children. This is the HITL gate span, not the execution span,
   // named hitl.missing_info (not gen_ai.tool.missing_info) so nesting the
   // approval wait under it doesn't misrepresent the wait as happening
   // inside the tool call. See run-agent-turn.ts's RULE comment.
@@ -212,7 +212,7 @@ export async function requestMissingInfoApproval(
 
   const answer = (waitResult?.data.answer as string | undefined) ?? null;
   if (answer !== null) {
-    // Embedding already happened in handleMissingInfoReplyReceived — do not
+    // Embedding already happened in handleMissingInfoReplyReceived: do not
     // re-embed here.
     await steppedSpan(
       step,
@@ -234,7 +234,7 @@ export async function requestMissingInfoApproval(
     `[missing-info] requestMissingInfoApproval timed out after ${MISSING_INFO_REPLY_TIMEOUT} waiting for correlationId ${correlationId ?? "unknown"}'s reply`,
   );
   // Not an approve/reject decision (approval-gate.ts's
-  // braintrust.approval_decision doesn't apply) — a missing_info timeout
+  // braintrust.approval_decision doesn't apply): a missing_info timeout
   // means "gave up waiting for the KB answer," not a rejected gate.
   await steppedSpan(
     step,
@@ -263,11 +263,11 @@ export async function requestMissingInfoApproval(
   return { approved: false, notApprovedOutput, hitlSpanId, hitlAnchor };
 }
 
-// missing_info's "tool call" half — only reached once
+// missing_info's "tool call" half: only reached once
 // requestMissingInfoApproval resolved `approved: true`, so the answer is
 // already known. `args` isn't used, kept only to match every other tool's
 // run<ToolName>(input, context) convention. One-shot, same shape as any
-// plain tool's run<ToolName> — no pre-created span, unlike the GATE span
+// plain tool's run<ToolName>: no pre-created span, unlike the GATE span
 // above.
 export async function runMissingInfo(
   args: { reason: string },

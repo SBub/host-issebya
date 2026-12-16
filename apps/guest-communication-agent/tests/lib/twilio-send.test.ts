@@ -19,7 +19,7 @@ describe("sendWhatsAppMessage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("throws when TWILIO_ACCOUNT_SID is missing — a deployment misconfiguration, not an external-API failure", async () => {
+  it("throws when TWILIO_ACCOUNT_SID is missing: a deployment misconfiguration, not an external-API failure", async () => {
     delete process.env.TWILIO_ACCOUNT_SID;
     await expect(sendWhatsAppMessage("+351920742845", "hi")).rejects.toThrow(/TWILIO_ACCOUNT_SID/);
     expect(fetchMock).not.toHaveBeenCalled();

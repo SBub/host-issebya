@@ -29,7 +29,7 @@ function makeStepMock() {
 }
 
 // computeCurrentDate has no external dependencies (no DB, no fetch, no
-// step) — it just wraps `new Date()` — so the only thing worth pinning down
+// step), it just wraps `new Date()`, so the only thing worth pinning down
 // with fake timers is that its output tracks the real clock correctly and
 // stays in UTC, matching the "no timezone concept in this codebase" note in
 // current-date.ts.
@@ -57,7 +57,7 @@ describe("computeCurrentDate", () => {
   });
 
   it("resolves the UTC calendar date even when local time would land on a different day", () => {
-    // Just after midnight UTC — a naive local-timezone read (e.g. UTC-5)
+    // Just after midnight UTC: a naive local-timezone read (e.g. UTC-5)
     // would still say the previous day. Confirms this stays UTC-only.
     vi.setSystemTime(new Date("2026-08-05T00:15:00.000Z"));
 
@@ -68,7 +68,7 @@ describe("computeCurrentDate", () => {
   });
 });
 
-// runGetCurrentDate is the tool's real dispatch — wraps computeCurrentDate in
+// runGetCurrentDate is the tool's real dispatch, wraps computeCurrentDate in
 // its own gen_ai.tool.get_current_date execution span (this app's
 // run<ToolName> convention).
 describe("runGetCurrentDate", () => {

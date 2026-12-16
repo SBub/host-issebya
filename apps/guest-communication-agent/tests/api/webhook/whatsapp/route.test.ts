@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // next/server's after() requires a real Next.js request-handling scope,
-// which this test's direct `POST(request)` call doesn't provide — mocked to
+// which this test's direct `POST(request)` call doesn't provide, mocked to
 // just invoke its callback, keeping NextRequest/NextResponse real. Declared
 // via vi.hoisted since vi.mock's factory below is itself hoisted above any
 // plain top-level const.
@@ -38,7 +38,7 @@ vi.mock("@/lib/inngest.js", () => ({
 }));
 
 // run-guest-turn.ts transitively pulls in run-agent-turn.ts's
-// generateText/braintrust/openrouter deps — heavy, unrelated to this route.
+// generateText/braintrust/openrouter deps, heavy, unrelated to this route.
 // Mocked wholesale (down to a single marker constant), matching how the
 // DBOS-era version of this test mocked runGuestTurnWorkflow as a plain
 // marker value rather than importing the real module.
@@ -102,7 +102,7 @@ describe("POST /api/webhook/whatsapp", () => {
     const [sentEvent] = inngestSendMock.mock.calls[0];
     expect(sentEvent.name).toBe(GUEST_TURN_REQUESTED_EVENT);
     // The workflow input carries the normalized (bare, "whatsapp:"-stripped)
-    // phone even though params.From arrived prefixed — the route normalizes
+    // phone even though params.From arrived prefixed: the route normalizes
     // once, right at the ingress boundary, and everything downstream
     // (including the agent function) receives that already-clean value.
     expect(sentEvent.data).toEqual({
@@ -113,7 +113,7 @@ describe("POST /api/webhook/whatsapp", () => {
       correlationId: expect.any(String),
       traceAnchor: { traceId: expect.any(String), spanId: expect.any(String) },
     });
-    // A real, non-empty UUID — generated once, here, not left undefined.
+    // A real, non-empty UUID, generated once, here, not left undefined.
     expect(sentEvent.data.correlationId.length).toBeGreaterThan(0);
   });
 

@@ -19,7 +19,7 @@ describe("verifyTwilioSignature", () => {
     expect(verifyTwilioSignature(AUTH_TOKEN, URL, params, signature)).toBe(true);
   });
 
-  it("is order-independent — params are sorted before signing", () => {
+  it("is order-independent, params are sorted before signing", () => {
     const params = { Body: "Hello", From: "whatsapp:+15551234567" };
     const signature = sign(URL, { From: "whatsapp:+15551234567", Body: "Hello" });
     expect(verifyTwilioSignature(AUTH_TOKEN, URL, params, signature)).toBe(true);

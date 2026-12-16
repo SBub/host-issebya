@@ -6,7 +6,7 @@ import { markSpanFailed, type TraceAnchor, withTurnSpan } from "@/lib/tracing";
 
 export const MODEL = "deepseek/deepseek-v4-pro";
 
-// `.chat(MODEL)` targets Chat Completions — bare `openrouter(MODEL)` would
+// `.chat(MODEL)` targets Chat Completions; bare `openrouter(MODEL)` would
 // target the Responses API, which OpenRouter doesn't support.
 const model = openrouter.chat(MODEL);
 
@@ -16,7 +16,7 @@ const model = openrouter.chat(MODEL);
 const MAX_OUTPUT_TOKENS = 1000;
 
 // One model call per round. Since none of `tools` has an `execute`,
-// generateText only ever returns the model's requested tool calls — it
+// generateText only ever returns the model's requested tool calls: it
 // never runs them itself.
 export interface ModelTurnResult {
   text: string;
@@ -26,7 +26,7 @@ export interface ModelTurnResult {
 
 // LANDMINE: a reasoning model can burn its whole completion on internal
 // "thinking" tokens and return neither text nor a tool call, with
-// finishReason "stop" (not "length") — generateText doesn't treat this as an
+// finishReason "stop" (not "length"), generateText doesn't treat this as an
 // error, so left alone it silently looks like a successful no-op turn
 // everywhere except the guest, who gets nothing back. Retried up to 3 total
 // attempts; "content-filter" (a deterministic moderation block) gives up
@@ -43,7 +43,7 @@ export async function runModel(
     // GenerateTextResult<typeof tools, ...> shape (the generic function's
     // own ReturnType widens back to a bare ToolSet).
     // experimental_telemetry auto-emits ai.generateText.doGenerate child
-    // spans that Braintrust renders correctly on its own — no manual
+    // spans that Braintrust renders correctly on its own: no manual
     // braintrust.* duplication needed for these, unlike gen_ai.* below.
     const callModel = () =>
       generateText({
@@ -69,19 +69,19 @@ export async function runModel(
         break;
       }
       console.warn(
-        `[run-model] runModel got empty output on attempt ${attempt}/${MAX_MODEL_ATTEMPTS} (finishReason: ${result.finishReason}) — retrying`,
+        `[run-model] runModel got empty output on attempt ${attempt}/${MAX_MODEL_ATTEMPTS} (finishReason: ${result.finishReason}), retrying`,
       );
       // Same signal as the console.warn above, but attached to the span so
       // it's visible in the Axiom/Braintrust trace itself, not just server
       // logs nobody is watching. reasoningText/content/warnings all turned
       // out empty on a real occurrence, tracked to an OpenRouter backend
-      // (StreamLake, now excluded — see openrouter.ts) returning a
+      // (StreamLake, now excluded, see openrouter.ts) returning a
       // degenerate completion. responseBody is the raw HTTP response
       // (result.providerMetadata does NOT carry which backend served the
-      // request for this @ai-sdk/openai-over-OpenRouter setup — verified by
+      // request for this @ai-sdk/openai-over-OpenRouter setup, verified by
       // reading its response-parsing source; the real signal lives in
       // response.body.openrouter_metadata.endpoints instead, opted into via
-      // openrouter.ts's X-OpenRouter-Metadata header) — captured so a future
+      // openrouter.ts's X-OpenRouter-Metadata header), captured so a future
       // bad-provider incident is diagnosable from the trace alone.
       span.addEvent("gen_ai.retry", {
         attempt,
@@ -104,16 +104,16 @@ export async function runModel(
     span.setAttribute("gen_ai.response.finish_reason", result.finishReason);
     span.setAttribute("gen_ai.request.attempt_count", attempt);
     // Still empty after MAX_MODEL_ATTEMPTS (or gave up early on a
-    // content-filter finish) — flag it so it shows up as an ERROR span
+    // content-filter finish), flag it so it shows up as an ERROR span
     // instead of blending into every other "OK" span in the trace. See
     // markSpanFailed's own comment for why this doesn't need to throw to
     // be visible.
     if (result.text.trim() === "" && result.toolCalls.length === 0) {
       // Set as real attributes (not just events) so they're visible without
-      // expanding events in Braintrust's UI — reasoningText/warnings/raw_body
+      // expanding events in Braintrust's UI, reasoningText/warnings/raw_body
       // only when non-empty, never unconditionally, since they can be large
       // and have no diagnostic value on a normal turn (this whole block only
-      // runs on failure already, so that guard doesn't apply to `content` —
+      // runs on failure already, so that guard doesn't apply to `content`:
       // an explicitly empty "[]" despite non-zero output tokens is itself
       // the finding, not noise).
       if (result.reasoningText) {

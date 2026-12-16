@@ -9,7 +9,7 @@ const wantsHumanSchema = z.object({
   reason: z
     .string()
     .describe(
-      "This text becomes the entire context an owner sees in the Telegram alert (shown as \"Guest {phone} needs you: {reason}\") — write more than the bare trigger phrase: summarize what's been discussed so far (topic, any relevant details the guest already shared, their name if known) and specifically why they're asking to speak with a person, so the owner can pick up the conversation without it reading blank.",
+      "This text becomes the entire context an owner sees in the Telegram alert (shown as \"Guest {phone} needs you: {reason}\"): write more than the bare trigger phrase: summarize what's been discussed so far (topic, any relevant details the guest already shared, their name if known) and specifically why they're asking to speak with a person, so the owner can pick up the conversation without it reading blank.",
     ),
 });
 
@@ -26,7 +26,7 @@ export const wantsHuman = tool({
 // the gen_ai.tool.wants_human span FIRST (input already known), send the
 // nudge as its real child, then patch `output` once the nudge result is
 // known. Deliberate exception to "tool files stay pure" (run-agent-turn.ts's
-// RULE comment) — real durability plumbing lives here, not in the dispatch
+// RULE comment), real durability plumbing lives here, not in the dispatch
 // loop.
 export async function runWantsHuman(
   args: { reason: string },
@@ -57,7 +57,7 @@ export async function runWantsHuman(
     "owner-nudge-wants-human",
     toolAnchor,
     "owner_nudge.wants_human",
-    // braintrust.tags clears the export filter — see tracing.ts's
+    // braintrust.tags clears the export filter, see tracing.ts's
     // Braintrust-attribute-namespace comment.
     {
       "gca.conversation_id": conversationId,

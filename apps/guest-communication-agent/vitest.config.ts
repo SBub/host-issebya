@@ -13,7 +13,7 @@ export default defineConfig({
   test: {
     // src/agent/tools/property-question.ts creates a Supabase anon client as
     // a module-level singleton, which throws at import time if these env
-    // vars are unset — tests that import it transitively pull this in too.
+    // vars are unset, tests that import it transitively pull this in too.
     // It never makes a real Supabase or LLM call, so dummy values are enough
     // (same approach the source app's own vitest.config.ts uses).
     env: {

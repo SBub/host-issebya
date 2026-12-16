@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateStayRange } from "@/agent/tools/stay-range.js";
 
-// The guard is pure, so every case below passes `today` explicitly — no fake
+// The guard is pure, so every case below passes `today` explicitly: no fake
 // timers needed except for the default-argument test at the bottom, which is
 // the one thing that genuinely reads the clock.
 describe("validateStayRange", () => {
@@ -23,7 +23,7 @@ describe("validateStayRange", () => {
     expect(validateStayRange("2025-10-11", "2025-10-13", TODAY)).toBe("past_date");
   });
 
-  it("rejects a check-out equal to the check-in — a zero-night stay", () => {
+  it("rejects a check-out equal to the check-in: a zero-night stay", () => {
     expect(validateStayRange("2026-10-11", "2026-10-11", TODAY)).toBe("invalid_range");
   });
 
@@ -52,7 +52,7 @@ describe("validateStayRange", () => {
   describe("default `today`", () => {
     beforeEach(() => {
       vi.useFakeTimers();
-      // Just after midnight UTC, the edge current-date.test.ts pins too —
+      // Just after midnight UTC, the edge current-date.test.ts pins too,
       // computeCurrentDate is UTC-only, so "today" is already 2026-09-21.
       vi.setSystemTime(new Date("2026-09-21T00:15:00.000Z"));
     });

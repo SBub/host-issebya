@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
 // Twilio's request-signing scheme: base64(HMAC-SHA1(authToken, url + sorted
-// form-param "key+value" pairs)) — see
+// form-param "key+value" pairs)), see
 // https://www.twilio.com/docs/usage/webhooks/webhooks-security.
 // `url` must be the exact URL Twilio signed against, not this process's own
 // idea of its address.

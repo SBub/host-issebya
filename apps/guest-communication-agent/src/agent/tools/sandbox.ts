@@ -4,27 +4,27 @@ import { markSpanFailed, withSpan } from "@/lib/tracing";
 
 // Vercel-Sandbox-backed execution engine for the runCode tool.
 //
-// LANDMINE — cross-process bridging: Vercel Sandbox is a genuinely separate
+// LANDMINE: cross-process bridging: Vercel Sandbox is a genuinely separate
 // remote machine (a Firecracker microVM), so code running inside it cannot
-// call back into a closure living in this Node process — there's no tunnel
+// call back into a closure living in this Node process: there's no tunnel
 // for that (it would require a real HTTP callback route on this app's own
 // public surface, which doesn't exist yet). The 3 tools bridged below avoid
 // needing one:
 //   - checkAvailability: its real implementation is itself just a public
 //     fetch + a pure date guard and date-overlap check, so the generated
-//     script re-issues that same fetch directly — no callback needed. Keep
+//     script re-issues that same fetch directly: no callback needed. Keep
 //     its guard in sync with stay-range.ts's validateStayRange, or run_code
 //     reports the past as available while the tool refuses it.
 //   - getPricing: no I/O, a hardcoded constant. Rather than hand-copying it
 //     (drift risk), this module calls the real closure once per room, in
 //     this process, before the sandbox starts, and embeds the result as a
 //     lookup table in the generated script.
-//   - getCurrentDate: no I/O either — its logic is mirrored directly,
+//   - getCurrentDate: no I/O either; its logic is mirrored directly,
 //     evaluated when the sandbox actually runs (not precomputed), so it
 //     stays accurate even if provisioning takes a few seconds.
 //
 // A future tool needing real per-call access to this process's private
-// state (a DB query, a secret) would need a real callback route — Vercel
+// state (a DB query, a secret) would need a real callback route: Vercel
 // Sandbox has no way to call back into an arbitrary local process.
 // SUPPORTED_TOOLS below is the explicit list this module knows how to
 // bridge; run-code.ts's SandboxApi must only ever be a subset of it.
@@ -32,13 +32,13 @@ import { markSpanFailed, withSpan } from "@/lib/tracing";
 export type SandboxResult =
   { ok: true; result: unknown; logs: string[] } | { ok: false; error: string; logs: string[] };
 
-// A generic "callable tool" bag — each member has its own real arg types at
+// A generic "callable tool" bag: each member has its own real arg types at
 // the call site (run-code.ts's sandboxApi), so a narrower shared signature
 // isn't possible.
 // biome-ignore lint/suspicious/noExplicitAny: see comment above.
 export type SandboxApi = Record<string, (...args: any[]) => unknown>;
 
-// Duplicated from the z.enum(["room1", "room2"]) literals elsewhere — no
+// Duplicated from the z.enum(["room1", "room2"]) literals elsewhere: no
 // shared constant exists yet. Only used to precompute getPricing's table.
 const ROOMS = ["room1", "room2"] as const;
 
@@ -115,7 +115,7 @@ export async function runInSandbox(
     // Always tear the sandbox down so runs don't leak (an unstopped sandbox
     // keeps consuming a slot until its own timeout fires). By this point the
     // guest already has their result, so a stop() failure stays
-    // fire-and-forget — the span just makes it visible on the trace instead
+    // fire-and-forget: the span just makes it visible on the trace instead
     // of only in logs.
     await withSpan("sandbox.stop", {}, async (span) => {
       try {
@@ -198,7 +198,7 @@ export async function buildScript(code: string, api: SandboxApi): Promise<string
   }
 
   if (requested.has("getPricing")) {
-    // Real call into the real closure, in this process, once per room —
+    // Real call into the real closure, in this process, once per room:
     // not a hand-copied constant. See top-of-file comment.
     const pricingTable: Record<string, unknown> = {};
     for (const room of ROOMS) {

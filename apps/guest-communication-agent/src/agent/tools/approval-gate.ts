@@ -10,9 +10,9 @@ import { recordApprovalGateTraceAnchor, steppedSpan, type TraceAnchor } from "@/
 import type { OwnerNudgeReason } from "./owner-nudge";
 import { requestOwnerNudge } from "./owner-nudge";
 
-// Generic, reusable HITL approve/reject gate — the step.waitForEvent
+// Generic, reusable HITL approve/reject gate: the step.waitForEvent
 // boilerplate for sending a nudge and suspending until a decision or
-// timeout — shared by any tool that needs owner approval before dispatching.
+// timeout, shared by any tool that needs owner approval before dispatching.
 // Only knows the *mechanism*; which tools need approval and their
 // event/timeout is a policy choice at the call site (run-agent-turn.ts's
 // NEEDS_APPROVAL/booking.ts).
@@ -24,7 +24,7 @@ import { requestOwnerNudge } from "./owner-nudge";
 
 // Shared result shape for any tool's "calls human" half, kept separate from
 // its "tool call" half. `payload` is generic because the two real
-// implementations (booking.ts, missing-info.ts) resolve differently —
+// implementations (booking.ts, missing-info.ts) resolve differently,
 // undefined when the model's own args already have everything the execute
 // step needs, a real value (missing_info's answer) otherwise.
 export interface HitlDecision<TPayload = undefined> {
@@ -33,7 +33,7 @@ export interface HitlDecision<TPayload = undefined> {
   payload?: TPayload;
   // Only set when NOT approved.
   notApprovedOutput?: unknown;
-  // The hitl.<name> gate span — the caller patches its own output onto this
+  // The hitl.<name> gate span: the caller patches its own output onto this
   // only if NOT approved (the approved path creates a separate fresh
   // gen_ai.tool.<name> execution span instead).
   hitlSpanId: string;
@@ -45,7 +45,7 @@ export interface HitlDecision<TPayload = undefined> {
  * matching decision arrives or `timeout` elapses. Returns whether approved.
  *
  * LANDMINE: must be called directly from an un-stepped loop body, never
- * nested inside another step.run() callback — see run-agent-turn.ts's RULE
+ * nested inside another step.run() callback, see run-agent-turn.ts's RULE
  * comment. `event`/`timeout` are params, not constants, since which event
  * and how long to wait is a tool-specific policy choice at the call site.
  * Inngest's step.waitForEvent requires a bounded timeout string (no literal
@@ -84,7 +84,7 @@ export async function requestApprovalGate(params: {
 
   // See recordApprovalGateTraceAnchor's doc comment (tracing.ts). Unlike
   // missing_info's equivalent call, no correlationId truthiness guard is
-  // needed — this function's own param is a required string.
+  // needed: this function's own param is a required string.
   await step.run(`record-approval-gate-trace-anchor-${toolName}`, () =>
     recordApprovalGateTraceAnchor(correlationId, traceAnchor),
   );
@@ -143,13 +143,13 @@ export async function requestApprovalGate(params: {
 
   if (result === null) {
     console.warn(
-      `[approval-gate] requestApprovalGate("${toolName}") timed out after ${timeout} waiting for correlationId ${correlationId}'s decision — treating as not approved`,
+      `[approval-gate] requestApprovalGate("${toolName}") timed out after ${timeout} waiting for correlationId ${correlationId}'s decision, treating as not approved`,
     );
     // gca.approval.decision matches the decision-recording span below (same
     // attribute, same 3 possible values), so a scorer can check "was a
     // decision ever recorded" via one attribute regardless of outcome.
-    // braintrust.approval_decision duplicates it to clear the export filter
-    // — see tracing.ts's Braintrust-attribute-namespace comment.
+    // braintrust.approval_decision duplicates it to clear the export filter,
+    // see tracing.ts's Braintrust-attribute-namespace comment.
     await steppedSpan(
       step,
       `hitl-${toolName}-no-reply`,
@@ -169,7 +169,7 @@ export async function requestApprovalGate(params: {
     return false;
   }
 
-  // No existing span covers this moment — the nudge span above already
+  // No existing span covers this moment: the nudge span above already
   // closed before step.waitForEvent resolved. Own marker span, same
   // gca.approval.decision/braintrust.approval_decision attributes as the
   // timeout branch above, so all three real outcomes are checkable one way.
@@ -195,8 +195,8 @@ export async function requestApprovalGate(params: {
 
 /**
  * Relays an out-of-band approve/reject decision (e.g. a Telegram button tap)
- * into the given event, so a suspended requestApprovalGate call — if still
- * waiting on a matching correlationId — picks it up. Deliberately does
+ * into the given event, so a suspended requestApprovalGate call, if still
+ * waiting on a matching correlationId, picks it up. Deliberately does
  * nothing else (no KB/DB lookup, that's missing_info-only). A duplicate/late
  * call is a safe no-op.
  */

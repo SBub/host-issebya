@@ -18,7 +18,7 @@ import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 // model and dispatch any tool calls it requested, until a final text reply
 // or the step cap fires.
 
-// No pinned version — loadPrompt() with neither `version` nor `environment`
+// No pinned version: loadPrompt() with neither `version` nor `environment`
 // fetches the slug's latest Braintrust-saved version, so every save there is
 // live immediately. Environments (staged promotion) is Pro-plan-only,
 // unavailable in this org.
@@ -27,11 +27,11 @@ const SYSTEM_PROMPT_SLUG = "gca-system";
 // Reasoning rounds, not individual tool calls (one round can dispatch several).
 const MAX_AGENT_STEPS = 8;
 
-// Sending the model's raw "" straight to Twilio 400s (empty message body) —
+// Sending the model's raw "" straight to Twilio 400s (empty message body):
 // this is the fallback for that and any other "no usable reply" case. Also
 // used by run-guest-turn.ts when a turn ends with no final assistant message
 // at all (e.g. the step cap hit mid tool-call).
-export const FALLBACK_REPLY_TEXT = "Sorry, I couldn't process that — please try again shortly.";
+export const FALLBACK_REPLY_TEXT = "Sorry, I couldn't process that. Please try again shortly.";
 
 // RULE (canonical): every tool owns its own gen_ai.tool.<name> execution
 // span and any step/waitForEvent usage it needs, inside its own
@@ -44,20 +44,20 @@ export const FALLBACK_REPLY_TEXT = "Sorry, I couldn't process that — please tr
 //   one atomic unit of work, so each wraps its logic in one steppedSpan call
 //   (tool-execution.ts's dispatchToolExecution is the shared helper). Only
 //   wants_human needs more than one step, for a real Telegram send that must
-//   not double-fire on retry — see its own file's comment.
+//   not double-fire on retry, see its own file's comment.
 // - missing_info/send_booking_link (NEEDS_APPROVAL below): a genuine
 //   suspend that can last up to a year, so approval and execution are two
 //   separate spans and two separate, sequential calls (see the NEEDS_APPROVAL
-//   branch below and missing-info.ts's/booking.ts's own comments) —
+//   branch below and missing-info.ts's/booking.ts's own comments),
 //   deliberately not bundled into one function.
 //
 // LANDMINE: Inngest doesn't support calling a step tool from inside another
-// step.run()'s callback — the callback must be self-contained — which is why
+// step.run()'s callback, the callback must be self-contained, which is why
 // every tool dispatches its own step.run calls itself rather than this loop
 // wrapping them from outside.
 
 // Which tools need approval before running, checked via isGatedTool below.
-// wants_human is deliberately NOT here — it's a one-way alert with no
+// wants_human is deliberately NOT here: it's a one-way alert with no
 // decision to gate on. `satisfies readonly ToolName[]` checks each entry
 // against run-tool.ts's real tool registry at compile time; GatedToolName
 // (derived below) is what lets isGatedTool narrow call.toolName, since
@@ -86,11 +86,11 @@ function toolResultMessage(calls: ModelTurnResult["toolCalls"], outputs: unknown
 
 // Enforces the prompt's "no em dash"/"no bold" rules in code, since the
 // model doesn't reliably follow them on its own. Keeps the wrapped text,
-// only strips the markers — "**Hairdryer**"/"*Hairdryer*" both become
+// only strips the markers: "**Hairdryer**"/"*Hairdryer*" both become
 // "Hairdryer".
 export function sanitizeReplyText(text: string): string {
   return text
-    .replace(/\s*—\s*/g, ", ")
+    .replace(/\s*\u2014\s*/g, ", ")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*\n]+)\*/g, "$1");
 }
@@ -119,7 +119,7 @@ export interface RunAgentTurnResult {
   stepCount: number;
   guestTurnSpanId: string;
   // Deliberately narrow, not "every tool this turn used": only wants_human,
-  // missing_info, and send_booking_link ever get pushed here — the tools
+  // missing_info, and send_booking_link ever get pushed here: the tools
   // worth a turn-level "did this happen" signal, unlike the 5 plain tools
   // which fire on nearly every turn and would just be noise as a tag.
   firedTags: string[];
@@ -137,10 +137,10 @@ export async function runAgentTurn(
   const { conversationId, phone } = input;
   const { triggerMessageId, correlationId, traceAnchor, step } = config;
 
-  // Near-zero-duration marker span, once per turn — gives every trace a
+  // Near-zero-duration marker span, once per turn: gives every trace a
   // clean root node in Braintrust. Its real span id is captured so
   // runGuestTurn's later "update-turn-trace-io" step can patch it with the
-  // turn's final input/output via updateSpanIO (tracing.ts) — a span whose
+  // turn's final input/output via updateSpanIO (tracing.ts): a span whose
   // own attributes don't clear @braintrust/otel's export-filter prefixes
   // (see tracing.ts's Braintrust-attribute-namespace comment), so its name
   // does instead ("braintrust." prefix).
@@ -170,7 +170,7 @@ export async function runAgentTurn(
     step,
   };
 
-  // Cast: see steppedSpan's doc comment (tracing.ts) — step.run()'s return
+  // Cast: see steppedSpan's doc comment (tracing.ts), step.run()'s return
   // type is narrowed by Inngest's Jsonify transform; loadMemory's real
   // return value is already JSON-safe, so this is a false positive.
   const { historyMessages, memoryMessage, hasAssistantHistory } = (await steppedSpan(
@@ -182,7 +182,7 @@ export async function runAgentTurn(
     () => loadMemory({ conversationId, phone }),
   )) as AgentMemory;
   // historyMessages already ends with this turn's incoming message (the
-  // webhook route records it before enqueuing the turn) — don't append it
+  // webhook route records it before enqueuing the turn): don't append it
   // again. memoryMessage (guest preferences/recent fold) is prepended as its
   // own message, omitted entirely when loadMemory has nothing to say.
   let messages: ModelMessage[] = memoryMessage
@@ -190,7 +190,7 @@ export async function runAgentTurn(
     : historyMessages;
   const historyLength = messages.length;
 
-  // Hoisted out of the loop — fetched once per turn, not once per round,
+  // Hoisted out of the loop, fetched once per turn, not once per round,
   // since un-stepped code between step.run checkpoints re-runs on every
   // Inngest replay (a replay reaching round N would otherwise re-fetch the
   // prompt for every already-completed round).
@@ -253,8 +253,8 @@ export async function runAgentTurn(
     const toolOutputs = await Promise.all(
       result.toolCalls.map(async (call) => {
         // Approval (this switch) and execution (runTool below) are two
-        // separate, sequential calls on purpose — never bundled into one
-        // function — so a gated tool's approval decision stays visibly
+        // separate, sequential calls on purpose: never bundled into one
+        // function, so a gated tool's approval decision stays visibly
         // distinct from its execution. Inlined rather than a named
         // dispatcher since this is the one place that needs to know "how do
         // I get a decision for tool X". Must run un-nested (see the RULE
@@ -277,7 +277,7 @@ export async function runAgentTurn(
               break;
             default: {
               // Compile-time exhaustiveness check (isGatedTool narrows
-              // call.toolName to GatedToolName) — a third gated tool added
+              // call.toolName to GatedToolName): a third gated tool added
               // without a case here fails the build.
               const exhaustiveCheck: never = call.toolName;
               throw new Error(`unhandled gated tool "${exhaustiveCheck}"`);
@@ -290,8 +290,8 @@ export async function runAgentTurn(
           }
         }
 
-        // Every tool — wants_human and, once approved, NEEDS_APPROVAL's two
-        // included — goes through this one runTool call, with no span/step
+        // Every tool, wants_human and, once approved, NEEDS_APPROVAL's two
+        // included, goes through this one runTool call, with no span/step
         // wrapping here; each tool's own run<ToolName> owns its own tracing.
         // approvalDecision is threaded through only so missing_info's
         // run<ToolName> can read its `payload` (the owner's answer).

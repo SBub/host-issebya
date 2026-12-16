@@ -17,7 +17,7 @@ import {
  * handleMissingInfoReplyReceived.
  *
  * The dynamic segment is the suspended run-guest-turn Inngest function's own
- * correlation id — there is no escalations DB row, so there's nothing to
+ * correlation id: there is no escalations DB row, so there's nothing to
  * look up by. apps/telegram-router's webhook route extracts this
  * id straight out of the owner's Telegram reply (the `[ref:<correlationId>]`
  * tag embedded in the original nudge text, see
@@ -30,13 +30,13 @@ import {
  *
  * Tracing: unlike every other stage of a turn, this handler can't join the
  * original guest turn's trace via Inngest's event.data (see
- * startTraceRoot's own comment) — it only ever receives `correlationId` (a
+ * startTraceRoot's own comment): it only ever receives `correlationId` (a
  * plain string), often hours later, from a completely separate process
  * (telegram-router's webhook, relaying the owner's reply), possibly a
  * different server instance. missing-info.ts's requestMissingInfoApproval
  * works around this by writing its hitl.missing_info GATE span's real
  * {traceId, spanId} to a small DB table (missing_info_trace_anchors) keyed
- * by this same correlationId, right when that span is created — see
+ * by this same correlationId, right when that span is created, see
  * tracing.ts's recordMissingInfoTraceAnchor/consumeMissingInfoTraceAnchor
  * and the migration's own comment for why a DB lookup was chosen over
  * threading the anchor through telegram-router's `[ref:...]` tag mechanism
@@ -45,12 +45,12 @@ import {
  * the embedding step's span nests as a real child of the original
  * hitl.missing_info span via withTurnSpan. If not found (write
  * failed, row already consumed by a duplicate call, or the anchor's
- * best-effort write simply never landed — see recordMissingInfoTraceAnchor's
+ * best-effort write simply never landed, see recordMissingInfoTraceAnchor's
  * own reliability caveat), this falls back to its own small disconnected
  * trace root (startTraceRoot) instead, tagged with gca.correlation_id so it
  * can still be found and manually cross-referenced against the original
  * turn's trace by that shared id. Either way the span itself is named
- * "gen_ai.embed.missing_info_answer" — the "gen_ai." prefix alone is what
+ * "gen_ai.embed.missing_info_answer": the "gen_ai." prefix alone is what
  * clears @braintrust/otel's export filter (see tracing.ts's attribute-
  * namespace comment block), no braintrust.tags trick needed.
  * - A duplicate/late POST for the same correlation id is safe to retry:
@@ -58,7 +58,7 @@ import {
  *   simply never consumed by anything. There's no way to honestly tell a
  *   late reply apart from a real resume (see handleMissingInfoReplyReceived's
  *   own comment), so this route reports no `resumed` flag and has no
- *   409/already-resolved concept — there's no row to hold that state.
+ *   409/already-resolved concept, there's no row to hold that state.
  * - Otherwise `{ ok: true }`.
  */
 export async function POST(
@@ -71,7 +71,7 @@ export async function POST(
       "owner_nudges.answer.rejected",
       { "http.status_code": 401 },
       async (span) => {
-        markSpanFailed(span, "Unauthorized — invalid or missing X-API-Key");
+        markSpanFailed(span, "Unauthorized: invalid or missing X-API-Key");
       },
     );
     return unauthorized;
@@ -85,14 +85,14 @@ export async function POST(
   if (!answer) {
     return NextResponse.json({ error: "Missing answer in request body" }, { status: 400 });
   }
-  // Optional — the guest's original question, when telegram-router managed
+  // Optional: the guest's original question, when telegram-router managed
   // to extract it from the nudge's echoed reply text. Absence just means the
   // answer gets embedded without question context, not a validation error.
   const rawQuestion = body?.question;
   const question = typeof rawQuestion === "string" ? rawQuestion.trim() || undefined : undefined;
 
   // Real work + real span attributes, shared by both the nested (anchor
-  // found) and disconnected-root (anchor missing) cases below — only how the
+  // found) and disconnected-root (anchor missing) cases below: only how the
   // span is parented differs, not what it records.
   async function embedAndRecordAnswer(span: Span) {
     span.setAttribute("gca.correlation_id", correlationId);
@@ -125,10 +125,10 @@ export async function POST(
       );
     }
     // Best-effort bookkeeping, after the real KB-embed/Inngest-send work
-    // above has already succeeded — never allowed to fail this request (see
+    // above has already succeeded: never allowed to fail this request (see
     // markPendingOwnerDecisionRelayed's own doc comment). No matching row is
     // a real, expected case (e.g. a duplicate/late POST after the row was
-    // already resolved), not something to log as an error here — the helper
+    // already resolved), not something to log as an error here: the helper
     // itself already logs any actual write failure.
     await markPendingOwnerDecisionRelayed(correlationId, { answer });
     return NextResponse.json({ ok: true });

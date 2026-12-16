@@ -20,16 +20,16 @@ trace.setGlobalTracerProvider(
 );
 
 // HTTP-layer concerns (auth, parsing, status mapping, span nesting) are
-// tested here. The actual KB-embed/Inngest-send logic is mocked wholesale —
+// tested here. The actual KB-embed/Inngest-send logic is mocked wholesale:
 // its own behavior is covered by tests/agent/tools/missing-info.test.ts.
-// There's no more Supabase escalations lookup at this layer — the dynamic
+// There's no more Supabase escalations lookup at this layer: the dynamic
 // segment is the correlation id itself, not a DB row id.
 const handleMissingInfoReplyReceivedMock = vi.fn();
 vi.mock("@/agent/tools/missing-info.js", () => ({
   handleMissingInfoReplyReceived: handleMissingInfoReplyReceivedMock,
 }));
 
-// This route's own best-effort pending_owner_decisions bookkeeping — mocked
+// This route's own best-effort pending_owner_decisions bookkeeping, mocked
 // at this module boundary, same style as handleMissingInfoReplyReceived
 // above. Its own success/failure behavior (never throwing) is covered by
 // pending-owner-decisions.ts's own unit coverage; this file only asserts
@@ -41,18 +41,18 @@ vi.mock("@/lib/pending-owner-decisions.js", () => ({
 }));
 
 // consumeMissingInfoTraceAnchor is this route's one real Supabase-backed
-// call (see tracing.ts) — mocked the same "mock the module's exported
+// call (see tracing.ts), mocked the same "mock the module's exported
 // external-call function directly" way run-turn.test.ts mocks updateSpanIO.
 //
 // withTurnSpan/startTraceRoot are wrapped as spies over their REAL
 // implementations (mockImplementation set below, once the real module is
-// available) rather than mocked away — they still do real span/attribute
+// available) rather than mocked away: they still do real span/attribute
 // work, so spanExporter-based assertions on this span's own attributes stay
 // meaningful. They're wrapped only so this suite can assert which of the two
 // the route actually chose (real parent-child linkage itself can't be
 // verified here: it depends on a real AsyncLocalStorage-based
 // ContextManager, which only instrumentation.ts registers for the real
-// Next.js runtime — this test harness, like run-turn.test.ts's, only
+// Next.js runtime: this test harness, like run-turn.test.ts's, only
 // registers a TracerProvider, so context.with()'s default NoopContextManager
 // silently ignores the parent context passed to it. withTurnSpan being
 // called with the right anchor is the strongest same-harness proof of
@@ -97,7 +97,7 @@ describe("POST /api/owner-nudges/[correlationId]/answer", () => {
       embeddingDimensions: 1536,
     });
     consumeMissingInfoTraceAnchorMock.mockReset();
-    // Default: no anchor found — same as before this route ever tried to
+    // Default: no anchor found, same as before this route ever tried to
     // look one up, exercising the disconnected-trace-root fallback path.
     consumeMissingInfoTraceAnchorMock.mockResolvedValue(null);
     withTurnSpanSpy.mockClear();
@@ -181,8 +181,8 @@ describe("POST /api/owner-nudges/[correlationId]/answer", () => {
   // consumeMissingInfoTraceAnchor finds a real anchor (missing-info.ts's
   // requestMissingInfoApproval wrote one for this correlationId), the
   // embedding step's
-  // span must nest as a real child of it — not start its own disconnected
-  // trace root — and carry real input/output attributes.
+  // span must nest as a real child of it: not start its own disconnected
+  // trace root, and carry real input/output attributes.
   describe("gen_ai.embed.missing_info_answer span", () => {
     function findSpan(name: string): ReadableSpan {
       const span = spanExporter.getFinishedSpans().find((s) => s.name === name);
@@ -200,7 +200,7 @@ describe("POST /api/owner-nudges/[correlationId]/answer", () => {
 
       // withTurnSpan (real nesting), not startTraceRoot (disconnected root),
       // called with exactly the anchor consumeMissingInfoTraceAnchor
-      // returned — see this describe block's own comment for why this is
+      // returned, see this describe block's own comment for why this is
       // the strongest same-harness proof of correct threading available.
       expect(withTurnSpanSpy).toHaveBeenCalledWith(
         hitlAnchor,
@@ -236,7 +236,7 @@ describe("POST /api/owner-nudges/[correlationId]/answer", () => {
 
     // Confirmed against the real, installed @braintrust/otel package (same
     // BraintrustSpanProcessor/_spanProcessor/filterAISpans setup
-    // run-agent-turn.test.ts's own real-filter block uses), not assumed —
+    // run-agent-turn.test.ts's own real-filter block uses), not assumed:
     // this span's name
     // already starts with "gen_ai." (one of @braintrust/otel's own
     // FILTER_PREFIXES), so it should clear the real export filter on that

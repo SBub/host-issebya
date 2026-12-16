@@ -24,7 +24,7 @@ vi.mock("@/agent/tools/booking.js", () => ({
   handleBookingLinkApprovalReceived: handleBookingLinkApprovalReceivedMock,
 }));
 
-// This route's own best-effort pending_owner_decisions bookkeeping — mocked
+// This route's own best-effort pending_owner_decisions bookkeeping, mocked
 // at this module boundary, same style as handleBookingLinkApprovalReceived
 // above.
 const markPendingOwnerDecisionRelayedMock = vi.fn();
@@ -33,12 +33,12 @@ vi.mock("@/lib/pending-owner-decisions.js", () => ({
 }));
 
 // consumeApprovalGateTraceAnchor is this route's one real Supabase-backed
-// call (see tracing.ts) — mocked the same "mock the module's exported
+// call (see tracing.ts), mocked the same "mock the module's exported
 // external-call function directly" way the answer route's test file mocks
 // consumeMissingInfoTraceAnchor.
 //
 // withTurnSpan/startTraceRoot are wrapped as spies over their REAL
-// implementations rather than mocked away — see the answer route's own test
+// implementations rather than mocked away, see the answer route's own test
 // file for the full reasoning (same harness limitation here).
 const withTurnSpanSpy = vi.fn();
 const startTraceRootSpy = vi.fn();
@@ -77,7 +77,7 @@ describe("POST /api/owner-nudges/[correlationId]/approve", () => {
     handleBookingLinkApprovalReceivedMock.mockReset();
     handleBookingLinkApprovalReceivedMock.mockResolvedValue(undefined);
     consumeApprovalGateTraceAnchorMock.mockReset();
-    // Default: no anchor found — exercises the disconnected-trace-root
+    // Default: no anchor found, exercises the disconnected-trace-root
     // fallback path.
     consumeApprovalGateTraceAnchorMock.mockResolvedValue(null);
     withTurnSpanSpy.mockClear();

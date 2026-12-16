@@ -3,7 +3,7 @@
 ## Parking
 
 - No private parking at the house
-- Guests park along the main street — usually space a few meters away
+- Guests park along the main street, usually space a few meters away
 - Parking location: https://maps.app.goo.gl/75jxxiksPZyLixSA7
 - Please don't park next to the shop Amor Plat Terra
 

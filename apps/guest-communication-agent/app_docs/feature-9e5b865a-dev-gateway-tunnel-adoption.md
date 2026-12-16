@@ -56,11 +56,11 @@ up, and only ever signals the children it spawned itself. Two `yarn dev` runs, o
 
 - The gateway spawn moved out of `main` into `startWebhookGateway()`, which returns
   `undefined` after logging
-  `webhook gateway already listening on :3010 — using it, not starting a second.`
+  `webhook gateway already listening on :3010, using it, not starting a second.`
   when the port already has a listener.
 - `startNgrokTunnel()` checks `findAdoptableTunnel(await fetchNgrokTunnels(), host)`
   after deriving the host from `TWILIO_WEBHOOK_URL` and before the `commandExists("ngrok")`
-  check. A match logs `ngrok tunnel for <host> already online — using it, not starting a second.`
+  check. A match logs `ngrok tunnel for <host> already online, using it, not starting a second.`
   and returns `undefined`; anything else (no agent, 4040 unreachable, only a foreign
   domain's tunnel) falls through to the unchanged spawn path, so a genuinely taken
   domain still fails loudly.

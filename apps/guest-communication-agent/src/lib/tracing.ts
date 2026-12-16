@@ -24,8 +24,8 @@ function getTracer() {
 }
 
 // A real span's identity, threaded as plain JSON (not a live Span object) so
-// a later span — possibly a different process, possibly a different Inngest
-// replay — can still parent to it. No live Span object survives an Inngest
+// a later span, possibly a different process, possibly a different Inngest
+// replay, can still parent to it. No live Span object survives an Inngest
 // step boundary, which is why every helper below takes/returns a TraceAnchor
 // or a span id instead of a Span.
 export interface TraceAnchor {
@@ -49,7 +49,7 @@ export function reportUntracedAnchor(
 ): void {
   try {
     console.error(
-      `[tracing] invalid trace anchor at ${site} — no tracer provider registered in this instance`,
+      `[tracing] invalid trace anchor at ${site}: no tracer provider registered in this instance`,
       details,
     );
     Sentry.captureMessage(`[tracing] invalid trace anchor at ${site}`, {
@@ -63,7 +63,7 @@ export function reportUntracedAnchor(
 }
 
 // Braintrust doesn't expose the OTel trace id anywhere in its UI directly,
-// but does index attributes under a searchable `metadata.*` namespace — this
+// but does index attributes under a searchable `metadata.*` namespace: this
 // makes an Axiom trace id pasted into Braintrust's search bar
 // (metadata."gca.trace_id") actually find the matching trace.
 function stampTraceId(span: Span): void {
@@ -71,7 +71,7 @@ function stampTraceId(span: Span): void {
 }
 
 // Best-effort helpers below (updateSpanIO, the *TraceAnchor functions) must
-// never fail a guest's turn just because a tracing nicety broke — this
+// never fail a guest's turn just because a tracing nicety broke: this
 // records that failure as an event (not markSpanFailed/ERROR) on whatever
 // span is ambient, so it's at least visible in the trace instead of only a
 // console.error. No-ops with no ambient span; that's a legitimate case, not
@@ -86,13 +86,13 @@ function recordBestEffortFailure(helper: string, message: string): void {
   }
 }
 
-// Starts a genuine, unparented trace root — the OTel SDK generates a real
+// Starts a genuine, unparented trace root: the OTel SDK generates a real
 // trace_id/span_id (unlike withTurnSpan below, which always parents to an
 // already-known anchor). Call once per turn (the webhook route's first
 // span); thread the returned `anchor` downstream via withTurnSpan, including
 // across the webhook -> Inngest boundary via the event payload (see
 // run-guest-turn.ts's GuestTurnRequestedEventData). Must be a real emitted span
-// id, not a synthetic one — a fake parent leaves every span in the turn
+// id, not a synthetic one: a fake parent leaves every span in the turn
 // pointing at a non-existent parent instead of each other.
 export async function startTraceRoot<T>(
   name: string,
@@ -120,7 +120,7 @@ export async function startTraceRoot<T>(
 
 // LANDMINE: only ever call this from inside an already-established
 // step.run() callback (or other code that runs at most once per real
-// invocation) — never from un-stepped Inngest function-body code. Un-stepped
+// invocation): never from un-stepped Inngest function-body code. Un-stepped
 // code re-executes on every Inngest replay, and this function always emits a
 // real, new OTel span, so calling it un-stepped would duplicate-emit spans
 // on replay.
@@ -129,10 +129,10 @@ export async function startTraceRoot<T>(
 // anchor.traceId lands in the same Braintrust trace, properly nested, across
 // replays, with no live Span object held across a step boundary.
 //
-// Deliberately never sets an explicit OK status on success — only ERROR, on
+// Deliberately never sets an explicit OK status on success: only ERROR, on
 // throw. An explicit OK would clobber markSpanFailed's ERROR status on a
 // soft-fail call site that catches its own error and returns normally
-// (e.g. run-guest-turn.ts's send-whatsapp-reply) — an unset status already reads
+// (e.g. run-guest-turn.ts's send-whatsapp-reply): an unset status already reads
 // as "not an error" everywhere OTel is consumed.
 export async function withTurnSpan<T>(
   anchor: TraceAnchor,
@@ -162,26 +162,26 @@ export async function withTurnSpan<T>(
   );
 }
 
-// LANDMINE (canonical explanation — reference this comment, don't re-derive
+// LANDMINE (canonical explanation, reference this comment, don't re-derive
 // it): Braintrust reads specific attribute namespaces to populate its UI.
 // Set the wrong one and the data is still in the trace (visible in
 // Axiom/OTel) but invisible in Braintrust's own views. All three below are
-// plain span.setAttribute(...) calls made at each call site — nothing here
+// plain span.setAttribute(...) calls made at each call site: nothing here
 // sets them automatically.
 //   - `braintrust.input`/`braintrust.output` map to a span's top-level
 //     Input/Output fields. `gen_ai.*` attributes only ever land in the
-//     Metadata tab — a call site that wants gen_ai.* content to show as
+//     Metadata tab: a call site that wants gen_ai.* content to show as
 //     Input/Output must duplicate it under braintrust.input/output too.
 //   - `braintrust.tags` aggregates from any span up to the whole trace,
 //     making the trace filterable by a tag set deep in the tree.
 //   - A `braintrust.*`-prefixed attribute (or a span name starting with
 //     `gen_ai.`/`llm.`/`ai.`/`traceloop.`) is also what gets a span past
-//     `@braintrust/otel`'s export filter at all — a span whose name and every
+//     `@braintrust/otel`'s export filter at all: a span whose name and every
 //     attribute key fail all five prefixes never reaches Braintrust,
 //     regardless of how meaningful its data is.
 
 // Collapses `step.run(stepId, () => withTurnSpan(anchor, name, attrs, fn))`
-// into one call. step.run (Inngest's replay-memoization primitive — persists
+// into one call. step.run (Inngest's replay-memoization primitive, persists
 // `fn`'s result under `stepId`, returns the memoized result on any later
 // replay instead of re-running `fn`) must wrap withTurnSpan, not the other
 // way, so the span itself is also only created once, not re-emitted on
@@ -204,7 +204,7 @@ export async function steppedSpan<T>(
 }
 
 // Same lifecycle/replay-safety caveat as withTurnSpan above, minus explicit
-// parent wiring — nests under whatever span is active via context.active(),
+// parent wiring, nests under whatever span is active via context.active(),
 // or starts a fresh root if nothing is active (correct for callers with no
 // ambient turn context).
 export async function withSpan<T>(
@@ -217,7 +217,7 @@ export async function withSpan<T>(
     try {
       // Same reasoning as withTurnSpan: no explicit OK on success, so a
       // markSpanFailed call inside `fn` (soft-fail, doesn't throw) isn't
-      // clobbered back to OK right after — see withTurnSpan's own comment.
+      // clobbered back to OK right after, see withTurnSpan's own comment.
       return await fn(span);
     } catch (err) {
       span.recordException(err as Error);
@@ -229,7 +229,7 @@ export async function withSpan<T>(
   });
 }
 
-// Marks a span ERROR without throwing — for call sites that catch a failure
+// Marks a span ERROR without throwing, for call sites that catch a failure
 // and downgrade it to a plain return value instead of propagating (a
 // wrapping withSpan/withTurnSpan's own catch only fires on a real throw, so
 // without this the failure would be invisible on the trace). Accepts a real
@@ -246,25 +246,25 @@ export function markSpanFailed(span: Span, messageOrError: unknown): void {
   span.setStatus({ code: SpanStatusCode.ERROR, message });
 }
 
-// issebya's Braintrust org is EU-data-plane — same gotcha as everywhere else
+// issebya's Braintrust org is EU-data-plane, same gotcha as everywhere else
 // in this app (instrumentation.ts, scripts/migrate-prompts-to-braintrust.ts).
 const BRAINTRUST_API_BASE = process.env.BRAINTRUST_API_URL ?? "https://api-eu.braintrust.dev";
 
 // LANDMINE: retroactively patches a span's input/output after it has
 // already closed (no live Span object survives an Inngest step boundary),
-// via Braintrust's log-insert-with-merge REST API — `_is_merge: true` keyed
+// via Braintrust's log-insert-with-merge REST API, `_is_merge: true` keyed
 // by the row's `id` (Braintrust maps a span's OTel span id directly to that
 // row id), deep-merging just the given fields.
 //
 // Races the span's own OTel export: both are independent writes to the same
-// row, and whichever lands last wins — if the export lands after this
+// row, and whichever lands last wins, if the export lands after this
 // patch, it silently resets input/output back to null. Callers MUST call
 // flushTracing() (src/instrumentation.ts) right after their span's creation
 // resolves, before anything else that could race ahead of it, or the patch
 // can be silently lost.
 //
 // Best-effort and non-fatal: no-ops without BRAINTRUST_API_KEY/
-// BRAINTRUST_PROJECT_ID, never throws — a trace-enrichment failure must
+// BRAINTRUST_PROJECT_ID, never throws: a trace-enrichment failure must
 // never break a guest's actual reply.
 export async function updateSpanIO(
   spanId: string,
@@ -277,7 +277,7 @@ export async function updateSpanIO(
   }
 
   // tags is omitted entirely (rather than sent as []) when empty, so a merge
-  // patch with no tags to add never clobbers tags a span already has —
+  // patch with no tags to add never clobbers tags a span already has,
   // matching the "tags aggregate at the trace level" mechanism this exists
   // for (see run-agent-turn.ts's firedTags comment).
   const { tags, ...rest } = fields;
@@ -313,7 +313,7 @@ const MISSING_INFO_TRACE_ANCHOR_TABLE = "missing_info_trace_anchors";
 // LANDMINE (canonical explanation for this table and
 // APPROVAL_GATE_TRACE_ANCHOR_TABLE below): fills a gap TraceAnchor-via-
 // event.data doesn't cover. Inngest guarantees event.data replays
-// identically, which is why startTraceRoot's anchor can travel through it —
+// identically, which is why startTraceRoot's anchor can travel through it,
 // but there's no equivalent guarantee, or even a shared payload, across an
 // HTTP-request boundary to a separate route (here: the owner-nudges answer
 // route, triggered by telegram-router's webhook, possibly hours later, on a
@@ -321,7 +321,7 @@ const MISSING_INFO_TRACE_ANCHOR_TABLE = "missing_info_trace_anchors";
 // gap: the writer stores its own GATE span's anchor here right after
 // creating it, keyed by correlationId; the separate route reads (and
 // deletes) it once the owner's reply/decision arrives. Best-effort like
-// updateSpanIO — a failed write only degrades tracing (the other route's
+// updateSpanIO: a failed write only degrades tracing (the other route's
 // span falls back to its own disconnected trace root), never the real
 // KB write, approval handling, or guest-facing behavior.
 export async function recordMissingInfoTraceAnchor(
@@ -350,7 +350,7 @@ export async function recordMissingInfoTraceAnchor(
   }
 }
 
-// Reads and deletes in one call — makes the table self-clean on the happy
+// Reads and deletes in one call, makes the table self-clean on the happy
 // path. Returns null (not a throw) on any failure or a genuine miss.
 export async function consumeMissingInfoTraceAnchor(
   correlationId: string,
@@ -378,13 +378,13 @@ export async function consumeMissingInfoTraceAnchor(
 }
 
 // Schema: supabase/migrations's create_approval_gate_trace_anchors.sql. A
-// separate table from MISSING_INFO_TRACE_ANCHOR_TABLE on purpose — generic
+// separate table from MISSING_INFO_TRACE_ANCHOR_TABLE on purpose, generic
 // over every requestApprovalGate caller (send_booking_link today, any future
 // gated tool), not just missing_info.
 const APPROVAL_GATE_TRACE_ANCHOR_TABLE = "approval_gate_trace_anchors";
 
 // Same landmine/mechanism as recordMissingInfoTraceAnchor above, for
-// approval-gate.ts's requestApprovalGate — fills the same HTTP-boundary gap
+// approval-gate.ts's requestApprovalGate, fills the same HTTP-boundary gap
 // for the owner-nudges approve route instead of the answer route.
 export async function recordApprovalGateTraceAnchor(
   correlationId: string,

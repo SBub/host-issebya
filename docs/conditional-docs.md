@@ -60,6 +60,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, free plan, deleted unit, member)
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
     - When relying on the conversation UNIQUE (one per guest per unit)
+    - When changing `send_guest_message` or the `supabase_realtime` publication for `message`
 - `supabase/app_docs/unanswered-question-inbox.md`
   - Conditions:
     - When changing `unanswered_question`, its RLS, guard trigger or Realtime publication

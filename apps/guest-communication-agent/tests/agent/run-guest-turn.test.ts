@@ -13,7 +13,7 @@ import type { inngest } from "@/lib/inngest";
 // only way runAgentTurn's own real span-id generation still exercises real
 // code), but with no OTel SDK wired up (that's instrumentation.ts's job,
 // only invoked by the real Next.js runtime), the default global
-// TracerProvider is a no-op — span.setAttribute calls happen but land
+// TracerProvider is a no-op, span.setAttribute calls happen but land
 // nowhere observable. Registering a real, in-memory-only BasicTracerProvider
 // here (once, for this whole test file) lets the tests below inspect real
 // span attributes without needing to touch Braintrust or any network.
@@ -23,7 +23,7 @@ trace.setGlobalTracerProvider(
 );
 
 // Drives runGuestTurn end-to-end, which itself drives the real runAgentTurn
-// internally — mocking only the true external boundaries: Postgres,
+// internally, mocking only the true external boundaries: Postgres,
 // telegram-router, Twilio, Braintrust's prompt store, and generateText
 // itself.
 const loadMemoryMock = vi.fn();
@@ -59,7 +59,7 @@ vi.mock("@/lib/twilio-send.js", () => ({
   sendWhatsAppMessage: sendWhatsAppMessageMock,
 }));
 
-// run_code's real dispatch talks to a real Vercel Sandbox — mocked at its
+// run_code's real dispatch talks to a real Vercel Sandbox, mocked at its
 // one true external boundary (Sandbox.create) purely for import-time safety,
 // same as run-agent-turn.test.ts's identical mock; no test here drives
 // run_code.
@@ -68,7 +68,7 @@ vi.mock("@vercel/sandbox", () => ({
   Sandbox: { create: (...args: unknown[]) => sandboxCreateMock(...args) },
 }));
 
-// updateSpanIO (a real fetch() to Braintrust's REST API) is mocked — the
+// updateSpanIO (a real fetch() to Braintrust's REST API) is mocked: the
 // wants_human test below exercises its real retroactive-patch call.
 const updateSpanIOMock = vi.fn();
 vi.mock("@/lib/tracing.js", async (importOriginal) => {
@@ -76,7 +76,7 @@ vi.mock("@/lib/tracing.js", async (importOriginal) => {
   return { ...actual, updateSpanIO: updateSpanIOMock };
 });
 
-// run-agent-turn.ts's loadPrompt({ slug: SYSTEM_PROMPT_SLUG, ... }) call —
+// run-agent-turn.ts's loadPrompt({ slug: SYSTEM_PROMPT_SLUG, ... }) call,
 // mocked to return a stub Prompt whose build() returns a fixed messages
 // array, instead of actually hitting Braintrust.
 const loadPromptMock = vi.fn();
@@ -84,7 +84,7 @@ vi.mock("braintrust", () => ({
   loadPrompt: loadPromptMock,
 }));
 
-// Only generateText is mocked — tool() and everything else "ai" exports
+// Only generateText is mocked, tool() and everything else "ai" exports
 // stays real.
 const generateTextMock = vi.fn();
 vi.mock("ai", async (importOriginal) => {
@@ -114,10 +114,10 @@ const TEST_TRACE_ANCHOR = {
 // OTel's no-provider sentinel (see isValidTraceAnchor, tracing.ts).
 const INVALID_TRACE_ANCHOR = { traceId: INVALID_TRACEID, spanId: INVALID_SPANID };
 
-// Hand-rolled Inngest step mock — step.run immediately invokes its callback
+// Hand-rolled Inngest step mock, step.run immediately invokes its callback
 // (matching how a real step.run behaves from the caller's perspective once
 // memoized state doesn't short-circuit it), since run-guest-turn.ts takes
-// `step` as a plain explicit parameter instead of an ambient import — a
+// `step` as a plain explicit parameter instead of an ambient import: a
 // plain mock object is enough, no need for @inngest/test's heavier
 // InngestTestEngine harness.
 type StepTools = GetStepTools<typeof inngest>;
@@ -158,10 +158,10 @@ function toolCallResponse(
 }
 
 // The Inngest-driven delivery orchestrator: drives the real runAgentTurn
-// (via this suite's own mocks — loadMemory, generateText, etc.), then
+// (via this suite's own mocks, loadMemory, generateText, etc.), then
 // records the reply and sends it proactively. runGuestTurn is the plain
 // function runGuestTurnFunction (in the real app) wraps with
-// inngest.createFunction — exercised directly here with a hand-rolled step
+// inngest.createFunction, exercised directly here with a hand-rolled step
 // mock instead of a real Inngest engine.
 describe("runGuestTurn", () => {
   let step: ReturnType<typeof makeStepMock>;
@@ -232,7 +232,7 @@ describe("runGuestTurn", () => {
       ]),
     );
     // recordMessage's own return value (the row id) is what gets the
-    // delivery-status follow-up update — see conversations.ts's
+    // delivery-status follow-up update, see conversations.ts's
     // updateMessageDeliveryStatus doc comment.
     expect(updateMessageDeliveryStatusMock).toHaveBeenCalledWith("msg-assistant-1", "sent");
   });
@@ -263,7 +263,7 @@ describe("runGuestTurn", () => {
       step,
     });
 
-    // Real call order through step.run — send-whatsapp-reply (the guest's
+    // Real call order through step.run, send-whatsapp-reply (the guest's
     // actual delivery) strictly precedes fold-memory-summary.
     const stepIds = step.run.mock.calls.map((call) => call[0]);
     const sendIndex = stepIds.indexOf("send-whatsapp-reply");
@@ -272,7 +272,7 @@ describe("runGuestTurn", () => {
     expect(foldIndex).toBeGreaterThan(sendIndex);
 
     // runGuestTurn's own returned promise only resolved after foldMemory's
-    // side effect actually ran — not a detached/orphaned promise.
+    // side effect actually ran: not a detached/orphaned promise.
     expect(foldStarted).toBe(true);
     expect(foldMemoryMock).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: "convo-fold-order", phone: "+351920742845" }),
@@ -281,7 +281,7 @@ describe("runGuestTurn", () => {
 
   // Verifies foldMemory's anchor is parented under a real span descended
   // from traceAnchor (the webhook root), NOT under the closed
-  // "braintrust.guest_turn" span — see run-guest-turn.ts's foldGuestMemory
+  // "braintrust.guest_turn" span, see run-guest-turn.ts's foldGuestMemory
   // comment for why it can't reuse that turn-scoped anchor anymore.
   it("passes foldMemory a traceAnchor rooted at traceAnchor, not the closed braintrust.guest_turn span", async () => {
     generateTextMock.mockResolvedValueOnce(textResponse("Yes, room 1 is available!"));
@@ -300,7 +300,7 @@ describe("runGuestTurn", () => {
       { traceAnchor: { traceId: string; spanId: string } },
     ];
     expect(foldCall.traceAnchor.traceId).toBe(TEST_TRACE_ANCHOR.traceId);
-    // A real, distinct span id — the "fold-memory-summary" step's own span,
+    // A real, distinct span id: the "fold-memory-summary" step's own span,
     // not TEST_TRACE_ANCHOR.spanId (the webhook root itself) and not
     // guestTurnSpanId (the closed "braintrust.guest_turn" marker).
     expect(foldCall.traceAnchor.spanId).not.toBe(TEST_TRACE_ANCHOR.spanId);
@@ -317,7 +317,7 @@ describe("runGuestTurn", () => {
     foldMemoryMock.mockRejectedValueOnce(new Error("summarizer boom"));
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    // The guest already has their reply by the time fold runs — a fold
+    // The guest already has their reply by the time fold runs: a fold
     // failure must never surface as a thrown error out of runGuestTurn.
     await expect(
       runGuestTurn({
@@ -380,7 +380,7 @@ describe("runGuestTurn", () => {
 
   it("falls back to a generic apology reply when the turn's last message isn't a string assistant message", async () => {
     // Model always responds with a tool call, so the loop never produces a
-    // final text reply — same step-cap shape as the runAgentTurn suite.
+    // final text reply, same step-cap shape as the runAgentTurn suite.
     generateTextMock.mockImplementation(() =>
       toolCallResponse([
         { toolName: "get_pricing", input: { room: "room1" }, toolCallId: "call_loop" },
@@ -396,7 +396,7 @@ describe("runGuestTurn", () => {
       step,
     });
 
-    const expectedFallback = "Sorry, I couldn't process that — please try again shortly.";
+    const expectedFallback = "Sorry, I couldn't process that. Please try again shortly.";
     expect(recordMessageMock).toHaveBeenCalledTimes(1);
     expect(recordMessageMock).toHaveBeenCalledWith(
       "convo-1",

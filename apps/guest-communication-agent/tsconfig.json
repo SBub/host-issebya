@@ -1,5 +1,5 @@
 {
-  // Deliberately NOT extending ../../tsconfig.base.json — same reasoning as
+  // Deliberately NOT extending ../../tsconfig.base.json, same reasoning as
   // apps/finance, apps/social-media, apps/telegram-router's tsconfig.json.
   "compilerOptions": {
     "target": "ES2017",

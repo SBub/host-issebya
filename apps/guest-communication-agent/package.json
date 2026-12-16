@@ -1,7 +1,7 @@
 {
   "name": "guest-communication-agent",
   "version": "0.1.0",
-  "description": "Guest-Comms Agent (GCA) — WhatsApp guest communication. Twilio webhook (POST /api/webhook/whatsapp) runs a plain async tool-calling agent loop (src/agent/) — the same reasoning/tools as issebya-homes-website's apps/guest-communication-agent, faithfully ported, not redesigned.",
+  "description": "Guest-Comms Agent (GCA), WhatsApp guest communication. Twilio webhook (POST /api/webhook/whatsapp) runs a plain async tool-calling agent loop (src/agent/), the same reasoning/tools as issebya-homes-website's apps/guest-communication-agent, faithfully ported, not redesigned.",
   "private": true,
   "type": "module",
   "engines": {

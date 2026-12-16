@@ -17,7 +17,7 @@ trace.setGlobalTracerProvider(
 
 // wants-human.ts's runWantsHuman is a deliberate exception to the "tool
 // files stay pure" rule (see run-tool.ts's comment near `tools` and this
-// app's CLAUDE.md) — it owns real step/span dispatch, same posture
+// app's CLAUDE.md): it owns real step/span dispatch, same posture
 // approval-gate.test.ts already tests requestApprovalGate with. Mocks every
 // real external boundary: telegram-router (the owner nudge send) and
 // tracing.ts's updateSpanIO (a real fetch() to Braintrust's REST API).
@@ -38,7 +38,7 @@ const TEST_TRACE_ANCHOR = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 
 type StepTools = GetStepTools<typeof inngest>;
 
-// Only `run` is exercised by real code here — see approval-gate.test.ts's
+// Only `run` is exercised by real code here, see approval-gate.test.ts's
 // own makeStepMock comment for why the rest of the real StepTools surface is
 // cast away rather than stubbed out.
 function makeStepMock() {
@@ -125,11 +125,11 @@ describe("runWantsHuman", () => {
     );
     // output isn't known until after the nudge send, well after this span
     // has already closed, so it's patched in retroactively via updateSpanIO
-    // instead — never set directly as a span attribute.
+    // instead: never set directly as a span attribute.
     expect(execSpan?.attributes["gca.tool.output"]).toBeUndefined();
 
     // Literal parent/child span linkage can't be asserted in this vitest
-    // environment — no real AsyncLocalStorage-based ContextManager is
+    // environment: no real AsyncLocalStorage-based ContextManager is
     // registered here (see run-turn.test.ts's identical comment on its
     // send_booking_link reparenting test for the full reasoning). The
     // step.run call order above (tool span's own step runs first) plus this

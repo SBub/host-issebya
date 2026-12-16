@@ -19,7 +19,7 @@ import { steppedSpan } from "@/lib/tracing";
 //
 // Every registered tool's own gen_ai.tool.<name> execution span is created
 // inside that tool's own run<ToolName> (see run-agent-turn.ts's RULE
-// comment) — this file wraps nothing except the "unknown tool name"
+// comment): this file wraps nothing except the "unknown tool name"
 // fallback below, which has no tool file of its own to own a span.
 
 // Model-facing tool names are snake_case; the TS identifiers stay camelCase.
@@ -34,7 +34,7 @@ export const tools = {
   missing_info: missingInfo,
 } satisfies ToolSet;
 
-// Derived from `tools`, the real source of truth — used by run-agent-turn.ts
+// Derived from `tools`, the real source of truth, used by run-agent-turn.ts
 // to type-check NEEDS_APPROVAL. NOT used for runTool's own `toolName` param
 // below, which stays plain `string`: a model can hallucinate a name outside
 // this union, and runTool's `default` case is the real runtime handling for
@@ -43,7 +43,7 @@ export type ToolName = keyof typeof tools;
 
 // The single dispatcher every tool call goes through. For NEEDS_APPROVAL
 // tools, run-agent-turn.ts's approval switch must have already resolved
-// `approved: true` before this is reached — its HitlDecision carries
+// `approved: true` before this is reached; its HitlDecision carries
 // missing_info's answer as `payload`, this function's 4th param.
 export async function runTool(
   toolName: string,
@@ -78,7 +78,7 @@ export async function runTool(
     default:
       // Some models (deepseek included) hallucinate a close-but-wrong tool
       // name despite native function-calling's constraint. A recoverable
-      // error, not a throw — throwing would crash the Inngest step with no
+      // error, not a throw: throwing would crash the Inngest step with no
       // reply sent; this way the model sees the error and can retry.
       return steppedSpan(
         context.step,

@@ -25,7 +25,7 @@ describe("sendOwnerNudge", () => {
     conversationId: "convo-1",
   };
 
-  it("returns ok: false (not true) and logs when TELEGRAM_ROUTER_API_URL is missing — does not call fetch", async () => {
+  it("returns ok: false (not true) and logs when TELEGRAM_ROUTER_API_URL is missing, does not call fetch", async () => {
     delete process.env.TELEGRAM_ROUTER_API_URL;
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -38,7 +38,7 @@ describe("sendOwnerNudge", () => {
     consoleErrorSpy.mockRestore();
   });
 
-  it("returns ok: false and logs when TELEGRAM_ROUTER_API_KEY is missing — does not call fetch", async () => {
+  it("returns ok: false and logs when TELEGRAM_ROUTER_API_KEY is missing, does not call fetch", async () => {
     delete process.env.TELEGRAM_ROUTER_API_KEY;
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 

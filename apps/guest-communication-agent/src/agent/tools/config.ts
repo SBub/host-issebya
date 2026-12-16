@@ -6,7 +6,7 @@ import type { TraceAnchor } from "@/lib/tracing";
 export interface ToolContext {
   conversationId: string;
   phone: string;
-  // Parented to "braintrust.guest_turn" — a tool's own spans nest under it.
+  // Parented to "braintrust.guest_turn": a tool's own spans nest under it.
   // Stable across an Inngest replay even after a long step.waitForEvent
   // suspend.
   traceAnchor: TraceAnchor;

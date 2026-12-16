@@ -8,13 +8,13 @@ const getCurrentDateSchema = z.object({});
 
 export const getCurrentDate = tool({
   description:
-    "Get today's actual real-world date. Call this BEFORE resolving any relative date or day reference the guest mentions (e.g. 'tomorrow', 'next weekend', 'this Friday', 'in two weeks') or before checking availability for a relative date — do not guess or infer today's date from training data, always call this tool first and do the date arithmetic from its result.",
+    "Get today's actual real-world date. Call this BEFORE resolving any relative date or day reference the guest mentions (e.g. 'tomorrow', 'next weekend', 'this Friday', 'in two weeks') or before checking availability for a relative date: do not guess or infer today's date from training data, always call this tool first and do the date arithmetic from its result.",
   inputSchema: getCurrentDateSchema,
 });
 
 // Also called directly by run-code.ts's sandboxApi as an internal helper.
 export function computeCurrentDate() {
-  // No property/host timezone concept exists anywhere in this codebase —
+  // No property/host timezone concept exists anywhere in this codebase,
   // deliberately uses UTC rather than guessing one. Real limitation: near
   // midnight, UTC's "today" can differ from the property's local "today".
   const now = new Date();
