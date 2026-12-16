@@ -6,6 +6,7 @@
 
 - `specs/issue-94-adw-3708e250-sdlc_planner-ical-calendar-import-sync.md`
 - `specs/patch/patch-adw-3708e250-add-ical-import-docs.md`
+- `specs/issue-110-adw-02e1a07e-sdlc_planner-ical-sync-follow-up-fixes.md`
 
 ## Overview
 
