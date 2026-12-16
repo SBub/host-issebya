@@ -9817,6 +9817,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"stripe@npm:^23.3.0":
+  version: 23.3.0
+  resolution: "stripe@npm:23.3.0"
+  peerDependencies:
+    "@types/node": ">=20"
+  peerDependenciesMeta:
+    "@types/node":
+      optional: true
+  checksum: 10c0/a1a0da15d53e6a3f4f3edb60bc5dd7f49bd486a50fef4e461874d0d063431736d143f8b142d12a0af57d9eb6635223430b3934fa079714946068394ad148b35b
+  languageName: node
+  linkType: hard
+
 "styled-jsx@npm:5.1.6":
   version: 5.1.6
   resolution: "styled-jsx@npm:5.1.6"
@@ -10608,6 +10620,7 @@ __metadata:
     next: "npm:^16.2.1"
     react: "npm:^19.2.3"
     react-dom: "npm:^19.2.3"
+    stripe: "npm:^23.3.0"
     tsx: "npm:^4.23.1"
     typescript: "npm:^5.9.3"
     vitest: "npm:^4.1.10"

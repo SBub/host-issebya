@@ -75,6 +75,15 @@ export function kbPath(kbId: string): string {
 // The host inbox of questions the agent could not answer (issue #51).
 export const inboxPath = "/dashboard/inbox";
 
+// The owner's Plan page (Stripe Billing, issue #60) and the page Checkout returns to.
+export const planPath = "/dashboard/plan";
+
+export type PlanReturnResult = "success" | "cancelled";
+
+export function planReturnPath(result: PlanReturnResult): string {
+  return `${planPath}/return?result=${result}`;
+}
+
 // The proxy answers this path (no page exists): it signs the session out and redirects to login.
 export const SESSION_EXPIRED_PATH = "/auth/session-expired";
 

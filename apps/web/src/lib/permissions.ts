@@ -26,6 +26,11 @@ export function canCreateKb(role: MemberRole): boolean {
   return canEdit(role);
 }
 
+// Plan, Checkout and the Customer Portal (issue #60).
+export function canManageBilling(role: MemberRole): boolean {
+  return role === "owner";
+}
+
 // The caller's role in one tenant, or null when they are not a member of it.
 export function roleFor(memberships: readonly Membership[], tenantId: string): MemberRole | null {
   return memberships.find((membership) => membership.tenant_id === tenantId)?.role ?? null;

@@ -1,11 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
-import { parseSetPlanArgs } from "./admin-set-plan-args";
+import { activeSubscriptionWarning, parseSetPlanArgs } from "./admin-set-plan-args";
 import { isLocalUrl, readSupabaseStatusEnv } from "./local-supabase-env";
 
 // Local-only admin tool: sets a tenant's plan on the local Supabase stack (issue #19). The only
 // place in apps/web that uses the service role key, read from `yarn supabase status -o env` and
-// never from an env file; it refuses any non-local URL. Never imported by app code. Billing (M2)
-// replaces it.
+// never from an env file; it refuses any non-local URL. Never imported by app code. Normally the
+// Stripe billing webhook sets the plan (issue #60); this stays a support tool and warns when the
+// tenant has a subscription that grants pro, since the next webhook overwrites the change.
 
 async function main(): Promise<number> {
   let args: ReturnType<typeof parseSetPlanArgs>;
@@ -37,6 +38,20 @@ async function main(): Promise<number> {
   const supabase = createClient(apiUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  const { data: subscription, error: subscriptionError } = await supabase
+    .from("tenant_subscription")
+    .select("status, stripe_subscription_id")
+    .eq("tenant_id", args.tenant)
+    .maybeSingle();
+  if (subscriptionError) {
+    console.error(`could not read the subscription: ${subscriptionError.message}`);
+    return 1;
+  }
+  const warning = activeSubscriptionWarning(subscription);
+  if (warning) {
+    console.error(warning);
+  }
+
   const { data, error } = await supabase
     .from("tenant")
     .update({ plan: args.plan })

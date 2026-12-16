@@ -1,3 +1,4 @@
+import { grantsPro } from "../src/lib/billing";
 import { isUuid } from "../src/lib/uuid";
 
 export const KNOWN_PLANS = ["free", "pro"] as const;
@@ -33,4 +34,15 @@ export function parseSetPlanArgs(argv: readonly string[]): { tenant: string; pla
     throw new Error(`--plan must be one of ${KNOWN_PLANS.join(", ")}\n${SET_PLAN_USAGE}`);
   }
   return { tenant, plan };
+}
+
+// A subscription that grants pro is what the billing webhook keeps applying: a manual plan change
+// holds only until its next event.
+export function activeSubscriptionWarning(
+  row: { status: string; stripe_subscription_id: string } | null,
+): string | null {
+  if (!row || !grantsPro(row.status)) {
+    return null;
+  }
+  return `warning: tenant has an active Stripe subscription ${row.stripe_subscription_id} (${row.status}); the next billing webhook will overwrite this plan`;
 }

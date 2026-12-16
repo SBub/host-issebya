@@ -1,6 +1,7 @@
 import type { KnownPlan } from "./admin-set-plan-args";
 
-// What a tenant pays us per month, in USD. A constant until plan prices come with Stripe (M2.4).
+// What a tenant pays us per month, in USD. A constant: the Stripe price (STRIPE_PRICE_PRO) is not
+// read here, keep the two in step.
 export const PLAN_PRICE_USD: Record<KnownPlan, number> = { free: 0, pro: 29 };
 
 export interface UsageTenant {

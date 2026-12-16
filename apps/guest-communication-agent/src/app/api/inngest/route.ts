@@ -1,6 +1,7 @@
 import { serve } from "inngest/next";
 import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
+import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
 import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
 import { outboxWorkerFunction } from "@/outbox/outbox-worker";
@@ -28,6 +29,7 @@ const {
     embedKbEntryFunction,
     kbEmbeddingSweeperFunction,
     outboxWorkerFunction,
+    stripeBillingEventFunction,
   ],
 });
 
