@@ -9,13 +9,13 @@ import {
 // count answers the current count.
 function fakeClient(counts: number[]) {
   const recorded: {
-    onChange: (() => void) | null;
+    onChange: ((payload: unknown) => void) | null;
     onStatus: ((status: string) => void) | null;
     filter: unknown;
     counts: number;
   } = { onChange: null, onStatus: null, filter: null, counts: 0 };
   const channel = {
-    on: (_type: string, filter: unknown, handler: () => void) => {
+    on: (_type: string, filter: unknown, handler: (payload: unknown) => void) => {
       recorded.filter = filter;
       recorded.onChange = handler;
       return channel;
@@ -69,11 +69,11 @@ describe("subscribeToOpenQuestions", () => {
     await flush();
     expect(onCount).toHaveBeenLastCalledWith(1);
 
-    recorded.onChange?.();
+    recorded.onChange?.({});
     await flush();
     expect(onCount).toHaveBeenLastCalledWith(2);
 
-    recorded.onChange?.();
+    recorded.onChange?.({});
     await flush();
     expect(onCount).toHaveBeenLastCalledWith(0);
     expect(onCount).toHaveBeenCalledTimes(3);
@@ -88,7 +88,7 @@ describe("subscribeToOpenQuestions", () => {
     cleanup();
     expect(removeChannel).toHaveBeenCalledTimes(1);
     recorded.onStatus?.("SUBSCRIBED");
-    recorded.onChange?.();
+    recorded.onChange?.({});
     await flush();
     expect(onCount).not.toHaveBeenCalled();
   });
@@ -107,8 +107,8 @@ describe("subscribeToQuestionChanges", () => {
     expect(onChange).not.toHaveBeenCalled();
 
     recorded.onStatus?.("SUBSCRIBED");
-    recorded.onChange?.();
-    recorded.onChange?.();
+    recorded.onChange?.({});
+    recorded.onChange?.({});
     expect(onChange).toHaveBeenCalledTimes(3);
   });
 
@@ -121,8 +121,41 @@ describe("subscribeToQuestionChanges", () => {
     cleanup();
     expect(removeChannel).toHaveBeenCalledTimes(1);
     recorded.onStatus?.("SUBSCRIBED");
-    recorded.onChange?.();
+    recorded.onChange?.({});
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("passes the changed row's id and status, and null for a join", async () => {
+    const { client, recorded } = fakeClient([0]);
+    const onChange = vi.fn();
+    subscribeToQuestionChanges(client, "unanswered_question:inbox", onChange);
+    await flush();
+
+    recorded.onStatus?.("SUBSCRIBED");
+    recorded.onChange?.({ new: { id: "q1", status: "answered" }, old: { id: "q1" } });
+    recorded.onChange?.({ new: {}, old: { id: "q2" } });
+    recorded.onChange?.({ new: {}, old: {} });
+    expect(onChange.mock.calls).toEqual([
+      [null],
+      [{ id: "q1", status: "answered" }],
+      [{ id: "q2", status: null }],
+      [null],
+    ]);
+  });
+
+  it("with skipFirstJoin skips the first SUBSCRIBED but not a rejoin", async () => {
+    const { client, recorded } = fakeClient([0]);
+    const onChange = vi.fn();
+    subscribeToQuestionChanges(client, "unanswered_question:inbox", onChange, {
+      skipFirstJoin: true,
+    });
+    await flush();
+
+    recorded.onStatus?.("SUBSCRIBED");
+    expect(onChange).not.toHaveBeenCalled();
+    recorded.onStatus?.("SUBSCRIBED");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
   it("keeps the badge on its own topic", async () => {

@@ -16,15 +16,21 @@ type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 // The answer to one open question. The client message id is made once per form and kept across
 // error retries, so a double submit reuses it and the database stores one host message. Every
 // field is controlled, so an error keeps the input. The FAQ answer mirrors the answer until the
-// host edits it.
+// host edits it. onDraftChange reports whether the answer holds text, so the live list keeps the
+// card when a teammate closes the question (issue #66). A closed card keeps every field visible
+// and editable, so the draft can be copied, but can no longer send.
 export function AnswerForm({
   action,
   question,
   unit,
+  onDraftChange,
+  closed = false,
 }: {
   action: Action;
   question: string;
   unit: { id: string; name: string } | null;
+  onDraftChange?: (hasDraft: boolean) => void;
+  closed?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const [clientMessageId] = useState(() => crypto.randomUUID());
@@ -46,7 +52,10 @@ export function AnswerForm({
             required
             maxLength={MAX_ANSWER}
             value={answer}
-            onChange={(event) => setAnswer(event.target.value)}
+            onChange={(event) => {
+              setAnswer(event.target.value);
+              onDraftChange?.(event.target.value.trim() !== "");
+            }}
           />
         </label>
       </p>
@@ -103,7 +112,7 @@ export function AnswerForm({
           </p>
         </fieldset>
       ) : null}
-      <button type="submit" disabled={pending}>
+      <button type="submit" disabled={pending || closed}>
         Send answer
       </button>
       <FormMessage state={state} />

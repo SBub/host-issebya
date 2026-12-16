@@ -8,6 +8,8 @@
 - `specs/patch/patch-adw-2e8527d0-complete-step-24-docs.md`
 - `specs/issue-58-adw-527cccb0-sdlc_planner-m2-1-review-follow-ups.md`
 - `specs/patch/patch-adw-527cccb0-document-m2-1-follow-ups.md`
+- `specs/issue-66-adw-7a9798cc-sdlc_planner-fix-answer-follow-up-nits.md`
+- `specs/patch/patch-adw-7a9798cc-complete-step-9-docs.md`
 
 ## Overview
 
@@ -97,17 +99,25 @@ Security invoker unless stated; execute is revoked from `public, anon` and grant
   unchanged.
 - `answer_unanswered_question(question_id, answer, client_message_id, save_to_kb, faq_title,
 faq_body, faq_unit_id)`: the host's answer in one transaction. Replaced by migration
-  `20261215193307_unanswered_question_answer_follow_ups.sql` (issue #58). In order:
+  `20261215193307_unanswered_question_answer_follow_ups.sql` (issue #58), and again by
+  `supabase/migrations/20261216061402_answer_question_client_id_scope.sql` (issue #66). In order:
   1. Check the answer: 1 to 4000 characters after `btrim`, else 22023 (the form's limit, now
      enforced by the database too).
   2. Read the question. One the caller cannot see is 42501.
-  3. Look up the host message by `client_message_id`. A replay returns the first result and
-     changes nothing.
-  4. Lock the row (`select ... for update`), then look the host message up again: a double submit
+  3. Look up the host message of this question: a repeat counts only when a message matches the
+     conversation, the `client_message_id`, `role = 'host'` and `reply_to_message_id` equal to
+     the question's guest message (`message_id`). A replay returns the first result and changes
+     nothing. A guest or assistant message, or a host reply to another question, holding the same
+     client id is never returned as a replay.
+  4. Lock the row (`select ... for update`), then repeat the same scoped lookup: a double submit
      that waited on the lock returns the first result.
   5. Check the status: a teammate who lost gets `{"status": "already_answered"}`.
-  6. Insert one `host` message replying to the guest message, then update the status to
-     `answered` (the trigger finds that message).
+  6. Insert one `host` message replying to the guest message with
+     `on conflict on constraint message_conversation_id_client_message_id_key do nothing`. When it
+     inserted nothing and the scoped lookup finds no host reply to this question, the client id is already used by another
+     message and the call is refused with 23505 ("the client_message_id is already used by another
+     message") before the status update and the FAQ insert, so the question stays `open`.
+     Otherwise update the status to `answered` (the trigger finds that message).
   7. When `save_to_kb`, insert one FAQ `kb_document` per question
      (`source_unanswered_question_id`). An FAQ unit other than the conversation's unit is 22023.
      When `faq_title` is null the title falls back to `left(btrim(question), 200)`, so a long
@@ -159,6 +169,9 @@ deleting a question keeps the FAQ.
   `client_message_id` returns the first result, an empty or over-long answer is refused (22023),
   the fallback FAQ title stays within 200 characters, a direct update to `answered` without a
   host message is refused (23514), and dismiss still works.
+- `supabase/tests/answer_unanswered_question_client_id_scope.test.sql` (issue #66): reusing the
+  client id of Q1's answer for Q2, or the client id of a guest message, is refused with 23505 and
+  Q2 stays open; a true double submit on the same question still returns the first result.
 - `supabase/tests/inbox_questions.test.sql`: only the caller's tenants' open questions, newest
   first, with context; `conversation_host_name` reaches only the thread's guest and the tenant's
   members.

@@ -103,6 +103,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing how a host answer is saved as FAQ or sends `kb/changed`
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
     - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
+    - When a live refresh removes or keeps an inbox card (`mergeInboxCards`, drafts)
 
 ## apps/guest-communication-agent
 
