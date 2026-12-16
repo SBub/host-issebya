@@ -206,6 +206,10 @@ Evaluation runs at two layers, both on Braintrust.
   changes under this app's path and to the `develop` branch only, to avoid burning real
   API spend on every push.
 
+These Braintrust evals cover the legacy agent in `src/agent/`. The multi-tenant tenant agent
+(`src/tenant-agent/`) has its own offline suite, `yarn workspace guest-communication-agent eval`;
+see [`app_docs/tenant-agent-offline-evals.md`](app_docs/tenant-agent-offline-evals.md).
+
 **Online scorers**, registered as real Braintrust scorer functions and run
 server-side against every production conversation:
 
