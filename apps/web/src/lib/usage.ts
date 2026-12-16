@@ -21,15 +21,29 @@ export function periodStart(now: Date): string {
   return `${year}-${month}-01`;
 }
 
-export function usageState({
-  used,
-  included,
-  overagePercent,
-}: {
+interface UsageInput {
   used: number;
   included: number;
   overagePercent: number;
-}): UsageState {
+}
+
+// The month's quota row freezes included and overage_percent, so it wins over the plan's current
+// values; the plan applies only while the month has no row yet (nothing reserved).
+export function usageInput(
+  plan: { included_replies: number; overage_percent: number } | null,
+  quota: { used: number; included: number; overage_percent: number } | null,
+): UsageInput {
+  if (quota) {
+    return { used: quota.used, included: quota.included, overagePercent: quota.overage_percent };
+  }
+  return {
+    used: 0,
+    included: plan?.included_replies ?? 0,
+    overagePercent: plan?.overage_percent ?? 0,
+  };
+}
+
+export function usageState({ used, included, overagePercent }: UsageInput): UsageState {
   const limit = included + Math.ceil((included * overagePercent) / 100);
   const percent = included > 0 ? Math.min(100, Math.round((used * 100) / included)) : 0;
   let level: UsageLevel;

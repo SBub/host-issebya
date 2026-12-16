@@ -3,6 +3,7 @@ import {
   llmCallError,
   llmCallStatus,
   type LlmCallRecord,
+  PaidCallError,
   recordLlmCallSafely,
   withLlmCallRecord,
 } from "@/tenant-agent/llm-calls";
@@ -106,6 +107,34 @@ describe("withLlmCallRecord", () => {
         outputTokens: null,
         costUsd: null,
       }),
+    ]);
+  });
+
+  it("records the usage of a paid call that threw a PaidCallError", async () => {
+    const rows: LlmCallRecord[] = [];
+    const usage = { model: "real-model", inputTokens: 120, outputTokens: 3, costUsd: 0.0004 };
+    await expect(
+      withLlmCallRecord(
+        base,
+        async (row) => {
+          rows.push(row);
+        },
+        async () => {
+          throw new PaidCallError("empty reply", usage);
+        },
+        () => ({ model: "never", inputTokens: 1, outputTokens: 1, costUsd: 1 }),
+        now,
+      ),
+    ).rejects.toBeInstanceOf(PaidCallError);
+    expect(rows).toEqual([
+      {
+        ...base,
+        ...usage,
+        status: "error",
+        error: "empty reply",
+        startedAt: "2026-12-16T10:00:00.000Z",
+        finishedAt: "2026-12-16T10:00:00.000Z",
+      },
     ]);
   });
 

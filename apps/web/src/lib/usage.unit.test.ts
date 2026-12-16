@@ -1,11 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { periodStart, usageMessage, usageState } from "@/lib/usage";
+import { periodStart, usageInput, usageMessage, usageState } from "@/lib/usage";
 
 describe("periodStart", () => {
   it("is the first day of the month in UTC", () => {
     expect(periodStart(new Date("2026-12-16T10:00:00Z"))).toBe("2026-12-01");
     expect(periodStart(new Date("2026-12-31T23:30:00-02:00"))).toBe("2027-01-01");
     expect(periodStart(new Date("2027-01-01T00:30:00+02:00"))).toBe("2026-12-01");
+  });
+});
+
+describe("usageInput", () => {
+  it("prefers the month's frozen quota row over the plan's current values", () => {
+    const input = usageInput(
+      { included_replies: 500, overage_percent: 0 },
+      { used: 2, included: 2, overage_percent: 10 },
+    );
+    expect(input).toEqual({ used: 2, included: 2, overagePercent: 10 });
+    expect(usageState(input)).toMatchObject({ limit: 3, level: "warning" });
+  });
+
+  it("falls back to the plan while the month has no quota row", () => {
+    expect(usageInput({ included_replies: 500, overage_percent: 10 }, null)).toEqual({
+      used: 0,
+      included: 500,
+      overagePercent: 10,
+    });
+  });
+
+  it("is all zeros without a plan or a quota row", () => {
+    expect(usageInput(null, null)).toEqual({ used: 0, included: 0, overagePercent: 0 });
   });
 });
 

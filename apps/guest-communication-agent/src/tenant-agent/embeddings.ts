@@ -22,6 +22,8 @@ export async function embedText(value: string): Promise<EmbeddingResult> {
   const { embedding, usage, response } = await embed({
     model: openrouter.embedding(EMBEDDING_MODEL),
     value,
+    // No SDK retries: one llm_call row per paid attempt (see generateReply in reply-model.ts).
+    maxRetries: 0,
   });
   if (embedding.length !== EMBEDDING_DIMENSIONS) {
     throw new Error(

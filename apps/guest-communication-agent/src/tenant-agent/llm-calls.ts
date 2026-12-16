@@ -69,10 +69,25 @@ export async function recordLlmCallSafely(record: () => Promise<void>): Promise<
 }
 
 type LlmCallBase = Pick<LlmCallRecord, "conversationId" | "runId" | "purpose" | "model">;
-type LlmCallUsage = Pick<LlmCallRecord, "model" | "inputTokens" | "outputTokens" | "costUsd">;
+export type LlmCallUsage = Pick<
+  LlmCallRecord,
+  "model" | "inputTokens" | "outputTokens" | "costUsd"
+>;
+
+// A call that got a paid response and still fails (an empty reply): the error row keeps its usage.
+export class PaidCallError extends Error {
+  readonly usage: LlmCallUsage;
+
+  constructor(message: string, usage: LlmCallUsage) {
+    super(message);
+    this.name = "PaidCallError";
+    this.usage = usage;
+  }
+}
 
 // Makes one paid call and records it: an ok row with its usage, or on a throw an error/timeout row
-// (no tokens, no cost) before rethrowing, so the step still retries. Call it inside the step that
+// before rethrowing, so the step still retries. The error row has no tokens and no cost unless the
+// call threw a PaidCallError. Call it inside the step that
 // makes the call: a memoized step never runs again, so a replay writes no extra row.
 export async function withLlmCallRecord<T>(
   base: LlmCallBase,
@@ -86,11 +101,10 @@ export async function withLlmCallRecord<T>(
   try {
     result = await call();
   } catch (error) {
+    const paid = error instanceof PaidCallError ? error.usage : null;
     const failed: LlmCallRecord = {
       ...base,
-      inputTokens: null,
-      outputTokens: null,
-      costUsd: null,
+      ...(paid ?? { inputTokens: null, outputTokens: null, costUsd: null }),
       status: llmCallStatus(error),
       error: llmCallError(error),
       startedAt,
