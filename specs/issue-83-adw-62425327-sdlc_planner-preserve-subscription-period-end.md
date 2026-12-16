@@ -106,7 +106,7 @@ use_column`, same lookups, locks, stale rules and outcomes), with only these cha
   - Right after the `select * into v_sub ... for update;`, inside the existing `if found then`
     block (before the stale checks; `found` is reset by later statements), set
     `v_keep_period := apply_stripe_event.event_type = 'checkout.session.completed'
-   and v_sub.stripe_subscription_id = apply_stripe_event.subscription_id;`
+ and v_sub.stripe_subscription_id = apply_stripe_event.subscription_id;`
     with a short comment: the checkout carries no period, so it never erases what a
     `customer.subscription.*` event stored for the same subscription.
   - In the upsert's `do update set`, replace the two lines with
