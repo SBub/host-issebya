@@ -15,6 +15,7 @@ const feed: FeedSyncState = {
   consecutiveFailures: 0,
   consecutiveEmpty: 0,
   hasBlockedDates: true,
+  syncVersion: 7,
 };
 const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
 const ok: FetchResult = { kind: "ok", body: "BEGIN:VCALENDAR", etag: '"e2"' };
@@ -94,6 +95,7 @@ describe("decideSync", () => {
       events: [],
       etag: '"e2"',
       contentHash: "h",
+      syncVersion: 7,
     });
   });
 
@@ -116,6 +118,12 @@ describe("decideSync", () => {
         hash: "h",
         parsed: parsedEvents,
       }),
-    ).toEqual({ action: "apply", events: [event], etag: '"e2"', contentHash: "h" });
+    ).toEqual({
+      action: "apply",
+      events: [event],
+      etag: '"e2"',
+      contentHash: "h",
+      syncVersion: 7,
+    });
   });
 });

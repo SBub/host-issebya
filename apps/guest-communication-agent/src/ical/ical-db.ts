@@ -21,6 +21,7 @@ export interface FeedForSync {
   consecutiveEmpty: number;
   timeZone: string;
   hasBlockedDates: boolean;
+  syncVersion: number;
 }
 
 function fail(fn: string, error: { message: string }): never {
@@ -47,7 +48,7 @@ export async function loadFeedForSync(feedId: string): Promise<FeedForSync | nul
   const { data: feed, error } = await client
     .from("ical_feed")
     .select(
-      "id, tenant_id, property_unit_id, source, url, etag, content_hash, consecutive_failures, consecutive_empty",
+      "id, tenant_id, property_unit_id, source, url, etag, content_hash, consecutive_failures, consecutive_empty, sync_version",
     )
     .eq("id", feedId)
     .maybeSingle();
@@ -103,24 +104,33 @@ export async function loadFeedForSync(feedId: string): Promise<FeedForSync | nul
     consecutiveEmpty: feed.consecutive_empty as number,
     timeZone: property.timezone as string,
     hasBlockedDates: (blocked ?? []).length > 0,
+    syncVersion: Number(feed.sync_version),
   };
 }
 
+// "stale": the feed was applied since it was read (sync_version moved); nothing was written.
 export async function syncBlockedDates(
   feedId: string,
   events: ParsedEvent[],
   etag: string | null,
   contentHash: string,
-): Promise<void> {
-  const { error } = await createAdminClient().rpc("sync_blocked_dates", {
+  expectedVersion: number,
+): Promise<"applied" | "stale" | "gone"> {
+  const { data, error } = await createAdminClient().rpc("sync_blocked_dates", {
     feed_id: feedId,
     events,
     etag,
     content_hash: contentHash,
+    expected_version: expectedVersion,
   });
   if (error) {
     fail("sync_blocked_dates", error);
   }
+  const row = ((data ?? []) as { status: string }[])[0];
+  if (!row) {
+    return "gone";
+  }
+  return row.status === "stale" ? "stale" : "applied";
 }
 
 export async function markIcalUnchanged(feedId: string): Promise<void> {

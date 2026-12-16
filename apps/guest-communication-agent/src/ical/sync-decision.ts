@@ -24,13 +24,21 @@ export interface FeedSyncState {
   consecutiveFailures: number;
   consecutiveEmpty: number;
   hasBlockedDates: boolean;
+  syncVersion: number;
 }
 
 export type SyncDecision =
   | { action: "unchanged" }
   | { action: "failure"; message: string; retryInMinutes: number }
   | { action: "empty_hold" }
-  | { action: "apply"; events: ParsedEvent[]; etag: string | null; contentHash: string };
+  | {
+      action: "apply";
+      events: ParsedEvent[];
+      etag: string | null;
+      contentHash: string;
+      // The fencing token: the apply is refused when the feed was applied since this read.
+      syncVersion: number;
+    };
 
 export function decideSync({
   feed,
@@ -74,5 +82,11 @@ export function decideSync({
   ) {
     return { action: "empty_hold" };
   }
-  return { action: "apply", events: parsed.events, etag: fetched.etag, contentHash: bodyHash };
+  return {
+    action: "apply",
+    events: parsed.events,
+    etag: fetched.etag,
+    contentHash: bodyHash,
+    syncVersion: feed.syncVersion,
+  };
 }

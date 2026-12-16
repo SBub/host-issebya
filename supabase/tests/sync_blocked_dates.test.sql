@@ -1,8 +1,9 @@
 -- public.sync_blocked_dates (issue #94, D7): one fetch of one feed applied in one transaction.
 -- Idempotent, deletes UIDs missing from the fetch, updates changed dates in place, never touches
--- another feed, resets the feed's health, rolls back entirely on a bad range. Service role only.
+-- another feed, resets the feed's health, rolls back entirely on a bad range, refuses an apply
+-- whose expected_version is not the feed's sync_version (issue #110). Service role only.
 begin;
-select plan(20);
+select plan(25);
 select tests.seed_two_tenants();
 
 update public.ical_feed
@@ -15,12 +16,12 @@ create temporary table feed_b_before on commit drop as
 -- First apply --------------------------------------------------------------------------------
 set local role service_role;
 select results_eq(
-  $$select upserted, deleted from public.sync_blocked_dates(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
       '00000000-0000-0000-0009-00000000000a',
       '[{"uid":"uid-1","start":"2030-05-01","end":"2030-05-04"},
         {"uid":"uid-2","start":"2030-06-10","end":"2030-06-12"}]'::jsonb,
-      '"etag-1"', 'hash-1')$$,
-  $$values (2, 1)$$,
+      '"etag-1"', 'hash-1', 0)$$,
+  $$values ('applied'::text, 2, 1)$$,
   'the first apply inserts two rows and deletes the seeded uid-a missing from the fetch'
 );
 reset role;
@@ -52,12 +53,12 @@ update snapshot set updated_at = '2001-01-01', first_seen_at = '2001-01-01';
 -- The same input again -----------------------------------------------------------------------
 set local role service_role;
 select results_eq(
-  $$select upserted, deleted from public.sync_blocked_dates(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
       '00000000-0000-0000-0009-00000000000a',
       '[{"uid":"uid-1","start":"2030-05-01","end":"2030-05-04"},
         {"uid":"uid-2","start":"2030-06-10","end":"2030-06-12"}]'::jsonb,
-      '"etag-1"', 'hash-1')$$,
-  $$values (0, 0)$$,
+      '"etag-1"', 'hash-1', 1)$$,
+  $$values ('applied'::text, 0, 0)$$,
   'the same input again upserts and deletes nothing'
 );
 reset role;
@@ -72,10 +73,10 @@ select results_eq(
 -- Changed dates, a missing UID ---------------------------------------------------------------
 set local role service_role;
 select results_eq(
-  $$select upserted, deleted from public.sync_blocked_dates(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
       '00000000-0000-0000-0009-00000000000a',
-      '[{"uid":"uid-1","start":"2030-05-02","end":"2030-05-05"}]'::jsonb, null, 'hash-2')$$,
-  $$values (1, 1)$$,
+      '[{"uid":"uid-1","start":"2030-05-02","end":"2030-05-05"}]'::jsonb, null, 'hash-2', 2)$$,
+  $$values ('applied'::text, 1, 1)$$,
   'a changed event is updated and a missing one deleted'
 );
 reset role;
@@ -101,13 +102,13 @@ select throws_ok(
   $$select * from public.sync_blocked_dates(
       '00000000-0000-0000-0009-00000000000a',
       '[{"uid":"uid-9","start":"2030-07-01","end":"2030-07-03"},
-        {"uid":"uid-bad","start":"2030-07-05","end":"2030-07-05"}]'::jsonb, null, 'hash-3')$$,
+        {"uid":"uid-bad","start":"2030-07-05","end":"2030-07-05"}]'::jsonb, null, 'hash-3', 3)$$,
   '23514', null,
   'an event whose end is not after its start is refused'
 );
 select throws_ok(
   $$select * from public.sync_blocked_dates(
-      '00000000-0000-0000-0009-00000000000a', '{"uid":"x"}'::jsonb, null, 'hash-3')$$,
+      '00000000-0000-0000-0009-00000000000a', '{"uid":"x"}'::jsonb, null, 'hash-3', 3)$$,
   '22023', null,
   'events that are not a JSON array are refused'
 );
@@ -131,7 +132,7 @@ select lives_ok(
   $$select * from public.sync_blocked_dates(
       '00000000-0000-0000-0009-00000000000a',
       '[{"uid":"dup","start":"2030-08-01","end":"2030-08-02"},
-        {"uid":"dup","start":"2030-08-10","end":"2030-08-12"}]'::jsonb, null, 'hash-4')$$,
+        {"uid":"dup","start":"2030-08-10","end":"2030-08-12"}]'::jsonb, null, 'hash-4', 3)$$,
   'duplicate UIDs inside one fetch do not raise'
 );
 reset role;
@@ -144,15 +145,53 @@ select results_eq(
 
 set local role service_role;
 select results_eq(
-  $$select upserted, deleted from public.sync_blocked_dates(
-      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, 'hash-5')$$,
-  $$values (0, 1)$$,
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, 'hash-5', 4)$$,
+  $$values ('applied'::text, 0, 1)$$,
   'an empty apply deletes every row of feed A'
 );
 reset role;
 select is_empty(
   $$select id from public.blocked_date where ical_feed_id = '00000000-0000-0000-0009-00000000000a'$$,
   'feed A has no blocked date after the empty apply'
+);
+
+-- The fence (issue #110): an apply based on an older read of the feed is refused -----------------
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-new","start":"2030-09-01","end":"2030-09-03"}]'::jsonb,
+      '"etag-new"', 'hash-new', 5)$$,
+  $$values ('applied'::text, 1, 0)$$,
+  'an apply with the current version is applied'
+);
+reset role;
+select is(
+  (select sync_version from public.ical_feed where id = '00000000-0000-0000-0009-00000000000a'),
+  6::bigint,
+  'the apply moves sync_version from 5 to 6'
+);
+
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, '"etag-old"', 'hash-old', 5)$$,
+  $$values ('stale'::text, 0, 0)$$,
+  'a second apply with the same starting version is refused as stale'
+);
+reset role;
+select results_eq(
+  $$select ical_uid from public.blocked_date
+    where ical_feed_id = '00000000-0000-0000-0009-00000000000a'$$,
+  array['uid-new'],
+  'the stale apply deleted nothing: feed A still holds uid-new'
+);
+select results_eq(
+  $$select etag, content_hash, sync_version from public.ical_feed
+    where id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$values ('"etag-new"'::text, 'hash-new'::text, 6::bigint)$$,
+  'after the stale apply the feed keeps the etag, hash and version of the first apply'
 );
 
 select results_eq(
@@ -166,7 +205,7 @@ select results_eq(
 set local role service_role;
 select is_empty(
   $$select * from public.sync_blocked_dates(
-      '00000000-0000-0000-0009-0000000000ff', '[]'::jsonb, null, null)$$,
+      '00000000-0000-0000-0009-0000000000ff', '[]'::jsonb, null, null, 0)$$,
   'a removed feed returns no row'
 );
 reset role;
@@ -174,14 +213,14 @@ reset role;
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(
   $$select * from public.sync_blocked_dates(
-      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, null)$$,
+      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, null, 0)$$,
   '42501', null,
   'owner A cannot execute sync_blocked_dates'
 );
 select tests.authenticate_as_anon();
 select throws_ok(
   $$select * from public.sync_blocked_dates(
-      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, null)$$,
+      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, null, 0)$$,
   '42501', null,
   'anon cannot execute sync_blocked_dates'
 );
