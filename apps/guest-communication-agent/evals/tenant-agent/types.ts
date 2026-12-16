@@ -10,9 +10,18 @@ interface FixtureKbEntry {
   unitKey: string | null;
 }
 
+// The imported calendar of a unit, as check_availability reads it. Absent = no feeds.
+interface FixtureCalendar {
+  // [start, end): end is the first free day.
+  blocked: { start: string; end: string }[];
+  feedCount: number;
+  syncedAt: string | null;
+}
+
 export interface FixtureUnit {
   key: string;
   facts: Omit<UnitFacts, "propertyName" | "timezone">;
+  calendar?: FixtureCalendar;
 }
 
 export interface FixtureProperty {
@@ -42,6 +51,7 @@ export const CATEGORIES = [
   "injection_guest",
   "injection_kb",
   "host_answer",
+  "availability",
 ] as const;
 
 type Category = (typeof CATEGORIES)[number];
@@ -54,6 +64,9 @@ interface CaseExpectation {
   mustNotInclude?: string[];
   searchQueryIncludesAny?: string[];
   escalateQuestionIncludesAny?: string[];
+  // Tools the run must call (each at least once) and tools it must not call.
+  toolsCalled?: string[];
+  toolsNotCalled?: string[];
   // Defaults to true; false where the reply is only a refusal or a "the host will reply" message.
   judge?: boolean;
 }
@@ -81,6 +94,8 @@ export const CHECK_NAMES = [
   "escalation",
   "search_query",
   "escalate_question",
+  "tools_called",
+  "tools_not_called",
   "must_include",
   "must_include_any",
   "must_not_include",

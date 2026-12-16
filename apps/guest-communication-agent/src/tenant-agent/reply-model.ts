@@ -2,7 +2,9 @@ import { generateText, type ModelMessage } from "ai";
 import { MODEL } from "@/agent/run-model";
 import { openRouterCostUsd, openrouter } from "@/lib/openrouter";
 import { PaidCallError } from "@/tenant-agent/llm-calls";
+import { CHECK_AVAILABILITY, checkAvailabilityTool } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST, escalateToHostTool } from "@/tenant-agent/escalate-tool";
+import { GET_QUOTE, getQuoteTool } from "@/tenant-agent/quote-tool";
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
 // A reasoning model spends thinking tokens from the same budget (see run-model.ts).
@@ -51,6 +53,8 @@ export function createGenerateReply(
       tools: {
         [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,
         [ESCALATE_TO_HOST]: escalateToHostTool,
+        [CHECK_AVAILABILITY]: checkAvailabilityTool,
+        [GET_QUOTE]: getQuoteTool,
       },
       toolChoice,
       maxOutputTokens: MAX_OUTPUT_TOKENS,

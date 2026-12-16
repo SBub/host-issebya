@@ -8,6 +8,7 @@ import {
   IDS,
   resolverFor,
   testSigningKey,
+  THREE_NIGHT_QUOTE,
 } from "./fake-agent-db";
 
 const key = testSigningKey();
@@ -275,5 +276,118 @@ describe("createAgentStore plan limits", () => {
         },
       },
     ]);
+  });
+});
+
+describe("createAgentStore availability and quote", () => {
+  function recording(state = happyState()) {
+    const queries: FakeQuery[] = [];
+    const resolve = resolverFor(state);
+    const store = createAgentStore(ids, key, () =>
+      fakeClient((query) => {
+        queries.push(query);
+        return resolve(query);
+      }),
+    );
+    return { store, queries };
+  }
+
+  it("checks the conversation's unit with the given dates", async () => {
+    const h = recording({
+      ...happyState(),
+      availability: {
+        available: false,
+        overlapping: [{ start_date: "2027-02-04", end_date: "2027-02-06" }],
+        calendar_synced_at: null,
+        feed_count: 2,
+      },
+    });
+    expect(await h.store.checkAvailability("2027-02-03", "2027-02-06")).toEqual({
+      ok: true,
+      available: false,
+      overlapping: [{ start: "2027-02-04", end: "2027-02-06" }],
+      calendarSyncedAt: null,
+      feedCount: 2,
+    });
+    expect(h.queries).toEqual([
+      { table: "conversation", filters: { id: IDS.conversationId } },
+      {
+        table: "rpc:check_availability",
+        filters: { unit_id: IDS.unitId, check_in: "2027-02-03", check_out: "2027-02-06" },
+      },
+    ]);
+  });
+
+  it("quotes the conversation's unit with the given dates and guests", async () => {
+    const h = recording();
+    expect(await h.store.quoteStay("2027-02-03", "2027-02-06", 2)).toMatchObject({
+      ok: true,
+      nights: 3,
+      totalCents: 30000,
+      currency: "EUR",
+      nightly: [
+        { date: "2027-02-03", priceCents: 10000 },
+        { date: "2027-02-04", priceCents: 10000 },
+        { date: "2027-02-05", priceCents: 10000 },
+      ],
+    });
+    expect(h.queries.at(-1)).toEqual({
+      table: "rpc:quote_stay",
+      filters: {
+        unit_id: IDS.unitId,
+        check_in: "2027-02-03",
+        check_out: "2027-02-06",
+        guests: 2,
+      },
+    });
+  });
+
+  it("maps an error code to a refusal", async () => {
+    expect(
+      await recording({ ...happyState(), quote: { error: "too_many_guests" } }).store.quoteStay(
+        "2027-02-03",
+        "2027-02-06",
+        9,
+      ),
+    ).toEqual({ ok: false, error: "too_many_guests" });
+    expect(
+      await recording({
+        ...happyState(),
+        availability: { error: "in_the_past" },
+      }).store.checkAvailability("2026-01-01", "2026-01-03"),
+    ).toEqual({ ok: false, error: "in_the_past" });
+  });
+
+  it("throws on an unknown shape or code so the step retries", async () => {
+    await expect(
+      recording({ ...happyState(), quote: { error: "sold_out" } }).store.quoteStay(
+        "2027-02-03",
+        "2027-02-06",
+        2,
+      ),
+    ).rejects.toThrow(/quote_stay returned an unexpected result/);
+    await expect(
+      recording({ ...happyState(), availability: { available: "yes" } }).store.checkAvailability(
+        "2027-02-03",
+        "2027-02-06",
+      ),
+    ).rejects.toThrow(/check_availability returned an unexpected result/);
+    await expect(
+      recording({
+        ...happyState(),
+        quote: { ...THREE_NIGHT_QUOTE, total_cents: 300.5 },
+      }).store.quoteStay("2027-02-03", "2027-02-06", 2),
+    ).rejects.toThrow(/unexpected result/);
+  });
+
+  it("throws without an rpc when the conversation has no unit", async () => {
+    const h = recording({ ...happyState(), unitId: null });
+    await expect(h.store.checkAvailability("2027-02-03", "2027-02-06")).rejects.toThrow(
+      /the conversation has no unit/,
+    );
+    await expect(h.store.quoteStay("2027-02-03", "2027-02-06", 2)).rejects.toThrow(
+      /the conversation has no unit/,
+    );
+    expect(h.queries.some((query) => query.table.startsWith("rpc:"))).toBe(false);
   });
 });

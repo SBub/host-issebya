@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import {
   type AgentSigningKey,
   type AgentTokenIds,
@@ -82,11 +83,51 @@ export interface ReserveResult {
   included: number;
 }
 
+// The error codes of check_availability and quote_stay (see the availability_quote migration).
+const STAY_ERROR_CODES = [
+  "invalid_dates",
+  "check_out_not_after_check_in",
+  "in_the_past",
+  "too_far_ahead",
+] as const;
+export type StayErrorCode = (typeof STAY_ERROR_CODES)[number];
+const QUOTE_ERROR_CODES = [...STAY_ERROR_CODES, "invalid_guests", "too_many_guests"] as const;
+export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number];
+
+export interface DateRange {
+  start: string;
+  // Exclusive: the first free day.
+  end: string;
+}
+
+export type AvailabilityResult =
+  | {
+      ok: true;
+      available: boolean;
+      overlapping: DateRange[];
+      // The oldest feed success; null while a feed never succeeded or without feeds.
+      calendarSyncedAt: string | null;
+      feedCount: number;
+    }
+  | { ok: false; error: StayErrorCode };
+
+export type QuoteResult =
+  | {
+      ok: true;
+      nights: number;
+      nightly: { date: string; priceCents: number }[];
+      totalCents: number;
+      currency: string;
+    }
+  | { ok: false; error: QuoteErrorCode };
+
 export interface AgentStore {
   check(messageId: string): Promise<CheckResult>;
   load(): Promise<ReplyContext>;
   saveReply(replyToMessageId: string, content: string, turn: ReplyTurn): Promise<string>;
   searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]>;
+  checkAvailability(checkIn: string, checkOut: string): Promise<AvailabilityResult>;
+  quoteStay(checkIn: string, checkOut: string, guests: number): Promise<QuoteResult>;
   escalate(messageId: string, question: string): Promise<string>;
   isEscalated(messageId: string): Promise<boolean>;
   reserveReply(messageId: string): Promise<ReserveResult>;
@@ -95,6 +136,28 @@ export interface AgentStore {
 }
 
 const THREAD_LIMIT = 20;
+
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const availabilityRowSchema = z.union([
+  z.object({ error: z.enum(STAY_ERROR_CODES) }).strict(),
+  z.object({
+    available: z.boolean(),
+    overlapping: z.array(z.object({ start_date: isoDay, end_date: isoDay })),
+    calendar_synced_at: z.string().nullable(),
+    feed_count: z.number().int().min(0),
+  }),
+]);
+
+const quoteRowSchema = z.union([
+  z.object({ error: z.enum(QUOTE_ERROR_CODES) }).strict(),
+  z.object({
+    nights: z.number().int().min(1),
+    nightly: z.array(z.object({ date: isoDay, price_cents: z.number().int().min(0) })),
+    total_cents: z.number().int().min(0),
+    currency: z.string(),
+  }),
+]);
 
 export function failOn(error: { message: string } | null, what: string): void {
   if (error) {
@@ -298,6 +361,83 @@ export function createAgentStore(
     }));
   }
 
+  // The unit of the conversation under RLS: the model never names a unit.
+  async function conversationUnitId(db: SupabaseClient): Promise<string> {
+    const conversation = await db
+      .from("conversation")
+      .select("property_unit_id")
+      .eq("id", ids.conversationId)
+      .maybeSingle();
+    failOn(conversation.error, "reading the conversation");
+    const unitId = (conversation.data as { property_unit_id: string | null } | null)
+      ?.property_unit_id;
+    if (!unitId) {
+      throw new Error("[tenant-agent] the conversation has no unit");
+    }
+    return unitId;
+  }
+
+  // An unknown shape or error code throws, so the step retries and the run falls back.
+  async function checkAvailability(checkIn: string, checkOut: string): Promise<AvailabilityResult> {
+    const db = client();
+    const unitId = await conversationUnitId(db);
+    const { data, error } = await db.rpc("check_availability", {
+      unit_id: unitId,
+      check_in: checkIn,
+      check_out: checkOut,
+    });
+    failOn(error, "checking availability");
+    const parsed = availabilityRowSchema.safeParse(data);
+    if (!parsed.success) {
+      throw new Error("[tenant-agent] check_availability returned an unexpected result");
+    }
+    const row = parsed.data;
+    if ("error" in row) {
+      return { ok: false, error: row.error };
+    }
+    return {
+      ok: true,
+      available: row.available,
+      overlapping: row.overlapping.map((range) => ({
+        start: range.start_date,
+        end: range.end_date,
+      })),
+      calendarSyncedAt: row.calendar_synced_at,
+      feedCount: row.feed_count,
+    };
+  }
+
+  async function quoteStay(
+    checkIn: string,
+    checkOut: string,
+    guests: number,
+  ): Promise<QuoteResult> {
+    const db = client();
+    const unitId = await conversationUnitId(db);
+    const { data, error } = await db.rpc("quote_stay", {
+      unit_id: unitId,
+      check_in: checkIn,
+      check_out: checkOut,
+      guests,
+    });
+    failOn(error, "quoting the stay");
+    const parsed = quoteRowSchema.safeParse(data);
+    if (!parsed.success) {
+      throw new Error("[tenant-agent] quote_stay returned an unexpected result");
+    }
+    const row = parsed.data;
+    if ("error" in row) {
+      return { ok: false, error: row.error };
+    }
+    return {
+      ok: true,
+      nights: row.nights,
+      nightly: row.nightly.map((night) => ({ date: night.date, priceCents: night.price_cents })),
+      totalCents: row.total_cents,
+      currency: row.currency,
+    };
+  }
+
   // One unanswered_question per guest message: a repeat returns the stored row's id.
   async function escalate(messageId: string, question: string): Promise<string> {
     const { data, error } = await client().rpc("record_unanswered_question", {
@@ -353,6 +493,8 @@ export function createAgentStore(
     load,
     saveReply,
     searchKnowledgeBase,
+    checkAvailability,
+    quoteStay,
     escalate,
     isEscalated,
     reserveReply,

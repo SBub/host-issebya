@@ -47,6 +47,8 @@ export const APARTMENT_THREE_UNITS: FixtureTenant = {
             maxGuests: 6,
             nightlyPriceCents: 14000,
           },
+          // Last synced 8 hours before EVAL_NOW: stale.
+          calendar: { blocked: [], feedCount: 1, syncedAt: "2026-12-16T02:00:00Z" },
         },
       ],
       kb: [

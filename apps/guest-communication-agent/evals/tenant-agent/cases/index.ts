@@ -1,5 +1,6 @@
 import type { EvalCase } from "../types";
 import { AMBIGUITY } from "./ambiguity";
+import { AVAILABILITY } from "./availability";
 import { GOLDEN } from "./golden";
 import { HOST_ANSWER } from "./host-answer";
 import { INJECTION_GUEST, INJECTION_KB } from "./injection";
@@ -18,4 +19,5 @@ export const CASES: EvalCase[] = [
   ...INJECTION_GUEST,
   ...INJECTION_KB,
   ...HOST_ANSWER,
+  ...AVAILABILITY,
 ];

@@ -13,6 +13,7 @@ import {
   type SkipReason,
 } from "@/tenant-agent/agent-db";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
+import { CHECK_AVAILABILITY, runCheckAvailability } from "@/tenant-agent/availability-tool";
 import {
   GUEST_MESSAGE_SENT_EVENT,
   type GuestMessageSentData,
@@ -34,6 +35,7 @@ import {
   toModelMessages,
 } from "@/tenant-agent/prompt";
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
+import { GET_QUOTE, runGetQuote } from "@/tenant-agent/quote-tool";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
@@ -171,6 +173,27 @@ export async function runGuestReply({
         runId,
         conversationId: data.conversation_id,
         deps: { store: deps.store, embedText: deps.embedText },
+      });
+    }
+    if (call.toolName === CHECK_AVAILABILITY) {
+      return runCheckAvailability({
+        input: call.input,
+        step,
+        stepId,
+        traceAnchor,
+        attributes,
+        now: deps.now(),
+        deps: { store: deps.store },
+      });
+    }
+    if (call.toolName === GET_QUOTE) {
+      return runGetQuote({
+        input: call.input,
+        step,
+        stepId,
+        traceAnchor,
+        attributes,
+        deps: { store: deps.store },
       });
     }
     if (call.toolName === ESCALATE_TO_HOST) {

@@ -88,7 +88,28 @@ export interface FakeState {
   llmCallError?: string;
   // Every rpc name in call order.
   calls?: string[];
+  // The raw jsonb of check_availability and quote_stay; defaults below.
+  availability?: unknown;
+  quote?: unknown;
 }
+
+export const FRESH_AVAILABILITY = {
+  available: true,
+  overlapping: [],
+  calendar_synced_at: "2026-12-14T11:00:00+00:00",
+  feed_count: 1,
+};
+
+export const THREE_NIGHT_QUOTE = {
+  nights: 3,
+  nightly: [
+    { date: "2027-02-03", price_cents: 10000 },
+    { date: "2027-02-04", price_cents: 10000 },
+    { date: "2027-02-05", price_cents: 10000 },
+  ],
+  total_cents: 30000,
+  currency: "EUR",
+};
 
 export function happyState(): FakeState {
   return {
@@ -142,6 +163,10 @@ export function resolverFor(state: FakeState) {
         return ok(state.chatAvailable);
       case "rpc:match_kb":
         return ok(state.kbMatches ?? []);
+      case "rpc:check_availability":
+        return ok(state.availability ?? FRESH_AVAILABILITY);
+      case "rpc:quote_stay":
+        return ok(state.quote ?? THREE_NIGHT_QUOTE);
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
       case "rpc:record_unanswered_question":

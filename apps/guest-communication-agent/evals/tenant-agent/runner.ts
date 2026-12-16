@@ -1,4 +1,5 @@
 import { factsBlock, searchResultsIn } from "@/judges/inputs";
+import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { type GuestReplyDeps, runGuestReply } from "@/tenant-agent/guest-reply";
 import { buildSystemPrompt } from "@/tenant-agent/prompt";
 import { evalStep } from "./eval-step";
@@ -53,6 +54,13 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
     const found = findUnit(tenant, evalCase.property, evalCase.unit);
     if (!found) {
       fail(evalCase, `unknown unit ${evalCase.property}/${evalCase.unit}`);
+    }
+    if (
+      evalCase.category === "availability" &&
+      evalCase.expect.toolsCalled?.includes(CHECK_AVAILABILITY) &&
+      !found.unit.calendar
+    ) {
+      fail(evalCase, "expects check_availability on a unit without a calendar");
     }
     const { mustInclude, mustIncludeAny } = evalCase.expect;
     if (mustInclude?.length === 0 || mustIncludeAny?.length === 0) {

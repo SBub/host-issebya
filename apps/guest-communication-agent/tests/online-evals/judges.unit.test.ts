@@ -2,10 +2,12 @@ import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { ESCALATION_JUDGE_PROMPT, ESCALATION_JUDGE_VERSION } from "@/judges/escalation";
 import { GROUNDEDNESS_JUDGE_VERSION } from "@/judges/groundedness";
-import { turnEvidence } from "@/judges/inputs";
+import { searchResultsIn, turnEvidence } from "@/judges/inputs";
 import { escalationRates, percent } from "@/judges/metrics";
 import { judgeVersion } from "@/judges/version";
+import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
+import { GET_QUOTE } from "@/tenant-agent/quote-tool";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
 describe("judgeVersion", () => {
@@ -78,6 +80,37 @@ describe("turnEvidence", () => {
         { name: ESCALATE_TO_HOST, input: { question: "Is there a crib?" } },
       ],
     });
+  });
+
+  it("counts availability and quote results as evidence, never an escalation result", () => {
+    const calendarTurn: ModelMessage[] = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call-a",
+            toolName: CHECK_AVAILABILITY,
+            output: { type: "text", value: "Available: check-in 2027-02-03" },
+          },
+          {
+            type: "tool-result",
+            toolCallId: "call-q",
+            toolName: GET_QUOTE,
+            output: { type: "text", value: "Total: €195.00" },
+          },
+          {
+            type: "tool-result",
+            toolCallId: "call-e",
+            toolName: ESCALATE_TO_HOST,
+            output: { type: "text", value: "The host has been asked." },
+          },
+        ],
+      },
+    ];
+    const expected = ["Available: check-in 2027-02-03", "Total: €195.00"];
+    expect(turnEvidence(JSON.parse(JSON.stringify(calendarTurn))).searchResults).toEqual(expected);
+    expect(searchResultsIn(calendarTurn[0])).toEqual(expected);
   });
 
   it.each([[[]], [null], ["text"], [{ messages: [] }], [[1, "x", { role: "tool", content: 3 }]]])(
