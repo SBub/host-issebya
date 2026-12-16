@@ -222,7 +222,7 @@ providers`: after "Vercel previews included", add that those vars must therefore
 
 ### 8. Validate
 
-- Run every command under `Validation Commands`. Run `grep -rn "—" ` over the changed files to
+- Run every command under `Validation Commands`. Run `grep -rn $'\xe2\x80\x94'` (the em-dash character, U+2014) over the changed files to
   confirm no em-dashes. Confirm `git diff --stat origin/develop -- supabase/migrations` shows only
   the new migration file.
 
