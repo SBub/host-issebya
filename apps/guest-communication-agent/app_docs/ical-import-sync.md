@@ -7,6 +7,8 @@
 - `specs/issue-94-adw-3708e250-sdlc_planner-ical-calendar-import-sync.md`
 - `specs/patch/patch-adw-3708e250-add-ical-import-docs.md`
 - `specs/issue-110-adw-02e1a07e-sdlc_planner-ical-sync-follow-up-fixes.md`
+- `specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`
+- `specs/patch/patch-adw-9e46f998-document-ical-sync-fail-closed.md`
 
 ## Overview
 
@@ -40,17 +42,23 @@ Both functions are registered in `src/app/api/inngest/route.ts`.
    run is in progress is skipped. This is best effort (two concurrency constraints is Inngest's
    maximum, marked LANDMINE in the code); the database fence in step 4 is what makes a late apply
    safe.
-3. Step `fetch-and-parse` loads the feed (with its property's timezone and whether it has blocked
-   dates), fetches it, hashes the body (sha256) and parses it only when the hash changed. The step
-   returns only the decision and counts, never the body or the URL, which would land in Inngest's
-   step state. It also reads the feed's `sync_version`, carried in the `apply` decision as
-   `syncVersion`. A feed removed meanwhile ends as `skipped: feed_gone`.
+3. Step `fetch-and-parse` loads the feed (with its property's timezone, its unit's `check_in_time`,
+   passed to the parser, and whether it has blocked dates), fetches it, hashes the body (sha256)
+   and parses it only when the hash changed. The step returns only the decision and counts, never
+   the body or the URL, which would land in Inngest's step state. It also reads the feed's
+   `sync_version`, carried through every decision (not only `apply`). A feed removed meanwhile ends
+   as `skipped: feed_gone`.
 4. Step `record-<action>` makes the one database call the decision names: `sync_blocked_dates`,
-   `mark_ical_unchanged`, `record_ical_empty_hold` or `record_ical_fetch_failure`.
-   `sync_blocked_dates` gets that version as `expected_version`: when the feed was applied since it
-   was read, the database refuses the apply and writes nothing, and the run ends with the action
-   `stale` (logged as `stale events=0`). The next scheduled sync fetches again.
-5. One log line: `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n>`.
+   `mark_ical_unchanged`, `record_ical_empty_hold` or `record_ical_fetch_failure`. Every one of the
+   four gets that version as `expected_version`; `sync_blocked_dates` also gets `keep_uids` (the
+   decision's `keepUids`). When the feed was applied or reset since it was read, the database
+   writes nothing: a stale apply ends the run with the action `stale` (logged as
+   `stale events=0`), and a stale `mark_ical_unchanged`, `record_ical_empty_hold` or
+   `record_ical_fetch_failure` changes no counter, `last_error` or `next_sync_at` and queues no
+   email. The next scheduled sync fetches again. `runFeedSyncFailure` passes the `sync_version` of
+   the feed it just loaded.
+5. One log line (never the URL):
+   `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n> invalid=<n> cancelled=<n> no_uid=<n>`.
 
 Fetch and parse errors are never thrown: they become a `failure` decision with backoff. Anything
 else (the database is down) throws, so Inngest retries. A run that still fails after its retries is
@@ -72,10 +80,17 @@ a press and the scheduler never sync a feed twice for one due time (`events.ts` 
   counter (`consecutive_empty = 0`), so only empty fetches in a row count toward
   `EMPTY_APPLY_AFTER`.
 - A property timezone change clears `etag` and `content_hash` of its units' feeds (database
-  trigger), so the next sync re-parses with the new timezone instead of returning `unchanged`.
+  trigger), so the next sync re-parses with the new timezone instead of returning `unchanged`. It
+  also bumps `sync_version` and sets `next_sync_at = now()`, so an in-flight run ends `stale` and
+  the feed re-syncs at once. A unit's `check_in_time` change does the same for that unit's feeds.
+- Events that cannot be read (bad dates) but carry a UID keep their previous rows (`keepUids` /
+  `keep_uids`). The feed then shows the warning "Some events in this calendar could not be read; their previous dates are kept." and its `etag` and `content_hash` are
+  cleared, so the next fetch re-parses. A valid duplicate of the same UID wins over the unreadable
+  one.
 - A suspicious empty feed (no events while the feed has blocked dates) is held back
   (`empty_hold`). It is applied only on the 3rd empty fetch in a row (`EMPTY_APPLY_AFTER = 3`). An
-  empty feed that never had dates is applied at once.
+  empty feed that never had dates is applied at once. A feed is "empty" only when it has no valid
+  and no invalid events: an all-invalid feed applies with every UID kept instead of being held.
 - Backoff after failures: 15 min, 30 min, 1 h, then doubling up to 6 h
   (`failureBackoffMinutes`).
 - The failing-feed email (`host_ical_feed_failing`) is queued by `record_ical_fetch_failure` once
@@ -109,15 +124,19 @@ never the URL itself. The failing email and `last_error` never contain it either
 ## Parsing rules (`parse-feed.ts`)
 
 - Only the UID and the dates leave the parser, never a summary or description.
-- An impossible date or time (for example month 13 or day 45) is counted `invalid` and skipped.
-  The check runs on the raw value because ical.js silently rolls it over (LANDMINE).
+- An impossible date or time (for example month 13 or day 45) is counted `invalid` and skipped;
+  the event's UID, when known, is reported in `invalidUids`. The check runs on the raw value
+  because ical.js silently rolls it over (LANDMINE).
 - All-day (`DATE`) values are taken as they are: `[DTSTART, DTEND)`, the checkout day stays free.
 - Date-time values are converted to dates in the unit's (property's) timezone: UTC, an IANA
   `TZID`, or a `VTIMEZONE` defined in the file (kept local to that file). A floating time or an
   unknown `TZID` is read as the unit's local time.
-- A date-time end later than the unit's local midnight rounds up to the next day, so the day it
-  ends on stays busy: `[10th 15:00, 12th 18:00)` blocks the 10th to the 12th (exclusive end the
-  13th). An end exactly at local midnight is not rounded.
+- A date-time end rounds up to the next day only when its local time is later than the unit's
+  `property_unit.check_in_time` (15:00 when null or unreadable). An end at or before check-in keeps
+  its date, so the check-out day stays free. Example in Lisbon:
+  `[2027-01-10 16:00, 2027-01-12 11:00)` blocks `2027-01-10` to `2027-01-12` (exclusive), while an
+  18:00 end blocks through the 12th (exclusive end `2027-01-13`). The `DURATION` path follows the
+  same rule.
 - A missing `DTEND` uses `DURATION` when present, else one day. An end on or before the start
   becomes start plus one day.
 - Events with `RRULE` or `RECURRENCE-ID` are skipped and counted (`recurring_ignored`).
@@ -138,6 +157,12 @@ never the URL itself. The failing email and `last_error` never contain it either
   to `syncBlockedDates`) and `address-guard.unit.test.ts` (6to4, Teredo, local-use NAT64). The
   singleton setting is configuration and is not unit-tested; the pgTAP fence test covers the
   outcome it protects (see `supabase/app_docs/ical-import-schema.md`).
+- Issue #117 (`specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`) is covered
+  by `parse-feed.unit.test.ts` (11:00, exactly check-in, 18:00 and 00:00 ends, a custom
+  `checkInTime`, a UTC end in Berlin, `invalidUids` and the valid duplicate case),
+  `sync-decision.unit.test.ts` (`keepUids`, an all-invalid feed applies instead of `empty_hold`)
+  and `ical-feed-sync.unit.test.ts` (`keepUids` and the version reach every write,
+  `runFeedSyncFailure` passes the version, the log shows `invalid`, `cancelled` and `no_uid`).
 - By hand, with root `yarn dev`: on a unit page link
   `http://localhost:3011/dev/ical/airbnb-sample.ics` (served by
   `apps/web/src/app/dev/ical/[file]/route.ts` in development only), press Sync now, then edit the
