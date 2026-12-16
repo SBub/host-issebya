@@ -3,7 +3,7 @@
 -- the subscription status sets the plan, the month's quota follows the plan and keeps used, members
 -- read only their own subscription and only the service role writes.
 begin;
-select plan(64);
+select plan(67);
 select tests.seed_two_tenants();
 
 create temp table period on commit drop as select private.current_period_start() as start;
@@ -360,6 +360,47 @@ select results_eq(
     from public.tenant_subscription where tenant_id = '00000000-0000-0000-0000-00000000000b'$$,
   $$values ('2027-01-01 10:00:00+00'::timestamptz, true)$$,
   'a checkout keeps cancel_at_period_end the subscription event stored'
+);
+
+-- A checkout keeps a trialing status (issue #99).
+select set_config('role', 'service_role', true);
+insert into outcome values ('b trialing', public.apply_stripe_event(
+  'evt_b6', 'customer.subscription.updated', '2026-12-01 10:00:03+00', 'cus_b', 'sub_b', 'trialing',
+  '2027-01-01 10:00:00+00', false, null
+));
+insert into outcome values ('b trialing checkout', public.apply_stripe_event(
+  'evt_b7', 'checkout.session.completed', '2026-12-01 10:00:03+00', 'cus_b', 'sub_b', 'active',
+  null, false, '00000000-0000-0000-0000-00000000000b'
+));
+reset role;
+select is(
+  (select result from outcome where step = 'b trialing checkout'),
+  'applied',
+  'a checkout after a trialing update is applied'
+);
+select results_eq(
+  $$select s.status, t.plan from public.tenant_subscription s join public.tenant t on t.id = s.tenant_id
+    where s.tenant_id = '00000000-0000-0000-0000-00000000000b'$$,
+  $$values ('trialing'::text, 'pro'::text)$$,
+  'a checkout keeps the trialing status and pro'
+);
+
+-- A checkout still activates any other status.
+select set_config('role', 'service_role', true);
+insert into outcome values ('b incomplete', public.apply_stripe_event(
+  'evt_b8', 'customer.subscription.updated', '2026-12-01 10:00:04+00', 'cus_b', 'sub_b', 'incomplete',
+  null, false, null
+));
+insert into outcome values ('b incomplete checkout', public.apply_stripe_event(
+  'evt_b9', 'checkout.session.completed', '2026-12-01 10:00:04+00', 'cus_b', 'sub_b', 'active',
+  null, false, '00000000-0000-0000-0000-00000000000b'
+));
+reset role;
+select results_eq(
+  $$select s.status, t.plan from public.tenant_subscription s join public.tenant t on t.id = s.tenant_id
+    where s.tenant_id = '00000000-0000-0000-0000-00000000000b'$$,
+  $$values ('active'::text, 'pro'::text)$$,
+  'a checkout after an incomplete status activates the subscription and gives pro'
 );
 
 -- Unique constraints -----------------------------------------------------------------------------
