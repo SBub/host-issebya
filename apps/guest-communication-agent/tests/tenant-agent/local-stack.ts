@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AgentSigningKey, readAgentSigningKey } from "@/tenant-agent/agent-token";
-import { probeFetch } from "./probe-fetch";
+import { probeFetch } from "test-utils";
 import { requireReadyWhenFlagged } from "./require-local-stack";
 
 // The local Supabase stack and the local agent signing key, for the integration test. Reads the

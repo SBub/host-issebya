@@ -1,5 +1,5 @@
-// The local stack probes run while other suites load the same local Supabase, so one short
-// timeout skips (or, under REQUIRE_LOCAL_STACK=1, fails) on a stack that is up. Retry first.
+// Both apps' local stack probes run while other suites load the same local Supabase, so one
+// short timeout skips (or, under REQUIRE_LOCAL_STACK=1, fails) on a stack that is up. Retry first.
 
 export const PROBE_ATTEMPTS = 3;
 export const PROBE_TIMEOUT_MS = 5_000;

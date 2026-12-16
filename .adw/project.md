@@ -25,6 +25,7 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 | web                       | `apps/web`                       | `yarn workspace web dev`                       | `PORT`        | 3011         | `/`                    | no (until E2E) |
 | pricing                   | `packages/pricing`               | none (library)                                 | -             | -            | -                      | no             |
 | dev-stack                 | `packages/dev-stack`             | none (it is root `yarn dev`)                   | -             | -            | -                      | never          |
+| test-utils                | `packages/test-utils`            | none (library)                                 | -             | -            | -                      | no             |
 | supabase                  | `supabase`                       | `yarn supabase start` (local Docker)           | -             | 54531 (API)  | -                      | yes, see Tests |
 
 - `guest-communication-agent` is the single-tenant code copied from issebya. It is the starting
@@ -35,6 +36,8 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 - `dev-stack` is root `yarn dev`: preflight checks, local Supabase (status, start, signing key
   check, pending migrations), then web (3011), agent (3005) and the Inngest Dev Server (8288) in
   one log stream. ADW never runs it. Its services live in `SERVICES` in `packages/dev-stack/src/services.ts`.
+- `test-utils` holds the shared test helpers (`probeFetch`) for the apps' tests. Only test code
+  imports it, never app `src/`.
 - `supabase` is not a yarn workspace: `supabase/migrations/` holds the schema, `supabase/tests/`
   the pgTAP tests. `supabase/legacy-migrations/` is the old single-tenant schema, kept for
   reference only and never applied.

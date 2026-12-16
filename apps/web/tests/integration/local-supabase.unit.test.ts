@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { probeFetch, readOtp, skipOrFail } from "./local-supabase";
+import { readOtp, skipOrFail } from "./local-supabase";
 
 const EMAIL = "host@example.com";
 
@@ -48,54 +48,5 @@ describe("readOtp", () => {
     expect(() => readOtp({ Text: "Hello", HTML: "" }, EMAIL, {})).toThrow(
       "carries neither a code nor a token",
     );
-  });
-});
-
-describe("probeFetch", () => {
-  const probeUrl = "http://127.0.0.1:54531/auth/v1/health";
-  const timeoutError = () =>
-    new DOMException("The operation was aborted due to timeout", "TimeoutError");
-
-  it("returns the first ok response without retrying", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok", { status: 200 }));
-    const response = await probeFetch(probeUrl, {}, { delayMs: 0, fetchImpl });
-    expect(response.ok).toBe(true);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it("retries a thrown fetch and returns the next ok response", async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockRejectedValueOnce(timeoutError())
-      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
-    const response = await probeFetch(probeUrl, {}, { delayMs: 0, fetchImpl });
-    expect(response.ok).toBe(true);
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries a non-ok response", async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response("", { status: 503 }))
-      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
-    const response = await probeFetch(probeUrl, {}, { delayMs: 0, fetchImpl });
-    expect(response.ok).toBe(true);
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-  });
-
-  it("throws after the last attempt", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(timeoutError());
-    await expect(
-      probeFetch(probeUrl, {}, { attempts: 3, delayMs: 0, fetchImpl }),
-    ).rejects.toThrow();
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
-  });
-
-  it("passes the init through with an abort signal", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response("ok", { status: 200 }));
-    await probeFetch(probeUrl, { headers: { apikey: "anon" } }, { delayMs: 0, fetchImpl });
-    const init = fetchImpl.mock.calls[0]?.[1];
-    expect(init?.headers).toEqual({ apikey: "anon" });
-    expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 });

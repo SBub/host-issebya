@@ -32,8 +32,8 @@ where the table has a tenant); `tenant_quota`, `usage_event` and `llm_call` have
   `private.current_period_start()`), UNIQUE `(tenant_id, period_start)`, created on demand by the
   first reservation of the month. `included` and `overage_percent` (integer 0 to 100, no default,
   added by issue 76 and backfilled from each tenant's plan) are both copied from the plan when the
-  row is created, so the month's limit never mixes one plan's `included` with another's overage; when
-  the plan changes mid-month the trigger `tenant_plan_follow_quota` moves both on the current
+  row is created, so the month's limit never mixes one plan's `included` with another's overage;
+  when the plan changes mid-month the trigger `tenant_plan_follow_quota` moves both on the current
   month's row together and keeps `used` (Stripe webhook and `admin:set-plan` alike). `used`,
   `warned_at`, `updated_at`. Written only by `reserve_reply`, `release_reply`,
   `sweep_stale_reservations` and the `tenant_plan_follow_quota` trigger.
@@ -99,18 +99,18 @@ The header comment of `20261216122917_sweeper_charges_ai_reply_only.sql` says a 
 re-reserve; that is wrong (see below). The comment sits outside the function body, so the applied
 migration is left as is and this doc is the correction.
 
-- `sweep_stale_reservations(older_than interval default '2 hours', max_rows integer default 500, only_tenant uuid default null)`
-  returns `(released, charged)`. It settles `usage_event` rows still `reserved` and untouched for
-  `older_than` (cancelled run, run lost without `onFailure`, failed `release_reply`): `charged`
-  only when the guest message has an assistant reply that is not marked `fallback` in
-  `message_turn.turn_messages` (an AI reply). A limit, fallback or holding reply does not count,
-  so such an event is `released` and `used - 1` on the event's own month. A rerun never gets
-  there: `check()` skips a guest message that already has a reply (`already_answered`) before it
-  reserves. Only a race, two runs of the same message both passing `check()` before either saves,
+- `sweep_stale_reservations(older_than interval default '2 hours', max_rows integer default 500,
+only_tenant uuid default null)` returns `(released, charged)`. It settles `usage_event` rows still
+  `reserved` and untouched for `older_than` (cancelled run, run lost without `onFailure`, failed
+  `release_reply`): `charged` only when the guest message has an assistant reply that is not marked
+  `fallback` in `message_turn.turn_messages` (an AI reply). A limit, fallback or holding reply does
+  not count, so such an event is `released` and `used - 1` on the event's own month. A rerun never
+  gets there: `check()` skips a guest message that already has a reply (`already_answered`) before
+  it reserves. Only a race, two runs of the same message both passing `check()` before either saves,
   can leave a reserved event whose message holds just a limit or fallback reply; the next sweep
-  gives it back, never charges it. At most 500 rows per call, `for update skip locked` (a row in
-  use is left for the next sweep), `older_than` must be positive (22023 otherwise). A run still
-  in flight that saves later finds its event `released`, so it is charged nothing and its
+  gives it back, never charges it. At most 500 rows per call, `for update skip locked` (a row in use
+  is left for the next sweep), `older_than` must be positive (22023 otherwise). A run still in
+  flight that saves later finds its event `released`, so it is charged nothing and its
   `release_reply` returns false: never a double give-back.
 - `quota_drift(only_tenant uuid default null)` lists every tenant month whose `used` differs from
   its `reserved` plus `charged` events; empty means the invariant `used = reserved + charged`
@@ -184,9 +184,16 @@ billing is built (see `apps/web/app_docs/host-billing.md`).
 2. Set a tenant to `pro` with `yarn workspace web admin:set-plan`.
 3. Chat once as a guest and see the Usage card on `/dashboard`.
 4. Reach the limit in the local Studio or `psql`:
-   `update public.tenant_quota set included = 2, used = 3 where tenant_id = '<id>' and period_start = date_trunc('month', now() at time zone 'utc')::date;`
+
+   ```sql
+   update public.tenant_quota set included = 2, used = 3
+   where tenant_id = '<id>'
+     and period_start = date_trunc('month', now() at time zone 'utc')::date;
+   ```
+
    Send a guest message: the reply is "The host will reply to you personally." and a new question
    appears in the inbox.
+
 5. Set `used = 7, included = 10, warned_at = null` the same way, chat once and see the warning
    email in the mail catcher at `http://localhost:54534`.
 6. `yarn workspace web admin:usage --month <current YYYY-MM>`.
@@ -195,7 +202,8 @@ billing is built (see `apps/web/app_docs/host-billing.md`).
 
 - pgTAP: `supabase/tests/plan_limits.test.sql`, `supabase/tests/reserve_reply_concurrent.test.sql`,
   `supabase/tests/reserve_reply_rerun.test.sql`, `supabase/tests/reservation_sweeper.test.sql`,
-  `supabase/tests/reservation_sweeper_ai_reply_only.test.sql` and the update to `supabase/tests/rls_enabled.test.sql`.
+  `supabase/tests/reservation_sweeper_ai_reply_only.test.sql` and the update to
+  `supabase/tests/rls_enabled.test.sql`.
 - Agent: the unit tests under `apps/guest-communication-agent/tests/tenant-agent/`
   (`llm-calls`, `guest-reply`, `search-tool`, `embed-kb-entry`, `agent-db`, `reply-model`,
   `reservation-sweeper`), `plan-limits.integration.test.ts` and

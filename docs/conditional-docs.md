@@ -210,6 +210,17 @@ procedures, not code documentation) and anything gitignored.
 
 ---
 
+## packages/test-utils
+
+- `packages/test-utils/AGENTS.md` - always, for any change under that package
+- `packages/test-utils/README.md`
+  - Conditions:
+    - When a test in `apps/web` or `apps/guest-communication-agent` needs a helper the other app's
+      tests also use
+    - When changing how an integration test probes the local stack (`probeFetch`)
+
+---
+
 ## Cross-cutting constraints
 
 - `.adw/project.md`
