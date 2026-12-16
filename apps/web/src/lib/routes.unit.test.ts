@@ -8,6 +8,8 @@ import {
   newKbPath,
   newPropertyPath,
   newUnitPath,
+  planPath,
+  planReturnPath,
   propertyPath,
   sessionExpiredPath,
   unitPath,
@@ -93,6 +95,9 @@ describe("dashboard content paths", () => {
       unitPath(ID),
       kbPath(ID),
       inboxPath,
+      planPath,
+      planReturnPath("success"),
+      planReturnPath("cancelled"),
     ];
     expect(paths).toEqual([
       "/dashboard/properties/new",
@@ -102,6 +107,9 @@ describe("dashboard content paths", () => {
       `/dashboard/units/${ID}`,
       `/dashboard/kb/${ID}`,
       "/dashboard/inbox",
+      "/dashboard/plan",
+      "/dashboard/plan/return?result=success",
+      "/dashboard/plan/return?result=cancelled",
     ]);
     for (const path of paths) {
       expect(loginRedirectFor(path, "", false)).not.toBeNull();

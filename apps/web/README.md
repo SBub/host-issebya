@@ -9,6 +9,8 @@ a 6-digit code (Supabase Auth email OTP).
 - `/dashboard`: the host's tenants (RLS decides which) and their units, each with an AI chat
   on/off toggle; a login with no tenant goes to `/host/start`.
 - `/host/start`: "List your property", creates the login's one host tenant.
+- `/dashboard/plan`: owner only, the plan and usage, "Upgrade to Pro" (Stripe Checkout) and
+  "Manage billing" (Customer Portal).
 - `/chats`: "My chats", the login's own conversations as a guest.
 - `/stay/<unitId>`: public unit and property name; "Chat with us" (only when the host turned chat
   on and the plan includes it) logs the visitor in first, then opens their conversation with the
@@ -24,6 +26,10 @@ a 6-digit code (Supabase Auth email OTP).
 3. `yarn dev` from the repository root runs the whole app (web, agent, Inngest, local Supabase);
    `yarn dev:web` runs this app alone (port 3011, or `PORT`).
 4. Read the login codes in Mailpit at `http://127.0.0.1:54534`.
+
+Billing needs `STRIPE_SECRET_KEY` (a test key), `STRIPE_PRICE_PRO`, `STRIPE_WEBHOOK_SECRET` and
+`WEB_APP_URL` in `.env.development`; the steps are in
+[`app_docs/host-billing.md`](app_docs/host-billing.md).
 
 `yarn supabase db reset` loads a local demo tenant from `supabase/seed.sql`: log in as
 `host@test.local`. The fixed UUIDs and a click-through are in

@@ -118,6 +118,12 @@ procedures, not code documentation) and anything gitignored.
     - When changing `tests/integration/fixture-tenant.ts` or the service role exception for tests
     - When a test run changes the local database hashes
     - When changing `REQUIRE_LOCAL_STACK` / `REQUIRE_OTP_CODE` or the CI integration step
+- `apps/web/app_docs/host-billing.md`
+  - Conditions:
+    - When changing the Plan page, Checkout, the Customer Portal or `/api/stripe/webhook`
+    - When changing `apply_stripe_event`, `tenant_subscription`, `stripe_event` or who writes `tenant.plan`
+    - When running `admin:set-plan` on a subscribed tenant
+    - When changing the `tenant_plan_follow_quota` trigger or the `stripe-billing-event` Inngest function (`src/billing/` in the agent)
 
 ## apps/guest-communication-agent
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KNOWN_PLANS, parseSetPlanArgs } from "./admin-set-plan-args";
+import { KNOWN_PLANS, activeSubscriptionWarning, parseSetPlanArgs } from "./admin-set-plan-args";
 import { isLocalUrl } from "./local-supabase-env";
 
 const TENANT = "5eed0000-0000-4000-8000-000000000001";
@@ -46,5 +46,22 @@ describe("isLocalUrl", () => {
     "",
   ])("refuses %j", (url) => {
     expect(isLocalUrl(url)).toBe(false);
+  });
+});
+
+describe("activeSubscriptionWarning", () => {
+  it("warns when the subscription grants pro", () => {
+    for (const status of ["active", "trialing", "past_due"]) {
+      expect(activeSubscriptionWarning({ status, stripe_subscription_id: "sub_1" })).toBe(
+        `warning: tenant has an active Stripe subscription sub_1 (${status}); the next billing webhook will overwrite this plan`,
+      );
+    }
+  });
+
+  it("stays quiet without a subscription or when it ended", () => {
+    expect(activeSubscriptionWarning(null)).toBeNull();
+    expect(
+      activeSubscriptionWarning({ status: "canceled", stripe_subscription_id: "sub_1" }),
+    ).toBeNull();
   });
 });
