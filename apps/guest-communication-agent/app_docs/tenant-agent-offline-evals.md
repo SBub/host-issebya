@@ -4,6 +4,7 @@
 **Date:** 2026-12-16
 **Specification:**
 [`specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md`](../../../specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md)
+[`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 
 ## Overview
 
