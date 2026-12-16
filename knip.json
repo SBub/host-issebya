@@ -20,6 +20,10 @@
         "eslint-plugin-no-secrets",
         "eslint-plugin-security"
       ]
+    },
+    "packages/dev-stack": {
+      "entry": ["src/**/*.unit.test.ts"],
+      "project": ["src/**/*.ts"]
     }
   },
   "ignoreBinaries": ["ngrok"]

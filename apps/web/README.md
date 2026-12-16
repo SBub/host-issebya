@@ -21,7 +21,8 @@ a 6-digit code (Supabase Auth email OTP).
 1. `yarn supabase start` from the repository root.
 2. Copy `.env.example` to `.env.development` and fill in the API URL and the anon (publishable)
    key from `yarn supabase status`.
-3. `yarn workspace web dev` (port 3011, or `PORT`).
+3. `yarn dev` from the repository root runs the whole app (web, agent, Inngest, local Supabase);
+   `yarn dev:web` runs this app alone (port 3011, or `PORT`).
 4. Read the login codes in Mailpit at `http://127.0.0.1:54534`.
 
 `yarn supabase db reset` loads a local demo tenant from `supabase/seed.sql`: log in as

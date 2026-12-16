@@ -130,9 +130,9 @@ procedures, not code documentation) and anything gitignored.
 
 - `apps/guest-communication-agent/app_docs/feature-9e5b865a-dev-gateway-tunnel-adoption.md`
   - Conditions:
-    - When `yarn dev` fails on startup with `ERR_NGROK_334`, or tears down `next dev`/`inngest dev` because a shared process it did not own exited
-    - When changing `apps/guest-communication-agent/scripts/dev.ts`, or anything about which processes `yarn dev` spawns, adopts, or signals on Ctrl-C
-    - When running two `yarn dev` stacks, or `yarn dev` alongside a hand-started gateway or tunnel, and wondering why one leaves the other's gateway and tunnel alone
+    - When `yarn dev:whatsapp` fails on startup with `ERR_NGROK_334`, or tears down `next dev`/`inngest dev` because a shared process it did not own exited
+    - When changing `apps/guest-communication-agent/scripts/dev.ts`, or anything about which processes `yarn dev:whatsapp` spawns, adopts, or signals on Ctrl-C
+    - When running two `yarn dev:whatsapp` stacks, or `yarn dev:whatsapp` alongside a hand-started gateway or tunnel, and wondering why one leaves the other's gateway and tunnel alone
 
 - `apps/guest-communication-agent/app_docs/feature-d7d0c40c-reject-past-dates-booking.md`
   - Conditions:
@@ -171,6 +171,17 @@ procedures, not code documentation) and anything gitignored.
     - When changing the claim's lease or attempts limit, or the production email provider requirement
     - When setting up a Vercel preview or production environment for the agent
     - When writing a test that calls `claim_outbox` while a local worker may be running (`only_tenant`, `as_of`)
+
+---
+
+## packages/dev-stack
+
+- `packages/dev-stack/AGENTS.md` - always, for any change under that package
+- `packages/dev-stack/app_docs/one-command-local-dev.md`
+  - Conditions:
+    - When changing root `yarn dev`, its preflight checks or its Supabase steps
+    - When adding a local service (iCal sync worker, Stripe CLI forwarding) to `SERVICES`
+    - When `yarn dev` refuses to start with a signing key, env file or port message
 
 ---
 

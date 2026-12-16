@@ -99,8 +99,9 @@ Issue #52. A host answer the guest has seen in the chat gets no email.
 
 ## Configuration
 
-`INNGEST_EVENT_KEY` (server only, production) and `INNGEST_DEV=1` (local) in
-`apps/web/.env.development`; never `NEXT_PUBLIC_`. Realtime must be enabled in local Supabase (the default).
+`INNGEST_EVENT_KEY` (server only, production); never `NEXT_PUBLIC_`. Root `yarn dev` sets
+`INNGEST_DEV=1` for web and agent; `apps/web/.env.development` needs it only when running
+`yarn dev:web` with a hand-started Inngest. Realtime must be enabled in local Supabase (the default).
 
 ## Testing
 
