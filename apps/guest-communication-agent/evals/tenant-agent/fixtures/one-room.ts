@@ -28,6 +28,9 @@ export const ONE_ROOM: FixtureTenant = {
             feedCount: 1,
             syncedAt: "2026-12-16T08:00:00Z",
           },
+          pricePeriods: [
+            { name: "Carnival", start: "2027-02-20", end: "2027-02-25", nightlyPriceCents: 9000 },
+          ],
         },
       ],
       kb: [

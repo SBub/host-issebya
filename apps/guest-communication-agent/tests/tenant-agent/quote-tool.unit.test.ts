@@ -28,7 +28,11 @@ const FREE: AvailabilityResult = {
 };
 
 function quote(priceCents: number, currency = "EUR"): QuoteResult {
-  const nightly = ["2027-02-03", "2027-02-04", "2027-02-05"].map((date) => ({ date, priceCents }));
+  const nightly = ["2027-02-03", "2027-02-04", "2027-02-05"].map((date) => ({
+    date,
+    priceCents,
+    period: null,
+  }));
   return { ok: true, nights: 3, nightly, totalCents: priceCents * 3, currency };
 }
 
@@ -116,9 +120,9 @@ describe("formatQuote", () => {
       ok: true,
       nights: 3,
       nightly: [
-        { date: "2027-02-03", priceCents: 7000 },
-        { date: "2027-02-04", priceCents: 7000 },
-        { date: "2027-02-05", priceCents: 9000 },
+        { date: "2027-02-03", priceCents: 7000, period: null },
+        { date: "2027-02-04", priceCents: 7000, period: null },
+        { date: "2027-02-05", priceCents: 9000, period: null },
       ],
       totalCents: 23000,
       currency: "EUR",
@@ -126,6 +130,89 @@ describe("formatQuote", () => {
     expect(text).toContain("- 2 nights from 2027-02-03 x €70.00");
     expect(text).toContain("- 1 night from 2027-02-05 x €90.00");
     expect(text).toContain("Total: €230.00");
+  });
+
+  it("has no mixed rates line for a single price", () => {
+    expect(formatQuote(INPUT, quote(10000))).not.toContain("Mixed rates");
+  });
+
+  it("names the season and summarises a stay across a boundary", () => {
+    const text = formatQuote(INPUT, {
+      ok: true,
+      nights: 3,
+      nightly: [
+        { date: "2027-02-03", priceCents: 10000, period: null },
+        { date: "2027-02-04", priceCents: 10000, period: null },
+        { date: "2027-02-05", priceCents: 14000, period: "Carnival" },
+      ],
+      totalCents: 34000,
+      currency: "EUR",
+    });
+    expect(text).toContain("- 2 nights from 2027-02-03 x €100.00\n");
+    expect(text).toContain("- 1 night from 2027-02-05 x €140.00 (Carnival)");
+    expect(text).toContain(
+      "Mixed rates: 2 nights at €100.00 and 1 night at €140.00. Explain this briefly to the guest.",
+    );
+    expect(text.indexOf("Mixed rates")).toBeLessThan(text.indexOf("Total: €340.00"));
+  });
+
+  it("joins three prices as a, b and c", () => {
+    const text = formatQuote(
+      { checkIn: "2027-02-03", checkOut: "2027-02-07", guests: 2 },
+      {
+        ok: true,
+        nights: 4,
+        nightly: [
+          { date: "2027-02-03", priceCents: 10000, period: null },
+          { date: "2027-02-04", priceCents: 14000, period: "Carnival" },
+          { date: "2027-02-05", priceCents: 20000, period: "Peak" },
+          { date: "2027-02-06", priceCents: 20000, period: "Peak" },
+        ],
+        totalCents: 64000,
+        currency: "EUR",
+      },
+    );
+    expect(text).toContain(
+      "Mixed rates: 1 night at €100.00, 1 night at €140.00 and 2 nights at €200.00.",
+    );
+  });
+
+  it("groups separate base-price runs around a season by price in the summary", () => {
+    const text = formatQuote(
+      { checkIn: "2027-02-03", checkOut: "2027-02-07", guests: 2 },
+      {
+        ok: true,
+        nights: 4,
+        nightly: [
+          { date: "2027-02-03", priceCents: 10000, period: null },
+          { date: "2027-02-04", priceCents: 14000, period: "Fair" },
+          { date: "2027-02-05", priceCents: 10000, period: null },
+          { date: "2027-02-06", priceCents: 10000, period: null },
+        ],
+        totalCents: 44000,
+        currency: "EUR",
+      },
+    );
+    expect(text).toContain("- 1 night from 2027-02-03 x €100.00\n");
+    expect(text).toContain("- 1 night from 2027-02-04 x €140.00 (Fair)");
+    expect(text).toContain("- 2 nights from 2027-02-05 x €100.00\n");
+    expect(text).toContain("Mixed rates: 3 nights at €100.00 and 1 night at €140.00.");
+  });
+
+  it("keeps a period at the base price as its own named line, without a mixed rates line", () => {
+    const text = formatQuote(INPUT, {
+      ok: true,
+      nights: 3,
+      nightly: [
+        { date: "2027-02-03", priceCents: 10000, period: null },
+        { date: "2027-02-04", priceCents: 10000, period: "Same" },
+        { date: "2027-02-05", priceCents: 10000, period: "Same" },
+      ],
+      totalCents: 30000,
+      currency: "EUR",
+    });
+    expect(text).toContain("- 2 nights from 2027-02-04 x €100.00 (Same)");
+    expect(text).not.toContain("Mixed rates");
   });
 
   it("turns the error codes into instructions without a price", () => {

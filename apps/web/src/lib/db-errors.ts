@@ -20,6 +20,14 @@ export function isDuplicateIcalFeed(error: DbError | null | undefined): boolean 
   return error?.code === "23505" && error.message.includes(`"${ICAL_FEED_URL_CONSTRAINT}"`);
 }
 
+const PRICE_PERIOD_OVERLAP_CONSTRAINT = "price_period_no_overlap";
+
+// An exclusion violation (23P01) of the seasonal price constraint. supabase/tests/price_period.test.sql
+// pins the constraint name.
+export function isPricePeriodOverlap(error: DbError | null | undefined): boolean {
+  return error?.code === "23P01" && error.message.includes(`"${PRICE_PERIOD_OVERLAP_CONSTRAINT}"`);
+}
+
 // A generic form message for any other database error.
 export function dbErrorText(error: DbError): string {
   if (error.code === "23514") {

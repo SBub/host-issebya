@@ -18,6 +18,11 @@ vi.mock("@/app/dashboard/units/[unitId]/calendars/actions", () => ({
   removeIcalFeedAction: vi.fn(),
   syncIcalFeedNowAction: vi.fn(),
 }));
+vi.mock("@/app/dashboard/units/[unitId]/prices/actions", () => ({
+  addPricePeriodAction: vi.fn(),
+  updatePricePeriodAction: vi.fn(),
+  removePricePeriodAction: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -44,15 +49,28 @@ const feedRows = [
 ];
 const blockedRows = [{ ical_feed_id: FEED_ID, start_date: "2026-12-20", end_date: "2026-12-23" }];
 
+const periodRows = [
+  {
+    id: "00000000-0000-0000-000b-00000000000a",
+    name: "Summer",
+    start_date: "2030-07-01",
+    end_date: "2030-08-01",
+    nightly_price_cents: 14000,
+    updated_at: "2026-12-16T10:00:00.123456+00:00",
+  },
+];
+
 async function render(
   role: "owner" | "staff",
   unitId = UNIT_ID,
   calendars: { feeds: unknown[]; blocked: unknown[] } = { feeds: feedRows, blocked: blockedRows },
+  periods: unknown[] = periodRows,
 ): Promise<string> {
   state.client = fakeSupabase((call) => {
     if (call.table === "property") return ok({ timezone: "Europe/Lisbon" });
     if (call.table === "ical_feed") return ok(calendars.feeds);
     if (call.table === "blocked_date") return ok(calendars.blocked);
+    if (call.table === "price_period") return ok(periods);
     if (call.table === "tenant_member") return ok([{ tenant_id: TENANT_ID, role }]);
     if (call.table === "property_unit") {
       return ok({
@@ -121,6 +139,23 @@ describe("/dashboard/units/[unitId]", () => {
     const html = await render("owner", UNIT_ID, { feeds: [], blocked: [] });
     expect(html).toContain("No calendar linked yet.");
     expect(html).toContain("No blocked dates in the next 90 days.");
+  });
+
+  it("shows the seasonal prices with dates, price and the edit version", async () => {
+    for (const role of ["owner", "staff"] as const) {
+      const html = await render(role);
+      expect(html).toContain("Seasonal prices");
+      expect(html).toContain("Add seasonal price");
+      expect(html).toContain("1 Jul 2030 to 1 Aug 2030 (end not included)");
+      expect(html).toContain("€140.00 per night");
+      expect(html).toContain('value="2026-12-16T10:00:00.123456+00:00"');
+      expect(html).toContain('value="140.00"');
+    }
+  });
+
+  it("says when there is no seasonal price", async () => {
+    const html = await render("owner", UNIT_ID, { feeds: [], blocked: [] }, []);
+    expect(html).toContain("No seasonal prices yet.");
   });
 
   it("is a 404 for an invalid id", async () => {

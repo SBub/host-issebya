@@ -55,30 +55,67 @@ function quoteErrorText(error: QuoteErrorCode): string {
   }
 }
 
-// Consecutive nights at the same price as one line: "3 nights x €70.00".
-function nightlyLines(nightly: { date: string; priceCents: number }[], currency: string): string[] {
-  const groups: { from: string; count: number; priceCents: number }[] = [];
+type Night = { date: string; priceCents: number; period: string | null };
+
+function nightsText(count: number): string {
+  return `${count} ${count === 1 ? "night" : "nights"}`;
+}
+
+// Consecutive nights at the same price and period as one line, naming the seasonal period:
+// "- 2 nights from 2027-02-20 x €90.00 (Carnival)". The base price stays unnamed.
+function nightlyLines(nightly: Night[], currency: string): string[] {
+  const groups: { from: string; count: number; priceCents: number; period: string | null }[] = [];
   for (const night of nightly) {
     const last = groups.at(-1);
-    if (last && last.priceCents === night.priceCents) {
+    if (last && last.priceCents === night.priceCents && last.period === night.period) {
       last.count += 1;
     } else {
-      groups.push({ from: night.date, count: 1, priceCents: night.priceCents });
+      groups.push({
+        from: night.date,
+        count: 1,
+        priceCents: night.priceCents,
+        period: night.period,
+      });
     }
   }
   return groups.map(
     (group) =>
-      `- ${group.count} ${group.count === 1 ? "night" : "nights"} from ${group.from} x ${formatPrice(group.priceCents, currency)}`,
+      `- ${nightsText(group.count)} from ${group.from} x ${formatPrice(group.priceCents, currency)}${group.period === null ? "" : ` (${group.period})`}`,
   );
+}
+
+// "a", "a and b", "a, b and c".
+function joinAnd(parts: string[]): string {
+  return parts.length <= 1
+    ? (parts[0] ?? "")
+    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+// One line for a stay with more than one nightly price: the nights per price, in order of first
+// appearance. Null for a single price.
+function mixedRatesLine(nightly: Night[], currency: string): string | null {
+  const counts = new Map<number, number>();
+  for (const night of nightly) {
+    counts.set(night.priceCents, (counts.get(night.priceCents) ?? 0) + 1);
+  }
+  if (counts.size < 2) {
+    return null;
+  }
+  const parts = [...counts].map(
+    ([priceCents, count]) => `${nightsText(count)} at ${formatPrice(priceCents, currency)}`,
+  );
+  return `Mixed rates: ${joinAnd(parts)}. Explain this briefly to the guest.`;
 }
 
 export function formatQuote(input: QuoteInput, result: QuoteResult): string {
   if (!result.ok) {
     return quoteErrorText(result.error);
   }
+  const mixed = mixedRatesLine(result.nightly, result.currency);
   return [
-    `Quote for check-in ${input.checkIn}, check-out ${input.checkOut}, ${input.guests} ${input.guests === 1 ? "guest" : "guests"}: ${result.nights} ${result.nights === 1 ? "night" : "nights"}.`,
+    `Quote for check-in ${input.checkIn}, check-out ${input.checkOut}, ${input.guests} ${input.guests === 1 ? "guest" : "guests"}: ${nightsText(result.nights)}.`,
     ...nightlyLines(result.nightly, result.currency),
+    ...(mixed === null ? [] : [mixed]),
     `Total: ${formatPrice(result.totalCents, result.currency)}`,
     NOT_A_BOOKING_TEXT,
   ].join("\n");
