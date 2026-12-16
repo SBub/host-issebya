@@ -34,6 +34,12 @@ describe("isForbiddenAddress", () => {
     "::ffff:127.0.0.1",
     "64:ff9b::a9fe:a9fe",
     "64:ff9b::7f00:1",
+    // 6to4, Teredo and local-use NAT64 tunnel to IPv4 addresses.
+    "2002:7f00:1::",
+    "2002:a9fe:a9fe::1",
+    "2002:808:808::1",
+    "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    "64:ff9b:1::a00:1",
     "[::1]",
     "not-an-ip",
     "",
@@ -48,6 +54,8 @@ describe("isForbiddenAddress", () => {
     "172.32.0.1",
     "2606:2800:220:1:248:1893:25c8:1946",
     "::ffff:93.184.216.34",
+    "2001:4860:4860::8888",
+    "64:ff9b::808:808",
   ])("allows %s", (ip) => {
     expect(isForbiddenAddress(ip)).toBe(false);
   });

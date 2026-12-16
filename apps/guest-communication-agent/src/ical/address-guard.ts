@@ -21,6 +21,12 @@ const IPV4_FORBIDDEN: [string, number][] = [
 const IPV6_FORBIDDEN: [string, number][] = [
   // Unspecified, loopback and the deprecated IPv4-compatible range.
   ["::", 96],
+  // Teredo: tunnels to an IPv4 address the IPv4 list may refuse.
+  ["2001::", 32],
+  // 6to4 (deprecated by RFC 7526): embeds an IPv4 address, refused as a whole range.
+  ["2002::", 16],
+  // Local-use NAT64 (RFC 8215): translates to any IPv4 address the operator chooses.
+  ["64:ff9b:1::", 48],
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],

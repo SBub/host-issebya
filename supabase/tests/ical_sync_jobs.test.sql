@@ -161,8 +161,8 @@ select results_eq(
   $$select last_synced_at = now(), last_success_at = now(), last_error, consecutive_failures,
       etag, content_hash, consecutive_empty
     from public.ical_feed where id = '00000000-0000-0000-0009-00000000000a'$$,
-  $$values (true, true, null::text, 0, '"e"'::text, 'h'::text, 1)$$,
-  'unchanged clears the failure state and keeps etag, hash and consecutive_empty'
+  $$values (true, true, null::text, 0, '"e"'::text, 'h'::text, 0)$$,
+  'unchanged clears the failure state and the empty counter, keeps etag and hash'
 );
 select results_eq(
   $$select ical_uid from public.blocked_date
@@ -209,7 +209,7 @@ select is(
     select count(*)::int
     from unnest(array[
       'public.claim_due_ical_feeds(integer)',
-      'public.sync_blocked_dates(uuid, jsonb, text, text)',
+      'public.sync_blocked_dates(uuid, jsonb, text, text, bigint)',
       'public.mark_ical_unchanged(uuid)',
       'public.record_ical_empty_hold(uuid)',
       'public.record_ical_fetch_failure(uuid, text, integer)',

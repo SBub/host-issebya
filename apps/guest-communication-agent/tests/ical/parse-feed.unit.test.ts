@@ -41,21 +41,88 @@ describe("parseFeed", () => {
 
   it("converts date-times with a TZID (file VTIMEZONE or IANA) and floating times", () => {
     const result = parseOk("date-time-tzid.ics");
+    // Every end has a time of day after local midnight, so it rounds up to the next day.
     expect(result.events).toEqual([
-      { uid: "tzid-custom", start: "2027-07-10", end: "2027-07-12" },
-      // 20:00 in New York is 01:00 the next day in Lisbon.
-      { uid: "tzid-iana", start: "2027-03-02", end: "2027-03-03" },
-      { uid: "floating", start: "2027-04-01", end: "2027-04-02" },
+      // Ends 00:30 on the 12th: the 12th is busy.
+      { uid: "tzid-custom", start: "2027-07-10", end: "2027-07-13" },
+      // 20:00 in New York is 01:00 the next day in Lisbon; 11:00 on the 3rd is 16:00 there.
+      { uid: "tzid-iana", start: "2027-03-02", end: "2027-03-04" },
+      { uid: "floating", start: "2027-04-01", end: "2027-04-03" },
     ]);
   });
 
   it("converts UTC date-times to the unit's timezone", () => {
+    // 10:00Z on the 3rd is after midnight in both zones, so the 3rd is busy.
     expect(parseOk("date-time-utc.ics").events).toEqual([
-      { uid: "utc-1", start: "2027-08-02", end: "2027-08-03" },
+      { uid: "utc-1", start: "2027-08-02", end: "2027-08-04" },
     ]);
     expect(parseOk("date-time-utc.ics", { timeZone: "UTC", today: "2026-12-16" }).events).toEqual([
-      { uid: "utc-1", start: "2027-08-01", end: "2027-08-03" },
+      { uid: "utc-1", start: "2027-08-01", end: "2027-08-04" },
     ]);
+  });
+
+  it("rounds a date-time end after midnight up to the next day", () => {
+    const calendar = (start: string, end: string) =>
+      [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "BEGIN:VEVENT",
+        "UID:dt",
+        `DTSTART${start}`,
+        `DTEND${end}`,
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+    const events = (text: string, timeZone = "Europe/Lisbon") => {
+      const result = parseFeed(text, { timeZone, today: "2026-12-16" });
+      return result.ok ? result.events : null;
+    };
+    expect(
+      events(
+        calendar(";TZID=Europe/Lisbon:20270110T150000", ";TZID=Europe/Lisbon:20270112T180000"),
+      ),
+    ).toEqual([{ uid: "dt", start: "2027-01-10", end: "2027-01-13" }]);
+    expect(
+      events(
+        calendar(";TZID=Europe/Lisbon:20270110T150000", ";TZID=Europe/Lisbon:20270112T000000"),
+      ),
+    ).toEqual([{ uid: "dt", start: "2027-01-10", end: "2027-01-12" }]);
+    // Lisbon is UTC+0 in winter: midnight UTC is local midnight.
+    expect(events(calendar(":20270110T150000Z", ":20270112T000000Z"))).toEqual([
+      { uid: "dt", start: "2027-01-10", end: "2027-01-12" },
+    ]);
+    // Berlin is UTC+1 in winter: midnight UTC is 01:00 local.
+    expect(events(calendar(":20270110T150000Z", ":20270112T000000Z"), "Europe/Berlin")).toEqual([
+      { uid: "dt", start: "2027-01-10", end: "2027-01-13" },
+    ]);
+  });
+
+  it("counts an event with an impossible date as invalid", () => {
+    const text = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:good",
+      "DTSTART;VALUE=DATE:20270110",
+      "DTEND;VALUE=DATE:20270112",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:bad-start",
+      "DTSTART;VALUE=DATE:20271345",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:bad-end",
+      "DTSTART;VALUE=DATE:20270225",
+      "DTEND;VALUE=DATE:20270230",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const result = parseFeed(text, LISBON);
+    expect(result).toEqual({
+      ok: true,
+      events: [{ uid: "good", start: "2027-01-10", end: "2027-01-12" }],
+      skipped: { ...NONE, invalid: 2 },
+    });
   });
 
   it("uses DURATION, else one day, and never an end before the start", () => {

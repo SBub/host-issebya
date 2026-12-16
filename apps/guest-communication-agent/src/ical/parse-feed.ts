@@ -1,5 +1,5 @@
 import ICAL from "ical.js";
-import { addDays, localDate } from "@/lib/local-date";
+import { addDays, isIsoDate, localDate } from "@/lib/local-date";
 
 // Reads an iCalendar file into busy date ranges [start, end) in the unit's timezone. Only the UID
 // and the dates leave this module: never a summary or description (guest names live there).
@@ -82,19 +82,18 @@ function wallToInstant(wallMs: number, timeZone: string): number {
   return wallMs - zoneOffsetMs(guess, timeZone);
 }
 
-// The date of a DATE or DATE-TIME value in the unit's timezone. A floating time (or a TZID that
-// is neither IANA nor defined in the file) is read as the unit's local time.
-function toUnitDate(
+// The instant of a DATE-TIME value, or null for a DATE value and for a floating time (or a TZID
+// that is neither IANA nor defined in the file), whose wall time is read as the unit's local time.
+function toUnitInstant(
   time: IcalTime,
   tzid: string | null,
   zones: Map<string, IcalTimezone>,
-  timeZone: string,
-): string {
+): number | null {
   if (time.isDate) {
-    return wallDate(time);
+    return null;
   }
   if (time.zone === ICAL.Timezone.utcTimezone) {
-    return localDate(wallAsUtcMs(time), timeZone);
+    return wallAsUtcMs(time);
   }
   if (tzid) {
     const fileZone = zones.get(tzid);
@@ -110,13 +109,74 @@ function toUnitDate(
         },
         fileZone,
       );
-      return localDate(zoned.toUnixTime() * 1000, timeZone);
+      return zoned.toUnixTime() * 1000;
     }
     if (isIanaZone(tzid)) {
-      return localDate(wallToInstant(wallAsUtcMs(time), tzid), timeZone);
+      return wallToInstant(wallAsUtcMs(time), tzid);
     }
   }
-  return wallDate(time);
+  return null;
+}
+
+// The date of a DATE or DATE-TIME value in the unit's timezone.
+function toUnitDate(
+  time: IcalTime,
+  tzid: string | null,
+  zones: Map<string, IcalTimezone>,
+  timeZone: string,
+): string {
+  const instant = toUnitInstant(time, tzid, zones);
+  return instant === null ? wallDate(time) : localDate(instant, timeZone);
+}
+
+// The exclusive end date in the unit's timezone. A DATE-TIME end later than the unit's local
+// midnight rounds up to the next day: the day it ends on is still busy. A DATE end is unchanged.
+function toUnitEnd(
+  time: IcalTime,
+  tzid: string | null,
+  zones: Map<string, IcalTimezone>,
+  timeZone: string,
+): string {
+  const date = toUnitDate(time, tzid, zones, timeZone);
+  if (time.isDate) {
+    return date;
+  }
+  const instant = toUnitInstant(time, tzid, zones);
+  const pastMidnight =
+    instant === null
+      ? time.hour !== 0 || time.minute !== 0 || time.second !== 0
+      : (((instant + zoneOffsetMs(instant, timeZone)) % DAY_MS) + DAY_MS) % DAY_MS !== 0;
+  return pastMidnight ? addDays(date, 1) : date;
+}
+
+const WALL_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+const WALL_TIME = /^T(\d{2}):(\d{2}):(\d{2})/;
+
+// LANDMINE: ical.js silently rolls an impossible value over (20271345 becomes 2028-02-14), so the
+// check runs on the raw jCal string ("2027-13-45"), never on the parsed ICAL.Time.
+function isValidWallValue(raw: unknown): boolean {
+  if (typeof raw !== "string") {
+    return false;
+  }
+  const match = WALL_DATE.exec(raw);
+  if (!match) {
+    return false;
+  }
+  const [year, month, day] = [match[1], match[2], match[3]].map(Number) as [number, number, number];
+  if (year < 1 || month < 1 || month > 12) {
+    return false;
+  }
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day < 1 || day > daysInMonth) {
+    return false;
+  }
+  const rest = raw.slice(match[0].length);
+  if (rest === "") {
+    return true;
+  }
+  const time = WALL_TIME.exec(rest);
+  // 60 is a leap second.
+  return time !== null && Number(time[1]) <= 23 && Number(time[2]) <= 60 && Number(time[3]) <= 60;
 }
 
 function propertyTime(
@@ -127,8 +187,9 @@ function propertyTime(
   if (!property) {
     return null;
   }
+  const raw: unknown = (property.jCal as unknown[])[3];
   const value = property.getFirstValue();
-  if (!(value instanceof ICAL.Time)) {
+  if (!(value instanceof ICAL.Time) || !isValidWallValue(raw)) {
     return null;
   }
   const tzid = property.getParameter("tzid");
@@ -200,14 +261,22 @@ export function parseFeed(
       let end: string;
       const dtend = propertyTime(event, "dtend");
       const duration = event.getFirstPropertyValue("duration");
+      if (!dtend && event.hasProperty("dtend")) {
+        skipped.invalid += 1;
+        continue;
+      }
       if (dtend) {
-        end = toUnitDate(dtend.time, dtend.tzid, zones, timeZone);
+        end = toUnitEnd(dtend.time, dtend.tzid, zones, timeZone);
       } else if (duration instanceof ICAL.Duration) {
         const endTime = dtstart.time.clone();
         endTime.addDuration(duration);
-        end = toUnitDate(endTime, dtstart.tzid, zones, timeZone);
+        end = toUnitEnd(endTime, dtstart.tzid, zones, timeZone);
       } else {
         end = addDays(start, 1);
+      }
+      if (!isIsoDate(start) || !isIsoDate(end)) {
+        skipped.invalid += 1;
+        continue;
       }
       if (end <= start) {
         end = addDays(start, 1);
