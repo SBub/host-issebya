@@ -1,4 +1,8 @@
-import { buildBusyMonths, formatCalendarUpdated } from "@/lib/busy-calendar";
+import {
+  buildBusyMonths,
+  CALENDAR_UNCONFIRMED_TEXT,
+  formatCalendarUpdated,
+} from "@/lib/busy-calendar";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -7,16 +11,19 @@ export function BusyCalendar({
   today,
   busyDays,
   syncedAt,
+  unconfirmed,
 }: {
   today: string;
   busyDays: string[];
   syncedAt: string | null;
+  unconfirmed: boolean;
 }) {
   const months = buildBusyMonths(today, busyDays);
   return (
     <section>
       <h2>Availability</h2>
       <p>Busy days are taken.</p>
+      {unconfirmed ? <p>{CALENDAR_UNCONFIRMED_TEXT}</p> : null}
       {syncedAt ? <p>{`Calendar last updated ${formatCalendarUpdated(syncedAt)}`}</p> : null}
       {months.map((month) => (
         <table key={month.label}>

@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { busyCalendarRange, todayUtc } from "@/lib/busy-calendar";
+import { busyCalendarRange, isCalendarUnconfirmed, todayIn } from "@/lib/busy-calendar";
 import { loadConversationHostName } from "@/lib/guest-messages";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
@@ -27,6 +27,8 @@ type PublicUnit = {
   check_out_time: string | null;
   amenities: string[];
   house_rules: string | null;
+  timezone: string;
+  has_calendar_feeds: boolean;
 };
 
 export default async function StayPage({ params }: { params: Promise<{ unitId: string }> }) {
@@ -46,7 +48,8 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   }
 
   // Dates only (public_busy_days) and one timestamp, for every visitor.
-  const today = todayUtc(new Date());
+  const now = new Date();
+  const today = todayIn(unit.timezone, now);
   const range = busyCalendarRange(today);
   const [busy, synced] = await Promise.all([
     supabase.rpc("public_busy_days", {
@@ -67,6 +70,11 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   }
   const busyDays = ((busy.data ?? []) as { day: string }[]).map((row) => row.day);
   const syncedAt = (synced.data as string | null) ?? null;
+  const unconfirmed = isCalendarUnconfirmed({
+    hasFeeds: unit.has_calendar_feeds,
+    syncedAt,
+    now,
+  });
 
   const {
     data: { user },
@@ -193,7 +201,12 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
         </form>
       ) : null}
 
-      <BusyCalendar today={today} busyDays={busyDays} syncedAt={syncedAt} />
+      <BusyCalendar
+        today={today}
+        busyDays={busyDays}
+        syncedAt={syncedAt}
+        unconfirmed={unconfirmed}
+      />
     </main>
   );
 }

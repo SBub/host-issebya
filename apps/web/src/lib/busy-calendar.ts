@@ -84,7 +84,42 @@ export function formatCalendarUpdated(iso: string): string {
   return `${UPDATED_FORMAT.format(new Date(iso))} UTC`;
 }
 
-// Today's date in UTC: get_public_unit does not return the property's time zone.
-export function todayUtc(now: Date): string {
-  return now.toISOString().slice(0, 10);
+// Today's date in the property's time zone; a zone the runtime's ICU rejects falls back to UTC.
+export function todayIn(timeZone: string, now: Date): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+export const CALENDAR_UNCONFIRMED_TEXT = "Calendar not confirmed, the host will confirm dates";
+
+// An imported calendar older than this may miss a booking made elsewhere (the agent's
+// isCalendarStale uses the same 6 hours).
+const UNCONFIRMED_AFTER_MS = 6 * 60 * 60 * 1000;
+
+// A unit with feeds whose calendar never synced or synced over 6 hours ago. A unit without feeds
+// has only the host's own calendar, never unconfirmed.
+export function isCalendarUnconfirmed({
+  hasFeeds,
+  syncedAt,
+  now,
+}: {
+  hasFeeds: boolean;
+  syncedAt: string | null;
+  now: Date;
+}): boolean {
+  if (!hasFeeds) {
+    return false;
+  }
+  if (syncedAt === null) {
+    return true;
+  }
+  return now.getTime() - Date.parse(syncedAt) > UNCONFIRMED_AFTER_MS;
 }

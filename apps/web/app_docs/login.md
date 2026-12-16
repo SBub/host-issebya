@@ -163,6 +163,11 @@ property" (`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects back 
 any 42501 from `ensure_conversation`, matched by code and not by message text (issue #24), so a
 reworded or new 42501 refusal needs no web change.
 
+`supabase/migrations/20261216225247_availability_quote_follow_ups.sql` (issue #114) recreates
+`get_public_unit` adding `timezone` (the property's IANA zone, used by `/stay/<unitId>` for
+"today") and `has_calendar_feeds` (whether the unit has any calendar feed, used for the
+unconfirmed calendar notice; never a feed URL or id).
+
 Details (`unit_chat_available`, the guest insert policy, the reply trigger, the member refusal)
 are in `supabase/app_docs/guest-conversation-agent-rls.md`.
 

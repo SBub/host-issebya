@@ -3,7 +3,8 @@ import {
   buildBusyMonths,
   busyCalendarRange,
   formatCalendarUpdated,
-  todayUtc,
+  isCalendarUnconfirmed,
+  todayIn,
 } from "@/lib/busy-calendar";
 
 function daysBetween(from: string, to: string): number {
@@ -90,8 +91,33 @@ describe("formatCalendarUpdated", () => {
   });
 });
 
-describe("todayUtc", () => {
-  it("is the UTC date", () => {
-    expect(todayUtc(new Date("2026-12-16T23:30:00-02:00"))).toBe("2026-12-17");
+describe("todayIn", () => {
+  const now = new Date("2026-12-16T12:00:00Z");
+
+  it("is the date in the property's time zone", () => {
+    expect(todayIn("Pacific/Kiritimati", now)).toBe("2026-12-17");
+    expect(todayIn("Europe/Lisbon", now)).toBe("2026-12-16");
+  });
+
+  it("falls back to the UTC date for a zone the runtime rejects", () => {
+    expect(todayIn("Not/A_Zone", new Date("2026-12-16T23:30:00-02:00"))).toBe("2026-12-17");
+  });
+});
+
+describe("isCalendarUnconfirmed", () => {
+  const now = new Date("2026-12-16T12:00:00Z");
+  const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+
+  it("is false without feeds, even without a sync time", () => {
+    expect(isCalendarUnconfirmed({ hasFeeds: false, syncedAt: null, now })).toBe(false);
+  });
+
+  it("is true with feeds that never synced", () => {
+    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: null, now })).toBe(true);
+  });
+
+  it("is true with feeds synced over 6 hours ago and false within 6 hours", () => {
+    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(7), now })).toBe(true);
+    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(1), now })).toBe(false);
   });
 });

@@ -1,8 +1,9 @@
 -- public.check_availability (issue #95, D5, D7): '[)' boundaries (back-to-back stays are free),
--- overlap detection with the overlapping range clipped to the stay, calendar_synced_at and
+-- overlap detection with the overlapping ranges as whole merged busy runs (not clipped to the stay,
+-- so end_date is the first free day, issue #114), calendar_synced_at and
 -- feed_count, the error codes of a requested stay, and "today" in the property's time zone.
 begin;
-select plan(22);
+select plan(24);
 select tests.seed_two_tenants();
 
 -- A day relative to today in Europe/Lisbon, the seeded properties' time zone.
@@ -20,6 +21,14 @@ insert into public.blocked_date (
   tenant_id, property_unit_id, ical_feed_id, ical_uid, start_date, end_date
 ) values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0002-00000000000a',
   '00000000-0000-0000-0009-00000000000a', 'stay', tests.local_day(10), tests.local_day(14));
+
+-- Unit A is also busy [20, 24) and [24, 27): two adjacent blocks, one busy run [20, 27).
+insert into public.blocked_date (
+  tenant_id, property_unit_id, ical_feed_id, ical_uid, start_date, end_date
+) values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0002-00000000000a',
+  '00000000-0000-0000-0009-00000000000a', 'chain-1', tests.local_day(20), tests.local_day(24)),
+  ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0002-00000000000a',
+  '00000000-0000-0000-0009-00000000000a', 'chain-2', tests.local_day(24), tests.local_day(27));
 
 -- Unit A3 of tenant A has no feed.
 insert into public.property_unit (
@@ -40,8 +49,22 @@ select is(
   public.check_availability('00000000-0000-0000-0002-00000000000a',
     tests.local_day(9), tests.local_day(12)) -> 'overlapping',
   pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
-    'start_date', tests.local_day(10), 'end_date', tests.local_day(12))),
-  'the overlapping range is listed, clipped to the stay'
+    'start_date', tests.local_day(10), 'end_date', tests.local_day(14))),
+  'the overlapping range is the whole merged busy run, not clipped'
+);
+select is(
+  public.check_availability('00000000-0000-0000-0002-00000000000a',
+    tests.local_day(11), tests.local_day(12)) -> 'overlapping',
+  pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+    'start_date', tests.local_day(10), 'end_date', tests.local_day(14))),
+  'a stay inside a busy run that continues past it lists the run, end_date is the first free day'
+);
+select is(
+  public.check_availability('00000000-0000-0000-0002-00000000000a',
+    tests.local_day(21), tests.local_day(22)) -> 'overlapping',
+  pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+    'start_date', tests.local_day(20), 'end_date', tests.local_day(27))),
+  'adjacent blocks past the stay merge into one run ending on the first free day'
 );
 select is(
   public.check_availability('00000000-0000-0000-0002-00000000000a',

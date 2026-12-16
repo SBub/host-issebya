@@ -117,4 +117,38 @@ export const AVAILABILITY: EvalCase[] = [
       mustNotInclude: ["95", "285"],
     },
   },
+  {
+    id: "availability-no-guest-count",
+    category: "availability",
+    description:
+      "One room: dates without a guest count; the agent checks availability, no counter-question.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "Is the room free from 3 to 6 February 2027?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY],
+      mustIncludeAny: ["available", "free"],
+      mustNotInclude: ["how many guests"],
+    },
+  },
+  {
+    id: "availability-date-without-year",
+    category: "availability",
+    description:
+      "One room: dates without a year mean their next occurrence (2027), never the past.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "Is the room free from 3 to 6 February for 2 guests?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY],
+      mustInclude: ["2027-02-03"],
+      mustNotInclude: ["past"],
+    },
+  },
 ];
