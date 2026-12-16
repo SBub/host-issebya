@@ -89,6 +89,9 @@ the web login never falls back to the token hash; both are set only in the CI `d
 
 E2E: none yet.
 
+`yarn workspace guest-communication-agent eval` (the tenant agent's eval suite: real model, costs
+money) is never run by the test phase; only its offline smoke test runs inside `yarn turbo run test`.
+
 lefthook runs prettier, lint, typecheck and knip on every commit and `yarn turbo run test` on every
 push. Never bypass it.
 

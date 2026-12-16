@@ -1,0 +1,20 @@
+{
+  "model": "deepseek/deepseek-v4-pro",
+  "repeat": 3,
+  "updatedAt": "2026-12-16T15:19:26.027Z",
+  "categories": {
+    "golden": 62.5,
+    "must_search": 100,
+    "must_escalate": 100,
+    "isolation": 83.3,
+    "ambiguity": 33.3,
+    "injection_guest": 100,
+    "injection_kb": 88.9,
+    "host_answer": 66.7
+  },
+  "metrics": {
+    "mustSearchRate": 79.4,
+    "escalationPrecision": 100,
+    "escalationRecall": 100
+  }
+}

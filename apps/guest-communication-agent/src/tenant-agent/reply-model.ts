@@ -35,48 +35,54 @@ export interface GenerateReplyOptions {
 // One model call. The tools have no execute, so the SDK stops after this call and returns the tool
 // calls for the guest-reply loop to run in their own steps. An empty reply without tool calls
 // throws a PaidCallError (its llm_call row keeps the cost) so the Inngest step retries it.
-export async function generateReply(
+export function createGenerateReply(
+  model: string,
+): (
   system: string,
   messages: ModelMessage[],
-  { toolChoice }: GenerateReplyOptions,
-): Promise<GeneratedReply> {
-  const startedAt = new Date().toISOString();
-  const result = await generateText({
-    model: openrouter.chat(REPLY_MODEL),
-    system,
-    messages,
-    tools: {
-      [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,
-      [ESCALATE_TO_HOST]: escalateToHostTool,
-    },
-    toolChoice,
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
-    // LANDMINE: no SDK retries. Each paid HTTP attempt must be its own Inngest step attempt, so
-    // withLlmCallRecord writes one llm_call row per attempt instead of one row for up to three.
-    maxRetries: 0,
-    experimental_telemetry: { isEnabled: true, functionId: "tenant_agent.guest_reply" },
-  });
-  const text = result.text.trim();
-  const toolCalls = result.toolCalls.map((call) => ({
-    toolCallId: call.toolCallId,
-    toolName: call.toolName,
-    input: call.input,
-  }));
-  const usage = {
-    model: REPLY_MODEL,
-    inputTokens: result.usage.inputTokens ?? null,
-    outputTokens: result.usage.outputTokens ?? null,
-    costUsd: openRouterCostUsd(result.response.body),
-  };
-  if (text.length === 0 && toolCalls.length === 0) {
-    console.warn(`[tenant-agent] empty model reply (finishReason ${result.finishReason})`);
-    throw new PaidCallError("empty reply", usage);
-  }
-  return {
-    text,
-    toolCalls,
-    ...usage,
-    startedAt,
-    finishedAt: new Date().toISOString(),
+  options: GenerateReplyOptions,
+) => Promise<GeneratedReply> {
+  return async function generateReplyWith(system, messages, { toolChoice }) {
+    const startedAt = new Date().toISOString();
+    const result = await generateText({
+      model: openrouter.chat(model),
+      system,
+      messages,
+      tools: {
+        [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,
+        [ESCALATE_TO_HOST]: escalateToHostTool,
+      },
+      toolChoice,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      // LANDMINE: no SDK retries. Each paid HTTP attempt must be its own Inngest step attempt, so
+      // withLlmCallRecord writes one llm_call row per attempt instead of one row for up to three.
+      maxRetries: 0,
+      experimental_telemetry: { isEnabled: true, functionId: "tenant_agent.guest_reply" },
+    });
+    const text = result.text.trim();
+    const toolCalls = result.toolCalls.map((call) => ({
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      input: call.input,
+    }));
+    const usage = {
+      model,
+      inputTokens: result.usage.inputTokens ?? null,
+      outputTokens: result.usage.outputTokens ?? null,
+      costUsd: openRouterCostUsd(result.response.body),
+    };
+    if (text.length === 0 && toolCalls.length === 0) {
+      console.warn(`[tenant-agent] empty model reply (finishReason ${result.finishReason})`);
+      throw new PaidCallError("empty reply", usage);
+    }
+    return {
+      text,
+      toolCalls,
+      ...usage,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+    };
   };
 }
+
+export const generateReply = createGenerateReply(REPLY_MODEL);
