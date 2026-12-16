@@ -55,8 +55,9 @@ function stayError(checkIn: string, checkOut: string, today: string): StayErrorC
   return null;
 }
 
-// Merged (overlapping and adjacent) busy ranges clipped to [from, to), like unit_busy_ranges.
-function busyRanges(blocked: DateRange[], from: string, to: string): DateRange[] {
+// Merged (overlapping and adjacent) busy runs that overlap [from, to), unclipped so the end is the
+// first free day, like private.unit_busy_runs.
+function busyRuns(blocked: DateRange[], from: string, to: string): DateRange[] {
   const merged: DateRange[] = [];
   for (const range of [...blocked].sort((a, b) => a.start.localeCompare(b.start))) {
     const last = merged.at(-1);
@@ -66,11 +67,7 @@ function busyRanges(blocked: DateRange[], from: string, to: string): DateRange[]
       merged.push({ ...range });
     }
   }
-  return merged.flatMap((range) => {
-    const start = range.start > from ? range.start : from;
-    const end = range.end < to ? range.end : to;
-    return start < end ? [{ start, end }] : [];
-  });
+  return merged.filter((range) => range.start < to && range.end > from);
 }
 
 export interface RecordedStore {
@@ -182,7 +179,7 @@ export function createFixtureStore({
       if (error) {
         return { ok: false, error };
       }
-      const overlapping = busyRanges(unit.calendar?.blocked ?? [], checkIn, checkOut);
+      const overlapping = busyRuns(unit.calendar?.blocked ?? [], checkIn, checkOut);
       return {
         ok: true,
         available: overlapping.length === 0,

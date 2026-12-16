@@ -320,7 +320,7 @@ describe("createFixtureStore availability and quote", () => {
     });
     expect(await room().checkAvailability("2027-02-09", "2027-02-11")).toMatchObject({
       available: false,
-      overlapping: [{ start: "2027-02-10", end: "2027-02-11" }],
+      overlapping: [{ start: "2027-02-10", end: "2027-02-14" }],
     });
     expect(await room().checkAvailability("2026-12-15", "2026-12-17")).toEqual({
       ok: false,

@@ -5,14 +5,20 @@ import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
 import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, QuoteErrorCode, QuoteResult } from "@/tenant-agent/agent-db";
-import { INVALID_DATES_TEXT, stayErrorText } from "@/tenant-agent/availability-tool";
+import {
+  INVALID_DATES_TEXT,
+  isCalendarStale,
+  STALE_CALENDAR_TEXT,
+  stayErrorText,
+} from "@/tenant-agent/availability-tool";
 import { formatPrice } from "@/tenant-agent/prompt";
 import { stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 // The price of a stay in the conversation's unit (issue #95, D5), computed in the database in
 // integer cents. Read only, so one steppedSpan (see AGENTS.md, tool tiers). The model passes only
 // the dates and the guest count: the unit comes from the conversation on the server
-// (AgentStore.quoteStay).
+// (AgentStore.quoteStay). Availability and calendar staleness are checked first (issue #114): busy
+// or unconfirmed dates get no price, so the tool decides, not the prompt.
 
 export const GET_QUOTE = "get_quote";
 
@@ -23,12 +29,15 @@ export type QuoteInput = z.infer<typeof quoteInputSchema>;
 // No execute: the guest-reply loop runs each call in its own step.
 export const getQuoteTool = tool({
   description:
-    "Get the exact total price of a stay in this unit. Pass checkIn and checkOut as YYYY-MM-DD dates in the property's time zone (checkOut is the departure day) and the number of guests. Call it before stating the price of a stay.",
+    "Get the exact total price of a stay in this unit. Pass checkIn and checkOut as YYYY-MM-DD dates in the property's time zone (checkOut is the departure day) and the number of guests. Call it before stating the price of a stay. Returns no price for dates that are busy or cannot be confirmed.",
   inputSchema: quoteInputSchema,
 });
 
 export const INVALID_QUOTE_INPUT_TEXT =
   "Invalid quote request: pass checkIn and checkOut as real dates in the form YYYY-MM-DD and guests as a whole number from 1.";
+
+export const QUOTE_NOT_AVAILABLE_TEXT =
+  "Not available: these dates overlap busy nights, so no price can be given. Do not give a price. Tell the guest these dates are taken and suggest other dates.";
 
 export const NOT_A_BOOKING_TEXT =
   "A quote is not a booking: tell the guest the host will confirm the dates.";
@@ -85,6 +94,7 @@ export interface RunGetQuoteParams {
   stepId: string;
   traceAnchor: TraceAnchor;
   attributes: Record<string, string>;
+  now: Date;
   deps: QuoteToolDeps;
 }
 
@@ -94,6 +104,7 @@ export async function runGetQuote({
   stepId,
   traceAnchor,
   attributes,
+  now,
   deps,
 }: RunGetQuoteParams): Promise<string> {
   async function getQuote(span: Span): Promise<string> {
@@ -102,6 +113,20 @@ export async function runGetQuote({
       return INVALID_QUOTE_INPUT_TEXT;
     }
     const { checkIn, checkOut, guests } = parsed.data;
+    const availability = await deps.store.checkAvailability(checkIn, checkOut);
+    if (!availability.ok) {
+      span.setAttribute("gca.stay_error", availability.error);
+      return stayErrorText(availability.error);
+    }
+    const stale = isCalendarStale(availability, now);
+    span.setAttribute("gca.available", availability.available);
+    span.setAttribute("gca.calendar_stale", stale);
+    if (stale) {
+      return STALE_CALENDAR_TEXT;
+    }
+    if (!availability.available) {
+      return QUOTE_NOT_AVAILABLE_TEXT;
+    }
     const result = await deps.store.quoteStay(checkIn, checkOut, guests);
     if (result.ok) {
       span.setAttribute("gca.quote_total_cents", result.totalCents);

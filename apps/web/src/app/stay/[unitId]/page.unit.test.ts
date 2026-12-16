@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CALENDAR_UNCONFIRMED_TEXT } from "@/lib/busy-calendar";
 import { sessionExpiredPath } from "@/lib/routes";
 import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT } from "@/lib/stay-view";
 
@@ -21,6 +22,8 @@ type Case = {
   busyDays?: string[];
   syncedAt?: string | null;
   calendarError?: Result;
+  timezone?: string;
+  hasFeeds?: boolean;
 };
 
 const state = vi.hoisted(() => ({
@@ -31,6 +34,8 @@ const state = vi.hoisted(() => ({
     unitName?: string;
     busyDays?: string[];
     syncedAt?: string | null;
+    timezone?: string;
+    hasFeeds?: boolean;
     calendarError?: {
       data: unknown;
       error: { code?: string; message: string } | null;
@@ -105,6 +110,8 @@ vi.mock("@/lib/supabase/server", () => ({
             check_out_time: state.current.noTimes ? null : "11:00:00",
             amenities: state.current.noTimes ? [] : ["Wi-Fi", "Kitchen"],
             house_rules: "No smoking.",
+            timezone: state.current.timezone ?? "Europe/Lisbon",
+            has_calendar_feeds: state.current.hasFeeds ?? false,
           },
         ],
         error: null,
@@ -371,6 +378,39 @@ describe("/stay/[unitId]", () => {
       const html = await render({ chatAvailable: false, tables: {}, syncedAt: null });
       expect(html).toContain("Busy days are taken.");
       expect(html).not.toContain("Calendar last updated");
+    });
+
+    it("starts the calendar at today in the property's time zone", async () => {
+      vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+      await render({ chatAvailable: false, tables: {}, timezone: "Pacific/Kiritimati" });
+      expect(state.rpcCalls).toContainEqual({
+        name: "public_busy_days",
+        args: { unit_id: UNIT_ID, from_date: "2026-12-17", to_date: "2027-06-01" },
+      });
+    });
+
+    it("says the calendar is not confirmed when a unit's feeds never synced", async () => {
+      const html = await render({
+        chatAvailable: false,
+        tables: {},
+        hasFeeds: true,
+        syncedAt: null,
+      });
+      expect(html).toContain(CALENDAR_UNCONFIRMED_TEXT);
+    });
+
+    it("has no unconfirmed notice for a recent sync or a unit without feeds", async () => {
+      expect(
+        await render({
+          chatAvailable: false,
+          tables: {},
+          hasFeeds: true,
+          syncedAt: "2026-12-16T08:00:00+00:00",
+        }),
+      ).not.toContain(CALENDAR_UNCONFIRMED_TEXT);
+      expect(
+        await render({ chatAvailable: false, tables: {}, hasFeeds: false, syncedAt: null }),
+      ).not.toContain(CALENDAR_UNCONFIRMED_TEXT);
     });
 
     it("sends a calendar auth error through failOnDbError", async () => {

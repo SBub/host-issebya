@@ -193,6 +193,7 @@ export async function runGuestReply({
         stepId,
         traceAnchor,
         attributes,
+        now: deps.now(),
         deps: { store: deps.store },
       });
     }
