@@ -7,7 +7,12 @@ import { factsBlock } from "@/judges/inputs";
 import { CASES } from "../../evals/tenant-agent/cases";
 import { keywordEmbedding, keywordEmbedText } from "../../evals/tenant-agent/embedding";
 import { installEvalTracer } from "../../evals/tenant-agent/eval-tracer";
-import { cosineSimilarity, findUnit, unitFacts } from "../../evals/tenant-agent/fixture-store";
+import {
+  cosineSimilarity,
+  createFixtureStore,
+  findUnit,
+  unitFacts,
+} from "../../evals/tenant-agent/fixture-store";
 import { FIXTURES } from "../../evals/tenant-agent/fixtures";
 import { formatReport, writeReport } from "../../evals/tenant-agent/report";
 import { EVAL_NOW, runSuite, validateCases } from "../../evals/tenant-agent/runner";
@@ -18,7 +23,7 @@ import {
   type FixtureTenant,
   type Report,
 } from "../../evals/tenant-agent/types";
-import { kbEmbeddingInput } from "@/tenant-agent/embeddings";
+import { type EmbeddingResult, kbEmbeddingInput } from "@/tenant-agent/embeddings";
 import { buildSystemPrompt } from "@/tenant-agent/prompt";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
@@ -162,7 +167,9 @@ describe("tenant agent eval suite, offline smoke run", () => {
   it("sums the usage of every model and embedding call", () => {
     expect(report.usage).toEqual({
       modelCalls: 12,
-      embeddingCalls: 4,
+      // 4 query embeddings, plus each searching run embeds its unit's KB entries once:
+      // casa-azul 6 x 2 wifi runs, quinta 1 x 2 hair dryer runs.
+      embeddingCalls: 18,
       judgeCalls: 0,
       inputTokens: 1200,
       outputTokens: 120,
@@ -187,6 +194,70 @@ describe("tenant agent eval suite, offline smoke run", () => {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- the report just written
     const saved = JSON.parse(await readFile(file, "utf8")) as Report;
     expect(saved.metrics).toEqual(report.metrics);
+  });
+});
+
+describe("createFixtureStore", () => {
+  function fixtureStore(embedEntry: (value: string) => Promise<EmbeddingResult>) {
+    return createFixtureStore({
+      tenant: FIXTURES["one-room"] as FixtureTenant,
+      propertyKey: "casa-azul",
+      unitKey: "room",
+      thread: [],
+      question: "What is the Wi-Fi password?",
+      runId: "run-1",
+      embedEntry,
+      minSimilarity: 0,
+      now: () => EVAL_NOW,
+    });
+  }
+
+  it("records each real KB entry embedding once, with its usage", async () => {
+    let calls = 0;
+    const { store, recorded } = fixtureStore(async (value) => {
+      calls += 1;
+      return {
+        embedding: keywordEmbedding(value),
+        model: "test/embed",
+        inputTokens: 7,
+        costUsd: 0.0001,
+      };
+    });
+    await store.searchKnowledgeBase(keywordEmbedding("wifi"));
+    await store.searchKnowledgeBase(keywordEmbedding("wifi"));
+    expect(calls).toBe(6);
+    expect(recorded.llmCalls).toHaveLength(6);
+    for (const record of recorded.llmCalls) {
+      expect(record).toMatchObject({
+        purpose: "embedding",
+        runId: "run-1",
+        conversationId: null,
+        model: "test/embed",
+        inputTokens: 7,
+        costUsd: 0.0001,
+        status: "ok",
+      });
+    }
+  });
+
+  it("records a failed KB entry embedding as an error and fails the search", async () => {
+    const { store, recorded } = fixtureStore(async (value) => {
+      if (value.startsWith("Parking")) {
+        throw new Error("embedding down");
+      }
+      return {
+        embedding: keywordEmbedding(value),
+        model: "test/embed",
+        inputTokens: 7,
+        costUsd: 0,
+      };
+    });
+    await expect(store.searchKnowledgeBase(keywordEmbedding("wifi"))).rejects.toThrow(
+      "embedding down",
+    );
+    expect(recorded.llmCalls.filter((record) => record.status === "error")).toEqual([
+      expect.objectContaining({ purpose: "embedding", error: "embedding down", costUsd: null }),
+    ]);
   });
 });
 

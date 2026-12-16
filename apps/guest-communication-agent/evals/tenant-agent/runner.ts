@@ -84,12 +84,14 @@ async function runCase(
 ): Promise<CaseRun> {
   const tenant = fixtures[evalCase.fixture] as FixtureTenant;
   const thread = evalCase.thread ?? [];
+  const runId = `eval-${evalCase.id}-${repeat}`;
   const { store, recorded } = createFixtureStore({
     tenant,
     propertyKey: evalCase.property,
     unitKey: evalCase.unit,
     thread,
     question: evalCase.question,
+    runId,
     embedEntry: deps.embedText,
     minSimilarity: deps.minSimilarity,
     now: deps.now,
@@ -123,7 +125,7 @@ async function runCase(
         conversation_id: `eval-${evalCase.id}`,
         message_id: `eval-${evalCase.id}-${repeat}`,
       },
-      runId: `eval-${evalCase.id}-${repeat}`,
+      runId,
       step: evalStep(),
       deps: {
         store,

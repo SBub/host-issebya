@@ -4,6 +4,7 @@
 **Date:** 2026-12-16
 **Specification:**
 [`specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md`](../../../specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md)
+[`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 
 ## Overview
 
@@ -96,6 +97,8 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 - With `--check`, one row per category and metric: baseline, current, delta, and FAIL when it
   dropped more than 5 points. Rows missing on one side are skipped.
 - Usage and cost totals: model, embedding and judge calls, tokens, cost total and per case run.
+  Embedding calls include the guest-query embeddings and the KB-entry embeddings the fixture store
+  makes (each entry visible to the case's unit once per searching case run).
 - The full report, with every reply and tool call, is written as JSON to `evals/results/`
   (gitignored).
 
@@ -120,6 +123,11 @@ The run that wrote the baseline: model `deepseek/deepseek-v4-pro`, judge `openai
 real embeddings, repeat 3 (123 case runs): 258 model calls, 96 embedding calls, 81 judge calls,
 270,150 input and 25,385 output tokens, about USD 0.14. An earlier full run the same day cost
 about USD 0.18. Count on about USD 0.15 to 0.20 per full repeat-3 run.
+
+KB-entry embeddings are included in the embedding-call count and the cost. On a cold cache those
+calls are paid and show in the cost; on a warm cache (`evals/.cache/embeddings/`) they count as
+calls at $0. The baseline figures above (96 embedding calls, about USD 0.14) predate this and count
+query embeddings only, so the next full run reports a higher embedding-call count.
 
 ## Known gap
 
