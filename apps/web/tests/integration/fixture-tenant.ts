@@ -84,9 +84,9 @@ export async function trackUser(client: SupabaseClient): Promise<string> {
 }
 
 // The ids of the users with these emails (case-insensitive), for cleanup. The user exists from
-// signInWithOtp on, so a test records the email before it logs in and resolves the ids here in
-// afterAll, even when the mail read or the code check failed. deleteFixture still refuses the
-// seeded ids.
+// signInWithOtp on, so a test records the email before it logs in and cleanupFixture resolves the
+// ids in afterAll, even when the mail read or the code check failed. deleteFixture still refuses
+// the seeded ids.
 export async function userIdsByEmail(service: SupabaseClient, emails: string[]): Promise<string[]> {
   if (emails.length === 0) {
     return [];
@@ -238,4 +238,37 @@ export async function deleteFixture(
     message: await countIn(service, "message", "tenant_id", tenantIds),
     tenant: await countIn(service, "tenant", "id", tenantIds),
   };
+}
+
+// The afterAll cleanup of a test that also records emails. The tenants and the known users go
+// first, so a failure to list the users never leaves the fixture tenants behind; then the users
+// found by email are deleted. Both phases always run, and any error is rethrown at the end.
+export async function cleanupFixture(
+  service: SupabaseClient,
+  { tenantIds, userIds, emails }: { tenantIds: string[]; userIds: string[]; emails: string[] },
+): Promise<FixtureLeftovers> {
+  const errors: unknown[] = [];
+  let leftovers: FixtureLeftovers = { guest: 0, conversation: 0, message: 0, tenant: 0 };
+  try {
+    leftovers = await deleteFixture(service, { tenantIds, userIds });
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
+    const known = new Set(userIds);
+    const late = (await userIdsByEmail(service, emails)).filter((id) => !known.has(id));
+    if (late.length > 0) {
+      const rest = await deleteFixture(service, { tenantIds: [], userIds: late });
+      leftovers = { ...leftovers, guest: leftovers.guest + rest.guest };
+    }
+  } catch (error) {
+    errors.push(error);
+  }
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "[fixture-tenant] cleanup failed");
+  }
+  return leftovers;
 }

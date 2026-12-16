@@ -3,11 +3,10 @@ import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sendGuestMessage } from "@/lib/guest-messages";
 import {
+  cleanupFixture,
   createFixtureTenant,
-  deleteFixture,
   localServiceClient,
   type FixtureTenant,
-  userIdsByEmail,
 } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
 
@@ -91,10 +90,11 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
 
   afterAll(async () => {
     if (!service) return;
-    const userIds = [
-      ...new Set([...createdUsers, ...(await userIdsByEmail(service, createdEmails))]),
-    ];
-    const leftovers = await deleteFixture(service, { tenantIds: createdTenants, userIds });
+    const leftovers = await cleanupFixture(service, {
+      tenantIds: createdTenants,
+      userIds: createdUsers,
+      emails: createdEmails,
+    });
     expect(leftovers).toEqual({ guest: 0, conversation: 0, message: 0, tenant: 0 });
   });
 

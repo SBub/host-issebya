@@ -23,7 +23,7 @@ import {
 } from "@/lib/host-content";
 import { CONFLICT_TEXT } from "@/lib/optimistic-update";
 import { DEMO_SEED } from "./demo-seed";
-import { deleteFixture, localServiceClient, trackUser, userIdsByEmail } from "./fixture-tenant";
+import { cleanupFixture, localServiceClient, trackUser } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, skipOrFail } from "./local-supabase";
 
 // Host content editing (issue #26) through the real API and session: create and edit, the lost
@@ -110,10 +110,12 @@ describe.skipIf(!env || !service)("host content editing against local Supabase",
 
   afterAll(async () => {
     if (!service) return;
-    const userIds = [
-      ...new Set([...createdUsers, ...(await userIdsByEmail(service, createdEmails))]),
-    ];
-    expect(await deleteFixture(service, { tenantIds: createdTenants, userIds })).toEqual({
+    const leftovers = await cleanupFixture(service, {
+      tenantIds: createdTenants,
+      userIds: createdUsers,
+      emails: createdEmails,
+    });
+    expect(leftovers).toEqual({
       guest: 0,
       conversation: 0,
       message: 0,

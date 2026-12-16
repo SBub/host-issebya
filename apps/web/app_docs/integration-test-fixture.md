@@ -4,6 +4,7 @@
 
 - specs/issue-64-adw-ae4b20a9-sdlc_planner-web-integration-test-data-cleanup.md
 - specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md
+- specs/issue-87-adw-b163fc93-sdlc_planner-review-nits-cleanup.md
 
 The web integration tests that sign up users or create guests, conversations or messages run on a
 fixture tenant they create in `beforeAll` and delete in `afterAll`, never on a seeded unit. A run
@@ -32,11 +33,16 @@ Exports:
   user it creates (OTP guests, new hosts).
 - `userIdsByEmail(service, emails)`: the ids of the users with these emails (case-insensitive,
   paged through `auth.admin.listUsers`), for cleanup. The user exists from `signInWithOtp` on, so
-  a test records the email before it logs in and resolves the ids in `afterAll`, even when the
-  mail read or the code check failed. `deleteFixture` still refuses the seeded ids.
+  a test records the email before it logs in and `cleanupFixture` resolves the ids in `afterAll`,
+  even when the mail read or the code check failed. `deleteFixture` still refuses the seeded ids.
 - `deleteFixture(service, { tenantIds, userIds })`: refuses any seeded demo id (the demo hosts and
   their tenants), deletes the tenants, then each auth user, and returns the leftover counts
   `{ guest, conversation, message, tenant }`.
+- `cleanupFixture(service, { tenantIds, userIds, emails })`: the `afterAll` cleanup of a test that
+  records emails. It deletes the tenants and the known users first (`deleteFixture`), then the
+  users found by email (`userIdsByEmail`), so a failure to list the users never leaves the fixture
+  tenants behind. One failing phase does not skip the other; any error is rethrown at the end.
+  Returns the merged leftover counts.
 
 ## Cascades it relies on
 
@@ -95,10 +101,10 @@ Follow `login.integration.test.ts` and `guest-messages.integration.test.ts`:
    report the reason through `skipOrFail`; in `beforeAll`, `createFixtureTenant(service, stack)`.
 2. Chat only on `fixture.unitId`, never on a seeded unit.
 3. Record the email of every user the test signs up (push it to a list) before calling
-   `loginWithOtp`, and in `afterAll` resolve them with `userIdsByEmail(service, emails)`.
-   `trackUser(client)` alone leaks the user when login fails after the OTP was sent.
-4. In `afterAll`, call `deleteFixture` with the fixture tenant id and those user ids plus
-   `fixture.host.userId`, and assert
+   `loginWithOtp`. `trackUser(client)` alone leaks the user when login fails after the OTP was
+   sent.
+4. In `afterAll`, call `cleanupFixture` with the fixture tenant id, `fixture.host.userId` and those
+   emails, and assert
    `expect(leftovers).toEqual({ guest: 0, conversation: 0, message: 0, tenant: 0 })`.
 
 Never call `ensure_guest` or `ensure_conversation` as a seeded user. Never import the fixture from

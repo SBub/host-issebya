@@ -5,7 +5,7 @@ import { isAuthError } from "@/lib/auth-errors";
 import { CURRENT_PATH_HEADER, SESSION_EXPIRED_PATH, sessionExpiredPath } from "@/lib/routes";
 import { updateSession } from "@/lib/supabase/proxy";
 import { DEMO_SEED } from "./demo-seed";
-import { deleteFixture, localServiceClient, userIdsByEmail } from "./fixture-tenant";
+import { cleanupFixture, localServiceClient, userIdsByEmail } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
 import { createClient, type Session } from "@supabase/supabase-js";
 
@@ -93,8 +93,12 @@ describe.skipIf(!env || !service)("auth errors against local Supabase", () => {
 
   afterAll(async () => {
     if (!service) return;
-    const userIds = await userIdsByEmail(service, createdEmails);
-    expect(await deleteFixture(service, { tenantIds: [], userIds })).toEqual({
+    const leftovers = await cleanupFixture(service, {
+      tenantIds: [],
+      userIds: [],
+      emails: createdEmails,
+    });
+    expect(leftovers).toEqual({
       guest: 0,
       conversation: 0,
       message: 0,
