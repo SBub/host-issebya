@@ -3,8 +3,10 @@ import {
   type Email,
   type GuestAnswerContext,
   type HostQuestionContext,
+  type HostQuotaContext,
   guestHostAnswerEmail,
   hostNewQuestionEmail,
+  hostQuotaWarningEmail,
 } from "@/outbox/emails";
 import type { OutboxRow } from "@/outbox/outbox-db";
 import type { EmailProvider } from "@/outbox/providers";
@@ -14,6 +16,7 @@ export type OutboxOutcome = "sent" | "skipped" | "retry" | "failed";
 export interface OutboxDeps {
   hostContext: (questionId: string) => Promise<HostQuestionContext | null>;
   guestContext: (messageId: string) => Promise<GuestAnswerContext | null>;
+  quotaContext: (tenantId: string, periodStart: string) => Promise<HostQuotaContext | null>;
   provider: EmailProvider;
   webAppUrl: string;
   markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
@@ -66,12 +69,30 @@ async function planGuestHostAnswer(row: OutboxRow, deps: OutboxDeps): Promise<Pl
   return { email: guestHostAnswerEmail({ ...ctx, recipient: ctx.recipient }, deps.webAppUrl) };
 }
 
+async function planHostQuotaWarning(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const tenantId = payloadId(row, "tenant_id");
+  const periodStart = payloadId(row, "period_start");
+  if (!tenantId || !periodStart) {
+    return { fail: "payload has no tenant_id or period_start" };
+  }
+  const ctx = await deps.quotaContext(tenantId, periodStart);
+  if (!ctx) {
+    return { skip: "quota_gone" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostQuotaWarningEmail(ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
       return planHostNewQuestion(row, deps);
     case "guest_host_answer":
       return planGuestHostAnswer(row, deps);
+    case "host_quota_warning":
+      return planHostQuotaWarning(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

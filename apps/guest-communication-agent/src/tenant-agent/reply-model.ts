@@ -1,11 +1,13 @@
 import { generateText, type ModelMessage } from "ai";
 import { MODEL } from "@/agent/run-model";
-import { openrouter } from "@/lib/openrouter";
+import { openRouterCostUsd, openrouter } from "@/lib/openrouter";
 import { ESCALATE_TO_HOST, escalateToHostTool } from "@/tenant-agent/escalate-tool";
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
 // A reasoning model spends thinking tokens from the same budget (see run-model.ts).
 const MAX_OUTPUT_TOKENS = 1000;
+
+export const REPLY_MODEL = MODEL;
 
 interface ReplyToolCall {
   toolCallId: string;
@@ -19,6 +21,7 @@ export interface GeneratedReply {
   model: string;
   inputTokens: number | null;
   outputTokens: number | null;
+  costUsd: number | null;
   startedAt: string;
   finishedAt: string;
 }
@@ -38,7 +41,7 @@ export async function generateReply(
 ): Promise<GeneratedReply> {
   const startedAt = new Date().toISOString();
   const result = await generateText({
-    model: openrouter.chat(MODEL),
+    model: openrouter.chat(REPLY_MODEL),
     system,
     messages,
     tools: {
@@ -61,9 +64,10 @@ export async function generateReply(
   return {
     text,
     toolCalls,
-    model: MODEL,
+    model: REPLY_MODEL,
     inputTokens: result.usage.inputTokens ?? null,
     outputTokens: result.usage.outputTokens ?? null,
+    costUsd: openRouterCostUsd(result.response.body),
     startedAt,
     finishedAt: new Date().toISOString(),
   };

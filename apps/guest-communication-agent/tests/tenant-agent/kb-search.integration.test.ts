@@ -79,6 +79,9 @@ describe.skipIf(skipReason !== null)("knowledge base search against the local st
       message: 0,
       kb_document: 0,
       guest: 0,
+      tenant_quota: 0,
+      usage_event: 0,
+      llm_call: 0,
     });
   });
 

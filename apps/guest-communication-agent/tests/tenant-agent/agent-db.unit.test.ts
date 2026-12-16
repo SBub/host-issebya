@@ -200,3 +200,80 @@ describe("createAgentStore isEscalated", () => {
     await expect(failing.isEscalated(IDS.messageId)).rejects.toThrow(/reading the escalation/);
   });
 });
+
+describe("createAgentStore plan limits", () => {
+  function recording(resolve: (query: FakeQuery) => FakeResult) {
+    const queries: FakeQuery[] = [];
+    const store = createAgentStore(ids, key, () =>
+      fakeClient((query) => {
+        queries.push(query);
+        return resolve(query);
+      }),
+    );
+    return { store, queries };
+  }
+
+  it("reserves and releases through the rpcs with the message id", async () => {
+    const h = recording(resolverFor(happyState()));
+    expect(await h.store.reserveReply(IDS.messageId)).toEqual({
+      status: "reserved",
+      used: 1,
+      included: 500,
+    });
+    expect(await h.store.releaseReply(IDS.messageId)).toBe(true);
+    expect(h.queries).toEqual([
+      { table: "rpc:reserve_reply", filters: { message_id: IDS.messageId } },
+      { table: "rpc:release_reply", filters: { message_id: IDS.messageId } },
+    ]);
+  });
+
+  it("throws on an unexpected reserve result or an error so the step retries", async () => {
+    await expect(
+      recording(() => ({ data: { status: "maybe" }, error: null })).store.reserveReply(
+        IDS.messageId,
+      ),
+    ).rejects.toThrow(/unexpected result/);
+    await expect(
+      recording(() => ({ data: null, error: { message: "message not found" } })).store.reserveReply(
+        IDS.messageId,
+      ),
+    ).rejects.toThrow(/reserving the reply failed: message not found/);
+  });
+
+  it("records an llm_call row of its own tenant", async () => {
+    const h = recording(() => ({ data: null, error: null }));
+    await h.store.recordLlmCall({
+      conversationId: IDS.conversationId,
+      runId: "run-1",
+      purpose: "guest_reply",
+      model: "test-model",
+      inputTokens: 1,
+      outputTokens: 2,
+      costUsd: 0.5,
+      status: "ok",
+      error: null,
+      startedAt: "2026-12-16T10:00:00.000Z",
+      finishedAt: "2026-12-16T10:00:01.000Z",
+    });
+    expect(h.queries).toEqual([
+      {
+        table: "llm_call",
+        filters: {},
+        patch: {
+          tenant_id: IDS.tenantId,
+          conversation_id: IDS.conversationId,
+          run_id: "run-1",
+          purpose: "guest_reply",
+          model: "test-model",
+          input_tokens: 1,
+          output_tokens: 2,
+          cost_usd: 0.5,
+          status: "ok",
+          error: null,
+          started_at: "2026-12-16T10:00:00.000Z",
+          finished_at: "2026-12-16T10:00:01.000Z",
+        },
+      },
+    ]);
+  });
+});

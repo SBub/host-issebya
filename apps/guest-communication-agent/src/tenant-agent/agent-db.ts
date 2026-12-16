@@ -5,6 +5,7 @@ import {
   mintAgentToken,
 } from "@/tenant-agent/agent-token";
 import { toPgVector } from "@/tenant-agent/embeddings";
+import { insertLlmCall, type LlmCallRecord } from "@/tenant-agent/llm-calls";
 
 // Every database call of a guest-reply run goes through this store as the agent of one
 // conversation (the conversation token): anon key as apikey, the agent token as the bearer, RLS decides. Each method mints
@@ -74,6 +75,13 @@ export interface KbMatch {
   similarity: number;
 }
 
+// One reply of the tenant's monthly allowance (see reserve_reply in supabase/migrations).
+export interface ReserveResult {
+  status: "reserved" | "limit_reached";
+  used: number;
+  included: number;
+}
+
 export interface AgentStore {
   check(messageId: string): Promise<CheckResult>;
   load(): Promise<ReplyContext>;
@@ -81,6 +89,9 @@ export interface AgentStore {
   searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]>;
   escalate(messageId: string, question: string): Promise<string>;
   isEscalated(messageId: string): Promise<boolean>;
+  reserveReply(messageId: string): Promise<ReserveResult>;
+  releaseReply(messageId: string): Promise<boolean>;
+  recordLlmCall(record: LlmCallRecord): Promise<void>;
 }
 
 const THREAD_LIMIT = 20;
@@ -304,5 +315,41 @@ export function createAgentStore(
     return data !== null;
   }
 
-  return { check, load, saveReply, searchKnowledgeBase, escalate, isEscalated };
+  // Idempotent per guest message: a retried step gets the first answer and counts nothing.
+  async function reserveReply(messageId: string): Promise<ReserveResult> {
+    const { data, error } = await client().rpc("reserve_reply", { message_id: messageId });
+    failOn(error, "reserving the reply");
+    const row = data as Partial<ReserveResult> | null;
+    if (
+      (row?.status !== "reserved" && row?.status !== "limit_reached") ||
+      typeof row.used !== "number" ||
+      typeof row.included !== "number"
+    ) {
+      throw new Error("[tenant-agent] reserve_reply returned an unexpected result");
+    }
+    return { status: row.status, used: row.used, included: row.included };
+  }
+
+  // True when this call gave the reserved reply back; false on a repeat or when none was reserved.
+  async function releaseReply(messageId: string): Promise<boolean> {
+    const { data, error } = await client().rpc("release_reply", { message_id: messageId });
+    failOn(error, "releasing the reply");
+    return data === true;
+  }
+
+  async function recordLlmCall(record: LlmCallRecord): Promise<void> {
+    return insertLlmCall(client(), ids.tenantId, record);
+  }
+
+  return {
+    check,
+    load,
+    saveReply,
+    searchKnowledgeBase,
+    escalate,
+    isEscalated,
+    reserveReply,
+    releaseReply,
+    recordLlmCall,
+  };
 }

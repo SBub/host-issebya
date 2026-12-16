@@ -17,6 +17,7 @@ import {
 import { memoizingStep } from "./memoizing-step";
 
 vi.mock("@/tenant-agent/embeddings", () => ({
+  EMBEDDING_MODEL: "test-embed",
   embedText: vi.fn(),
   toPgVector: (values: number[]) => JSON.stringify(values),
 }));
@@ -30,6 +31,7 @@ function decodeClaims(token: string): Record<string, unknown> {
 }
 
 function harness(state: FakeState = happyState()) {
+  state.llmCalls = [];
   const queries: FakeQuery[] = [];
   const tokens: string[] = [];
   const resolve = resolverFor(state);
@@ -44,7 +46,12 @@ function harness(state: FakeState = happyState()) {
       });
     },
   );
-  const embedText = vi.fn(async () => [0.5, 0.5]);
+  const embedText = vi.fn(async () => ({
+    embedding: [0.5, 0.5],
+    model: "test-embed",
+    inputTokens: 3,
+    costUsd: 0.000001,
+  }));
   const run = (input: unknown) =>
     runSearchKnowledgeBase({
       input,
@@ -52,9 +59,11 @@ function harness(state: FakeState = happyState()) {
       stepId: "tool-0-0",
       traceAnchor,
       attributes: {},
+      runId: "run-1",
+      conversationId: IDS.conversationId,
       deps: { store, embedText },
     });
-  return { run, queries, tokens, embedText };
+  return { run, queries, tokens, embedText, state };
 }
 
 describe("runSearchKnowledgeBase", () => {
@@ -84,11 +93,30 @@ describe("runSearchKnowledgeBase", () => {
   it("searches with the conversation token", async () => {
     const h = harness();
     await h.run({ query: "parking" });
-    expect(h.tokens).toHaveLength(1);
-    expect(decodeClaims(h.tokens[0] as string)).toMatchObject({
-      tenant_id: IDS.tenantId,
-      conversation_id: IDS.conversationId,
-    });
+    expect(h.tokens).toHaveLength(2);
+    for (const token of h.tokens) {
+      expect(decodeClaims(token)).toMatchObject({
+        tenant_id: IDS.tenantId,
+        conversation_id: IDS.conversationId,
+      });
+    }
+  });
+
+  it("records the query embedding as an llm_call of the conversation", async () => {
+    const h = harness();
+    await h.run({ query: "parking" });
+    expect(h.state.llmCalls).toEqual([
+      expect.objectContaining({
+        tenant_id: IDS.tenantId,
+        conversation_id: IDS.conversationId,
+        run_id: "run-1",
+        purpose: "embedding",
+        model: "test-embed",
+        input_tokens: 3,
+        cost_usd: 0.000001,
+        status: "ok",
+      }),
+    ]);
   });
 
   it("says nothing matched when the search is empty", async () => {

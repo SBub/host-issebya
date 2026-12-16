@@ -52,6 +52,9 @@ describe.skipIf(skipReason !== null)("escalate_to_host against the local stack",
       message: 0,
       kb_document: 0,
       guest: 0,
+      tenant_quota: 0,
+      usage_event: 0,
+      llm_call: 0,
     });
   });
 

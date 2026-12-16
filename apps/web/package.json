@@ -12,7 +12,8 @@
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "admin:set-plan": "tsx scripts/admin-set-plan.ts"
+    "admin:set-plan": "tsx scripts/admin-set-plan.ts",
+    "admin:usage": "tsx scripts/admin-usage.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

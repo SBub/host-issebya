@@ -15,6 +15,13 @@ export interface GuestAnswerContext {
   readAt: string | null;
 }
 
+export interface HostQuotaContext {
+  recipients: string[];
+  tenantName: string;
+  used: number;
+  included: number;
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -71,5 +78,19 @@ export function guestHostAnswerEmail(
     subject: `${ctx.hostName} answered your question`,
     text: `${intro}\n\nRead the answer in the chat: ${link}\n`,
     html: htmlPage([intro], link, "Open the chat"),
+  };
+}
+
+// No guest data: counts only.
+export function hostQuotaWarningEmail(ctx: HostQuotaContext, webAppUrl: string): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard`;
+  const usage = `${ctx.tenantName} has used ${ctx.used} of ${ctx.included} AI replies included this month.`;
+  const overage =
+    "A 10 percent overage keeps conversations going after that. At the limit the assistant asks guests to wait for your personal reply.";
+  return {
+    to: ctx.recipients,
+    subject: `${ctx.tenantName} has used 80 percent of its AI replies this month`,
+    text: `${usage}\n\n${overage}\n\nSee your usage: ${link}\n`,
+    html: htmlPage([usage, overage], link, "Open your dashboard"),
   };
 }

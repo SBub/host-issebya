@@ -18,7 +18,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 // injected via a fetch override, not providerOptions.
 const EXCLUDED_OPENROUTER_PROVIDERS = ["streamlake"];
 
-function injectProviderExclusions(init: RequestInit | undefined): RequestInit | undefined {
+export function injectProviderExclusions(init: RequestInit | undefined): RequestInit | undefined {
   if (typeof init?.body !== "string") return init;
   let body: Record<string, unknown>;
   try {
@@ -31,7 +31,19 @@ function injectProviderExclusions(init: RequestInit | undefined): RequestInit | 
     ...(body.provider as Record<string, unknown> | undefined),
     ignore: [...new Set([...existingIgnore, ...EXCLUDED_OPENROUTER_PROVIDERS])],
   };
+  // OpenRouter usage accounting: the response's usage.cost is the call's cost in USD, recorded
+  // in llm_call (issue #59). Same closed-schema reason as provider.ignore above.
+  body.usage = { ...(body.usage as Record<string, unknown> | undefined), include: true };
   return { ...init, body: JSON.stringify(body) };
+}
+
+// The cost in USD of one OpenRouter response body, null when it is missing or not a valid amount.
+export function openRouterCostUsd(body: unknown): number | null {
+  if (typeof body !== "object" || body === null) return null;
+  const usage = (body as { usage?: unknown }).usage;
+  if (typeof usage !== "object" || usage === null) return null;
+  const cost = (usage as { cost?: unknown }).cost;
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
 }
 
 export const openrouter = createOpenAI({

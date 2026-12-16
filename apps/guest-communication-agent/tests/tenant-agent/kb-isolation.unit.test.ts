@@ -11,8 +11,12 @@ import { memoizingStep } from "./memoizing-step";
 // fake database answers each query from the bearer token's own claims, like RLS, and its match_kb
 // ranks by a deterministic embedding under which "gate code" matches A's entry best.
 
-vi.mock("@/tenant-agent/reply-model", () => ({ generateReply: vi.fn() }));
+vi.mock("@/tenant-agent/reply-model", () => ({
+  REPLY_MODEL: "test-model",
+  generateReply: vi.fn(),
+}));
 vi.mock("@/tenant-agent/embeddings", () => ({
+  EMBEDDING_MODEL: "test-embed",
   embedText: vi.fn(),
   toPgVector: (values: number[]) => JSON.stringify(values),
 }));
@@ -143,6 +147,10 @@ function databaseFor(token: string) {
       }
       case "rpc:save_assistant_reply":
         return ok({ id: "00000000-0000-0000-0005-0000000000bb" });
+      case "rpc:reserve_reply":
+        return ok({ status: "reserved", used: 1, included: 500 });
+      case "llm_call":
+        return ok(null);
       default:
         return { data: null, error: { message: `unexpected ${query.table}` } };
     }
@@ -156,6 +164,7 @@ function reply(partial: Partial<GeneratedReply>): GeneratedReply {
     model: "test-model",
     inputTokens: 1,
     outputTokens: 1,
+    costUsd: null,
     startedAt: "2026-12-15T12:00:00.000Z",
     finishedAt: "2026-12-15T12:00:01.000Z",
     ...partial,
@@ -192,12 +201,18 @@ describe("knowledge base isolation", () => {
     const deps: GuestReplyDeps = {
       store: { ...store, saveReply },
       generateReply,
-      embedText: async (value) => fakeEmbed(value),
+      embedText: async (value) => ({
+        embedding: fakeEmbed(value),
+        model: "test-embed",
+        inputTokens: null,
+        costUsd: null,
+      }),
       now: () => new Date(Date.UTC(2026, 11, 15, 12, 0, 0)),
     };
 
     const result = await runGuestReply({
       data: { tenant_id: B.tenantId, conversation_id: B.conversationId, message_id: B.messageId },
+      runId: "run-isolation",
       step: memoizingStep().step,
       deps,
     });

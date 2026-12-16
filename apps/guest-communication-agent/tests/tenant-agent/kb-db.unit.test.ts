@@ -66,4 +66,26 @@ describe("createKbStore", () => {
     const h = harness(() => ({ data: null, error: { message: "boom" } }));
     await expect(h.store.saveEmbedding(KB_ID, "h1", [1])).rejects.toThrow(/saving the embedding/);
   });
+
+  it("records an llm_call with the tenant token and never a conversation", async () => {
+    const h = harness(() => ({ data: null, error: null }));
+    await h.store.recordLlmCall({
+      conversationId: "00000000-0000-0000-0004-00000000000a",
+      runId: "run-1",
+      purpose: "embedding",
+      model: "test-embed",
+      inputTokens: 5,
+      outputTokens: null,
+      costUsd: null,
+      status: "ok",
+      error: null,
+      startedAt: "2026-12-16T10:00:00.000Z",
+      finishedAt: "2026-12-16T10:00:00.000Z",
+    });
+    expect(h.queries[0]).toMatchObject({
+      table: "llm_call",
+      patch: { tenant_id: IDS.tenantId, conversation_id: null, purpose: "embedding" },
+    });
+    expect(decodeClaims(h.tokens[0] as string).conversation_id).toBeUndefined();
+  });
 });

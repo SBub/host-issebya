@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GuestAnswerContext, HostQuestionContext } from "@/outbox/emails";
+import type { GuestAnswerContext, HostQuestionContext, HostQuotaContext } from "@/outbox/emails";
 import type { OutboxRow } from "@/outbox/outbox-db";
 import { type OutboxDeps, processOutboxBatch, processOutboxRow } from "@/outbox/process-outbox";
 
@@ -44,11 +44,28 @@ const unreadAnswer: GuestAnswerContext = {
   readAt: null,
 };
 
+const quotaRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-000000000003",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_quota_warning",
+  payload: { tenant_id: "00000000-0000-0000-0000-00000000000a", period_start: "2026-12-01" },
+  attempts: 1,
+  status: "sending",
+};
+
+const quotaWarning: HostQuotaContext = {
+  recipients: ["owner@test.local"],
+  tenantName: "Tenant A",
+  used: 400,
+  included: 500,
+};
+
 function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
   const send = vi.fn(async () => ({ providerMessageId: "provider-1" }));
   const deps = {
     hostContext: vi.fn(async () => openQuestion),
     guestContext: vi.fn(async () => unreadAnswer),
+    quotaContext: vi.fn(async (): Promise<HostQuotaContext | null> => quotaWarning),
     provider: { send },
     webAppUrl: "https://app.test",
     markSent: vi.fn(async () => undefined),
@@ -69,6 +86,37 @@ function throwingProvider() {
 }
 
 describe("processOutboxRow", () => {
+  it("sends the quota warning to the members of the tenant", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(quotaRow, deps)).resolves.toBe("sent");
+    expect(deps.quotaContext).toHaveBeenCalledWith(
+      "00000000-0000-0000-0000-00000000000a",
+      "2026-12-01",
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: quotaRow.id, to: ["owner@test.local"] }),
+    );
+    expect(deps.markSent).toHaveBeenCalledWith(quotaRow, "provider-1");
+  });
+
+  it.each([
+    ["quota_gone", null],
+    ["no_recipients", { ...quotaWarning, recipients: [] }],
+  ])("skips the quota warning: %s", async (reason, ctx) => {
+    const { deps, send } = fakeDeps({ quotaContext: vi.fn(async () => ctx) });
+    await expect(processOutboxRow(quotaRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(quotaRow, reason);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fails a quota warning without a period in its payload", async () => {
+    const { deps, send } = fakeDeps();
+    const row = { ...quotaRow, payload: { tenant_id: quotaRow.tenant_id } };
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id or period_start");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("sends the host email once with the row id as idempotency key and marks it sent", async () => {
     const { deps, send } = fakeDeps();
     await expect(processOutboxRow(hostRow, deps)).resolves.toBe("sent");

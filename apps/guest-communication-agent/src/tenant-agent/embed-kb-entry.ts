@@ -3,13 +3,19 @@ import { inngest } from "@/lib/inngest";
 import { createAdminClient } from "@/lib/supabase";
 import { startTraceRoot, steppedSpan } from "@/lib/tracing";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
-import { embedText, kbEmbeddingInput } from "@/tenant-agent/embeddings";
+import {
+  EMBEDDING_MODEL,
+  type EmbeddingResult,
+  embedText,
+  kbEmbeddingInput,
+} from "@/tenant-agent/embeddings";
 import {
   KB_CHANGED_EVENT,
   type KbChangedData,
   kbChangedDataSchema,
 } from "@/tenant-agent/kb-events";
 import { createKbStore, type KbStore } from "@/tenant-agent/kb-db";
+import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 
 // Keeps one knowledge base entry's embedding in step with its text (issue #40, D2). The text is
 // read and the embedding saved with the tenant token; the save is compare-and-set on
@@ -22,7 +28,7 @@ type StepTools = GetStepTools<typeof inngest>;
 export interface EmbedKbEntryDeps {
   lookupTenant: (kbDocumentId: string) => Promise<string | null>;
   makeStore: (tenantId: string) => KbStore;
-  embedText: (value: string) => Promise<number[]>;
+  embedText: (value: string) => Promise<EmbeddingResult>;
 }
 
 export type EmbedKbEntryResult =
@@ -36,12 +42,14 @@ type EmbedOutcome =
 
 export interface EmbedKbEntryParams {
   data: KbChangedData;
+  runId: string;
   step: StepTools;
   deps: EmbedKbEntryDeps;
 }
 
 export async function runEmbedKbEntry({
   data,
+  runId,
   step,
   deps,
 }: EmbedKbEntryParams): Promise<EmbedKbEntryResult> {
@@ -82,7 +90,18 @@ export async function runEmbedKbEntry({
     if (entry.embeddedHash === entry.contentHash) {
       return { done: true, reason: "up_to_date" };
     }
-    const embedding = await deps.embedText(kbEmbeddingInput(entry.title, entry.body));
+    const input = kbEmbeddingInput(entry.title, entry.body);
+    const { embedding } = await withLlmCallRecord(
+      { conversationId: null, runId, purpose: "embedding", model: EMBEDDING_MODEL },
+      store.recordLlmCall,
+      () => deps.embedText(input),
+      (result) => ({
+        model: result.model,
+        inputTokens: result.inputTokens,
+        outputTokens: null,
+        costUsd: result.costUsd,
+      }),
+    );
     return { done: false, hash: entry.contentHash, embedding };
   }
   const embedded = await steppedSpan(
@@ -144,11 +163,11 @@ export const embedKbEntryFunction = inngest.createFunction(
     concurrency: { limit: 1, key: "event.data.kb_document_id" },
     retries: 3,
   },
-  async ({ event, step }) => {
+  async ({ event, step, runId }) => {
     const parsed = kbChangedDataSchema.safeParse(event.data);
     if (!parsed.success) {
       return { status: "skipped", reason: "invalid" } satisfies EmbedKbEntryResult;
     }
-    return runEmbedKbEntry({ data: parsed.data, step, deps: buildDeps() });
+    return runEmbedKbEntry({ data: parsed.data, runId, step, deps: buildDeps() });
   },
 );

@@ -9,6 +9,7 @@ import {
   createAgentStore,
   type ReplyContext,
   type ReplyTurn,
+  type ReserveResult,
   type SkipReason,
 } from "@/tenant-agent/agent-db";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
@@ -17,7 +18,7 @@ import {
   type GuestMessageSentData,
   guestMessageSentDataSchema,
 } from "@/tenant-agent/events";
-import { embedText } from "@/tenant-agent/embeddings";
+import { type EmbeddingResult, embedText } from "@/tenant-agent/embeddings";
 import {
   ALREADY_ESCALATED_TEXT,
   ESCALATE_TO_HOST,
@@ -27,9 +28,12 @@ import {
   buildSystemPrompt,
   FALLBACK_REPLY_TEXT,
   HOLDING_REPLY_TEXT,
+  LIMIT_QUESTION_TEXT,
+  LIMIT_REPLY_TEXT,
   toModelMessages,
 } from "@/tenant-agent/prompt";
-import { type GeneratedReply, generateReply } from "@/tenant-agent/reply-model";
+import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
+import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
 // The tenant agent's reply to one guest message (issue #32, docs/design/multi-tenant.md D3, D4).
@@ -45,21 +49,26 @@ type StepTools = GetStepTools<typeof inngest>;
 export interface GuestReplyDeps {
   store: AgentStore;
   generateReply: typeof generateReply;
-  embedText: (value: string) => Promise<number[]>;
+  embedText: (value: string) => Promise<EmbeddingResult>;
   now: () => Date;
 }
 
 export type GuestReplyResult =
-  { status: "replied"; replyId: string } | { status: "skipped"; reason: SkipReason | "invalid" };
+  | { status: "replied"; replyId: string }
+  | { status: "limit_reached"; replyId: string }
+  | { status: "skipped"; reason: SkipReason | "invalid" };
 
 export interface GuestReplyParams {
   data: GuestMessageSentData;
+  // The Inngest run id, recorded on every llm_call row of the run.
+  runId: string;
   step: StepTools;
   deps: GuestReplyDeps;
 }
 
 export async function runGuestReply({
   data,
+  runId,
   step,
   deps,
 }: GuestReplyParams): Promise<GuestReplyResult> {
@@ -89,6 +98,47 @@ export async function runGuestReply({
     return { status: "skipped", reason: checked.reason };
   }
 
+  // Before any model call: one reply of the monthly allowance per guest message (D8).
+  async function reserveReply(span: Span): Promise<ReserveResult> {
+    const reserved = await deps.store.reserveReply(data.message_id);
+    span.setAttribute("gca.quota_used", reserved.used);
+    span.setAttribute("gca.quota_included", reserved.included);
+    return reserved;
+  }
+  const reserved = await steppedSpan(
+    step,
+    "reserve",
+    traceAnchor,
+    "tenant_agent.reserve",
+    attributes,
+    reserveReply,
+  );
+  if (reserved.status === "limit_reached") {
+    // Both writes are idempotent per guest message (UNIQUE message_id, partial UNIQUE reply). The
+    // usage event is already released, so save_assistant_reply charges nothing.
+    async function saveLimitReply(): Promise<string> {
+      await deps.store.escalate(data.message_id, LIMIT_QUESTION_TEXT);
+      return deps.store.saveReply(data.message_id, LIMIT_REPLY_TEXT, {
+        messages: [],
+        model: null,
+        input_tokens: null,
+        output_tokens: null,
+        started_at: null,
+        finished_at: deps.now().toISOString(),
+        fallback: true,
+      });
+    }
+    const limitReplyId = await steppedSpan(
+      step,
+      "limit-reply",
+      traceAnchor,
+      "tenant_agent.limit_reply",
+      attributes,
+      saveLimitReply,
+    );
+    return { status: "limit_reached", replyId: limitReplyId };
+  }
+
   async function loadContext(): Promise<ReplyContext> {
     return deps.store.load();
   }
@@ -116,6 +166,8 @@ export async function runGuestReply({
         stepId,
         traceAnchor,
         attributes,
+        runId,
+        conversationId: data.conversation_id,
         deps: { store: deps.store, embedText: deps.embedText },
       });
     }
@@ -140,7 +192,23 @@ export async function runGuestReply({
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
     const toolChoice = round === MAX_TOOL_ROUNDS ? "none" : "auto";
     async function callModel(span: Span): Promise<GeneratedReply> {
-      const reply = await deps.generateReply(system, messages, { toolChoice });
+      const reply = await withLlmCallRecord(
+        {
+          conversationId: data.conversation_id,
+          runId,
+          purpose: "guest_reply",
+          model: REPLY_MODEL,
+        },
+        deps.store.recordLlmCall,
+        () => deps.generateReply(system, messages, { toolChoice }),
+        (result) => ({
+          model: result.model,
+          inputTokens: result.inputTokens,
+          outputTokens: result.outputTokens,
+          costUsd: result.costUsd,
+        }),
+        deps.now,
+      );
       span.setAttribute("braintrust.output", reply.text);
       return reply;
     }
@@ -227,12 +295,15 @@ export type GuestReplyFailureResult =
 // After every retry failed: one fixed reply, unless the guest wrote again or a reply exists. Chat
 // turned off is still answered: the guest is already waiting. When the question was already
 // escalated, the reply says the host was asked; onFailure is a fresh run, so the database tells.
+// The reservation is released first, always (also when a newer message skips the reply), so a
+// failed run never keeps a reply counted and the fallback is never charged.
 export async function handleGuestReplyFailure({
   data,
   step,
   deps,
 }: GuestReplyParams): Promise<GuestReplyFailureResult> {
   return step.run("save-fallback-reply", async (): Promise<GuestReplyFailureResult> => {
+    await deps.store.releaseReply(data.message_id);
     const checked = await deps.store.check(data.message_id);
     if (checked.outcome === "skip" && checked.reason !== "chat_off") {
       return { status: "skipped", reason: checked.reason };
@@ -264,26 +335,40 @@ function buildDeps(data: GuestMessageSentData): GuestReplyDeps {
   };
 }
 
+// One run per conversation at a time: two quick messages never race two replies. At most 5 runs
+// per tenant at a time, so one busy tenant cannot take all model capacity (D8 fairness).
+export const GUEST_REPLY_CONCURRENCY: [
+  { limit: number; key: string },
+  { limit: number; key: string },
+] = [
+  { limit: 1, key: "event.data.conversation_id" },
+  { limit: 5, key: "event.data.tenant_id" },
+];
+
 export const guestReplyFunction = inngest.createFunction(
   {
     id: "guest-reply",
     triggers: [{ event: GUEST_MESSAGE_SENT_EVENT }],
-    // One run per conversation at a time: two quick messages never race two replies.
-    concurrency: { limit: 1, key: "event.data.conversation_id" },
+    concurrency: GUEST_REPLY_CONCURRENCY,
     retries: 3,
-    onFailure: async ({ event, step }) => {
+    onFailure: async ({ event, step, runId }) => {
       const parsed = guestMessageSentDataSchema.safeParse(event.data.event.data);
       if (!parsed.success) {
         return { status: "skipped", reason: "invalid" } satisfies GuestReplyFailureResult;
       }
-      return handleGuestReplyFailure({ data: parsed.data, step, deps: buildDeps(parsed.data) });
+      return handleGuestReplyFailure({
+        data: parsed.data,
+        runId,
+        step,
+        deps: buildDeps(parsed.data),
+      });
     },
   },
-  async ({ event, step }) => {
+  async ({ event, step, runId }) => {
     const parsed = guestMessageSentDataSchema.safeParse(event.data);
     if (!parsed.success) {
       return { status: "skipped", reason: "invalid" } satisfies GuestReplyResult;
     }
-    return runGuestReply({ data: parsed.data, step, deps: buildDeps(parsed.data) });
+    return runGuestReply({ data: parsed.data, runId, step, deps: buildDeps(parsed.data) });
   },
 );
