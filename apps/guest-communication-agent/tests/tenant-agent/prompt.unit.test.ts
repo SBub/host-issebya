@@ -70,7 +70,14 @@ describe("buildSystemPrompt", () => {
   });
 
   it("gives unit-specific values only for this unit and escalates requests about other units", () => {
-    expect(prompt).toContain("Knowledge base entries may list several units.");
+    expect(prompt).toContain(
+      "call search_knowledge_base first, also when the guest asks about another unit",
+    );
+    expect(prompt).toContain("Search results may list several units.");
+    expect(prompt).toContain(
+      "After searching, give codes, passwords, parking spots and other unit-specific details only for this unit",
+    );
+    expect(prompt).not.toContain("This conversation is about the unit named in the facts.");
     expect(prompt).toContain("only for this unit");
     expect(prompt).toContain("Never give another unit's");
     expect(prompt).toContain("say you can only help with this unit and call escalate_to_host");

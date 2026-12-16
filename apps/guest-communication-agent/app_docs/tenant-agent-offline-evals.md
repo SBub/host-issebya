@@ -6,6 +6,7 @@
 [`specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md`](../../../specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md)
 [`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 [`specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md`](../../../specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md)
+[`specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md`](../../../specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md)
 
 ## Overview
 
