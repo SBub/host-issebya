@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config";
 
 // Only these keys reach the tests. A local apps/web/.env.development may feed the integration test;
 // without it the test reads the anon URL and key from `yarn supabase status -o env`, and skips
-// when local Supabase is not running. The service role key never reaches a test.
+// when local Supabase is not running. The service role key never reaches the test environment;
+// only tests/integration/fixture-tenant.ts reads it at run time from `yarn supabase status -o env`.
 const TEST_ENV_KEYS = [
   "NEXT_PUBLIC_SUPABASE_URL",
   "NEXT_PUBLIC_SUPABASE_ANON_KEY",

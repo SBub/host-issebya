@@ -1,14 +1,26 @@
 import { randomUUID } from "node:crypto";
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sendGuestMessage } from "@/lib/guest-messages";
-import { DEMO_SEED } from "./demo-seed";
-import { anonClient, localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
+import {
+  createFixtureTenant,
+  deleteFixture,
+  localServiceClient,
+  trackUser,
+  type FixtureTenant,
+} from "./fixture-tenant";
+import { localSupabase, loginWithOtp, type LocalSupabase } from "./local-supabase";
 
 const env = await localSupabase();
 if (!env) {
   console.warn(
     "Skipping guest message integration test: local Supabase is not running (yarn supabase start)",
+  );
+}
+const service = env ? await localServiceClient() : null;
+if (env && !service) {
+  console.warn(
+    "Skipping guest message integration test: no local service role key in yarn supabase status -o env",
   );
 }
 
@@ -17,17 +29,6 @@ const SILENCE_MS = 2_000;
 
 function freshEmail(role: string): string {
   return `${role}-${randomUUID()}@test.local`;
-}
-
-async function requireDemoSeed(stack: LocalSupabase): Promise<void> {
-  const seeded = await anonClient(stack).rpc("get_public_unit", {
-    unit_id: DEMO_SEED.chatUnitId,
-  });
-  if (seeded.error || !Array.isArray(seeded.data) || seeded.data.length === 0) {
-    throw new Error(
-      "The demo seed is missing: run yarn supabase db reset to load supabase/seed.sql",
-    );
-  }
 }
 
 async function waitFor(check: () => boolean, timeoutMs: number): Promise<boolean> {
@@ -72,15 +73,44 @@ async function subscribeToInserts(
   });
 }
 
-describe.skipIf(!env)("guest messages against local Supabase", () => {
+describe.skipIf(!env || !service)("guest messages against local Supabase", () => {
+  // The guests chat on a fresh pro fixture tenant, never on the seeded Sea View unit. Every user
+  // and tenant this file creates is deleted in afterAll (guests, conversations and messages
+  // cascade).
+  let fixture: FixtureTenant;
+  const createdUsers: string[] = [];
+  const createdTenants: string[] = [];
+
+  beforeAll(async () => {
+    if (!env || !service) return;
+    fixture = await createFixtureTenant(service, env);
+    createdTenants.push(fixture.tenantId);
+    createdUsers.push(fixture.host.userId);
+  });
+
+  afterAll(async () => {
+    if (!service) return;
+    const leftovers = await deleteFixture(service, {
+      tenantIds: createdTenants,
+      userIds: createdUsers,
+    });
+    expect(leftovers).toEqual({ guest: 0, conversation: 0, message: 0, tenant: 0 });
+  });
+
+  // Logs a fresh user in and records it for deletion.
+  async function freshLogin(stack: LocalSupabase, role: string): Promise<SupabaseClient> {
+    const client = await loginWithOtp(stack, freshEmail(role));
+    createdUsers.push(await trackUser(client));
+    return client;
+  }
+
   it("saves a message once per client id and keeps other guests out, also on Realtime", async () => {
     if (!env) return;
-    await requireDemoSeed(env);
 
-    const guest1 = await loginWithOtp(env, freshEmail("guest-msg-1"));
+    const guest1 = await freshLogin(env, "guest-msg-1");
     expect((await guest1.rpc("ensure_guest", { name: null })).error).toBeNull();
     const conversation = await guest1.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.chatUnitId,
+      property_unit_id: fixture.unitId,
     });
     expect(conversation.error).toBeNull();
     const conversationId = conversation.data?.id as string;
@@ -126,7 +156,7 @@ describe.skipIf(!env)("guest messages against local Supabase", () => {
     expect(both.data).toHaveLength(2);
 
     // Guest 2 cannot read or write guest 1's conversation.
-    const guest2 = await loginWithOtp(env, freshEmail("guest-msg-2"));
+    const guest2 = await freshLogin(env, "guest-msg-2");
     expect((await guest2.rpc("ensure_guest", { name: null })).error).toBeNull();
     const foreign = await guest2.from("message").select("id").eq("conversation_id", conversationId);
     expect(foreign.error).toBeNull();

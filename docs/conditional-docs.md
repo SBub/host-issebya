@@ -104,6 +104,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
     - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
     - When a live refresh removes or keeps an inbox card (`mergeInboxCards`, drafts)
+- `apps/web/app_docs/integration-test-fixture.md`
+  - Conditions:
+    - When writing an integration test that signs up users or creates guests, conversations or messages
+    - When changing `tests/integration/fixture-tenant.ts` or the service role exception for tests
+    - When a test run changes the local database hashes
 
 ## apps/guest-communication-agent
 

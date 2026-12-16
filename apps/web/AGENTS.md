@@ -24,7 +24,14 @@
 - Integration tests (`tests/**/*.integration.test.ts`) run only against a local Supabase
   (`127.0.0.1` or `localhost`) and must skip when it is not running. They read the anon URL and
   key from `yarn supabase status -o env` (or `apps/web/.env.development`), never the service
-  role key.
+  role key. The single exception is `tests/integration/fixture-tenant.ts`: test-only and
+  local-only, it reads the key from `yarn supabase status -o env`, refuses a non-local URL, is used
+  only to create fixture tenants and to delete them and the users a test created, and is never
+  imported from `src/`.
+- Every integration test that creates users, guests, conversations or messages chats on a fixture
+  tenant (`createFixtureTenant`), never on a seeded unit, records every user and tenant it creates,
+  and deletes them in `afterAll` with `deleteFixture`, asserting no leftovers. A seeded user never
+  calls `ensure_guest` or `ensure_conversation`.
 - Import from `src` with the `@/` alias only (`@/lib/...`, `@/app/...`), never `./` or `../`. Lint
   enforces it under `src/` (`apps/web/eslint.config.mjs`). This also applies to `vi.mock` and
   `await import` specifiers in unit tests, which lint does not check.
