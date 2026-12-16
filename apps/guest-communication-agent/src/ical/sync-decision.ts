@@ -36,6 +36,8 @@ export type SyncDecision =
       events: ParsedEvent[];
       etag: string | null;
       contentHash: string;
+      // Events that could not be read: their previous rows are kept.
+      keepUids: string[];
       // The fencing token: the apply is refused when the feed was applied since this read.
       syncVersion: number;
     };
@@ -77,6 +79,7 @@ export function decideSync({
   }
   if (
     parsed.events.length === 0 &&
+    parsed.invalidUids.length === 0 &&
     feed.hasBlockedDates &&
     feed.consecutiveEmpty + 1 < EMPTY_APPLY_AFTER
   ) {
@@ -87,6 +90,7 @@ export function decideSync({
     events: parsed.events,
     etag: fetched.etag,
     contentHash: bodyHash,
+    keepUids: parsed.invalidUids,
     syncVersion: feed.syncVersion,
   };
 }

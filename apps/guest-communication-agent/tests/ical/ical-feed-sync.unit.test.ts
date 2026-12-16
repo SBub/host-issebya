@@ -21,6 +21,7 @@ const feed: FeedForSync = {
   consecutiveFailures: 1,
   consecutiveEmpty: 0,
   timeZone: "Europe/Lisbon",
+  checkInTime: null,
   hasBlockedDates: true,
   syncVersion: 3,
 };
@@ -33,6 +34,29 @@ const CALENDAR = [
   "DTSTART;VALUE=DATE:20270102",
   "DTEND;VALUE=DATE:20270105",
   "SUMMARY:Reserved",
+  "END:VEVENT",
+  "END:VCALENDAR",
+].join("\r\n");
+// One event of each skip kind next to a readable one.
+const MIXED = [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "BEGIN:VEVENT",
+  "UID:u1@airbnb.com",
+  "DTSTART;VALUE=DATE:20270102",
+  "DTEND;VALUE=DATE:20270105",
+  "END:VEVENT",
+  "BEGIN:VEVENT",
+  "UID:bad@airbnb.com",
+  "DTSTART;VALUE=DATE:20271345",
+  "END:VEVENT",
+  "BEGIN:VEVENT",
+  "UID:cancelled@airbnb.com",
+  "STATUS:CANCELLED",
+  "DTSTART;VALUE=DATE:20270110",
+  "END:VEVENT",
+  "BEGIN:VEVENT",
+  "DTSTART;VALUE=DATE:20270120",
   "END:VEVENT",
   "END:VCALENDAR",
 ].join("\r\n");
@@ -83,14 +107,37 @@ describe("runFeedSync", () => {
       '"e2"',
       contentHash(CALENDAR),
       3,
+      [],
     );
     expect(writes(deps)).toEqual({ sync: 1, unchanged: 0, hold: 0, failure: 0 });
     expect(steps).toEqual(["fetch-and-parse", "record-apply"]);
     expect(lines).toEqual([
       expect.stringMatching(
-        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0$/,
+        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0 invalid=0 cancelled=0 no_uid=0$/,
       ),
     ]);
+  });
+
+  it("keeps the UIDs of unreadable events and logs every skip count", async () => {
+    const { deps, lines } = fakeDeps({ kind: "ok", body: MIXED, etag: '"e2"' });
+    await runFeedSync(FEED_ID, deps);
+    expect(deps.syncBlockedDates).toHaveBeenCalledWith(
+      FEED_ID,
+      [{ uid: "u1@airbnb.com", start: "2027-01-02", end: "2027-01-05" }],
+      '"e2"',
+      contentHash(MIXED),
+      3,
+      ["bad@airbnb.com"],
+    );
+    expect(lines).toEqual([
+      expect.stringMatching(
+        / apply events=1 recurring_ignored=0 old_ignored=0 invalid=1 cancelled=1 no_uid=1$/,
+      ),
+    ]);
+    for (const line of lines) {
+      expect(line).not.toContain("secret-token");
+      expect(line).not.toContain("/calendar/");
+    }
   });
 
   it("reports a stale apply without failing", async () => {
@@ -119,6 +166,7 @@ describe("runFeedSync", () => {
       FEED_ID,
       "The calendar could not be reached.",
       30,
+      3,
     );
     expect(writes(deps)).toEqual({ sync: 0, unchanged: 0, hold: 0, failure: 1 });
   });
@@ -130,6 +178,7 @@ describe("runFeedSync", () => {
       FEED_ID,
       "The calendar file could not be read.",
       30,
+      3,
     );
     expect(writes(deps)).toEqual({ sync: 0, unchanged: 0, hold: 0, failure: 1 });
   });
@@ -137,7 +186,7 @@ describe("runFeedSync", () => {
   it("marks a 304 unchanged only", async () => {
     const { deps } = fakeDeps({ kind: "not_modified" });
     await runFeedSync(FEED_ID, deps);
-    expect(deps.markIcalUnchanged).toHaveBeenCalledWith(FEED_ID);
+    expect(deps.markIcalUnchanged).toHaveBeenCalledWith(FEED_ID, 3);
     expect(writes(deps)).toEqual({ sync: 0, unchanged: 1, hold: 0, failure: 0 });
   });
 
@@ -155,6 +204,7 @@ describe("runFeedSync", () => {
   it("holds a suspicious empty fetch, applies it the third time", async () => {
     const held = fakeDeps({ kind: "ok", body: EMPTY, etag: null });
     await runFeedSync(FEED_ID, held.deps);
+    expect(held.deps.recordIcalEmptyHold).toHaveBeenCalledWith(FEED_ID, 3);
     expect(writes(held.deps)).toEqual({ sync: 0, unchanged: 0, hold: 1, failure: 0 });
 
     const third = fakeDeps(
@@ -168,6 +218,7 @@ describe("runFeedSync", () => {
       null,
       contentHash(EMPTY),
       3,
+      [],
     );
     expect(writes(third.deps)).toEqual({ sync: 1, unchanged: 0, hold: 0, failure: 0 });
   });
@@ -224,6 +275,7 @@ describe("runFeedSyncFailure", () => {
       FEED_ID,
       "The calendar could not be synced.",
       30,
+      3,
     );
     expect(writes(deps)).toEqual({ sync: 0, unchanged: 0, hold: 0, failure: 1 });
     expect(deps.fetch).not.toHaveBeenCalled();

@@ -20,6 +20,8 @@ export interface FeedForSync {
   consecutiveFailures: number;
   consecutiveEmpty: number;
   timeZone: string;
+  // Postgres time text ("15:00:00"), null when the unit has none.
+  checkInTime: string | null;
   hasBlockedDates: boolean;
   syncVersion: number;
 }
@@ -61,7 +63,7 @@ export async function loadFeedForSync(feedId: string): Promise<FeedForSync | nul
 
   const { data: unit, error: unitError } = await client
     .from("property_unit")
-    .select("property_id")
+    .select("property_id, check_in_time")
     .eq("tenant_id", feed.tenant_id)
     .eq("id", feed.property_unit_id)
     .maybeSingle();
@@ -103,6 +105,7 @@ export async function loadFeedForSync(feedId: string): Promise<FeedForSync | nul
     consecutiveFailures: feed.consecutive_failures as number,
     consecutiveEmpty: feed.consecutive_empty as number,
     timeZone: property.timezone as string,
+    checkInTime: (unit.check_in_time as string | null) ?? null,
     hasBlockedDates: (blocked ?? []).length > 0,
     syncVersion: Number(feed.sync_version),
   };
@@ -115,6 +118,7 @@ export async function syncBlockedDates(
   etag: string | null,
   contentHash: string,
   expectedVersion: number,
+  keepUids: string[],
 ): Promise<"applied" | "stale" | "gone"> {
   const { data, error } = await createAdminClient().rpc("sync_blocked_dates", {
     feed_id: feedId,
@@ -122,6 +126,7 @@ export async function syncBlockedDates(
     etag,
     content_hash: contentHash,
     expected_version: expectedVersion,
+    keep_uids: keepUids,
   });
   if (error) {
     fail("sync_blocked_dates", error);
@@ -133,15 +138,22 @@ export async function syncBlockedDates(
   return row.status === "stale" ? "stale" : "applied";
 }
 
-export async function markIcalUnchanged(feedId: string): Promise<void> {
-  const { error } = await createAdminClient().rpc("mark_ical_unchanged", { feed_id: feedId });
+// The three health writes below write nothing when sync_version moved since expectedVersion.
+export async function markIcalUnchanged(feedId: string, expectedVersion: number): Promise<void> {
+  const { error } = await createAdminClient().rpc("mark_ical_unchanged", {
+    feed_id: feedId,
+    expected_version: expectedVersion,
+  });
   if (error) {
     fail("mark_ical_unchanged", error);
   }
 }
 
-export async function recordIcalEmptyHold(feedId: string): Promise<void> {
-  const { error } = await createAdminClient().rpc("record_ical_empty_hold", { feed_id: feedId });
+export async function recordIcalEmptyHold(feedId: string, expectedVersion: number): Promise<void> {
+  const { error } = await createAdminClient().rpc("record_ical_empty_hold", {
+    feed_id: feedId,
+    expected_version: expectedVersion,
+  });
   if (error) {
     fail("record_ical_empty_hold", error);
   }
@@ -151,11 +163,13 @@ export async function recordIcalFetchFailure(
   feedId: string,
   message: string,
   retryInMinutes: number,
+  expectedVersion: number,
 ): Promise<void> {
   const { error } = await createAdminClient().rpc("record_ical_fetch_failure", {
     feed_id: feedId,
     error: message,
     retry_in_minutes: retryInMinutes,
+    expected_version: expectedVersion,
   });
   if (error) {
     fail("record_ical_fetch_failure", error);

@@ -1,9 +1,10 @@
 -- public.sync_blocked_dates (issue #94, D7): one fetch of one feed applied in one transaction.
 -- Idempotent, deletes UIDs missing from the fetch, updates changed dates in place, never touches
 -- another feed, resets the feed's health, rolls back entirely on a bad range, refuses an apply
--- whose expected_version is not the feed's sync_version (issue #110). Service role only.
+-- whose expected_version is not the feed's sync_version (issue #110), keeps the rows of keep_uids
+-- and warns the host (issue #117). Service role only.
 begin;
-select plan(25);
+select plan(35);
 select tests.seed_two_tenants();
 
 update public.ical_feed
@@ -192,6 +193,101 @@ select results_eq(
     where id = '00000000-0000-0000-0009-00000000000a'$$,
   $$values ('"etag-new"'::text, 'hash-new'::text, 6::bigint)$$,
   'after the stale apply the feed keeps the etag, hash and version of the first apply'
+);
+
+-- keep_uids (issue #117): the rows of events that could not be read are kept -----------------
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-1","start":"2030-10-01","end":"2030-10-04"},
+        {"uid":"uid-2","start":"2030-10-10","end":"2030-10-12"}]'::jsonb,
+      '"etag-7"', 'hash-7', 6)$$,
+  $$values ('applied'::text, 2, 1)$$,
+  'uid-1 and uid-2 are applied'
+);
+reset role;
+update public.blocked_date set updated_at = '2001-01-01'
+  where ical_feed_id = '00000000-0000-0000-0009-00000000000a';
+update public.ical_feed set consecutive_failures = 2
+  where id = '00000000-0000-0000-0009-00000000000a';
+
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-2","start":"2030-10-11","end":"2030-10-13"}]'::jsonb,
+      '"etag-8"', 'hash-8', 7, '{uid-1}')$$,
+  $$values ('applied'::text, 1, 0)$$,
+  'an apply with uid-1 in keep_uids updates uid-2 and deletes nothing'
+);
+reset role;
+select results_eq(
+  $$select ical_uid, start_date, end_date, updated_at = '2001-01-01'::timestamptz
+    from public.blocked_date
+    where ical_feed_id = '00000000-0000-0000-0009-00000000000a' order by ical_uid$$,
+  $$values ('uid-1', '2030-10-01'::date, '2030-10-04'::date, true),
+           ('uid-2', '2030-10-11'::date, '2030-10-13'::date, false)$$,
+  'uid-1 keeps its row untouched, uid-2 is updated'
+);
+select results_eq(
+  $$select last_error, consecutive_failures, etag, content_hash, sync_version
+    from public.ical_feed where id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$values ('Some events in this calendar could not be read; their previous dates are kept.'::text,
+    0, null::text, null::text, 8::bigint)$$,
+  'with kept UIDs the feed warns, is not a failure, stores no etag or hash and moves the version'
+);
+
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-1","start":"2030-11-01","end":"2030-11-04"},
+        {"uid":"uid-2","start":"2030-10-11","end":"2030-10-13"}]'::jsonb,
+      null, 'hash-9', 8, '{uid-1}')$$,
+  $$values ('applied'::text, 0, 0)$$,
+  'a UID in keep_uids that is also in events is not upserted'
+);
+reset role;
+select results_eq(
+  $$select start_date, end_date from public.blocked_date
+    where ical_feed_id = '00000000-0000-0000-0009-00000000000a' and ical_uid = 'uid-1'$$,
+  $$values ('2030-10-01'::date, '2030-10-04'::date)$$,
+  'uid-1 keeps its previous dates'
+);
+
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a', '[]'::jsonb, null, 'hash-x', 8, '{uid-1}')$$,
+  $$values ('stale'::text, 0, 0)$$,
+  'a stale apply with keep_uids is refused'
+);
+reset role;
+select results_eq(
+  $$select f.sync_version, (select count(*)::int from public.blocked_date b
+      where b.ical_feed_id = f.id)
+    from public.ical_feed f where f.id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$values (9::bigint, 2)$$,
+  'the stale apply with keep_uids wrote nothing'
+);
+
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-2","start":"2030-10-11","end":"2030-10-13"}]'::jsonb,
+      '"etag-10"', 'hash-10', 9)$$,
+  $$values ('applied'::text, 0, 1)$$,
+  'an apply without keep_uids deletes uid-1'
+);
+reset role;
+select results_eq(
+  $$select f.last_error, f.etag, f.content_hash, array(select b.ical_uid from public.blocked_date b
+      where b.ical_feed_id = f.id)
+    from public.ical_feed f where f.id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$values (null::text, '"etag-10"'::text, 'hash-10'::text, array['uid-2'])$$,
+  'once the feed is readable the warning is cleared and the etag and hash are stored'
 );
 
 select results_eq(
