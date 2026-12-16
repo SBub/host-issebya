@@ -7,6 +7,8 @@ import { addDays, isIsoDate, localDate } from "@/lib/local-date";
 const MAX_EVENTS = 5000;
 const OLD_EVENT_DAYS = 30;
 const PARSE_ERROR = "The calendar file could not be read.";
+// Used when the unit has no check_in_time.
+const DEFAULT_CHECK_IN_SECONDS = 15 * 3600;
 
 export interface ParsedEvent {
   uid: string;
@@ -23,7 +25,9 @@ export interface SkipCounts {
 }
 
 export type ParseResult =
-  | { ok: true; events: ParsedEvent[]; skipped: SkipCounts }
+  // invalidUids: UIDs of events counted invalid (and not valid elsewhere in the file), whose
+  // previous rows the sync keeps.
+  | { ok: true; events: ParsedEvent[]; skipped: SkipCounts; invalidUids: string[] }
   | { ok: false; message: typeof PARSE_ERROR };
 
 type IcalTime = InstanceType<typeof ICAL.Time>;
@@ -129,24 +133,39 @@ function toUnitDate(
   return instant === null ? wallDate(time) : localDate(instant, timeZone);
 }
 
-// The exclusive end date in the unit's timezone. A DATE-TIME end later than the unit's local
-// midnight rounds up to the next day: the day it ends on is still busy. A DATE end is unchanged.
+// "15:00:00" (Postgres time) to seconds of day; null or unreadable falls back to 15:00.
+function checkInSecondsOf(checkInTime: string | null): number {
+  const parts = (checkInTime ?? "").split(":");
+  if (parts.length < 2 || parts.length > 3 || !parts.every((part) => /^\d{2}$/.test(part))) {
+    return DEFAULT_CHECK_IN_SECONDS;
+  }
+  const [hours, minutes, seconds = 0] = parts.map(Number) as [number, number, number?];
+  if (hours > 23 || minutes > 59 || seconds > 59) {
+    return DEFAULT_CHECK_IN_SECONDS;
+  }
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
+// The exclusive end date in the unit's timezone. Blocked dates are nights with an exclusive end,
+// so the check-out day stays free for the next arrival unless the DATE-TIME end is later than the
+// unit's check-in time; only then does it round up to the next day. A DATE end is unchanged.
 function toUnitEnd(
   time: IcalTime,
   tzid: string | null,
   zones: Map<string, IcalTimezone>,
   timeZone: string,
+  checkInSeconds: number,
 ): string {
   const date = toUnitDate(time, tzid, zones, timeZone);
   if (time.isDate) {
     return date;
   }
   const instant = toUnitInstant(time, tzid, zones);
-  const pastMidnight =
+  const secondsOfDay =
     instant === null
-      ? time.hour !== 0 || time.minute !== 0 || time.second !== 0
-      : (((instant + zoneOffsetMs(instant, timeZone)) % DAY_MS) + DAY_MS) % DAY_MS !== 0;
-  return pastMidnight ? addDays(date, 1) : date;
+      ? time.hour * 3600 + time.minute * 60 + time.second
+      : ((((instant + zoneOffsetMs(instant, timeZone)) % DAY_MS) + DAY_MS) % DAY_MS) / 1000;
+  return secondsOfDay > checkInSeconds ? addDays(date, 1) : date;
 }
 
 const WALL_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
@@ -211,7 +230,7 @@ function fileZones(root: IcalComponent): Map<string, IcalTimezone> {
 
 export function parseFeed(
   text: string,
-  { timeZone, today }: { timeZone: string; today: string },
+  { timeZone, today, checkInTime }: { timeZone: string; today: string; checkInTime: string | null },
 ): ParseResult {
   let root: IcalComponent;
   try {
@@ -233,8 +252,17 @@ export function parseFeed(
   const oldBefore = addDays(today, -OLD_EVENT_DAYS);
   const skipped: SkipCounts = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
   const byUid = new Map<string, ParsedEvent>();
+  const invalid = new Set<string>();
+  const checkInSeconds = checkInSecondsOf(checkInTime);
 
   for (const event of vevents) {
+    let uid: string | null = null;
+    const countInvalid = () => {
+      skipped.invalid += 1;
+      if (uid !== null) {
+        invalid.add(uid);
+      }
+    };
     try {
       if (event.hasProperty("rrule") || event.hasProperty("recurrence-id")) {
         skipped.recurring += 1;
@@ -246,14 +274,15 @@ export function parseFeed(
         continue;
       }
       const uidValue = event.getFirstPropertyValue("uid");
-      const uid = typeof uidValue === "string" ? uidValue.trim() : "";
-      if (uid.length === 0 || uid.length > 1000) {
+      const uidText = typeof uidValue === "string" ? uidValue.trim() : "";
+      if (uidText.length === 0 || uidText.length > 1000) {
         skipped.noUid += 1;
         continue;
       }
+      uid = uidText;
       const dtstart = propertyTime(event, "dtstart");
       if (!dtstart) {
-        skipped.invalid += 1;
+        countInvalid();
         continue;
       }
       const start = toUnitDate(dtstart.time, dtstart.tzid, zones, timeZone);
@@ -262,20 +291,20 @@ export function parseFeed(
       const dtend = propertyTime(event, "dtend");
       const duration = event.getFirstPropertyValue("duration");
       if (!dtend && event.hasProperty("dtend")) {
-        skipped.invalid += 1;
+        countInvalid();
         continue;
       }
       if (dtend) {
-        end = toUnitEnd(dtend.time, dtend.tzid, zones, timeZone);
+        end = toUnitEnd(dtend.time, dtend.tzid, zones, timeZone, checkInSeconds);
       } else if (duration instanceof ICAL.Duration) {
         const endTime = dtstart.time.clone();
         endTime.addDuration(duration);
-        end = toUnitEnd(endTime, dtstart.tzid, zones, timeZone);
+        end = toUnitEnd(endTime, dtstart.tzid, zones, timeZone, checkInSeconds);
       } else {
         end = addDays(start, 1);
       }
       if (!isIsoDate(start) || !isIsoDate(end)) {
-        skipped.invalid += 1;
+        countInvalid();
         continue;
       }
       if (end <= start) {
@@ -286,12 +315,14 @@ export function parseFeed(
         continue;
       }
       // Duplicate UIDs: the last one wins.
-      byUid.delete(uid);
-      byUid.set(uid, { uid, start, end });
+      byUid.delete(uidText);
+      byUid.set(uidText, { uid: uidText, start, end });
     } catch {
-      skipped.invalid += 1;
+      countInvalid();
     }
   }
 
-  return { ok: true, events: [...byUid.values()], skipped };
+  // A valid duplicate of an invalid event wins: its dates are applied, not kept.
+  const invalidUids = [...invalid].filter((uid) => !byUid.has(uid));
+  return { ok: true, events: [...byUid.values()], skipped, invalidUids };
 }

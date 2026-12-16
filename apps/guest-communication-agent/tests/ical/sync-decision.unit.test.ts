@@ -20,8 +20,8 @@ const feed: FeedSyncState = {
 const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
 const ok: FetchResult = { kind: "ok", body: "BEGIN:VCALENDAR", etag: '"e2"' };
 const event = { uid: "u1", start: "2027-01-01", end: "2027-01-03" };
-const parsedEvents: ParseResult = { ok: true, events: [event], skipped: NONE };
-const parsedEmpty: ParseResult = { ok: true, events: [], skipped: NONE };
+const parsedEvents: ParseResult = { ok: true, events: [event], skipped: NONE, invalidUids: [] };
+const parsedEmpty: ParseResult = { ok: true, events: [], skipped: NONE, invalidUids: [] };
 
 describe("failureBackoffMinutes", () => {
   it("backs off 15 min, 30 min, 1 h, then doubles up to 6 h", () => {
@@ -95,6 +95,7 @@ describe("decideSync", () => {
       events: [],
       etag: '"e2"',
       contentHash: "h",
+      keepUids: [],
       syncVersion: 7,
     });
   });
@@ -123,7 +124,37 @@ describe("decideSync", () => {
       events: [event],
       etag: '"e2"',
       contentHash: "h",
+      keepUids: [],
       syncVersion: 7,
     });
+  });
+
+  it("applies with keepUids when events could not be read", () => {
+    expect(
+      decideSync({
+        feed,
+        fetched: ok,
+        hash: "h",
+        parsed: { ...parsedEvents, skipped: { ...NONE, invalid: 1 }, invalidUids: ["bad"] },
+      }),
+    ).toEqual({
+      action: "apply",
+      events: [event],
+      etag: '"e2"',
+      contentHash: "h",
+      keepUids: ["bad"],
+      syncVersion: 7,
+    });
+  });
+
+  it("applies an all-invalid fetch of a feed with dates instead of holding it as empty", () => {
+    expect(
+      decideSync({
+        feed,
+        fetched: ok,
+        hash: "h",
+        parsed: { ...parsedEmpty, skipped: { ...NONE, invalid: 1 }, invalidUids: ["bad"] },
+      }),
+    ).toMatchObject({ action: "apply", events: [], keepUids: ["bad"] });
   });
 });

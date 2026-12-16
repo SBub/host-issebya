@@ -9,7 +9,7 @@ function fixture(name: string): string {
   return readFileSync(path.join(__dirname, "fixtures", name), "utf8");
 }
 
-const LISBON = { timeZone: "Europe/Lisbon", today: "2026-12-16" };
+const LISBON = { timeZone: "Europe/Lisbon", today: "2026-12-16", checkInTime: null };
 const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
 
 function parseOk(name: string, options = LISBON) {
@@ -41,27 +41,29 @@ describe("parseFeed", () => {
 
   it("converts date-times with a TZID (file VTIMEZONE or IANA) and floating times", () => {
     const result = parseOk("date-time-tzid.ics");
-    // Every end has a time of day after local midnight, so it rounds up to the next day.
+    // An end rounds up to the next day only when it is later than check-in (15:00 by default).
     expect(result.events).toEqual([
-      // Ends 00:30 on the 12th: the 12th is busy.
-      { uid: "tzid-custom", start: "2027-07-10", end: "2027-07-13" },
-      // 20:00 in New York is 01:00 the next day in Lisbon; 11:00 on the 3rd is 16:00 there.
+      // Ends 00:30 on the 12th: the 12th is free from check-in.
+      { uid: "tzid-custom", start: "2027-07-10", end: "2027-07-12" },
+      // 20:00 in New York is 01:00 the next day in Lisbon; 11:00 on the 3rd is 16:00 there, later
+      // than check-in, so the 3rd is busy.
       { uid: "tzid-iana", start: "2027-03-02", end: "2027-03-04" },
-      { uid: "floating", start: "2027-04-01", end: "2027-04-03" },
+      // Ends 10:00 on the 2nd: the 2nd is free.
+      { uid: "floating", start: "2027-04-01", end: "2027-04-02" },
     ]);
   });
 
   it("converts UTC date-times to the unit's timezone", () => {
-    // 10:00Z on the 3rd is after midnight in both zones, so the 3rd is busy.
+    // 10:00Z on the 3rd is 11:00 in Lisbon and 10:00 in UTC, before check-in in both zones.
     expect(parseOk("date-time-utc.ics").events).toEqual([
-      { uid: "utc-1", start: "2027-08-02", end: "2027-08-04" },
+      { uid: "utc-1", start: "2027-08-02", end: "2027-08-03" },
     ]);
-    expect(parseOk("date-time-utc.ics", { timeZone: "UTC", today: "2026-12-16" }).events).toEqual([
-      { uid: "utc-1", start: "2027-08-01", end: "2027-08-04" },
+    expect(parseOk("date-time-utc.ics", { ...LISBON, timeZone: "UTC" }).events).toEqual([
+      { uid: "utc-1", start: "2027-08-01", end: "2027-08-03" },
     ]);
   });
 
-  it("rounds a date-time end after midnight up to the next day", () => {
+  it("rounds a date-time end up only when it is later than the check-in time", () => {
     const calendar = (start: string, end: string) =>
       [
         "BEGIN:VCALENDAR",
@@ -73,26 +75,40 @@ describe("parseFeed", () => {
         "END:VEVENT",
         "END:VCALENDAR",
       ].join("\r\n");
-    const events = (text: string, timeZone = "Europe/Lisbon") => {
-      const result = parseFeed(text, { timeZone, today: "2026-12-16" });
+    const events = (
+      text: string,
+      timeZone = "Europe/Lisbon",
+      checkInTime: string | null = null,
+    ) => {
+      const result = parseFeed(text, { timeZone, today: "2026-12-16", checkInTime });
       return result.ok ? result.events : null;
     };
-    expect(
+    const lisbon = (end: string, checkInTime: string | null = null) =>
       events(
-        calendar(";TZID=Europe/Lisbon:20270110T150000", ";TZID=Europe/Lisbon:20270112T180000"),
-      ),
-    ).toEqual([{ uid: "dt", start: "2027-01-10", end: "2027-01-13" }]);
-    expect(
-      events(
-        calendar(";TZID=Europe/Lisbon:20270110T150000", ";TZID=Europe/Lisbon:20270112T000000"),
-      ),
-    ).toEqual([{ uid: "dt", start: "2027-01-10", end: "2027-01-12" }]);
-    // Lisbon is UTC+0 in winter: midnight UTC is local midnight.
-    expect(events(calendar(":20270110T150000Z", ":20270112T000000Z"))).toEqual([
+        calendar(";TZID=Europe/Lisbon:20270110T160000", `;TZID=Europe/Lisbon:${end}`),
+        "Europe/Lisbon",
+        checkInTime,
+      );
+    // A morning check-out leaves the 12th free for the next arrival.
+    expect(lisbon("20270112T110000")).toEqual([
       { uid: "dt", start: "2027-01-10", end: "2027-01-12" },
     ]);
-    // Berlin is UTC+1 in winter: midnight UTC is 01:00 local.
-    expect(events(calendar(":20270110T150000Z", ":20270112T000000Z"), "Europe/Berlin")).toEqual([
+    // Exactly the check-in time (15:00 when the unit has none).
+    expect(lisbon("20270112T150000")).toEqual([
+      { uid: "dt", start: "2027-01-10", end: "2027-01-12" },
+    ]);
+    expect(lisbon("20270112T180000")).toEqual([
+      { uid: "dt", start: "2027-01-10", end: "2027-01-13" },
+    ]);
+    expect(lisbon("20270112T000000")).toEqual([
+      { uid: "dt", start: "2027-01-10", end: "2027-01-12" },
+    ]);
+    // The unit's own check-in time: 11:00 is later than 10:00.
+    expect(lisbon("20270112T110000", "10:00:00")).toEqual([
+      { uid: "dt", start: "2027-01-10", end: "2027-01-13" },
+    ]);
+    // Berlin is UTC+1 in winter: 15:00 UTC is 16:00 local.
+    expect(events(calendar(":20270110T150000Z", ":20270112T150000Z"), "Europe/Berlin")).toEqual([
       { uid: "dt", start: "2027-01-10", end: "2027-01-13" },
     ]);
   });
@@ -122,6 +138,30 @@ describe("parseFeed", () => {
       ok: true,
       events: [{ uid: "good", start: "2027-01-10", end: "2027-01-12" }],
       skipped: { ...NONE, invalid: 2 },
+      invalidUids: ["bad-start", "bad-end"],
+    });
+  });
+
+  it("does not report an invalid UID that also has a valid event", () => {
+    const text = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:dup",
+      "DTSTART;VALUE=DATE:20271345",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:dup",
+      "DTSTART;VALUE=DATE:20270110",
+      "DTEND;VALUE=DATE:20270112",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    expect(parseFeed(text, LISBON)).toEqual({
+      ok: true,
+      events: [{ uid: "dup", start: "2027-01-10", end: "2027-01-12" }],
+      skipped: { ...NONE, invalid: 1 },
+      invalidUids: [],
     });
   });
 
@@ -172,7 +212,12 @@ describe("parseFeed", () => {
   });
 
   it("reads a calendar without events as empty", () => {
-    expect(parseOk("empty.ics")).toEqual({ ok: true, events: [], skipped: NONE });
+    expect(parseOk("empty.ics")).toEqual({
+      ok: true,
+      events: [],
+      skipped: NONE,
+      invalidUids: [],
+    });
   });
 
   it("refuses a file that is not iCalendar", () => {

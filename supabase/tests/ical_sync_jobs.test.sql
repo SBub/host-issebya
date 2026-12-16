@@ -1,8 +1,9 @@
 -- The iCal sync job's service role functions (issue #94, D7): claim_due_ical_feeds,
 -- record_ical_fetch_failure (backoff and the daily failing-feed email), record_ical_empty_hold,
--- mark_ical_unchanged and outbox_ical_feed_failing_email. None is open to members or anon.
+-- mark_ical_unchanged and outbox_ical_feed_failing_email. The three health writes are fenced by
+-- sync_version (issue #117). None is open to members or anon.
 begin;
-select plan(28);
+select plan(33);
 select tests.seed_two_tenants();
 
 -- claim_due_ical_feeds -----------------------------------------------------------------------
@@ -54,7 +55,7 @@ update public.ical_feed set last_success_at = now() - interval '1 hour',
 set local role service_role;
 select is(
   public.record_ical_fetch_failure(
-    '00000000-0000-0000-0009-00000000000a', 'The calendar answered with HTTP 500.', 30),
+    '00000000-0000-0000-0009-00000000000a', 'The calendar answered with HTTP 500.', 30, 0),
   false,
   'a failure with a recent success queues no email'
 );
@@ -82,13 +83,13 @@ update public.ical_feed set last_success_at = now() - interval '25 hours'
 set local role service_role;
 select is(
   public.record_ical_fetch_failure(
-    '00000000-0000-0000-0009-00000000000a', 'The calendar could not be reached.', 9999),
+    '00000000-0000-0000-0009-00000000000a', 'The calendar could not be reached.', 9999, 0),
   true,
   'a failure 25 hours after the last success queues the email'
 );
 select is(
   public.record_ical_fetch_failure(
-    '00000000-0000-0000-0009-00000000000a', 'The calendar could not be reached.', 0),
+    '00000000-0000-0000-0009-00000000000a', 'The calendar could not be reached.', 0, 0),
   false,
   'a second failure the same day queues nothing more'
 );
@@ -115,13 +116,13 @@ update public.ical_feed set created_at = now() - interval '25 hours', last_succe
 set local role service_role;
 select is(
   public.record_ical_fetch_failure(
-    '00000000-0000-0000-0009-00000000000b', 'The calendar file could not be read.', 15),
+    '00000000-0000-0000-0009-00000000000b', 'The calendar file could not be read.', 15, 0),
   true,
   'a never synced feed created 25 hours ago queues the email'
 );
 select is(
   public.record_ical_fetch_failure(
-    '00000000-0000-0000-0009-0000000000ff', 'Gone', 15),
+    '00000000-0000-0000-0009-0000000000ff', 'Gone', 15, 0),
   false,
   'a removed feed records nothing'
 );
@@ -130,7 +131,7 @@ reset role;
 -- record_ical_empty_hold ---------------------------------------------------------------------
 set local role service_role;
 select is(
-  public.record_ical_empty_hold('00000000-0000-0000-0009-00000000000a'),
+  public.record_ical_empty_hold('00000000-0000-0000-0009-00000000000a', 0),
   1,
   'an empty hold returns the new consecutive_empty'
 );
@@ -153,7 +154,7 @@ update public.ical_feed set etag = '"e"', content_hash = 'h', last_synced_at = n
   where id = '00000000-0000-0000-0009-00000000000a';
 set local role service_role;
 select lives_ok(
-  $$select public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a')$$,
+  $$select public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a', 0)$$,
   'mark_ical_unchanged runs as the service role'
 );
 reset role;
@@ -169,6 +170,47 @@ select results_eq(
     where ical_feed_id = '00000000-0000-0000-0009-00000000000a'$$,
   array['uid-a'],
   'unchanged keeps the blocked dates'
+);
+
+-- The fence (issue #117): a run that read an older sync_version writes nothing ----------------
+delete from public.outbox where kind = 'host_ical_feed_failing';
+update public.ical_feed
+  set consecutive_failures = 2, consecutive_empty = 1, last_error = 'Old error',
+    next_sync_at = '2100-01-01 00:00:00+00', last_synced_at = '2001-01-01 00:00:00+00',
+    last_success_at = now() - interval '25 hours'
+  where id = '00000000-0000-0000-0009-00000000000a';
+create temporary table feed_a_before on commit drop as
+  select consecutive_failures, consecutive_empty, last_error, next_sync_at, last_synced_at,
+    last_success_at, etag, content_hash, sync_version
+  from public.ical_feed where id = '00000000-0000-0000-0009-00000000000a';
+
+set local role service_role;
+select is(
+  public.record_ical_fetch_failure(
+    '00000000-0000-0000-0009-00000000000a', 'The calendar could not be reached.', 15, 99),
+  false,
+  'a failure with a moved version records nothing and returns false'
+);
+select is(
+  public.record_ical_empty_hold('00000000-0000-0000-0009-00000000000a', 99),
+  null,
+  'an empty hold with a moved version returns null'
+);
+select lives_ok(
+  $$select public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a', 99)$$,
+  'mark_ical_unchanged with a moved version does not raise'
+);
+reset role;
+select results_eq(
+  $$select consecutive_failures, consecutive_empty, last_error, next_sync_at, last_synced_at,
+      last_success_at, etag, content_hash, sync_version
+    from public.ical_feed where id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$select * from feed_a_before$$,
+  'the three fenced calls left feed A''s health untouched'
+);
+select is_empty(
+  $$select id from public.outbox where kind = 'host_ical_feed_failing'$$,
+  'the fenced failure queued no email, even 25 hours after the last success'
 );
 
 -- outbox_ical_feed_failing_email -------------------------------------------------------------
@@ -200,7 +242,7 @@ select throws_ok(
   'owner A cannot claim feeds'
 );
 select throws_ok(
-  $$select public.record_ical_fetch_failure('00000000-0000-0000-0009-00000000000a', 'x', 15)$$,
+  $$select public.record_ical_fetch_failure('00000000-0000-0000-0009-00000000000a', 'x', 15, 0)$$,
   '42501', null,
   'owner A cannot record a failure'
 );
@@ -209,10 +251,10 @@ select is(
     select count(*)::int
     from unnest(array[
       'public.claim_due_ical_feeds(integer)',
-      'public.sync_blocked_dates(uuid, jsonb, text, text, bigint)',
-      'public.mark_ical_unchanged(uuid)',
-      'public.record_ical_empty_hold(uuid)',
-      'public.record_ical_fetch_failure(uuid, text, integer)',
+      'public.sync_blocked_dates(uuid, jsonb, text, text, bigint, text[])',
+      'public.mark_ical_unchanged(uuid, bigint)',
+      'public.record_ical_empty_hold(uuid, bigint)',
+      'public.record_ical_fetch_failure(uuid, text, integer, bigint)',
       'public.outbox_ical_feed_failing_email(uuid)'
     ]) as f(signature)
     where has_function_privilege('authenticated', f.signature, 'execute')
