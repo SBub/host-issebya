@@ -43,7 +43,8 @@ yarn dev
 ```
 
 It runs preflight checks (env files, required variables, the agent signing key `kid`, free ports),
-starts local Supabase if it is not running and applies pending migrations, then starts in one log
+starts local Supabase if it is not running, checks the running stack's signing key and applies
+pending migrations, then starts in one log
 stream:
 
 - web: http://localhost:3011
@@ -52,7 +53,9 @@ stream:
 
 Ctrl+C stops all of it except Supabase; `yarn supabase stop` stops the database.
 
-- One app alone: `yarn dev:web` or `yarn dev:agent`.
+- One app alone: `yarn dev:web`, `yarn dev:agent` or `yarn dev:inngest` (Inngest Dev Server
+  alone, 8288). Run them in separate terminals to stop one service alone (see
+  `packages/dev-stack/README.md`).
 - WhatsApp tooling (ngrok, webhook gateway, Twilio): `yarn dev:whatsapp`.
 - Adding a service (iCal sync worker, Stripe CLI forwarding): one entry in `SERVICES` in
   `packages/dev-stack/src/services.ts`.

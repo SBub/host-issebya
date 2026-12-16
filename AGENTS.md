@@ -62,7 +62,7 @@ Root `yarn dev` is the local entry point (web, agent, Inngest Dev Server, local 
 `apps/web` defaults to 3011 (3010 is the webhook gateway's `GATEWAY_PORT`) and takes `PORT` from
 the environment.
 
-8288 is the Inngest Dev Server that `yarn dev` starts.
+8288 is the Inngest Dev Server that `yarn dev` starts; `yarn dev:inngest` starts it alone.
 
 The local Supabase of this project uses ports 54530 to 54539 and `project_id = "host-issebya"`, so
 it never collides with issebya (5433x) or edit-issebya (5443x). It holds no real data: ADW runs may

@@ -9,9 +9,11 @@ import {
   checkSigningKeys,
   formatProblems,
   kidOfJwk,
+  MIGRATION_FAILED_HINT,
   parseEnvFile,
   type Problem,
   STACK_KEY_MISMATCH,
+  supabaseSteps,
 } from "./preflight";
 import { AGENT_ENV_FILE, ENV_FILES, SIGNING_KEYS_FILE, WEB_ENV_FILE } from "./services";
 
@@ -231,5 +233,28 @@ describe("formatProblems", () => {
     expect(text).not.toContain(String(OTHER_JWK.kid));
     expect(text).not.toContain(FAKE_OPENROUTER);
     expect(text).not.toContain("service-fake-value");
+  });
+});
+
+describe("MIGRATION_FAILED_HINT", () => {
+  it("warns about an active ADW run before it names db reset", () => {
+    expect(MIGRATION_FAILED_HINT).toContain("ADW run");
+    expect(MIGRATION_FAILED_HINT.indexOf("ADW")).toBeLessThan(
+      MIGRATION_FAILED_HINT.indexOf("db reset"),
+    );
+  });
+
+  it("contains no em-dash", () => {
+    expect(MIGRATION_FAILED_HINT).not.toContain("\u2014");
+  });
+});
+
+describe("supabaseSteps", () => {
+  it("checks the signing key before migrating a running stack", () => {
+    expect(supabaseSteps(true)).toEqual(["check-signing-key", "migrate"]);
+  });
+
+  it("starts, then checks the signing key before migrating a stopped stack", () => {
+    expect(supabaseSteps(false)).toEqual(["start", "check-signing-key", "migrate"]);
   });
 });

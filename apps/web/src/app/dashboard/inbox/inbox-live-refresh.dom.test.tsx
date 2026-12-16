@@ -1,11 +1,13 @@
 import { fireEvent, within } from "@testing-library/dom";
 import { act, cleanup, render } from "@testing-library/react";
+import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxQuestion } from "@/lib/inbox";
 import { ANSWERED_BY_TEAMMATE_TEXT } from "@/lib/inbox-live";
 
 // The live inbox in a DOM: a teammate's answer keeps the drafting host's card, and a failed
-// Dismiss leaves the card open (and still draft-protected) with an error line.
+// Dismiss leaves the card open (and still draft-protected) with an error line, while a redirect
+// from Dismiss (expired session) propagates instead of showing that error line.
 
 type QuestionChange = { id: string; status: string } | null;
 
@@ -14,9 +16,12 @@ const { refresh, captured, dismissQuestionAction } = vi.hoisted(() => ({
   captured: { onChange: (_change: QuestionChange) => {} },
   dismissQuestionAction: vi.fn(),
 }));
-vi.mock("next/navigation", () => {
+vi.mock("next/navigation", async (importOriginal) => {
   const router = { refresh };
-  return { useRouter: () => router };
+  return {
+    ...(await importOriginal<typeof import("next/navigation")>()),
+    useRouter: () => router,
+  };
 });
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/open-questions-subscription", () => ({
@@ -78,6 +83,25 @@ function sendButton(article: HTMLElement): HTMLButtonElement {
 
 const DRAFT = "Yes, behind the house.";
 
+class CatchBoundary extends Component<
+  { children: ReactNode; onError: (error: unknown) => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown): void {
+    this.props.onError(error);
+  }
+
+  render(): ReactNode {
+    return this.state.failed ? <p>boundary</p> : this.props.children;
+  }
+}
+
 describe("InboxLiveRefresh in a DOM", () => {
   it("keeps the draft when a teammate answers, and Remove drops the card", () => {
     const { container, rerender } = render(
@@ -127,5 +151,36 @@ describe("InboxLiveRefresh in a DOM", () => {
     const kept = card(container, q1.question);
     expect(within(kept).getByRole("status").textContent).toBe(ANSWERED_BY_TEAMMATE_TEXT);
     expect(answerBox(kept).value).toBe(DRAFT);
+  });
+
+  it("does not show a redirect as the dismiss error", async () => {
+    const redirectError = Object.assign(new Error("NEXT_REDIRECT"), {
+      // Next's redirect digest: NEXT_REDIRECT;<type>;<url>;<status>;
+      digest: ["NEXT_REDIRECT", "replace", "/auth/session-expired", "307", ""].join(";"),
+    });
+    dismissQuestionAction.mockRejectedValueOnce(redirectError);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const caught: unknown[] = [];
+    try {
+      const { container } = render(
+        <CatchBoundary onError={(error) => caught.push(error)}>
+          <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />
+        </CatchBoundary>,
+      );
+      const dismiss = within(card(container, q1.question)).getByRole("button", {
+        name: "Dismiss",
+      });
+      await act(async () => {
+        fireEvent.click(dismiss);
+      });
+
+      expect(dismissQuestionAction).toHaveBeenCalledTimes(1);
+      expect(caught).toHaveLength(1);
+      expect(String((caught[0] as { digest?: unknown }).digest)).toMatch(/^NEXT_REDIRECT/);
+      expect(container.textContent).toContain("boundary");
+      expect(container.textContent).not.toContain("Could not dismiss");
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

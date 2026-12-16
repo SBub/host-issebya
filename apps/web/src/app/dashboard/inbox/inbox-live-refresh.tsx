@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { FormState } from "@/lib/form-state";
 import type { InboxContextMessage, InboxQuestion } from "@/lib/inbox";
@@ -124,14 +124,17 @@ export function InboxLiveRefresh({
   }
 
   // closeHere runs first, so a refresh that lands before the action returns still drops the card.
-  // The rejection is caught here: thrown from a form action it would reach the error boundary.
+  // A real failure is caught here (thrown from a form action it would reach the error boundary)
+  // and reopens the card with the error. A redirect (expired session) or another Next navigation
+  // error is rethrown, so the router acts on it instead of the host seeing the error line.
   function dismissAction(id: string) {
     return async () => {
       closeHere(id);
       setDismissFailed((prev) => withoutId(prev, id));
       try {
         await dismissQuestionAction(id);
-      } catch {
+      } catch (error) {
+        unstable_rethrow(error);
         reopenHere(id);
         setDismissFailed((prev) => withId(prev, id));
       }

@@ -15,6 +15,7 @@
     "dev": "yarn workspace dev-stack dev",
     "dev:web": "yarn workspace web dev",
     "dev:agent": "yarn workspace guest-communication-agent dev",
+    "dev:inngest": "yarn workspace guest-communication-agent dev:inngest",
     "dev:whatsapp": "yarn workspace guest-communication-agent dev:whatsapp",
     "build": "turbo run build",
     "start": "turbo run start",

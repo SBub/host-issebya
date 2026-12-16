@@ -6,7 +6,10 @@ import type { InboxQuestion } from "@/lib/inbox";
 // regression). The interactive paths (a teammate closes a drafted question, a failed Dismiss) are
 // covered in inbox-live-refresh.dom.test.tsx.
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/app/dashboard/inbox/actions", () => ({
   answerQuestionAction: vi.fn(),

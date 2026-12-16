@@ -1,5 +1,5 @@
-// Root `yarn dev`: preflight, then local Supabase (status, start if needed, pending migrations),
-// then every service in SERVICES in one prefixed log stream. The only Supabase commands run here
+// Root `yarn dev`: preflight, then local Supabase (status, start if needed, the running stack's
+// signing key check, then pending migrations), then every service in SERVICES in one prefixed log stream. The only Supabase commands run here
 // are `status`, `start` and `migration up --local`; Supabase is never stopped on exit.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -15,8 +15,10 @@ import {
   checkSigningKeys,
   formatProblems,
   kidOfJwk,
+  MIGRATION_FAILED_HINT,
   parseEnvFile,
   type Problem,
+  supabaseSteps,
 } from "./preflight";
 import {
   AGENT_ENV_FILE,
@@ -111,29 +113,17 @@ async function staticPreflight(): Promise<string> {
   return kidOfJwk(agentJwk ?? "") ?? "";
 }
 
-async function ensureSupabase(agentKid: string): Promise<void> {
-  const status = spawnSync("yarn", ["supabase", "status"], { cwd: repoRoot, stdio: "ignore" });
-  if (status.status === 0) {
-    log("local Supabase already running");
-  } else {
-    log("starting local Supabase");
-    const startCode = await runSupabase(["start"]);
-    if (startCode !== 0) {
-      log("yarn supabase start failed (is Docker running?)");
-      process.exit(startCode);
-    }
+async function startSupabase(): Promise<void> {
+  log("starting local Supabase");
+  const startCode = await runSupabase(["start"]);
+  if (startCode !== 0) {
+    log("yarn supabase start failed (is Docker running?)");
+    process.exit(startCode);
   }
+}
 
-  log("applying pending local migrations");
-  const migrateCode = await runSupabase(["migration", "up", "--local"]);
-  if (migrateCode !== 0) {
-    log(
-      "pending migrations failed to apply; read the output above. " +
-        "`yarn supabase db reset` rebuilds the local database if you accept losing local data",
-    );
-    process.exit(migrateCode);
-  }
-
+/** The running stack must publish the agent key's kid before anything is applied to it. */
+async function checkStackSigningKey(agentKid: string): Promise<void> {
   let jwks: unknown;
   try {
     const response = await fetch(SUPABASE_JWKS_URL, { signal: AbortSignal.timeout(3000) });
@@ -148,6 +138,35 @@ async function ensureSupabase(agentKid: string): Promise<void> {
   }
   const problems = checkRunningStackKid(agentKid, jwks);
   if (problems.length > 0) fail(problems);
+}
+
+async function migrateSupabase(): Promise<void> {
+  log("applying pending local migrations");
+  const migrateCode = await runSupabase(["migration", "up", "--local"]);
+  if (migrateCode !== 0) {
+    log(MIGRATION_FAILED_HINT);
+    process.exit(migrateCode);
+  }
+}
+
+async function ensureSupabase(agentKid: string): Promise<void> {
+  const status = spawnSync("yarn", ["supabase", "status"], { cwd: repoRoot, stdio: "ignore" });
+  const alreadyRunning = status.status === 0;
+  if (alreadyRunning) log("local Supabase already running");
+
+  for (const step of supabaseSteps(alreadyRunning)) {
+    switch (step) {
+      case "start":
+        await startSupabase();
+        break;
+      case "check-signing-key":
+        await checkStackSigningKey(agentKid);
+        break;
+      case "migrate":
+        await migrateSupabase();
+        break;
+    }
+  }
 }
 
 async function main(): Promise<void> {

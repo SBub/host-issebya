@@ -83,6 +83,31 @@ export async function trackUser(client: SupabaseClient): Promise<string> {
   return data.user.id;
 }
 
+// The ids of the users with these emails (case-insensitive), for cleanup. The user exists from
+// signInWithOtp on, so a test records the email before it logs in and resolves the ids here in
+// afterAll, even when the mail read or the code check failed. deleteFixture still refuses the
+// seeded ids.
+export async function userIdsByEmail(service: SupabaseClient, emails: string[]): Promise<string[]> {
+  if (emails.length === 0) {
+    return [];
+  }
+  const wanted = new Set(emails.map((email) => email.toLowerCase()));
+  const ids: string[] = [];
+  const perPage = 1000;
+  for (let page = 1; ; page++) {
+    const { data, error } = await service.auth.admin.listUsers({ page, perPage });
+    check(error, "listing the users");
+    for (const user of data.users) {
+      if (user.email && wanted.has(user.email.toLowerCase())) {
+        ids.push(user.id);
+      }
+    }
+    if (data.users.length < perPage) {
+      return ids;
+    }
+  }
+}
+
 async function populate(
   service: SupabaseClient,
   stack: Stack,
