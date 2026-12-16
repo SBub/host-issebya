@@ -56,7 +56,7 @@ checkout after the subscription event for the same subscription keeping the stor
 ### Step 5: Format
 
 - Run `yarn prettier --write apps/web/app_docs/host-billing.md`, then confirm no em-dash with
-  `grep -n "—" apps/web/app_docs/host-billing.md` (must print nothing).
+  `grep -nP "\x{2014}" apps/web/app_docs/host-billing.md` (must print nothing).
 
 ## Validation
 
