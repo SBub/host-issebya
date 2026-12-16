@@ -1,7 +1,9 @@
 import { NonRetriableError } from "inngest";
 import { describe, expect, it, vi } from "vitest";
+import { billingStripeEventDataSchema } from "@/billing/events";
 import {
   applyBillingEvent,
+  STRIPE_BILLING_CONCURRENCY,
   type ApplyStripeEventArgs,
   type StripeEventOutcome,
 } from "@/billing/stripe-billing-event";
@@ -89,5 +91,12 @@ describe("applyBillingEvent", () => {
       throw new Error("apply_stripe_event failed: boom");
     });
     await expect(applyBillingEvent({ data: eventData(), apply })).rejects.toThrow("boom");
+  });
+
+  it("runs one event per Stripe customer at a time", () => {
+    expect(STRIPE_BILLING_CONCURRENCY).toEqual({ limit: 1, key: "event.data.customer_id" });
+    expect(Object.keys(billingStripeEventDataSchema.shape)).toContain(
+      STRIPE_BILLING_CONCURRENCY.key.replace("event.data.", ""),
+    );
   });
 });

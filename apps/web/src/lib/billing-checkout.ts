@@ -1,14 +1,15 @@
+import { createHash } from "node:crypto";
 import { planPath, planReturnPath } from "@/lib/routes";
 
 type IdempotentOptions = { idempotencyKey: string };
 
+type CustomerParams = { email?: string; metadata: Record<string, string> };
+
 // The part of the Stripe client the Plan page uses, so tests inject a fake and never call Stripe.
 export type BillingStripe = {
   customers: {
-    create(
-      params: { email?: string; metadata: Record<string, string> },
-      options: IdempotentOptions,
-    ): Promise<{ id: string }>;
+    create(params: CustomerParams, options: IdempotentOptions): Promise<{ id: string }>;
+    search(params: { query: string; limit?: number }): Promise<{ data: { id: string }[] }>;
   };
   checkout: {
     sessions: {
@@ -38,6 +39,44 @@ export function checkoutIdempotencyKey(tenantId: string, requestId: string): str
   return `checkout-${tenantId}-${requestId}`;
 }
 
+// The parameters are part of the key: Stripe rejects a key reused with different parameters
+// within 24 hours, so a changed owner email gives a new key instead of an idempotency_error.
+export function customerIdempotencyKey(tenantId: string, params: CustomerParams): string {
+  const hash = createHash("sha256").update(JSON.stringify(params)).digest("hex").slice(0, 16);
+  return `customer-${tenantId}-${hash}`;
+}
+
+// LANDMINE: the customer is linked to the tenant only by the webhook, so an abandoned Checkout
+// leaves a customer the tenant does not know. Search reuses it (the tenant id is a uuid from the
+// database, never form input). Search is eventually consistent (a new customer can be missing for
+// about a minute), so the keyed create stays as the guard for a quick retry.
+async function findOrCreateCustomer({
+  stripe,
+  tenantId,
+  ownerEmail,
+}: {
+  stripe: BillingStripe;
+  tenantId: string;
+  ownerEmail: string | null;
+}): Promise<string> {
+  const found = await stripe.customers.search({
+    query: `metadata['tenant_id']:'${tenantId}'`,
+    limit: 1,
+  });
+  const existing = found.data[0];
+  if (existing) {
+    return existing.id;
+  }
+  const params: CustomerParams = {
+    ...(ownerEmail ? { email: ownerEmail } : {}),
+    metadata: { tenant_id: tenantId },
+  };
+  const customer = await stripe.customers.create(params, {
+    idempotencyKey: customerIdempotencyKey(tenantId, params),
+  });
+  return customer.id;
+}
+
 // A Checkout Session in subscription mode for the pro price. The same request id (one rendered
 // Plan page) gives the same idempotency key, so a double submit returns the same session. The
 // tenant is linked to the customer only by the signed webhook (client_reference_id).
@@ -59,14 +98,7 @@ export async function startCheckoutSession({
   baseUrl: string;
 }): Promise<string> {
   const metadata = { tenant_id: tenantId };
-  const customer =
-    customerId ??
-    (
-      await stripe.customers.create(
-        { ...(ownerEmail ? { email: ownerEmail } : {}), metadata },
-        { idempotencyKey: `customer-${tenantId}` },
-      )
-    ).id;
+  const customer = customerId ?? (await findOrCreateCustomer({ stripe, tenantId, ownerEmail }));
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",

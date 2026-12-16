@@ -86,8 +86,18 @@ export async function applyStripeEventRpc(
   return data as StripeEventOutcome;
 }
 
+// One run per Stripe customer at a time, so the first customer link never races (issue #85).
+export const STRIPE_BILLING_CONCURRENCY: { limit: number; key: string } = {
+  limit: 1,
+  key: "event.data.customer_id",
+};
+
 export const stripeBillingEventFunction = inngest.createFunction(
-  { id: "stripe-billing-event", triggers: [{ event: BILLING_STRIPE_EVENT }] },
+  {
+    id: "stripe-billing-event",
+    triggers: [{ event: BILLING_STRIPE_EVENT }],
+    concurrency: STRIPE_BILLING_CONCURRENCY,
+  },
   async ({ event, step }) =>
     applyBillingEvent({
       data: event.data,

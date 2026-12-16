@@ -3,8 +3,9 @@
 **Specifications:**
 
 - specs/issue-60-adw-2e804397-sdlc_planner-stripe-billing-tenant-plan.md
+- specs/issue-85-adw-04f43181-sdlc_planner-stripe-billing-follow-ups.md
 
-Issue #60 (M2.4). Design: `docs/design/multi-tenant.md` D2, D4 and D8.
+Issues #60 (M2.4) and #85. Design: `docs/design/multi-tenant.md` D2, D4 and D8.
 
 ## Overview
 
@@ -36,6 +37,9 @@ idempotent on the Stripe event id and safe against events arriving out of order.
 
 Migration `supabase/migrations/20261216113459_stripe_billing_subscription.sql`.
 
+Migration `supabase/migrations/20261216133707_apply_stripe_event_relookup_customer.sql` (issue #85)
+replaces `apply_stripe_event` with the same signature and body plus one re-lookup (see below).
+
 - `tenant.stripe_customer_id`: the tenant's Stripe customer, UNIQUE, written only by the service
   role (linked by `apply_stripe_event` from a signed event).
 - `tenant_subscription`: `tenant_id` primary key, `stripe_subscription_id` UNIQUE, `status`,
@@ -52,7 +56,11 @@ Migration `supabase/migrations/20261216113459_stripe_billing_subscription.sql`.
 - `duplicate`: the event id was seen before; nothing changes.
 - `unknown_customer`: no tenant for the customer and the hint was not followed. The hint
   (`client_reference_id` or `metadata.tenant_id`) links a tenant only when it has no customer yet;
-  a tenant already linked to another customer is never relinked.
+  a tenant already linked to another customer is never relinked. Before returning
+  `unknown_customer`, the function looks the tenant up again by `stripe_customer_id`, so a customer
+  linked by a concurrent call while this one waited on the tenant lock is found and the event
+  applies, instead of being recorded as `unknown_customer` (which a redelivery would then only see
+  as `duplicate`).
 - `ignored`: no subscription yet (for example a Checkout with an unpaid asynchronous payment); the
   customer link stays.
 - `stale`: the event must not apply.
@@ -66,7 +74,11 @@ Ordering rules (from the function comment):
   `pro` or the incoming one does, so the end of an old subscription never ends the current one.
 
 Lock order: `tenant`, then `tenant_subscription`, then (through the trigger) `tenant_quota`. The
-tenant row lock serialises every event of a tenant.
+tenant row lock serialises every event of a tenant. The first link of a customer is safe in two
+ways: the re-lookup by `stripe_customer_id` before `unknown_customer` in the database, and the
+Inngest concurrency key of `stripe-billing-event` (`STRIPE_BILLING_CONCURRENCY`: `limit: 1`,
+`key: "event.data.customer_id"`), which runs at most one event per customer at a time. Events
+without a `customer_id` share one queue; they can only end as `unknown_customer`.
 
 ## Quota follow trigger
 
@@ -85,8 +97,13 @@ reservation creates it from the new plan.
 ## Idempotency keys
 
 - Checkout: `checkout-<tenant>-<request_id>` (`src/lib/billing-checkout.ts`). The request id is
-  rendered with the Plan page, so a double submit returns the same session. A new customer uses
-  `customer-<tenant>`.
+  rendered with the Plan page, so a double submit returns the same session.
+- Customer: a new Checkout first searches Stripe for a customer whose `metadata.tenant_id` is the
+  tenant (`customers.search`), which reuses a customer left by an abandoned Checkout. Otherwise it
+  creates one with the key `customer-<tenant>-<first 16 hex of sha256 of the params>`
+  (`customerIdempotencyKey`), so a changed owner email gives a new key instead of a Stripe
+  `idempotency_error`. Search is eventually consistent (a new customer may be missing for about a
+  minute); the keyed create covers that window.
 - Webhook: the Stripe event id, stored in `stripe_event` (a redelivered event is `duplicate`).
 - Inngest: the event id `stripe-<evt_id>`, so a repeated send is deduplicated.
 
@@ -118,8 +135,11 @@ overwrite the plan. It is a support tool now; Stripe billing is the normal path.
 ## Tests
 
 - pgTAP: `supabase/tests/stripe_billing.test.sql` (UNIQUEs, isolation, service role only writes,
-  idempotency, ordering, status mapping, unknown customer, quota follow) and
-  `supabase/tests/rls_enabled.test.sql`.
+  idempotency, ordering, status mapping, unknown customer, quota follow),
+  `supabase/tests/stripe_event_concurrent.test.sql` (dblink: a second event for a customer being
+  linked concurrently applies after the re-lookup),
+  `supabase/tests/stripe_event_same_second.test.sql` (documents the arrival-order result of two
+  events in the same `created` second) and `supabase/tests/rls_enabled.test.sql`.
 - Web unit: `src/lib/stripe-webhook.unit.test.ts`, `src/app/api/stripe/webhook/route.unit.test.ts`,
   `src/lib/billing-checkout.unit.test.ts`, `src/lib/billing.unit.test.ts`,
   `src/lib/stripe.unit.test.ts`, `src/app/dashboard/plan/actions.unit.test.ts`,
@@ -150,3 +170,5 @@ overwrite the plan. It is a support tool now; Stripe billing is the normal path.
 - A failed Inngest run is replayed in Inngest, or the event is sent again with
   `stripe events resend <evt_id>`.
 - Top-up and plans beyond `pro` are still open.
+- Two events of one subscription with the same `created` second apply in arrival order (the stale
+  check compares seconds only); correct ordering is tracked separately.
