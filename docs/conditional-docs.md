@@ -165,6 +165,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `mark_messages_read`, `message.read_at` privileges, or the email providers and their env vars
     - When changing the claim's lease or attempts limit, or the production email provider requirement
     - When setting up a Vercel preview or production environment for the agent
+    - When writing a test that calls `claim_outbox` while a local worker may be running (`only_tenant`, `as_of`)
 
 ---
 
