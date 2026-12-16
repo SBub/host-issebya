@@ -9,7 +9,8 @@ import {
   recordIcalFetchFailure,
   syncBlockedDates,
 } from "@/ical/ical-db";
-import { type ParseResult, parseFeed, type SkipCounts, todayIn } from "@/ical/parse-feed";
+import { type ParseResult, parseFeed, type SkipCounts } from "@/ical/parse-feed";
+import { todayIn } from "@/lib/local-date";
 import { contentHash, decideSync, type SyncDecision } from "@/ical/sync-decision";
 import { inngest } from "@/lib/inngest";
 

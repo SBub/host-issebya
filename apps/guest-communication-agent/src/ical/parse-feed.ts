@@ -1,4 +1,5 @@
 import ICAL from "ical.js";
+import { addDays, localDate } from "@/lib/local-date";
 
 // Reads an iCalendar file into busy date ranges [start, end) in the unit's timezone. Only the UID
 // and the dates leave this module: never a summary or description (guest names live there).
@@ -30,11 +31,6 @@ type IcalComponent = InstanceType<typeof ICAL.Component>;
 type IcalTimezone = InstanceType<typeof ICAL.Timezone>;
 
 const DAY_MS = 86_400_000;
-
-export function addDays(date: string, days: number): string {
-  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-  return new Date(Date.UTC(y, m - 1, d) + days * DAY_MS).toISOString().slice(0, 10);
-}
 
 function pad(value: number, width = 2): string {
   return String(value).padStart(width, "0");
@@ -84,20 +80,6 @@ function zoneOffsetMs(utcMs: number, timeZone: string): number {
 function wallToInstant(wallMs: number, timeZone: string): number {
   const guess = wallMs - zoneOffsetMs(wallMs, timeZone);
   return wallMs - zoneOffsetMs(guess, timeZone);
-}
-
-function localDate(utcMs: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(utcMs));
-}
-
-// Today's date in the unit's timezone.
-export function todayIn(timeZone: string, now: Date): string {
-  return localDate(now.getTime(), timeZone);
 }
 
 // The date of a DATE or DATE-TIME value in the unit's timezone. A floating time (or a TZID that

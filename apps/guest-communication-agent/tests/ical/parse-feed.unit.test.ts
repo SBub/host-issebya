@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { addDays, parseFeed } from "@/ical/parse-feed";
+import { parseFeed } from "@/ical/parse-feed";
+import { addDays } from "@/lib/local-date";
 
 function fixture(name: string): string {
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- a fixture name of this test

@@ -19,7 +19,9 @@ import {
   LIMIT_REPLY_TEXT,
 } from "@/tenant-agent/prompt";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
+import { STALE_CALENDAR_TEXT } from "@/tenant-agent/availability-tool";
 import {
+  FRESH_AVAILABILITY,
   fakeClient,
   type FakeState,
   happyState,
@@ -98,6 +100,8 @@ interface Harness {
   embedText: ReturnType<typeof vi.fn>;
   saveReply: ReturnType<typeof vi.fn>;
   searchKnowledgeBase: ReturnType<typeof vi.fn>;
+  checkAvailability: ReturnType<typeof vi.fn>;
+  quoteStay: ReturnType<typeof vi.fn>;
   escalate: ReturnType<typeof vi.fn>;
   isEscalated: ReturnType<typeof vi.fn>;
   reserveReply: ReturnType<typeof vi.fn>;
@@ -123,6 +127,12 @@ function harness(state: FakeState = happyState()): Harness {
     real.saveReply(replyTo, content, turn),
   );
   const searchKnowledgeBase = vi.fn((embedding: number[]) => real.searchKnowledgeBase(embedding));
+  const checkAvailability = vi.fn((checkIn: string, checkOut: string) =>
+    real.checkAvailability(checkIn, checkOut),
+  );
+  const quoteStay = vi.fn((checkIn: string, checkOut: string, guests: number) =>
+    real.quoteStay(checkIn, checkOut, guests),
+  );
   const escalate = vi.fn((messageId: string, question: string) =>
     real.escalate(messageId, question),
   );
@@ -134,6 +144,8 @@ function harness(state: FakeState = happyState()): Harness {
     load: real.load,
     saveReply,
     searchKnowledgeBase,
+    checkAvailability,
+    quoteStay,
     escalate,
     isEscalated,
     reserveReply,
@@ -153,6 +165,8 @@ function harness(state: FakeState = happyState()): Harness {
     embedText,
     saveReply,
     searchKnowledgeBase,
+    checkAvailability,
+    quoteStay,
     escalate,
     isEscalated,
     reserveReply,
@@ -511,6 +525,70 @@ describe("runGuestReply", () => {
       expect(stored).not.toContain(token);
       expect(stored).not.toContain(token.split(".")[2]);
     }
+  });
+});
+
+describe("availability and quote tools", () => {
+  const stay = { checkIn: "2027-02-03", checkOut: "2027-02-06" };
+
+  function calendarReply(round: number, toolCalls: GeneratedReply["toolCalls"]): GeneratedReply {
+    return { ...toolCallReply(round), toolCalls };
+  }
+
+  it("runs check_availability and get_quote of one round and charges the reply once", async () => {
+    h.generateReply
+      .mockResolvedValueOnce(
+        calendarReply(0, [
+          {
+            toolCallId: "call-a",
+            toolName: "check_availability",
+            input: { ...stay, unitId: "00000000-0000-0000-0002-00000000000b" },
+          },
+          { toolCallId: "call-q", toolName: "get_quote", input: { ...stay, guests: 2 } },
+        ]),
+      )
+      .mockResolvedValueOnce({ ...modelReply, text: "Free, 300 EUR in total." });
+    const { step, memo } = memoizingStep();
+
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
+      status: "replied",
+      replyId: IDS.replyId,
+    });
+    expect(h.checkAvailability).toHaveBeenCalledWith(stay.checkIn, stay.checkOut);
+    expect(h.quoteStay).toHaveBeenCalledWith(stay.checkIn, stay.checkOut, 2);
+    const secondMessages = JSON.stringify(h.generateReply.mock.calls[1][1]);
+    expect(secondMessages).toContain("Available: check-in 2027-02-03");
+    expect(secondMessages).toContain("Total: €300.00");
+    expect([...memo.keys()].filter((id) => id.startsWith("tool-"))).toEqual([
+      "tool-0-0",
+      "tool-0-1",
+    ]);
+    expect(h.reserveReply).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledTimes(1);
+    expect(h.state.calls?.filter((name) => name === "rpc:reserve_reply")).toHaveLength(1);
+  });
+
+  it("asks the model to escalate on a stale calendar and honours its escalate_to_host call", async () => {
+    h = harness({
+      ...happyState(),
+      availability: { ...FRESH_AVAILABILITY, calendar_synced_at: null },
+    });
+    h.generateReply
+      .mockResolvedValueOnce(
+        calendarReply(0, [{ toolCallId: "call-a", toolName: "check_availability", input: stay }]),
+      )
+      .mockResolvedValueOnce(escalateReply(1, "Is the unit free 2027-02-03 to 2027-02-06?"))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    const { step } = memoizingStep();
+
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toMatchObject({
+      status: "replied",
+    });
+    expect(JSON.stringify(h.generateReply.mock.calls[1][1])).toContain(STALE_CALENDAR_TEXT);
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_TEXT, expect.anything());
+    expect(h.reserveReply).toHaveBeenCalledTimes(1);
   });
 });
 

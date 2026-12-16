@@ -1,4 +1,12 @@
-import type { AgentStore, KbMatch, ThreadRow, UnitFacts } from "@/tenant-agent/agent-db";
+import { addDays, isIsoDate, todayIn } from "@/lib/local-date";
+import type {
+  AgentStore,
+  DateRange,
+  KbMatch,
+  StayErrorCode,
+  ThreadRow,
+  UnitFacts,
+} from "@/tenant-agent/agent-db";
 import { EMBEDDING_MODEL, type EmbeddingResult, kbEmbeddingInput } from "@/tenant-agent/embeddings";
 import { type LlmCallRecord, withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import type { FixtureProperty, FixtureTenant, FixtureUnit, ThreadTurn } from "./types";
@@ -35,6 +43,34 @@ export function findUnit(
 
 export function unitFacts(property: FixtureProperty, unit: FixtureUnit): UnitFacts {
   return { ...unit.facts, propertyName: property.name, timezone: property.timezone };
+}
+
+// The SQL rules of check_availability and quote_stay (the availability_quote migration), in the
+// same order: invalid_dates, check_out_not_after_check_in, in_the_past, too_far_ahead.
+function stayError(checkIn: string, checkOut: string, today: string): StayErrorCode | null {
+  if (!isIsoDate(checkIn) || !isIsoDate(checkOut)) return "invalid_dates";
+  if (checkOut <= checkIn) return "check_out_not_after_check_in";
+  if (checkIn < today) return "in_the_past";
+  if (checkOut > addDays(today, 365)) return "too_far_ahead";
+  return null;
+}
+
+// Merged (overlapping and adjacent) busy ranges clipped to [from, to), like unit_busy_ranges.
+function busyRanges(blocked: DateRange[], from: string, to: string): DateRange[] {
+  const merged: DateRange[] = [];
+  for (const range of [...blocked].sort((a, b) => a.start.localeCompare(b.start))) {
+    const last = merged.at(-1);
+    if (last && range.start <= last.end) {
+      if (range.end > last.end) last.end = range.end;
+    } else {
+      merged.push({ ...range });
+    }
+  }
+  return merged.flatMap((range) => {
+    const start = range.start > from ? range.start : from;
+    const end = range.end < to ? range.end : to;
+    return start < end ? [{ start, end }] : [];
+  });
 }
 
 export interface RecordedStore {
@@ -139,6 +175,44 @@ export function createFixtureStore({
         .filter((match) => match.similarity >= minSimilarity)
         .sort((a, b) => b.similarity - a.similarity || a.title.localeCompare(b.title))
         .slice(0, MATCH_COUNT);
+    },
+    // Only the conversation's unit is reachable, as under the agent token.
+    async checkAvailability(checkIn, checkOut) {
+      const error = stayError(checkIn, checkOut, todayIn(property.timezone, now()));
+      if (error) {
+        return { ok: false, error };
+      }
+      const overlapping = busyRanges(unit.calendar?.blocked ?? [], checkIn, checkOut);
+      return {
+        ok: true,
+        available: overlapping.length === 0,
+        overlapping,
+        calendarSyncedAt: unit.calendar?.syncedAt ?? null,
+        feedCount: unit.calendar?.feedCount ?? 0,
+      };
+    },
+    async quoteStay(checkIn, checkOut, guests) {
+      const error = stayError(checkIn, checkOut, todayIn(property.timezone, now()));
+      if (error) {
+        return { ok: false, error };
+      }
+      if (!Number.isInteger(guests) || guests < 1) {
+        return { ok: false, error: "invalid_guests" };
+      }
+      if (guests > unit.facts.maxGuests) {
+        return { ok: false, error: "too_many_guests" };
+      }
+      const nightly: { date: string; priceCents: number }[] = [];
+      for (let date = checkIn; date < checkOut; date = addDays(date, 1)) {
+        nightly.push({ date, priceCents: unit.facts.nightlyPriceCents });
+      }
+      return {
+        ok: true,
+        nights: nightly.length,
+        nightly,
+        totalCents: nightly.reduce((sum, night) => sum + night.priceCents, 0),
+        currency: unit.facts.currency,
+      };
     },
     async escalate(_messageId, escalated) {
       recorded.escalations.push(escalated);

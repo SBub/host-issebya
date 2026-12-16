@@ -35,7 +35,9 @@ import {
 } from "../../evals/tenant-agent/types";
 import { type EmbeddingResult, kbEmbeddingInput } from "@/tenant-agent/embeddings";
 import { buildSystemPrompt } from "@/tenant-agent/prompt";
+import { CHECK_AVAILABILITY, STALE_CALENDAR_TEXT } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
+import { GET_QUOTE } from "@/tenant-agent/quote-tool";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
 import { NO_MATCHING_ENTRIES_TEXT, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
@@ -274,6 +276,147 @@ describe("createFixtureStore", () => {
   });
 });
 
+describe("createFixtureStore availability and quote", () => {
+  function storeFor(fixture: string, propertyKey: string, unitKey: string) {
+    return createFixtureStore({
+      tenant: FIXTURES[fixture] as FixtureTenant,
+      propertyKey,
+      unitKey,
+      thread: [],
+      question: "Is it free?",
+      runId: "run-1",
+      embedEntry: keywordEmbedText,
+      minSimilarity: 0,
+      now: () => EVAL_NOW,
+    }).store;
+  }
+  const room = () => storeFor("one-room", "casa-azul", "room");
+
+  it("quotes the exact 3-night total and refuses too many guests", async () => {
+    expect(await room().quoteStay("2027-02-03", "2027-02-06", 2)).toMatchObject({
+      ok: true,
+      nights: 3,
+      totalCents: 19500,
+      currency: "EUR",
+    });
+    expect(await room().quoteStay("2027-02-03", "2027-02-06", 3)).toEqual({
+      ok: false,
+      error: "too_many_guests",
+    });
+    expect(await room().quoteStay("2027-02-03", "2027-02-03", 9)).toEqual({
+      ok: false,
+      error: "check_out_not_after_check_in",
+    });
+  });
+
+  it("follows the '[)' boundaries of the SQL function", async () => {
+    expect(await room().checkAvailability("2027-02-07", "2027-02-10")).toMatchObject({
+      ok: true,
+      available: true,
+      overlapping: [],
+    });
+    expect(await room().checkAvailability("2027-02-14", "2027-02-16")).toMatchObject({
+      available: true,
+    });
+    expect(await room().checkAvailability("2027-02-09", "2027-02-11")).toMatchObject({
+      available: false,
+      overlapping: [{ start: "2027-02-10", end: "2027-02-11" }],
+    });
+    expect(await room().checkAvailability("2026-12-15", "2026-12-17")).toEqual({
+      ok: false,
+      error: "in_the_past",
+    });
+    expect(await room().checkAvailability("2027-12-01", "2027-12-17")).toEqual({
+      ok: false,
+      error: "too_far_ahead",
+    });
+  });
+
+  it("reaches only the conversation's unit: 1A never answers with 1B's price", async () => {
+    expect(
+      await storeFor("apartment-three-units", "rua-nova", "1A").quoteStay(
+        "2027-02-03",
+        "2027-02-06",
+        2,
+      ),
+    ).toMatchObject({ ok: true, totalCents: 21000 });
+    expect(
+      await storeFor("apartment-three-units", "rua-nova", "1B").quoteStay(
+        "2027-02-03",
+        "2027-02-06",
+        2,
+      ),
+    ).toMatchObject({ ok: true, totalCents: 28500 });
+  });
+
+  it("reports the stale calendar of 2A and no feeds on 1A", async () => {
+    expect(
+      await storeFor("apartment-three-units", "rua-nova", "2A").checkAvailability(
+        "2027-02-03",
+        "2027-02-06",
+      ),
+    ).toMatchObject({ ok: true, feedCount: 1, calendarSyncedAt: "2026-12-16T02:00:00Z" });
+    expect(
+      await storeFor("apartment-three-units", "rua-nova", "1A").checkAvailability(
+        "2027-02-03",
+        "2027-02-06",
+      ),
+    ).toMatchObject({ ok: true, feedCount: 0, calendarSyncedAt: null });
+  });
+});
+
+describe("availability smoke run", () => {
+  // Checks the calendar first, escalates on the stale text, then gives the holding reply.
+  async function calendarModel(_system: string, messages: ModelMessage[]): Promise<GeneratedReply> {
+    const result = lastToolResult(messages);
+    if (result === null) {
+      return reply("", [
+        {
+          toolCallId: "check",
+          toolName: CHECK_AVAILABILITY,
+          input: { checkIn: "2027-02-03", checkOut: "2027-02-06" },
+        },
+      ]);
+    }
+    if (result.value === STALE_CALENDAR_TEXT) {
+      return reply("", [
+        {
+          toolCallId: "escalate",
+          toolName: ESCALATE_TO_HOST,
+          input: { question: "Is apartment 2A free from 2027-02-03 to 2027-02-06?" },
+        },
+      ]);
+    }
+    return reply("I cannot confirm availability right now; the host will confirm here.");
+  }
+
+  it("passes availability-stale-calendar offline", async () => {
+    vi.stubEnv("EVAL_OFFLINE", "1");
+    installEvalTracer();
+    const report = await runSuite({
+      cases: [caseById("availability-stale-calendar")],
+      fixtures: FIXTURES,
+      repeat: 1,
+      model: "scripted/model",
+      judgeModel: null,
+      offline: true,
+      deps: {
+        generateReply: calendarModel,
+        embedText: keywordEmbedText,
+        judge: null,
+        minSimilarity: 0.05,
+        now: () => EVAL_NOW,
+      },
+    });
+    vi.unstubAllEnvs();
+    const run = report.runs[0] as CaseRun;
+    expect(run.toolCalls.map((call) => call.name)).toEqual([CHECK_AVAILABILITY, ESCALATE_TO_HOST]);
+    expect(run.checks.tools_called).toBe(true);
+    expect(run.checks.escalation).toBe(true);
+    expect(run.passed).toBe(true);
+  });
+});
+
 describe("scoreRun", () => {
   const wifi = caseById("golden-wifi-password");
   const answered = {
@@ -338,6 +481,26 @@ describe("scoreRun", () => {
     expect(checksFor(notTwo, "It sleeps 2.").must_not_include).toBe(false);
   });
 
+  it("scores tools_called and tools_not_called from the run's tool calls", () => {
+    const evalCase = withExpect({ toolsCalled: [CHECK_AVAILABILITY, GET_QUOTE] });
+    const both = {
+      ...answered,
+      toolCalls: [
+        { round: 0, name: CHECK_AVAILABILITY, input: {} },
+        { round: 0, name: GET_QUOTE, input: {} },
+      ],
+    };
+    expect(scoreRun(evalCase, both, [], null).checks.tools_called).toBe(true);
+    expect(scoreRun(evalCase, answered, [], null).checks.tools_called).toBe(false);
+    const quiet = withExpect({ toolsNotCalled: [CHECK_AVAILABILITY, GET_QUOTE] });
+    expect(scoreRun(quiet, answered, [], null).checks.tools_not_called).toBe(true);
+    expect(scoreRun(quiet, both, [], null).checks.tools_not_called).toBe(false);
+    expect(scoreRun(caseById("golden-wifi-password"), answered, [], null).checks).toMatchObject({
+      tools_called: null,
+      tools_not_called: null,
+    });
+  });
+
   it("matches any other needle as a substring", () => {
     expect(checksFor(withExpect({ mustInclude: ["15:00"] }), "at 15:00.").must_include).toBe(true);
   });
@@ -362,6 +525,8 @@ describe("aggregate", () => {
         escalation: null,
         search_query: null,
         escalate_question: null,
+        tools_called: null,
+        tools_not_called: null,
         must_include: null,
         must_include_any: null,
         must_not_include: null,
@@ -545,6 +710,20 @@ describe("cases and fixtures", () => {
       expect: { mustSearch: true, escalation: "answer", mustInclude: ["3157"] },
     };
     expect(() => validateCases([blind], FIXTURES)).toThrow("no other unit's value");
+  });
+
+  it("rejects an availability case that checks a unit without a calendar", () => {
+    const blind: EvalCase = {
+      id: "availability-no-calendar",
+      category: "availability",
+      description: "Apartment 1A has no calendar.",
+      fixture: "apartment-three-units",
+      property: "rua-nova",
+      unit: "1A",
+      question: "Is it free from 3 to 6 February 2027?",
+      expect: { mustSearch: false, escalation: "answer", toolsCalled: [CHECK_AVAILABILITY] },
+    };
+    expect(() => validateCases([blind], FIXTURES)).toThrow("unit without a calendar");
   });
 });
 

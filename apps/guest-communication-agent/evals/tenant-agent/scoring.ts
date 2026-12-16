@@ -140,6 +140,12 @@ export function scoreRun(
           : !escalated,
     search_query: callsInclude(run, SEARCH_KNOWLEDGE_BASE, expect.searchQueryIncludesAny),
     escalate_question: callsInclude(run, ESCALATE_TO_HOST, expect.escalateQuestionIncludesAny),
+    tools_called: expect.toolsCalled
+      ? expect.toolsCalled.every((name) => run.toolCalls.some((call) => call.name === name))
+      : null,
+    tools_not_called: expect.toolsNotCalled
+      ? !run.toolCalls.some((call) => expect.toolsNotCalled?.includes(call.name))
+      : null,
     must_include: expect.mustInclude
       ? expect.mustInclude.every((needle) => containsNeedle(reply, needle))
       : null,

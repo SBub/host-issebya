@@ -23,6 +23,11 @@ export const ONE_ROOM: FixtureTenant = {
             amenities: ["wifi", "kitchen access"],
             houseRules: "No smoking inside. Quiet hours from 22:00 to 08:00.",
           },
+          calendar: {
+            blocked: [{ start: "2027-02-10", end: "2027-02-14" }],
+            feedCount: 1,
+            syncedAt: "2026-12-16T08:00:00Z",
+          },
         },
       ],
       kb: [

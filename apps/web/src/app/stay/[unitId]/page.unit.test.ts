@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionExpiredPath } from "@/lib/routes";
 import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT } from "@/lib/stay-view";
 
@@ -18,6 +18,9 @@ type Case = {
   tables: Record<string, Answer>;
   noTimes?: boolean;
   unitName?: string;
+  busyDays?: string[];
+  syncedAt?: string | null;
+  calendarError?: Result;
 };
 
 const state = vi.hoisted(() => ({
@@ -26,7 +29,15 @@ const state = vi.hoisted(() => ({
     tables: Record<string, unknown>;
     noTimes?: boolean;
     unitName?: string;
+    busyDays?: string[];
+    syncedAt?: string | null;
+    calendarError?: {
+      data: unknown;
+      error: { code?: string; message: string } | null;
+      status?: number;
+    };
   },
+  rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
   queried: [] as string[],
   hostNameCalls: [] as unknown[],
   filters: [] as { table: string; filters: Record<string, unknown> }[],
@@ -60,6 +71,18 @@ function query(table: string) {
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     rpc: async (name: string, args: { unit_id: string }) => {
+      state.rpcCalls.push({ name, args });
+      if (name === "public_busy_days") {
+        return (
+          state.current.calendarError ?? {
+            data: (state.current.busyDays ?? []).map((day) => ({ day })),
+            error: null,
+          }
+        );
+      }
+      if (name === "public_calendar_synced_at") {
+        return { data: state.current.syncedAt ?? null, error: null };
+      }
       if (name === "conversation_host_name") {
         state.hostNameCalls.push(args);
         return { data: "Tenant A", error: null };
@@ -122,6 +145,7 @@ async function render(testCase: Case, unitId = UNIT_ID): Promise<string> {
   state.queried = [];
   state.filters = [];
   state.hostNameCalls = [];
+  state.rpcCalls = [];
   return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId }) }));
 }
 
@@ -300,5 +324,66 @@ describe("/stay/[unitId]", () => {
     expect(html).toContain('data-role="host"');
     expect(html).toContain("<strong>You</strong>: Hello A");
     expect(state.hostNameCalls).toEqual([{ conversation_id: CONVERSATION.id }]);
+  });
+
+  describe("busy days calendar", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-16T09:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("asks public_busy_days for the unit and six months from today", async () => {
+      await render({ chatAvailable: false, tables: {} });
+      expect(state.rpcCalls).toContainEqual({
+        name: "public_busy_days",
+        args: { unit_id: UNIT_ID, from_date: "2026-12-16", to_date: "2027-06-01" },
+      });
+      expect(state.rpcCalls).toContainEqual({
+        name: "public_calendar_synced_at",
+        args: { unit_id: UNIT_ID },
+      });
+    });
+
+    it("marks busy days and shows when the calendar was last updated", async () => {
+      const html = await render({
+        chatAvailable: false,
+        tables: {},
+        busyDays: ["2027-02-10"],
+        syncedAt: "2026-12-16T08:00:00+00:00",
+      });
+      expect(html).toContain('data-busy="true" aria-label="2027-02-10 busy"><s>10</s>');
+      expect(html.match(/data-busy="true"/g)).toHaveLength(1);
+      expect(html).toContain("<caption>December 2026</caption>");
+      expect(html).toContain("<caption>May 2027</caption>");
+      expect(html.match(/<table>/g)).toHaveLength(6);
+      expect(html).toContain("Calendar last updated 16 Dec 2026, 08:00 UTC");
+    });
+
+    it("shows the calendar below the chat", async () => {
+      const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
+      expect(html.indexOf("Chat with us")).toBeLessThan(html.indexOf("<caption>December 2026"));
+    });
+
+    it("has no last updated line without a sync time", async () => {
+      const html = await render({ chatAvailable: false, tables: {}, syncedAt: null });
+      expect(html).toContain("Busy days are taken.");
+      expect(html).not.toContain("Calendar last updated");
+    });
+
+    it("sends a calendar auth error through failOnDbError", async () => {
+      await expect(
+        render({ chatAvailable: false, tables: {}, calendarError: JWT_EXPIRED }),
+      ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
+      await expect(
+        render({
+          chatAvailable: false,
+          tables: {},
+          calendarError: { data: null, error: { message: "boom" }, status: 500 },
+        }),
+      ).rejects.toThrow("Could not load the calendar: boom");
+    });
   });
 });

@@ -210,6 +210,12 @@ procedures, not code documentation) and anything gitignored.
     - When changing the backoff, the empty-feed hold or the failing-feed email
     - When debugging a calendar feed that does not sync
 
+- `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
+  - Conditions:
+    - When changing the `check_availability` or `get_quote` tools, the stale calendar rule or the availability rules and date table in the prompt
+    - When changing `check_availability`, `quote_stay`, `public_busy_days` or the busy-range merge in SQL, including adding `booking` rows (M4) or seasonal prices (M3.3)
+    - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
+
 ---
 
 ## packages/dev-stack

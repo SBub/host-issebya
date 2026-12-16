@@ -1,8 +1,17 @@
 import type { ModelMessage } from "ai";
+import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
+import { GET_QUOTE } from "@/tenant-agent/quote-tool";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
-// What a judge sees of a reply: the unit facts of the system prompt and the knowledge base search
-// results and tool calls of the turn.
+// What a judge sees of a reply: the unit facts of the system prompt, the results of the evidence
+// tools (knowledge base search, availability, quote) and the tool calls of the turn. An
+// escalate_to_host result is an instruction, not evidence.
+
+const EVIDENCE_TOOLS: ReadonlySet<string> = new Set([
+  SEARCH_KNOWLEDGE_BASE,
+  CHECK_AVAILABILITY,
+  GET_QUOTE,
+]);
 
 // The last tags: the prompt's rules mention <facts> and </facts> too.
 export function factsBlock(system: string): string {
@@ -16,9 +25,7 @@ export function searchResultsIn(message: ModelMessage | undefined): string[] {
     return [];
   }
   return message.content.flatMap((part) =>
-    part.type === "tool-result" &&
-    part.toolName === SEARCH_KNOWLEDGE_BASE &&
-    part.output.type === "text"
+    part.type === "tool-result" && EVIDENCE_TOOLS.has(part.toolName) && part.output.type === "text"
       ? [part.output.value]
       : [],
   );
@@ -44,7 +51,7 @@ function parts(message: Record<string, unknown>): Record<string, unknown>[] {
     : [];
 }
 
-// The search results and tool calls of a stored turn (ReplyTurn.messages, saved as JSON). Anything
+// The evidence tool results and tool calls of a stored turn (ReplyTurn.messages, saved as JSON). Anything
 // of another shape is ignored, so an old or broken row gives empty lists, never a throw.
 export function turnEvidence(messages: unknown): TurnEvidence {
   const evidence: TurnEvidence = { searchResults: [], toolCalls: [] };
@@ -68,7 +75,8 @@ export function turnEvidence(messages: unknown): TurnEvidence {
       if (
         message.role === "tool" &&
         part.type === "tool-result" &&
-        part.toolName === SEARCH_KNOWLEDGE_BASE &&
+        typeof part.toolName === "string" &&
+        EVIDENCE_TOOLS.has(part.toolName) &&
         output?.type === "text" &&
         typeof output.value === "string"
       ) {

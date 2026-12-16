@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { busyCalendarRange, todayUtc } from "@/lib/busy-calendar";
 import { loadConversationHostName } from "@/lib/guest-messages";
 import { isOwnUnit, loadGuestProfile } from "@/lib/profiles";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
@@ -8,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
 import { startChat } from "@/app/stay/[unitId]/actions";
+import { BusyCalendar } from "@/app/stay/[unitId]/busy-calendar";
 import { ChatThread } from "@/app/stay/[unitId]/chat-thread";
 
 type PublicUnit = {
@@ -42,6 +44,29 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   if (!unit) {
     notFound();
   }
+
+  // Dates only (public_busy_days) and one timestamp, for every visitor.
+  const today = todayUtc(new Date());
+  const range = busyCalendarRange(today);
+  const [busy, synced] = await Promise.all([
+    supabase.rpc("public_busy_days", {
+      unit_id: unit.id,
+      from_date: range.from,
+      to_date: range.to,
+    }),
+    supabase.rpc("public_calendar_synced_at", { unit_id: unit.id }),
+  ]);
+  if (busy.error) {
+    return failOnDbError({ status: busy.status, error: busy.error }, "Could not load the calendar");
+  }
+  if (synced.error) {
+    return failOnDbError(
+      { status: synced.status, error: synced.error },
+      "Could not load the calendar",
+    );
+  }
+  const busyDays = ((busy.data ?? []) as { day: string }[]).map((row) => row.day);
+  const syncedAt = (synced.data as string | null) ?? null;
 
   const {
     data: { user },
@@ -167,6 +192,8 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
           <button type="submit">Chat with us</button>
         </form>
       ) : null}
+
+      <BusyCalendar today={today} busyDays={busyDays} syncedAt={syncedAt} />
     </main>
   );
 }
