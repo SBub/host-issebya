@@ -1,0 +1,74 @@
+# Offline eval suite of the tenant guest agent (apps/guest-communication-agent/evals/tenant-agent).
+# Manual only: it calls the real model through OpenRouter and costs money. The repository owner must
+# add the OPENROUTER_API_KEY secret (Settings, Secrets and variables, Actions); without it the run
+# fails at the key check.
+name: Agent evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model id (empty = the production model)"
+        required: false
+        default: ""
+      repeat:
+        description: "Runs per case"
+        required: false
+        default: "3"
+      check:
+        description: "Fail when a category or metric drops more than 5 points below the baseline"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Cache embeddings
+        uses: actions/cache@v4
+        with:
+          path: apps/guest-communication-agent/evals/.cache
+          key: agent-evals-embeddings-${{ hashFiles('apps/guest-communication-agent/evals/tenant-agent/fixtures/**') }}
+          restore-keys: agent-evals-embeddings-
+
+      - name: Run the eval
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          EVAL_MODEL: ${{ inputs.model }}
+          EVAL_REPEAT: ${{ inputs.repeat }}
+          EVAL_CHECK: ${{ inputs.check }}
+        run: |
+          args=(--repeat "$EVAL_REPEAT")
+          if [ -n "$EVAL_MODEL" ]; then
+            args+=(--model "$EVAL_MODEL")
+          fi
+          if [ "$EVAL_CHECK" = "true" ]; then
+            args+=(--check)
+          fi
+          yarn workspace guest-communication-agent eval "${args[@]}"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-report
+          path: apps/guest-communication-agent/evals/results/
+          if-no-files-found: ignore

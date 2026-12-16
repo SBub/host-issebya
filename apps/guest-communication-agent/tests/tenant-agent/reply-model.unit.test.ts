@@ -1,7 +1,7 @@
 import { generateText } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaidCallError } from "@/tenant-agent/llm-calls";
-import { generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
+import { createGenerateReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 
 vi.mock("ai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ai")>()),
@@ -69,5 +69,14 @@ describe("generateReply", () => {
       outputTokens: 3,
       costUsd: 0.0042,
     });
+  });
+
+  it("calls and reports the model it was created for", async () => {
+    generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
+    const reply = await createGenerateReply("some/model")("system", [], { toolChoice: "auto" });
+    expect(generateTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ model: { model: "some/model" } }),
+    );
+    expect(reply.model).toBe("some/model");
   });
 });

@@ -181,6 +181,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the claim's lease or attempts limit, or the production email provider requirement
     - When setting up a Vercel preview or production environment for the agent
     - When writing a test that calls `claim_outbox` while a local worker may be running (`only_tenant`, `as_of`)
+- `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
+  - Conditions:
+    - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
+    - When adding an eval case or fixture tenant
+    - When reading or updating `evals/baseline.json`
 
 ---
 

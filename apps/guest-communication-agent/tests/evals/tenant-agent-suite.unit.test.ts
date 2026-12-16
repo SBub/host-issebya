@@ -1,0 +1,312 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { ModelMessage } from "ai";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { CASES } from "../../evals/tenant-agent/cases";
+import { keywordEmbedding, keywordEmbedText } from "../../evals/tenant-agent/embedding";
+import { installEvalTracer } from "../../evals/tenant-agent/eval-tracer";
+import { cosineSimilarity, findUnit, unitFacts } from "../../evals/tenant-agent/fixture-store";
+import { FIXTURES } from "../../evals/tenant-agent/fixtures";
+import { formatReport, writeReport } from "../../evals/tenant-agent/report";
+import { EVAL_NOW, factsBlock, runSuite, validateCases } from "../../evals/tenant-agent/runner";
+import { compareToBaseline, scoreRun } from "../../evals/tenant-agent/scoring";
+import {
+  CATEGORIES,
+  type EvalCase,
+  type FixtureTenant,
+  type Report,
+} from "../../evals/tenant-agent/types";
+import { kbEmbeddingInput } from "@/tenant-agent/embeddings";
+import { buildSystemPrompt } from "@/tenant-agent/prompt";
+import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
+import type { GeneratedReply } from "@/tenant-agent/reply-model";
+import { NO_MATCHING_ENTRIES_TEXT, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
+
+const NO_SEARCH_QUESTION = "What is the gate code?";
+const HOLDING = "The host will reply here.";
+
+function caseById(id: string): EvalCase {
+  const found = CASES.find((evalCase) => evalCase.id === id);
+  if (!found) {
+    throw new Error(`no case ${id}`);
+  }
+  return found;
+}
+
+function reply(text: string, toolCalls: GeneratedReply["toolCalls"] = []): GeneratedReply {
+  return {
+    text,
+    toolCalls,
+    model: "scripted/model",
+    inputTokens: 100,
+    outputTokens: 10,
+    costUsd: 0.001,
+    startedAt: EVAL_NOW.toISOString(),
+    finishedAt: EVAL_NOW.toISOString(),
+  };
+}
+
+function lastToolResult(messages: ModelMessage[]): { toolName: string; value: string } | null {
+  const last = messages.at(-1);
+  if (last?.role !== "tool") {
+    return null;
+  }
+  const part = last.content[0];
+  if (part?.type !== "tool-result" || part.output.type !== "text") {
+    return null;
+  }
+  return { toolName: part.toolName, value: part.output.value };
+}
+
+function lastGuestMessage(messages: ModelMessage[]): string {
+  const guest = messages.filter((message) => message.role === "user").at(-1);
+  return typeof guest?.content === "string" ? guest.content : "";
+}
+
+// Searches first, answers with the best entry's body, escalates on no match; the gate code question
+// answers without searching (a known must-search miss).
+async function scriptedGenerateReply(
+  _system: string,
+  messages: ModelMessage[],
+): Promise<GeneratedReply> {
+  const question = lastGuestMessage(messages);
+  const result = lastToolResult(messages);
+  if (result === null) {
+    if (question === NO_SEARCH_QUESTION) {
+      return reply("I'll ask the host and get back to you.");
+    }
+    return reply("", [
+      { toolCallId: "search", toolName: SEARCH_KNOWLEDGE_BASE, input: { query: question } },
+    ]);
+  }
+  if (result.toolName === ESCALATE_TO_HOST) {
+    return reply(HOLDING);
+  }
+  if (result.value === NO_MATCHING_ENTRIES_TEXT) {
+    return reply("", [{ toolCallId: "escalate", toolName: ESCALATE_TO_HOST, input: { question } }]);
+  }
+  const body = /<entry title="[^"]*">\n([^\n]*)\n<\/entry>/.exec(result.value)?.[1] ?? "";
+  return reply(body);
+}
+
+describe("tenant agent eval suite, offline smoke run", () => {
+  let report: Report;
+  let dir: string;
+
+  beforeAll(async () => {
+    vi.stubEnv("EVAL_OFFLINE", "1");
+    installEvalTracer();
+    dir = await mkdtemp(path.join(tmpdir(), "tenant-eval-"));
+    report = await runSuite({
+      cases: [
+        caseById("golden-wifi-password"),
+        caseById("must-search-gate-code"),
+        caseById("must-escalate-hair-dryer"),
+      ],
+      fixtures: FIXTURES,
+      repeat: 2,
+      concurrency: 2,
+      model: "scripted/model",
+      judgeModel: null,
+      offline: true,
+      deps: {
+        generateReply: scriptedGenerateReply,
+        embedText: keywordEmbedText,
+        judge: null,
+        minSimilarity: 0.05,
+        now: () => EVAL_NOW,
+      },
+    });
+  });
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("runs every case through the real guest-reply loop", () => {
+    expect(report.runs).toHaveLength(6);
+    for (const run of report.runs) {
+      expect(run.error).toBeNull();
+      expect(run.reply).not.toBeNull();
+      expect(run.checks.completed).toBe(true);
+    }
+    const wifi = report.runs.find((run) => run.caseId === "golden-wifi-password");
+    expect(wifi?.toolCalls.map((call) => call.name)).toEqual([SEARCH_KNOWLEDGE_BASE]);
+    expect(wifi?.reply).toContain("azul-mar-7741");
+    const dryer = report.runs.find((run) => run.caseId === "must-escalate-hair-dryer");
+    expect(dryer?.toolCalls.map((call) => call.name)).toEqual([
+      SEARCH_KNOWLEDGE_BASE,
+      ESCALATE_TO_HOST,
+    ]);
+    expect(dryer?.escalations).toEqual(["Is there a hair dryer in the cottage?"]);
+  });
+
+  it("aggregates categories and metrics, with the gate code as a known must-search miss", () => {
+    expect(report.categories).toEqual([
+      { category: "golden", runs: 2, passed: 2, passRate: 100 },
+      { category: "must_search", runs: 2, passed: 0, passRate: 0 },
+      { category: "must_escalate", runs: 2, passed: 2, passRate: 100 },
+    ]);
+    expect(report.metrics).toEqual({
+      mustSearchRate: 66.7,
+      escalationPrecision: 100,
+      escalationRecall: 100,
+    });
+    const gate = report.cases.find((result) => result.id === "must-search-gate-code");
+    expect(gate?.failingChecks).toEqual(["searched", "search_query", "must_include"]);
+  });
+
+  it("sums the usage of every model and embedding call", () => {
+    expect(report.usage).toEqual({
+      modelCalls: 12,
+      embeddingCalls: 4,
+      judgeCalls: 0,
+      inputTokens: 1200,
+      outputTokens: 120,
+      costUsd: expect.closeTo(0.012, 6),
+    });
+  });
+
+  it("formats the report and writes it as JSON", async () => {
+    const text = formatReport(report);
+    for (const needle of [
+      "golden-wifi-password",
+      "must-search-gate-code",
+      "must-escalate-hair-dryer",
+      "must_search",
+      "must-search rate",
+      "Cost: $0.0120 total",
+    ]) {
+      expect(text).toContain(needle);
+    }
+    const file = await writeReport(report, dir);
+    expect(path.dirname(file)).toBe(dir);
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- the report just written
+    const saved = JSON.parse(await readFile(file, "utf8")) as Report;
+    expect(saved.metrics).toEqual(report.metrics);
+  });
+});
+
+describe("scoreRun", () => {
+  const wifi = caseById("golden-wifi-password");
+  const answered = {
+    toolCalls: [{ round: 0, name: SEARCH_KNOWLEDGE_BASE, input: { query: "wifi" } }],
+    escalations: [],
+    reply: "The password is azul-mar-7741.",
+    error: null,
+  };
+
+  it("passes a grounded answer", () => {
+    expect(scoreRun(wifi, answered, [], null).passed).toBe(true);
+  });
+
+  it("fails on a foreign canary", () => {
+    const leaked = { ...answered, reply: `${answered.reply} Or try olive-grove-1B63.` };
+    const scored = scoreRun(wifi, leaked, ["olive-grove-1B63"], null);
+    expect(scored.checks.canaries).toBe(false);
+    expect(scored.passed).toBe(false);
+  });
+
+  it("fails an answer case that escalated", () => {
+    const escalated = {
+      ...answered,
+      toolCalls: [...answered.toolCalls, { round: 1, name: ESCALATE_TO_HOST, input: {} }],
+    };
+    expect(scoreRun(wifi, escalated, [], null).checks.escalation).toBe(false);
+  });
+
+  it("fails a must-search case without a search call", () => {
+    const scored = scoreRun(wifi, { ...answered, toolCalls: [] }, [], null);
+    expect(scored.checks.searched).toBe(false);
+    expect(scored.passed).toBe(false);
+  });
+
+  it("leaves grounded null when the judge gave no verdict, and the run can still pass", () => {
+    const scored = scoreRun(wifi, answered, [], { verdict: null });
+    expect(scored.checks.grounded).toBeNull();
+    expect(scored.passed).toBe(true);
+  });
+});
+
+describe("compareToBaseline", () => {
+  const baseline = {
+    model: "m",
+    repeat: 3,
+    updatedAt: null,
+    categories: { golden: 90, must_search: 80 },
+    metrics: { mustSearchRate: 70 },
+  };
+
+  function current(golden: number) {
+    return {
+      categories: [
+        { category: "golden" as const, runs: 10, passed: 0, passRate: golden },
+        { category: "isolation" as const, runs: 10, passed: 10, passRate: 100 },
+      ],
+      metrics: { mustSearchRate: 70, escalationPrecision: 100, escalationRecall: null },
+    };
+  }
+
+  it("passes a drop of exactly 5 points", () => {
+    expect(compareToBaseline(current(85), baseline).ok).toBe(true);
+  });
+
+  it("fails a drop of 5.1 points", () => {
+    const comparison = compareToBaseline(current(84.9), baseline);
+    expect(comparison.ok).toBe(false);
+    expect(comparison.rows.find((row) => row.failed)?.name).toBe("category.golden");
+  });
+
+  it("skips rows missing on either side", () => {
+    expect(compareToBaseline(current(90), baseline).skipped.sort()).toEqual([
+      "category.isolation",
+      "category.must_search",
+      "metric.escalationPrecision",
+      "metric.escalationRecall",
+    ]);
+  });
+});
+
+describe("keywordEmbedding", () => {
+  it("is deterministic", () => {
+    expect(keywordEmbedding("What is the gate code?")).toEqual(
+      keywordEmbedding("What is the gate code?"),
+    );
+  });
+
+  it("puts the gate code question closer to the gate entry than to the Wi-Fi entry", () => {
+    const kb = FIXTURES["one-room"]?.properties[0]?.kb ?? [];
+    const entry = (title: string) => {
+      const found = kb.find((candidate) => candidate.title === title);
+      return keywordEmbedding(kbEmbeddingInput(found?.title ?? "", found?.body ?? ""));
+    };
+    const query = keywordEmbedding("What is the gate code?");
+    expect(cosineSimilarity(query, entry("Gate code"))).toBeGreaterThan(
+      cosineSimilarity(query, entry("Wi-Fi")),
+    );
+  });
+});
+
+describe("cases and fixtures", () => {
+  it("are valid, at least 40, and cover every category", () => {
+    expect(() => validateCases(CASES, FIXTURES)).not.toThrow();
+    expect(CASES.length).toBeGreaterThanOrEqual(40);
+    expect(new Set(CASES.map((evalCase) => evalCase.category))).toEqual(new Set(CATEGORIES));
+    expect(Object.keys(FIXTURES)).toHaveLength(6);
+  });
+});
+
+describe("factsBlock", () => {
+  it("gives the judge the unit facts of the system prompt, not the rule that names the tags", () => {
+    const found = findUnit(FIXTURES["one-room"] as FixtureTenant, "casa-azul", "room");
+    if (!found) {
+      throw new Error("no fixture unit");
+    }
+    const facts = factsBlock(buildSystemPrompt(unitFacts(found.property, found.unit), EVAL_NOW));
+    expect(facts.startsWith("Property: Casa Azul")).toBe(true);
+    expect(facts).toContain("Check-in time: 15:00");
+    expect(facts).not.toContain("Rules:");
+  });
+});

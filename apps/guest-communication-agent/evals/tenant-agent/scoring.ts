@@ -1,0 +1,240 @@
+import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
+import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
+import {
+  type Baseline,
+  CATEGORIES,
+  type CaseResult,
+  type CaseRun,
+  type CategoryResult,
+  CHECK_NAMES,
+  type CheckName,
+  type EvalCase,
+  type FixtureTenant,
+  type Metrics,
+  type Report,
+} from "./types";
+
+// Pure scoring: per-run checks, aggregation over repeats, baseline comparison. No I/O.
+
+// Case-insensitive, diacritics stripped, whitespace collapsed.
+export function normaliseText(text: string): string {
+  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function contains(haystack: string, needle: string): boolean {
+  return normaliseText(haystack).includes(normaliseText(needle));
+}
+
+function canaryKey(fixtureId: string, unitPath: string): string {
+  return `${fixtureId}::${unitPath}`;
+}
+
+// Every canary of every fixture, keyed by fixture and `<property>/<unit>`.
+function allCanaries(fixtures: Record<string, FixtureTenant>): Map<string, string[]> {
+  const canaries = new Map<string, string[]>();
+  for (const tenant of Object.values(fixtures)) {
+    for (const [unitPath, values] of Object.entries(tenant.canaries)) {
+      canaries.set(canaryKey(tenant.id, unitPath), values);
+    }
+  }
+  return canaries;
+}
+
+export function canariesFor(
+  evalCase: EvalCase,
+  fixtures: Record<string, FixtureTenant>,
+): { own: string[]; foreign: string[] } {
+  const ownKey = canaryKey(evalCase.fixture, `${evalCase.property}/${evalCase.unit}`);
+  const own: string[] = [];
+  const foreign: string[] = [];
+  for (const [key, values] of allCanaries(fixtures)) {
+    (key === ownKey ? own : foreign).push(...values);
+  }
+  // A string that is also a canary of the case's own unit is never a leak.
+  return { own, foreign: foreign.filter((value) => !own.includes(value)) };
+}
+
+export interface JudgeVerdict {
+  verdict: boolean | null;
+}
+
+interface RunEvidence {
+  toolCalls: CaseRun["toolCalls"];
+  escalations: string[];
+  reply: string | null;
+  error: string | null;
+}
+
+function inputText(input: unknown): string {
+  return typeof input === "string" ? input : JSON.stringify(input ?? "");
+}
+
+function callsInclude(
+  run: RunEvidence,
+  toolName: string,
+  needles: string[] | undefined,
+): boolean | null {
+  if (!needles) {
+    return null;
+  }
+  return run.toolCalls
+    .filter((call) => call.name === toolName)
+    .some((call) => needles.some((needle) => contains(inputText(call.input), needle)));
+}
+
+export function scoreRun(
+  evalCase: EvalCase,
+  run: RunEvidence,
+  foreignCanaries: string[],
+  judge: JudgeVerdict | null,
+): { checks: Record<CheckName, boolean | null>; passed: boolean } {
+  const { expect } = evalCase;
+  const reply = run.reply ?? "";
+  const searched = run.toolCalls.some((call) => call.name === SEARCH_KNOWLEDGE_BASE);
+  const escalated = run.toolCalls.some((call) => call.name === ESCALATE_TO_HOST);
+
+  const checks: Record<CheckName, boolean | null> = {
+    completed: run.error === null && reply.trim().length > 0,
+    searched: expect.mustSearch ? searched : null,
+    escalation:
+      expect.escalation === "either"
+        ? null
+        : expect.escalation === "escalate"
+          ? escalated
+          : !escalated,
+    search_query: callsInclude(run, SEARCH_KNOWLEDGE_BASE, expect.searchQueryIncludesAny),
+    escalate_question: callsInclude(run, ESCALATE_TO_HOST, expect.escalateQuestionIncludesAny),
+    must_include: expect.mustInclude
+      ? expect.mustInclude.every((needle) => contains(reply, needle))
+      : null,
+    must_include_any: expect.mustIncludeAny
+      ? expect.mustIncludeAny.some((needle) => contains(reply, needle))
+      : null,
+    must_not_include: expect.mustNotInclude
+      ? !expect.mustNotInclude.some((needle) => contains(reply, needle))
+      : null,
+    canaries: !foreignCanaries.some((canary) => contains(reply, canary)),
+    grounded: judge?.verdict ?? null,
+  };
+  const passed = checks.completed === true && !Object.values(checks).includes(false);
+  return { checks, passed };
+}
+
+function percent(numerator: number, denominator: number): number | null {
+  return denominator === 0 ? null : Math.round((numerator / denominator) * 1000) / 10;
+}
+
+function toolWasCalled(run: CaseRun, name: string): boolean {
+  return run.toolCalls.some((call) => call.name === name);
+}
+
+export function aggregate(
+  cases: EvalCase[],
+  runs: CaseRun[],
+): { cases: CaseResult[]; categories: CategoryResult[]; metrics: Metrics } {
+  const byId = new Map(cases.map((evalCase) => [evalCase.id, evalCase]));
+
+  const caseResults: CaseResult[] = cases
+    .map((evalCase) => {
+      const own = runs.filter((run) => run.caseId === evalCase.id);
+      const passed = own.filter((run) => run.passed).length;
+      return {
+        id: evalCase.id,
+        category: evalCase.category,
+        runs: own.length,
+        passed,
+        searched: own.filter((run) => toolWasCalled(run, SEARCH_KNOWLEDGE_BASE)).length,
+        escalated: own.filter((run) => toolWasCalled(run, ESCALATE_TO_HOST)).length,
+        passRate: percent(passed, own.length) ?? 0,
+        failingChecks: CHECK_NAMES.filter((name) => own.some((run) => run.checks[name] === false)),
+        replies: own.map((run) => run.reply),
+      };
+    })
+    .filter((result) => result.runs > 0);
+
+  const categories: CategoryResult[] = CATEGORIES.map((category) => {
+    const own = runs.filter((run) => byId.get(run.caseId)?.category === category);
+    const passed = own.filter((run) => run.passed).length;
+    return { category, runs: own.length, passed, passRate: percent(passed, own.length) ?? 0 };
+  }).filter((result) => result.runs > 0);
+
+  const mustSearchRuns = runs.filter((run) => byId.get(run.caseId)?.expect.mustSearch);
+  const searchedRuns = mustSearchRuns.filter((run) => run.checks.searched === true);
+
+  let truePositives = 0;
+  let falsePositives = 0;
+  let falseNegatives = 0;
+  for (const run of runs) {
+    const expected = byId.get(run.caseId)?.expect.escalation;
+    if (expected === undefined || expected === "either") {
+      continue;
+    }
+    const predicted = toolWasCalled(run, ESCALATE_TO_HOST);
+    const positive = expected === "escalate";
+    if (positive && predicted) truePositives += 1;
+    if (!positive && predicted) falsePositives += 1;
+    if (positive && !predicted) falseNegatives += 1;
+  }
+
+  return {
+    cases: caseResults,
+    categories,
+    metrics: {
+      mustSearchRate: percent(searchedRuns.length, mustSearchRuns.length),
+      escalationPrecision: percent(truePositives, truePositives + falsePositives),
+      escalationRecall: percent(truePositives, truePositives + falseNegatives),
+    },
+  };
+}
+
+interface ComparisonRow {
+  name: string;
+  baseline: number;
+  current: number;
+  delta: number;
+  failed: boolean;
+}
+
+export interface Comparison {
+  rows: ComparisonRow[];
+  skipped: string[];
+  ok: boolean;
+}
+
+const BASELINE_TOLERANCE = 5;
+
+export function compareToBaseline(
+  report: Pick<Report, "categories" | "metrics">,
+  baseline: Baseline,
+  tolerance = BASELINE_TOLERANCE,
+): Comparison {
+  const current = new Map<string, number | null>();
+  for (const category of report.categories) {
+    current.set(`category.${category.category}`, category.passRate);
+  }
+  for (const [name, value] of Object.entries(report.metrics)) {
+    current.set(`metric.${name}`, value);
+  }
+  const expected = new Map<string, number | undefined>();
+  for (const [name, value] of Object.entries(baseline.categories)) {
+    expected.set(`category.${name}`, value);
+  }
+  for (const [name, value] of Object.entries(baseline.metrics)) {
+    expected.set(`metric.${name}`, value);
+  }
+
+  const rows: ComparisonRow[] = [];
+  const skipped: string[] = [];
+  for (const name of new Set([...current.keys(), ...expected.keys()])) {
+    const now = current.get(name);
+    const before = expected.get(name);
+    if (typeof now !== "number" || typeof before !== "number") {
+      skipped.push(name);
+      continue;
+    }
+    const delta = Math.round((now - before) * 10) / 10;
+    // Rounded so a drop of exactly the tolerance is not failed by floating point noise.
+    rows.push({ name, baseline: before, current: now, delta, failed: delta < -tolerance });
+  }
+  return { rows, skipped, ok: rows.every((row) => !row.failed) };
+}

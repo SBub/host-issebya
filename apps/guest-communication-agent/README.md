@@ -46,3 +46,6 @@ Otherwise the preview fails at startup. See
 `yarn embed` (from this directory) chunks and embeds `knowledge-base/*.md`
 into the `documents` table. It loads `.env.development`, so it targets the
 local Supabase stack.
+
+`yarn eval` (from this directory) runs the tenant agent's offline eval suite against the real
+model (costs money); see `app_docs/tenant-agent-offline-evals.md`.

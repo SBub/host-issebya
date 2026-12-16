@@ -4,7 +4,7 @@
     "apps/guest-communication-agent": {
       "next": true,
       "entry": ["tests/**/*.test.ts", "scripts/**/*.ts"],
-      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
+      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts", "evals/tenant-agent/**/*.ts"],
       "ignoreDependencies": [
         "eslint-config-prettier",
         "eslint-plugin-no-secrets",

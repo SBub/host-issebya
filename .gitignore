@@ -54,3 +54,7 @@ next-env.d.ts
 
 # impeccable plugin hook cache
 .impeccable/
+
+# tenant-agent eval reports and the embedding cache: local artefacts
+apps/guest-communication-agent/evals/results/
+apps/guest-communication-agent/evals/.cache/
