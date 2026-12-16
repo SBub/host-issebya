@@ -12,10 +12,17 @@ Root `yarn dev`: one command to run the whole multi-tenant app locally.
    - `SUPABASE_AGENT_JWT_PRIVATE_JWK` is a JWK with a `kid` that matches a key in
      `supabase/signing_keys.json`.
    - ports 3011, 3005 and 8288 are free (otherwise another `yarn dev` is probably running).
-2. Local Supabase: `yarn supabase status`, `yarn supabase start` if it is not running, then
-   `yarn supabase migration up --local` (pending migrations only, never a reset). Then the
-   running stack's JWKS must publish the agent key's `kid`; otherwise it was started with a
-   different signing key (`yarn supabase stop && yarn supabase start`).
+2. Local Supabase, in this order: `yarn supabase status`, `yarn supabase start` if it is not
+   running, then the running stack's JWKS must publish the agent key's `kid` (otherwise it was
+   started with a different signing key: `yarn supabase stop && yarn supabase start`), and only
+   then `yarn supabase migration up --local` (pending migrations only, never a reset). Nothing is
+   applied to a stack started with another key.
+
+   When a migration fails, the hint warns first: the local database is shared with ADW runs
+   (worktrees under `trees/`), and a migration from an unmerged branch an ADW run applied is a
+   typical cause. Check that no ADW run is active before `yarn supabase db reset`, because a reset
+   wipes the database that run is using. `yarn dev` never runs the reset itself.
+
 3. Services, in one log stream with a colored prefix each:
 
    | name    | port | what                                                            |
@@ -26,6 +33,18 @@ Root `yarn dev`: one command to run the whole multi-tenant app locally.
 
 Ctrl+C stops every process `yarn dev` started; Supabase keeps running (`yarn supabase stop`). If
 one service exits on its own, the others are stopped too.
+
+## Running services separately
+
+When a test step needs to stop one service alone (for example only Inngest), skip `yarn dev` and,
+after `yarn supabase start`, run each in its own terminal:
+
+- `yarn dev:web` (needs `INNGEST_DEV=1` in `apps/web/.env.development`, see its `.env.example`)
+- `yarn dev:agent`
+- `yarn dev:inngest` (Inngest Dev Server, http://localhost:8288)
+
+Ctrl+C in one terminal stops only that service. These commands skip the preflight and the
+migrations; `yarn dev` still stops everything when one service exits.
 
 ## Adding a service
 

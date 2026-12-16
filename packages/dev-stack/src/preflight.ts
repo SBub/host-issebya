@@ -17,6 +17,29 @@ export type Problem = { message: string; fix: string };
 export const STACK_KEY_MISMATCH =
   "the stack was started with a different signing key; run supabase stop && supabase start";
 
+/**
+ * Logged when `migration up --local` fails. The local database is shared with ADW runs (worktrees
+ * under trees/), so the hint warns about them before it names the destructive reset. It names
+ * commands only; `yarn dev` never spawns `db reset`.
+ */
+export const MIGRATION_FAILED_HINT =
+  "pending migrations failed to apply; read the output above. " +
+  "A migration from an unmerged branch (an ADW run under trees/) can cause this. " +
+  "Before `yarn supabase db reset`, check that no ADW run is active: a reset wipes the local " +
+  "database that run is using. Reset only then, and only if you accept losing local data";
+
+export type SupabaseStep = "start" | "check-signing-key" | "migrate";
+
+/**
+ * The local Supabase steps after `status`, in order: the running stack's signing key is checked
+ * before any migration is applied, whether the stack was already running or just started.
+ */
+export function supabaseSteps(alreadyRunning: boolean): SupabaseStep[] {
+  return alreadyRunning
+    ? ["check-signing-key", "migrate"]
+    : ["start", "check-signing-key", "migrate"];
+}
+
 export function parseEnvFile(content: string): Record<string, string> {
   // Node 24's parseEnv reads `NAME=   ` (blanks only) as the whole next line, so trailing blanks
   // are stripped first.

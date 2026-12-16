@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "INNGEST_DEV=1 next dev --port 3005",
+    "dev:inngest": "inngest dev -u http://localhost:3005/api/inngest --port 8288",
     "dev:whatsapp": "tsx --env-file=.env.development scripts/dev.ts",
     "build": "next build",
     "start": "next start --port 3005",

@@ -9,6 +9,7 @@
 - `specs/issue-58-adw-527cccb0-sdlc_planner-m2-1-review-follow-ups.md`
 - `specs/issue-66-adw-7a9798cc-sdlc_planner-fix-answer-follow-up-nits.md`
 - `specs/patch/patch-adw-7a9798cc-complete-step-9-docs.md`
+- `specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md`
 
 ## Overview
 
@@ -63,6 +64,9 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
   client only (no write).
 - A failed Dismiss keeps the card open with the error line "Could not dismiss the question. Try
   again.", and the card keeps its draft protection (a teammate's later close still keeps a draft).
+- A redirect thrown by the Dismiss action (an expired session) is not a failure: the catch in
+  `inbox-live-refresh.tsx` rethrows it with `unstable_rethrow` (`next/navigation`), so the host
+  goes to login instead of seeing the error line. Covered by `inbox-live-refresh.dom.test.tsx`.
 
 ## Answer and dismiss
 

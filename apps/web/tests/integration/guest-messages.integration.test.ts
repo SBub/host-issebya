@@ -6,8 +6,8 @@ import {
   createFixtureTenant,
   deleteFixture,
   localServiceClient,
-  trackUser,
   type FixtureTenant,
+  userIdsByEmail,
 } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
 
@@ -79,6 +79,7 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
   // cascade).
   let fixture: FixtureTenant;
   const createdUsers: string[] = [];
+  const createdEmails: string[] = [];
   const createdTenants: string[] = [];
 
   beforeAll(async () => {
@@ -90,18 +91,19 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
 
   afterAll(async () => {
     if (!service) return;
-    const leftovers = await deleteFixture(service, {
-      tenantIds: createdTenants,
-      userIds: createdUsers,
-    });
+    const userIds = [
+      ...new Set([...createdUsers, ...(await userIdsByEmail(service, createdEmails))]),
+    ];
+    const leftovers = await deleteFixture(service, { tenantIds: createdTenants, userIds });
     expect(leftovers).toEqual({ guest: 0, conversation: 0, message: 0, tenant: 0 });
   });
 
-  // Logs a fresh user in and records it for deletion.
+  // Logs a fresh user in. Its email is recorded for deletion first: signInWithOtp creates the
+  // user, so a mail read or code check that fails still leaves it findable in afterAll.
   async function freshLogin(stack: LocalSupabase, role: string): Promise<SupabaseClient> {
-    const client = await loginWithOtp(stack, freshEmail(role));
-    createdUsers.push(await trackUser(client));
-    return client;
+    const email = freshEmail(role);
+    createdEmails.push(email);
+    return loginWithOtp(stack, email);
   }
 
   it("saves a message once per client id and keeps other guests out, also on Realtime", async () => {

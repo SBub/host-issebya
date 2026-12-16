@@ -32,9 +32,9 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 - `web` is the browser app (Next.js App Router): email OTP login, host dashboard, public unit
   pages. It uses only the anon key and the user's session. Its dev server stays off until E2E
   exists; it is checked by build, typecheck, lint and tests.
-- `dev-stack` is root `yarn dev`: preflight checks, local Supabase (status, start, pending
-  migrations), then web (3011), agent (3005) and the Inngest Dev Server (8288) in one log stream.
-  ADW never runs it. Its services live in `SERVICES` in `packages/dev-stack/src/services.ts`.
+- `dev-stack` is root `yarn dev`: preflight checks, local Supabase (status, start, signing key
+  check, pending migrations), then web (3011), agent (3005) and the Inngest Dev Server (8288) in
+  one log stream. ADW never runs it. Its services live in `SERVICES` in `packages/dev-stack/src/services.ts`.
 - `supabase` is not a yarn workspace: `supabase/migrations/` holds the schema, `supabase/tests/`
   the pgTAP tests. `supabase/legacy-migrations/` is the old single-tenant schema, kept for
   reference only and never applied.
@@ -99,7 +99,8 @@ push. Never bypass it.
 - 54535 is the local mail catcher's SMTP port (`[inbucket] smtp_port`), used by the outbox worker
   of `guest-communication-agent`; its web UI is 54534. Both sit inside that range.
 - 3005 (`guest-communication-agent`) is its default dev port; ADW never starts it.
-- 8288 is the Inngest Dev Server, started by root `yarn dev`; ADW never starts it.
+- 8288 is the Inngest Dev Server, started by root `yarn dev` or alone by `yarn dev:inngest`; ADW
+  never starts it.
 - 3011 (`web`) is its default dev port (`PORT` overrides it); ADW never starts it until E2E
   exists. 3010 belongs to the webhook gateway (`scripts/dev-webhook-gateway.ts`).
 - This run's port is in `.ports.env` at the worktree root (`PORT`, `BACKEND_PORT`, `FRONTEND_PORT`,
@@ -113,8 +114,8 @@ push. Never bypass it.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
 - Never start a dev server for `guest-communication-agent`.
-- Never run root `yarn dev`, `yarn dev:web`, `yarn dev:agent` or `yarn dev:whatsapp` (they start
-  dev servers).
+- Never run root `yarn dev`, `yarn dev:web`, `yarn dev:agent`, `yarn dev:inngest` or
+  `yarn dev:whatsapp` (they start dev servers).
 - Never use the service role key in `apps/web` app code (`src/`): anon key and the user's session
   only. The only exceptions are the local-only `scripts/admin-set-plan.ts` and
   `scripts/admin-usage.ts`, which read it from `yarn supabase status -o env` and refuse a

@@ -5,7 +5,7 @@ import { isAuthError } from "@/lib/auth-errors";
 import { CURRENT_PATH_HEADER, SESSION_EXPIRED_PATH, sessionExpiredPath } from "@/lib/routes";
 import { updateSession } from "@/lib/supabase/proxy";
 import { DEMO_SEED } from "./demo-seed";
-import { deleteFixture, localServiceClient, trackUser } from "./fixture-tenant";
+import { deleteFixture, localServiceClient, userIdsByEmail } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
 import { createClient, type Session } from "@supabase/supabase-js";
 
@@ -71,8 +71,9 @@ function isCleared(setCookie: string): boolean {
 }
 
 describe.skipIf(!env || !service)("auth errors against local Supabase", () => {
-  // Every user this file logs in is deleted in afterAll.
-  const createdUsers: string[] = [];
+  // Every user this file creates is deleted in afterAll, found by the email recorded before its
+  // login, so a login that fails midway leaves no user behind.
+  const createdEmails: string[] = [];
   let session: Session;
 
   beforeAll(async () => {
@@ -80,8 +81,9 @@ describe.skipIf(!env || !service)("auth errors against local Supabase", () => {
     // updateSession reads the env through supabaseEnv().
     process.env.NEXT_PUBLIC_SUPABASE_URL ||= env.url;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= env.anonKey;
-    const client = await loginWithOtp(env, `auth-errors-${randomUUID()}@test.local`);
-    createdUsers.push(await trackUser(client));
+    const email = `auth-errors-${randomUUID()}@test.local`;
+    createdEmails.push(email);
+    const client = await loginWithOtp(env, email);
     const { data } = await client.auth.getSession();
     if (!data.session) {
       throw new Error("The OTP login returned no session");
@@ -91,12 +93,27 @@ describe.skipIf(!env || !service)("auth errors against local Supabase", () => {
 
   afterAll(async () => {
     if (!service) return;
-    expect(await deleteFixture(service, { tenantIds: [], userIds: createdUsers })).toEqual({
+    const userIds = await userIdsByEmail(service, createdEmails);
+    expect(await deleteFixture(service, { tenantIds: [], userIds })).toEqual({
       guest: 0,
       conversation: 0,
       message: 0,
       tenant: 0,
     });
+    expect(await userIdsByEmail(service, createdEmails)).toEqual([]);
+  });
+
+  it("finds a user whose OTP was never verified by its email, for cleanup", async () => {
+    if (!env || !service) return;
+    const email = `auth-errors-unverified-${randomUUID()}@test.local`;
+    createdEmails.push(email);
+    const anon = createClient(env.url, env.anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error } = await anon.auth.signInWithOtp({ email });
+    expect(error).toBeNull();
+    // The user exists without a verified code; afterAll deletes it by its email.
+    expect(await userIdsByEmail(service, [email])).toHaveLength(1);
   });
 
   it("classifies the real PostgREST answer to a broken token as an auth error", async () => {

@@ -23,7 +23,7 @@ import {
 } from "@/lib/host-content";
 import { CONFLICT_TEXT } from "@/lib/optimistic-update";
 import { DEMO_SEED } from "./demo-seed";
-import { deleteFixture, localServiceClient, trackUser } from "./fixture-tenant";
+import { deleteFixture, localServiceClient, trackUser, userIdsByEmail } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, skipOrFail } from "./local-supabase";
 
 // Host content editing (issue #26) through the real API and session: create and edit, the lost
@@ -102,21 +102,31 @@ function staleVersion(fresh: string): string {
 
 describe.skipIf(!env || !service)("host content editing against local Supabase", () => {
   // Every user and tenant this file creates is deleted in afterAll (the tenant's properties, units,
-  // kb entries and memberships cascade). The seeded host B is never tracked.
+  // kb entries and memberships cascade). Users are found by the email recorded before their login,
+  // so a login that fails midway leaves no user behind. The seeded host B is never tracked.
   const createdUsers: string[] = [];
+  const createdEmails: string[] = [];
   const createdTenants: string[] = [];
 
   afterAll(async () => {
     if (!service) return;
-    expect(
-      await deleteFixture(service, { tenantIds: createdTenants, userIds: createdUsers }),
-    ).toEqual({ guest: 0, conversation: 0, message: 0, tenant: 0 });
+    const userIds = [
+      ...new Set([...createdUsers, ...(await userIdsByEmail(service, createdEmails))]),
+    ];
+    expect(await deleteFixture(service, { tenantIds: createdTenants, userIds })).toEqual({
+      guest: 0,
+      conversation: 0,
+      message: 0,
+      tenant: 0,
+    });
   });
 
   it("creates, edits, detects lost updates and duplicate names, and respects roles", async () => {
     if (!env) return;
 
-    const owner = await loginWithOtp(env, freshEmail("content-owner"));
+    const ownerEmail = freshEmail("content-owner");
+    createdEmails.push(ownerEmail);
+    const owner = await loginWithOtp(env, ownerEmail);
     const ownerId = await trackUser(owner);
     createdUsers.push(ownerId);
     // Without a tenant, no property.
@@ -223,7 +233,9 @@ describe.skipIf(!env || !service)("host content editing against local Supabase",
     );
 
     // Staff: edit units and add kb entries; no unit create, no delete.
-    const staff = await loginWithOtp(env, freshEmail("content-staff"));
+    const staffEmail = freshEmail("content-staff");
+    createdEmails.push(staffEmail);
+    const staff = await loginWithOtp(env, staffEmail);
     const staffId = await trackUser(staff);
     createdUsers.push(staffId);
     const added = await owner
