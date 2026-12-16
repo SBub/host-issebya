@@ -42,6 +42,17 @@ export async function localSupabase(): Promise<LocalSupabase | null> {
   }
 }
 
+// Reports why an integration test skips. CI sets REQUIRE_LOCAL_STACK=1: there a skip is a failure.
+export function skipOrFail(
+  message: string,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  if (env.REQUIRE_LOCAL_STACK === "1") {
+    throw new Error(`REQUIRE_LOCAL_STACK=1: ${message}`);
+  }
+  console.warn(message);
+}
+
 export function anonClient(env: LocalSupabase): SupabaseClient {
   return createClient(env.url, env.anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -85,6 +96,29 @@ async function readNewMail(
 const CODE_PATTERN = /\b(\d{6})\b/;
 const TOKEN_HASH_PATTERN = /token=([0-9a-f]+)/i;
 
+// The 6-digit code of an OTP email, else its token hash. CI sets REQUIRE_OTP_CODE=1: there a
+// missing code means the stack did not load the 6-digit template, and that fails instead.
+export function readOtp(
+  mail: { Text: string; HTML: string },
+  email: string,
+  env: Record<string, string | undefined> = process.env,
+): { code: string } | { tokenHash: string } {
+  const code = CODE_PATTERN.exec(mail.Text)?.[1];
+  if (code) {
+    return { code };
+  }
+  if (env.REQUIRE_OTP_CODE === "1") {
+    throw new Error(
+      `REQUIRE_OTP_CODE=1: the email to ${email} has no 6-digit code; the 6-digit template is not loaded (restart the local stack to pick up supabase/templates)`,
+    );
+  }
+  const tokenHash = TOKEN_HASH_PATTERN.exec(`${mail.Text} ${mail.HTML}`)?.[1];
+  if (!tokenHash) {
+    throw new Error(`The email to ${email} carries neither a code nor a token`);
+  }
+  return { tokenHash };
+}
+
 // Logs a new client in through email OTP, reading the email from the local mail catcher.
 export async function loginWithOtp(env: LocalSupabase, email: string): Promise<SupabaseClient> {
   const client = anonClient(env);
@@ -94,24 +128,19 @@ export async function loginWithOtp(env: LocalSupabase, email: string): Promise<S
     throw sent.error;
   }
 
-  const mail = await readNewMail(env, email, seen);
-  const code = CODE_PATTERN.exec(mail.Text)?.[1];
-  if (code) {
-    const verified = await client.auth.verifyOtp({ email, token: code, type: "email" });
+  const otp = readOtp(await readNewMail(env, email, seen), email);
+  if ("code" in otp) {
+    const verified = await client.auth.verifyOtp({ email, token: otp.code, type: "email" });
     if (verified.error) {
       throw verified.error;
     }
     return client;
   }
 
-  const tokenHash = TOKEN_HASH_PATTERN.exec(`${mail.Text} ${mail.HTML}`)?.[1];
-  if (!tokenHash) {
-    throw new Error(`The email to ${email} carries neither a code nor a token`);
-  }
   console.warn(
     "The 6-digit email template is not loaded; restart the local stack to pick up supabase/templates. Logging in through the token hash instead.",
   );
-  const verified = await client.auth.verifyOtp({ token_hash: tokenHash, type: "email" });
+  const verified = await client.auth.verifyOtp({ token_hash: otp.tokenHash, type: "email" });
   if (verified.error) {
     throw verified.error;
   }

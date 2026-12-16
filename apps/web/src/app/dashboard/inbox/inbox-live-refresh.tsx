@@ -12,6 +12,7 @@ import { AnswerForm } from "@/app/dashboard/inbox/answer-form";
 
 const EMPTY_INBOX_TEXT = "No open questions.";
 const DELETED_UNIT_TEXT = "Deleted unit";
+const DISMISS_FAILED_TEXT = "Could not dismiss the question. Try again.";
 
 const ROLE_LABELS: Record<string, string> = {
   guest: "Guest",
@@ -56,7 +57,7 @@ function withoutId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
 // first join (the page was just rendered); a rejoin refreshes to catch missed changes. When a
 // teammate answers or dismisses a question while this host holds a draft in its card, the card
 // stays, closed, with a note and the draft, until the host removes it. A card this tab answered
-// or dismissed just leaves.
+// or dismissed just leaves. A failed Dismiss reopens the card (draft protection included) and says so.
 export function InboxLiveRefresh({
   questions,
   showTenantName,
@@ -67,6 +68,7 @@ export function InboxLiveRefresh({
   const router = useRouter();
   const [drafts, setDrafts] = useState<ReadonlySet<string>>(() => new Set());
   const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
+  const [dismissFailed, setDismissFailed] = useState<ReadonlySet<string>>(() => new Set());
   const [closedStatus, setClosedStatus] = useState<Record<string, string | null>>({});
   const [lastQuestions, setLastQuestions] = useState(questions);
   const [cards, setCards] = useState<InboxCard<InboxQuestion>[]>(() =>
@@ -101,6 +103,10 @@ export function InboxLiveRefresh({
     setDrafts((prev) => withoutId(prev, id));
   }
 
+  function reopenHere(id: string) {
+    setClosedHere((prev) => withoutId(prev, id));
+  }
+
   function removeCard(id: string) {
     setCards((prev) => prev.filter((card) => card.question.id !== id));
   }
@@ -114,6 +120,21 @@ export function InboxLiveRefresh({
         removeCard(id);
       }
       return next;
+    };
+  }
+
+  // closeHere runs first, so a refresh that lands before the action returns still drops the card.
+  // The rejection is caught here: thrown from a form action it would reach the error boundary.
+  function dismissAction(id: string) {
+    return async () => {
+      closeHere(id);
+      setDismissFailed((prev) => withoutId(prev, id));
+      try {
+        await dismissQuestionAction(id);
+      } catch {
+        reopenHere(id);
+        setDismissFailed((prev) => withId(prev, id));
+      }
     };
   }
 
@@ -157,12 +178,12 @@ export function InboxLiveRefresh({
           Remove
         </button>
       ) : (
-        <form
-          action={dismissQuestionAction.bind(null, question.id)}
-          onSubmit={() => closeHere(question.id)}
-        >
-          <button type="submit">Dismiss</button>
-        </form>
+        <>
+          <form action={dismissAction(question.id)}>
+            <button type="submit">Dismiss</button>
+          </form>
+          {dismissFailed.has(question.id) ? <p role="alert">{DISMISS_FAILED_TEXT}</p> : null}
+        </>
       )}
     </article>
   ));

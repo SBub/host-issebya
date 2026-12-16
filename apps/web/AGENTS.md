@@ -33,6 +33,11 @@
   tenant (`createFixtureTenant`), never on a seeded unit, records every user and tenant it creates,
   and deletes them in `afterAll` with `deleteFixture`, asserting no leftovers. A seeded user never
   calls `ensure_guest` or `ensure_conversation`.
+- Integration tests report a skip through `skipOrFail` (`tests/integration/local-supabase.ts`),
+  which fails instead under `REQUIRE_LOCAL_STACK=1` (CI).
+- Component tests that need a DOM are named `*.dom.test.tsx` (the jsdom project in
+  `vitest.config.ts`), use `@testing-library/react`, call `afterEach(cleanup)` and mock
+  `next/navigation`. Every other test runs on node.
 - Import from `src` with the `@/` alias only (`@/lib/...`, `@/app/...`), never `./` or `../`. Lint
   enforces it under `src/` (`apps/web/eslint.config.mjs`). This also applies to `vi.mock` and
   `await import` specifiers in unit tests, which lint does not check.

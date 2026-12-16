@@ -14,3 +14,12 @@
 
 - Only comment genuine landmines: a non-obvious constraint that breaks something if the reader doesn't know it (Inngest's step-nesting rule, its required-bounded-timeout rule, Braintrust's attribute-to-UI mapping, Twilio's raw-body signature requirement). State each such fact once, at its canonical definition (e.g. `steppedSpan`'s doc comment, the "RULE" comment near the top of `run-agent-turn.ts`), reference it tersely from other call sites instead of re-explaining it each time.
 - Don't write narrative/changelog-shaped comments ("as of DATE, X replaced Y because Z", "previously this did A, now it does B"). That belongs in the commit message. If a narrative comment contains a real fact worth keeping, state the fact plainly and drop the history wrapped around it.
+
+## Integration tests
+
+- `*.integration.test.ts` run against the local Supabase stack and skip when it is down or when the
+  running stack does not publish the `kid` of this checkout's `supabase/signing_keys.json`.
+- On a stack shared by several checkouts (worktrees), run `yarn supabase stop && yarn supabase start`
+  from the checkout whose signing key should be trusted; otherwise these tests skip.
+- CI sets `REQUIRE_LOCAL_STACK=1`, so there `localAgentStack()` and `localServiceStack()` throw the
+  reason instead of skipping (`tests/tenant-agent/require-local-stack.ts`).

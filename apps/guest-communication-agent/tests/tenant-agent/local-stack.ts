@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AgentSigningKey, readAgentSigningKey } from "@/tenant-agent/agent-token";
+import { requireReadyWhenFlagged } from "./require-local-stack";
 
 // The local Supabase stack and the local agent signing key, for the integration test. Reads the
 // API URL and anon key from `yarn supabase status -o env`, never the service role key, and only
@@ -63,7 +64,7 @@ async function readLocalSigningKey(): Promise<AgentSigningKey | null> {
   }
 }
 
-export async function localAgentStack(): Promise<LocalAgentStack> {
+async function probeLocalAgentStack(): Promise<LocalAgentStack> {
   const key = await readLocalSigningKey();
   if (!key) {
     return { ready: false, reason: "supabase/signing_keys.json is missing or holds no ES256 key" };
@@ -91,4 +92,8 @@ export async function localAgentStack(): Promise<LocalAgentStack> {
     return { ready: false, reason: "the local JWKS is not reachable" };
   }
   return { ready: true, url: status.API_URL, anonKey: status.ANON_KEY, key };
+}
+
+export async function localAgentStack(): Promise<LocalAgentStack> {
+  return requireReadyWhenFlagged(await probeLocalAgentStack(), "local-stack");
 }

@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { InboxQuestion } from "@/lib/inbox";
 
 // The list renders from props on the server (the markup moved from the inbox page without
-// regression). The project has no DOM test environment, so the interactive path (type a draft, a
-// teammate closes the question, the card stays) is covered by the mergeInboxCards unit tests in
-// src/lib/inbox-live.unit.test.ts.
+// regression). The interactive paths (a teammate closes a drafted question, a failed Dismiss) are
+// covered in inbox-live-refresh.dom.test.tsx.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));

@@ -63,17 +63,28 @@ Procedure:
 3. `yarn turbo run test --filter=./apps/web`, then run the query.
 4. Run the tests again, then run the query.
 
-All five hashes are identical in the three readings. Auth users and tenants are not in the query:
-the `auth-errors` and `host-content` integration tests may still leave auth users (and
-`host-content` one tenant), as the issue 64 spec records. They create no guest, conversation or
-message.
+All five hashes are identical in the three readings. Every web integration test deletes the users
+and tenants it creates, so the counts of `auth.users` and `public.tenant` are also unchanged
+(read-only):
+
+```sh
+docker exec supabase_db_host-issebya psql -U postgres -At -c "select (select count(*) from auth.users), (select count(*) from public.tenant)"
+```
+
+## CI
+
+The `db` job of `.github/workflows/ci.yml` runs the integration tests of `apps/web` and
+`apps/guest-communication-agent` on the runner's own local stack with `REQUIRE_LOCAL_STACK=1` (a
+missing stack or service key fails instead of skipping, through `skipOrFail` in
+`tests/integration/local-supabase.ts`) and `REQUIRE_OTP_CODE=1` (no token-hash fallback, through
+`readOtp`). Both flags are `passThroughEnv` of the test tasks in `turbo.json`.
 
 ## Adding an integration test that writes guest data
 
 Follow `login.integration.test.ts` and `guest-messages.integration.test.ts`:
 
-1. In `beforeAll`, get `localServiceClient()` and skip when it is `null`; then
-   `createFixtureTenant(service, stack)`.
+1. Get `localServiceClient()` at module level, skip with `describe.skipIf(!env || !service)` and
+   report the reason through `skipOrFail`; in `beforeAll`, `createFixtureTenant(service, stack)`.
 2. Chat only on `fixture.unitId`, never on a seeded unit.
 3. Push the id of every user the test signs up with `trackUser(client)`.
 4. In `afterAll`, call `deleteFixture` with the fixture tenant id and every tracked user id plus

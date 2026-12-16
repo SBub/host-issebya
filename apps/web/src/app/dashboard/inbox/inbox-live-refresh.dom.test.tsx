@@ -1,0 +1,131 @@
+import { fireEvent, within } from "@testing-library/dom";
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { InboxQuestion } from "@/lib/inbox";
+import { ANSWERED_BY_TEAMMATE_TEXT } from "@/lib/inbox-live";
+
+// The live inbox in a DOM: a teammate's answer keeps the drafting host's card, and a failed
+// Dismiss leaves the card open (and still draft-protected) with an error line.
+
+type QuestionChange = { id: string; status: string } | null;
+
+const { refresh, captured, dismissQuestionAction } = vi.hoisted(() => ({
+  refresh: vi.fn(),
+  captured: { onChange: (_change: QuestionChange) => {} },
+  dismissQuestionAction: vi.fn(),
+}));
+vi.mock("next/navigation", () => {
+  const router = { refresh };
+  return { useRouter: () => router };
+});
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/open-questions-subscription", () => ({
+  subscribeToQuestionChanges: vi.fn(
+    (_client: unknown, _topic: string, onChange: (change: QuestionChange) => void) => {
+      captured.onChange = onChange;
+      return () => {};
+    },
+  ),
+}));
+vi.mock("@/app/dashboard/inbox/actions", () => ({
+  answerQuestionAction: vi.fn(),
+  dismissQuestionAction,
+}));
+
+const { InboxLiveRefresh } = await import("@/app/dashboard/inbox/inbox-live-refresh");
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+function question(id: string, text: string): InboxQuestion {
+  return {
+    id,
+    tenant_id: "00000000-0000-0000-0000-00000000000a",
+    tenant_name: "Tenant A",
+    conversation_id: "00000000-0000-0000-0004-00000000000a",
+    property_id: "00000000-0000-0000-0001-00000000000a",
+    property_unit_id: "00000000-0000-0000-0002-00000000000a",
+    unit_name: "Unit A",
+    guest_message: `Guest: ${text}`,
+    question: text,
+    created_at: "2026-12-14T10:00:00Z",
+    context: [{ role: "guest", content: `Guest: ${text}`, created_at: "2026-12-14T10:00:00Z" }],
+  };
+}
+
+const q1 = question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?");
+const q2 = question("00000000-0000-0000-0008-0000000000c2", "Is there a lift?");
+
+function card(container: HTMLElement, text: string): HTMLElement {
+  const found = [...container.querySelectorAll("article")].find((article) =>
+    article.textContent?.includes(text),
+  );
+  if (!found) throw new Error(`no card for ${text}`);
+  return found;
+}
+
+function answerBox(article: HTMLElement): HTMLTextAreaElement {
+  const box = article.querySelector('textarea[name="answer"]');
+  if (!(box instanceof HTMLTextAreaElement)) throw new Error("no answer box");
+  return box;
+}
+
+function sendButton(article: HTMLElement): HTMLButtonElement {
+  return within(article).getByRole("button", { name: "Send answer" }) as HTMLButtonElement;
+}
+
+const DRAFT = "Yes, behind the house.";
+
+describe("InboxLiveRefresh in a DOM", () => {
+  it("keeps the draft when a teammate answers, and Remove drops the card", () => {
+    const { container, rerender } = render(
+      <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />,
+    );
+    fireEvent.change(answerBox(card(container, q1.question)), { target: { value: DRAFT } });
+    act(() => captured.onChange({ id: q1.id, status: "answered" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    rerender(<InboxLiveRefresh questions={[q2]} showTenantName={false} />);
+
+    expect(container.querySelectorAll("article")).toHaveLength(2);
+    const kept = card(container, q1.question);
+    expect(within(kept).getByRole("status").textContent).toBe(ANSWERED_BY_TEAMMATE_TEXT);
+    expect(within(kept).getByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(sendButton(kept).disabled).toBe(true);
+    expect(answerBox(kept).value).toBe(DRAFT);
+    expect(within(kept).queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    fireEvent.click(within(kept).getByRole("button", { name: "Remove" }));
+    expect(container.querySelectorAll("article")).toHaveLength(1);
+    expect(card(container, q2.question)).toBeTruthy();
+  });
+
+  it("keeps a card open after a failed Dismiss", async () => {
+    dismissQuestionAction.mockRejectedValueOnce(new Error("network down"));
+    const { container, rerender } = render(
+      <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />,
+    );
+    const dismiss = within(card(container, q1.question)).getByRole("button", { name: "Dismiss" });
+    await act(async () => {
+      fireEvent.click(dismiss);
+    });
+    expect(dismissQuestionAction).toHaveBeenCalledTimes(1);
+    rerender(<InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />);
+
+    const open = card(container, q1.question);
+    expect(within(open).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    expect(within(open).queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(within(open).queryByRole("status")).toBeNull();
+    expect(sendButton(open).disabled).toBe(false);
+    expect(within(open).getByRole("alert").textContent).toContain("Could not dismiss");
+
+    // Fully open again: a teammate's answer while drafting keeps the card.
+    fireEvent.change(answerBox(open), { target: { value: DRAFT } });
+    act(() => captured.onChange({ id: q1.id, status: "answered" }));
+    rerender(<InboxLiveRefresh questions={[q2]} showTenantName={false} />);
+    const kept = card(container, q1.question);
+    expect(within(kept).getByRole("status").textContent).toBe(ANSWERED_BY_TEAMMATE_TEXT);
+    expect(answerBox(kept).value).toBe(DRAFT);
+  });
+});
