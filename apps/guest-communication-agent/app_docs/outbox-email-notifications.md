@@ -8,6 +8,8 @@
 - `specs/patch/patch-adw-6c73e8bf-complete-step-15-docs.md`
 - `specs/issue-62-adw-bd75e05f-sdlc_planner-harden-outbox-follow-ups.md`
 - `specs/issue-68-adw-2b18ee8d-sdlc_planner-outbox-tests-isolate-from-worker.md`
+- `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
+- `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
 
 ## Overview
 
@@ -37,12 +39,20 @@ test scope).
 
 ## Kinds
 
-| kind                | cause                                 | dedupe key                  | payload                                     | `send_after`    |
-| ------------------- | ------------------------------------- | --------------------------- | ------------------------------------------- | --------------- |
-| `host_new_question` | `unanswered_question` insert          | `uq-notify-<question id>`   | `{unanswered_question_id, conversation_id}` | now             |
-| `guest_host_answer` | `message` insert with `role = 'host'` | `guest-notify-<message id>` | `{message_id, conversation_id}`             | now + 5 minutes |
+| kind                 | cause                                           | dedupe key                   | payload                                     | `send_after`    |
+| -------------------- | ----------------------------------------------- | ---------------------------- | ------------------------------------------- | --------------- |
+| `host_new_question`  | `unanswered_question` insert                    | `uq-notify-<question id>`    | `{unanswered_question_id, conversation_id}` | now             |
+| `guest_host_answer`  | `message` insert with `role = 'host'`           | `guest-notify-<message id>`  | `{message_id, conversation_id}`             | now + 5 minutes |
+| `host_quota_warning` | `reserve_reply` crossing 80 percent of included | `quota-80-<tenant>-<period>` | `{tenant_id, period_start}`                 | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
+
+`host_quota_warning` is queued by `reserve_reply`, not a trigger (see
+`supabase/app_docs/plan-limits-cost-tracking.md`). Its context reader is
+`outbox_host_quota_email(tenant_id, period_start)` (service role); the email tells the owners and
+staff `used of included`, mentions the overage allowance and links `<WEB_APP_URL>/dashboard`, with
+no guest data. A payload without `tenant_id` or `period_start` fails; a missing quota row is
+skipped as `quota_gone`.
 
 ## Table and statuses
 
@@ -90,6 +100,7 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 - `no_recipients`: no member email, or the guest has no login email.
 - `message_gone`: the host message no longer exists.
 - `read`: the guest read the answer (`message.read_at` is set).
+- `quota_gone`: the tenant or its quota month no longer exists (`host_quota_warning`).
 
 ## Attempts guard
 
