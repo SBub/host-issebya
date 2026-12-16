@@ -1,5 +1,9 @@
 # Integration test fixture tenant
 
+**Specifications:**
+
+- specs/issue-64-adw-ae4b20a9-sdlc_planner-web-integration-test-data-cleanup.md
+
 The web integration tests that sign up users or create guests, conversations or messages run on a
 fixture tenant they create in `beforeAll` and delete in `afterAll`, never on a seeded unit. A run
 leaves the local database as it found it.
