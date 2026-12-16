@@ -68,6 +68,16 @@ describe("buildSystemPrompt", () => {
     // The date table sits outside the facts block.
     expect(prompt.indexOf("Today: Monday")).toBeLessThan(prompt.lastIndexOf("<facts>"));
   });
+
+  it("gives unit-specific values only for this unit and escalates requests about other units", () => {
+    expect(prompt).toContain("Knowledge base entries may list several units.");
+    expect(prompt).toContain("only for this unit");
+    expect(prompt).toContain("Never give another unit's");
+    expect(prompt).toContain("say you can only help with this unit and call escalate_to_host");
+    const rule = prompt.indexOf("Never give another unit's");
+    expect(rule).toBeGreaterThan(prompt.indexOf("Rules:"));
+    expect(rule).toBeLessThan(prompt.lastIndexOf("<facts>"));
+  });
 });
 
 describe("toModelMessages", () => {
