@@ -6,6 +6,7 @@
 
 - `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
 - `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
+- `specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md`
 
 ## Overview
 
@@ -92,13 +93,17 @@ described in `apps/guest-communication-agent/app_docs/outbox-email-notifications
 
 ## Stale reservations: sweep_stale_reservations and quota_drift
 
-Migration `supabase/migrations/20261216103148_reservation_sweeper_rerun_overage.sql` (issue #76).
+Migrations `supabase/migrations/20261216103148_reservation_sweeper_rerun_overage.sql` (issue #76)
+and `supabase/migrations/20261216122917_sweeper_charges_ai_reply_only.sql` (issue #84).
 
 - `sweep_stale_reservations(older_than interval default '2 hours', max_rows integer default 500, only_tenant uuid default null)`
   returns `(released, charged)`. It settles `usage_event` rows still `reserved` and untouched for
   `older_than` (cancelled run, run lost without `onFailure`, failed `release_reply`): `charged`
-  when the guest message has an assistant reply, else `released` and `used - 1` on the event's
-  own month. At most 500 rows per call, `for update skip locked` (a row in use is left for the
+  only when the guest message has an assistant reply that is not marked `fallback` in
+  `message_turn.turn_messages` (an AI reply). A limit, fallback or holding reply does not count,
+  so such an event is `released` and `used - 1` on the event's own month. A released event
+  re-reserved by a rerun whose message holds only the limit reply is therefore given back by the
+  next sweep, never charged. At most 500 rows per call, `for update skip locked` (a row in use is left for the
   next sweep), `older_than` must be positive (22023 otherwise). A run still in flight that saves
   later finds its event `released`, so it is charged nothing and its `release_reply` returns
   false: never a double give-back.
@@ -184,8 +189,8 @@ billing is built (see `apps/web/app_docs/host-billing.md`).
 ## Tests
 
 - pgTAP: `supabase/tests/plan_limits.test.sql`, `supabase/tests/reserve_reply_concurrent.test.sql`,
-  `supabase/tests/reserve_reply_rerun.test.sql`, `supabase/tests/reservation_sweeper.test.sql`
-  and the update to `supabase/tests/rls_enabled.test.sql`.
+  `supabase/tests/reserve_reply_rerun.test.sql`, `supabase/tests/reservation_sweeper.test.sql`,
+  `supabase/tests/reservation_sweeper_ai_reply_only.test.sql` and the update to `supabase/tests/rls_enabled.test.sql`.
 - Agent: the unit tests under `apps/guest-communication-agent/tests/tenant-agent/`
   (`llm-calls`, `guest-reply`, `search-tool`, `embed-kb-entry`, `agent-db`, `reply-model`,
   `reservation-sweeper`), `plan-limits.integration.test.ts` and
