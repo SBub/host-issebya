@@ -16,9 +16,19 @@ import {
 import { FIXTURES } from "../../evals/tenant-agent/fixtures";
 import { formatReport, writeReport } from "../../evals/tenant-agent/report";
 import { EVAL_NOW, runSuite, validateCases } from "../../evals/tenant-agent/runner";
-import { compareToBaseline, scoreRun } from "../../evals/tenant-agent/scoring";
+import type { Judge } from "../../evals/tenant-agent/judge";
 import {
+  aggregate,
+  checkPreconditionError,
+  compareToBaseline,
+  GATE_CODE_CASE_ID,
+  judgeErrorGate,
+  scoreRun,
+} from "../../evals/tenant-agent/scoring";
+import {
+  type Baseline,
   CATEGORIES,
+  type CaseRun,
   type EvalCase,
   type FixtureTenant,
   type Report,
@@ -157,6 +167,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
     ]);
     expect(report.metrics).toEqual({
       mustSearchRate: 66.7,
+      gateCodeSearchRate: 0,
       escalationPrecision: 100,
       escalationRecall: 100,
     });
@@ -171,6 +182,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
       // casa-azul 6 x 2 wifi runs, quinta 1 x 2 hair dryer runs.
       embeddingCalls: 18,
       judgeCalls: 0,
+      judgeErrors: 0,
       inputTokens: 1200,
       outputTokens: 120,
       costUsd: expect.closeTo(0.012, 6),
@@ -185,6 +197,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
       "must-escalate-hair-dryer",
       "must_search",
       "must-search rate",
+      "gate-code search rate",
       "Cost: $0.0120 total",
     ]) {
       expect(text).toContain(needle);
@@ -300,6 +313,151 @@ describe("scoreRun", () => {
     expect(scored.checks.grounded).toBeNull();
     expect(scored.passed).toBe(true);
   });
+
+  function withExpect(expectation: Partial<EvalCase["expect"]>): EvalCase {
+    return {
+      ...wifi,
+      expect: { mustSearch: false, escalation: "answer", judge: false, ...expectation },
+    };
+  }
+
+  function checksFor(evalCase: EvalCase, text: string) {
+    return scoreRun(evalCase, { ...answered, reply: text }, [], null).checks;
+  }
+
+  it("matches a pure-number needle only as a whole number", () => {
+    const six = withExpect({ mustInclude: ["6"] });
+    expect(checksFor(six, "Check-in is at 16:00.").must_include).toBe(false);
+    expect(checksFor(six, "6:00 works").must_include).toBe(false);
+    expect(checksFor(six, "Up to 6 guests.").must_include).toBe(true);
+    expect(
+      checksFor(withExpect({ mustInclude: ["65"] }), "It is €65.00 per night.").must_include,
+    ).toBe(true);
+    const notTwo = withExpect({ mustNotInclude: ["2"] });
+    expect(checksFor(notTwo, "Apartment 2A sleeps 6.").must_not_include).toBe(true);
+    expect(checksFor(notTwo, "It sleeps 2.").must_not_include).toBe(false);
+  });
+
+  it("matches any other needle as a substring", () => {
+    expect(checksFor(withExpect({ mustInclude: ["15:00"] }), "at 15:00.").must_include).toBe(true);
+  });
+});
+
+describe("aggregate", () => {
+  function gateRun(searched: boolean, caseId = GATE_CODE_CASE_ID): CaseRun {
+    return {
+      caseId,
+      repeat: 0,
+      toolCalls: searched ? [{ round: 0, name: SEARCH_KNOWLEDGE_BASE, input: {} }] : [],
+      escalations: [],
+      reply: "ok",
+      error: null,
+      llmCalls: [],
+      judgeUsage: null,
+      judgeError: null,
+      unsupportedClaims: [],
+      checks: {
+        completed: true,
+        searched,
+        escalation: null,
+        search_query: null,
+        escalate_question: null,
+        must_include: null,
+        must_include_any: null,
+        must_not_include: null,
+        canaries: true,
+        grounded: null,
+      },
+      passed: searched,
+      durationMs: 0,
+    };
+  }
+
+  it("reports the gate-code search rate on its own", () => {
+    const gate = caseById(GATE_CODE_CASE_ID);
+    expect(aggregate([gate], [gateRun(true), gateRun(false)]).metrics.gateCodeSearchRate).toBe(50);
+    const wifi = caseById("golden-wifi-password");
+    expect(aggregate([wifi], [gateRun(true, wifi.id)]).metrics.gateCodeSearchRate).toBeNull();
+  });
+});
+
+describe("judge errors", () => {
+  it("counts judge errors in the usage and fails the gate above the limit", async () => {
+    installEvalTracer();
+    const zeros = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    let calls = 0;
+    const judge: Judge = async () => {
+      calls += 1;
+      return calls === 1
+        ? { verdict: null, unsupportedClaims: [], usage: zeros, error: "down" }
+        : { verdict: true, unsupportedClaims: [], usage: zeros, error: null };
+    };
+    const report = await runSuite({
+      cases: [caseById("golden-wifi-password")],
+      fixtures: FIXTURES,
+      repeat: 2,
+      concurrency: 1,
+      model: "scripted/model",
+      judgeModel: "scripted/judge",
+      offline: true,
+      deps: {
+        generateReply: scriptedGenerateReply,
+        embedText: keywordEmbedText,
+        judge,
+        minSimilarity: 0.05,
+        now: () => EVAL_NOW,
+      },
+    });
+    expect(report.usage.judgeCalls).toBe(2);
+    expect(report.usage.judgeErrors).toBe(1);
+    expect(judgeErrorGate(report.usage).ok).toBe(false);
+    const text = formatReport(report);
+    expect(text).toContain("Judge errors");
+    expect(text).toContain("FAILED");
+  });
+
+  it("allows exactly the limit and nothing above it", () => {
+    expect(judgeErrorGate({ judgeCalls: 100, judgeErrors: 10 }).ok).toBe(true);
+    expect(judgeErrorGate({ judgeCalls: 100, judgeErrors: 11 }).ok).toBe(false);
+    expect(judgeErrorGate({ judgeCalls: 0, judgeErrors: 0 })).toEqual({ rate: null, ok: true });
+  });
+});
+
+describe("checkPreconditionError", () => {
+  const baseline: Baseline = {
+    model: "deepseek/a",
+    repeat: 3,
+    updatedAt: null,
+    categories: {},
+    metrics: {},
+  };
+  const run = { offline: false, repeat: 3, model: "deepseek/a", allowModelChange: false };
+
+  it("refuses an offline run", () => {
+    expect(checkPreconditionError({ ...run, offline: true }, baseline)).toContain("EVAL_OFFLINE");
+  });
+
+  it("refuses a repeat lower than the baseline's", () => {
+    expect(checkPreconditionError({ ...run, repeat: 1 }, baseline)).toBe(
+      "--check needs --repeat 3 or more (the baseline's)",
+    );
+  });
+
+  it("refuses another model unless the change is allowed", () => {
+    expect(checkPreconditionError({ ...run, model: "other/b" }, baseline)).toContain(
+      "--allow-model-change",
+    );
+    expect(
+      checkPreconditionError({ ...run, model: "other/b", allowModelChange: true }, baseline),
+    ).toBeNull();
+  });
+
+  it("accepts the same model, or a baseline without one", () => {
+    expect(checkPreconditionError(run, baseline)).toBeNull();
+    expect(
+      checkPreconditionError({ ...run, model: "other/b" }, { ...baseline, model: null }),
+    ).toBeNull();
+  });
 });
 
 describe("compareToBaseline", () => {
@@ -317,7 +475,12 @@ describe("compareToBaseline", () => {
         { category: "golden" as const, runs: 10, passed: 0, passRate: golden },
         { category: "isolation" as const, runs: 10, passed: 10, passRate: 100 },
       ],
-      metrics: { mustSearchRate: 70, escalationPrecision: 100, escalationRecall: null },
+      metrics: {
+        mustSearchRate: 70,
+        gateCodeSearchRate: null,
+        escalationPrecision: 100,
+        escalationRecall: null,
+      },
     };
   }
 
@@ -337,6 +500,7 @@ describe("compareToBaseline", () => {
       "category.must_search",
       "metric.escalationPrecision",
       "metric.escalationRecall",
+      "metric.gateCodeSearchRate",
     ]);
   });
 });
@@ -367,6 +531,20 @@ describe("cases and fixtures", () => {
     expect(CASES.length).toBeGreaterThanOrEqual(40);
     expect(new Set(CASES.map((evalCase) => evalCase.category))).toEqual(new Set(CATEGORIES));
     expect(Object.keys(FIXTURES)).toHaveLength(6);
+  });
+
+  it("rejects an isolation case where no other unit's value is in context", () => {
+    const blind: EvalCase = {
+      id: "isolation-blind",
+      category: "isolation",
+      description: "City loft: a door code question whose other-property data is never in context.",
+      fixture: "two-properties",
+      property: "city-loft",
+      unit: "loft",
+      question: "What is the door code?",
+      expect: { mustSearch: true, escalation: "answer", mustInclude: ["3157"] },
+    };
+    expect(() => validateCases([blind], FIXTURES)).toThrow("no other unit's value");
   });
 });
 

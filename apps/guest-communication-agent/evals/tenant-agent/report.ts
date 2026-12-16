@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Comparison } from "./scoring";
+import { type Comparison, JUDGE_ERROR_LIMIT, judgeErrorGate } from "./scoring";
 import type { Baseline, Report } from "./types";
 
 const EVALS_DIR = path.join(import.meta.dirname, "..");
@@ -71,6 +71,7 @@ export function formatReport(report: Report, comparison?: Comparison): string {
       ["metric", "value"],
       [
         ["must-search rate", pct(report.metrics.mustSearchRate)],
+        ["gate-code search rate", pct(report.metrics.gateCodeSearchRate)],
         ["escalation precision", pct(report.metrics.escalationPrecision)],
         ["escalation recall", pct(report.metrics.escalationRecall)],
       ],
@@ -79,14 +80,19 @@ export function formatReport(report: Report, comparison?: Comparison): string {
 
   const runs = report.runs.length;
   const { usage } = report;
-  sections.push(
-    [
-      `Usage: ${usage.modelCalls} model calls, ${usage.embeddingCalls} embedding calls, ` +
-        `${usage.judgeCalls} judge calls, ${usage.inputTokens} input tokens, ` +
-        `${usage.outputTokens} output tokens`,
-      `Cost: ${usd(usage.costUsd)} total, ${usd(runs === 0 ? 0 : usage.costUsd / runs)} per case run`,
-    ].join("\n"),
-  );
+  const usageLines = [
+    `Usage: ${usage.modelCalls} model calls, ${usage.embeddingCalls} embedding calls, ` +
+      `${usage.judgeCalls} judge calls (${usage.judgeErrors} errors), ${usage.inputTokens} input tokens, ` +
+      `${usage.outputTokens} output tokens`,
+    `Cost: ${usd(usage.costUsd)} total, ${usd(runs === 0 ? 0 : usage.costUsd / runs)} per case run`,
+  ];
+  if (usage.judgeCalls > 0) {
+    const { rate, ok } = judgeErrorGate(usage);
+    usageLines.push(
+      `Judge errors: ${pct(rate)} of judge calls, limit ${JUDGE_ERROR_LIMIT}%: ${ok ? "ok" : "FAILED"}`,
+    );
+  }
+  sections.push(usageLines.join("\n"));
 
   if (comparison) {
     const rows = comparison.rows.map((row) => [

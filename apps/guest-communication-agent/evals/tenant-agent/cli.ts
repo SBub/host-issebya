@@ -15,15 +15,15 @@ import {
   writeReport,
 } from "./report";
 import { EVAL_NOW, runSuite, validateCases } from "./runner";
-import { compareToBaseline } from "./scoring";
+import { checkPreconditionError, compareToBaseline, judgeErrorGate } from "./scoring";
 
 // yarn workspace guest-communication-agent eval [options]. Costs money: real model calls.
 
 const USAGE =
   "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
-  "[--judge-model <id>] [--check] [--update-baseline]";
+  "[--judge-model <id>] [--check] [--allow-model-change] [--update-baseline]";
 
-// Exit 2: bad usage or setup. Exit 1: the baseline check failed.
+// Exit 2: bad usage or setup. Exit 1: the baseline check failed or too many judge calls errored.
 function usageError(message: string): never {
   console.error(message);
   console.error(USAGE);
@@ -51,6 +51,7 @@ function parseOptions() {
         concurrency: { type: "string" },
         "judge-model": { type: "string" },
         check: { type: "boolean", default: false },
+        "allow-model-change": { type: "boolean", default: false },
         "update-baseline": { type: "boolean", default: false },
       },
       allowPositionals: false,
@@ -77,9 +78,25 @@ async function main(): Promise<void> {
   if (options.check && caseIds.length > 0) {
     usageError("--check needs a full run (no --case)");
   }
+  if (options["allow-model-change"] && !options.check) {
+    usageError("--allow-model-change only applies with --check");
+  }
   if (!process.env.OPENROUTER_API_KEY) {
     console.error("OPENROUTER_API_KEY is not set");
     process.exit(2);
+  }
+  const baseline = options.check ? await readBaseline() : null;
+  if (baseline) {
+    const refused = checkPreconditionError(
+      { offline, repeat, model, allowModelChange: options["allow-model-change"] },
+      baseline,
+    );
+    if (refused) {
+      usageError(refused);
+    }
+    if (baseline.model && baseline.model !== model) {
+      console.warn(`Warning: the baseline was made with ${baseline.model}, this run uses ${model}`);
+    }
   }
 
   validateCases(CASES, FIXTURES);
@@ -114,12 +131,8 @@ async function main(): Promise<void> {
   });
 
   let comparison;
-  if (options.check) {
-    const baseline = await readBaseline();
+  if (baseline) {
     comparison = compareToBaseline(report, baseline);
-    if (baseline.model && baseline.model !== report.model) {
-      console.warn(`Warning: the baseline was made with ${baseline.model}, this run uses ${model}`);
-    }
     if (comparison.rows.length === 0) {
       console.warn(
         "The baseline has no rows yet: every row is skipped. Set it with --update-baseline.",
@@ -130,11 +143,16 @@ async function main(): Promise<void> {
   console.log(`\n${formatReport(report, comparison)}`);
   console.log(`Report written to ${await writeReport(report)}`);
 
+  const judgeGate = judgeErrorGate(report.usage);
   if (options["update-baseline"]) {
-    await writeBaseline(BASELINE_PATH, baselineFromReport(report));
-    console.log(`Baseline written to ${BASELINE_PATH}`);
+    if (judgeGate.ok) {
+      await writeBaseline(BASELINE_PATH, baselineFromReport(report));
+      console.log(`Baseline written to ${BASELINE_PATH}`);
+    } else {
+      console.error("Baseline not written: more than 10% of judge calls errored");
+    }
   }
-  if (comparison && !comparison.ok) {
+  if ((comparison && !comparison.ok) || !judgeGate.ok) {
     process.exit(1);
   }
 }

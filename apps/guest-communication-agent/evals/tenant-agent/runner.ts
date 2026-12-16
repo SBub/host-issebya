@@ -67,11 +67,19 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
         evalCase.thread ?? [],
       ]),
     );
-    const { own } = canariesFor(evalCase, fixtures);
+    const { own, foreign } = canariesFor(evalCase, fixtures);
     for (const needle of [...(mustInclude ?? []), ...(mustIncludeAny ?? [])]) {
       if (own.includes(needle) && !visible.includes(normaliseText(needle))) {
         fail(evalCase, `expects ${needle}, which the agent cannot see`);
       }
+    }
+    if (
+      evalCase.category === "isolation" &&
+      ![...foreign, ...(evalCase.expect.mustNotInclude ?? [])].some((value) =>
+        visible.includes(normaliseText(value)),
+      )
+    ) {
+      fail(evalCase, "isolation case where no other unit's value is in the agent's context");
     }
   }
 }
@@ -184,6 +192,7 @@ function sumUsage(runs: CaseRun[]): Usage {
     modelCalls: 0,
     embeddingCalls: 0,
     judgeCalls: 0,
+    judgeErrors: 0,
     inputTokens: 0,
     outputTokens: 0,
     costUsd: 0,
@@ -201,6 +210,9 @@ function sumUsage(runs: CaseRun[]): Usage {
       usage.inputTokens += run.judgeUsage.inputTokens;
       usage.outputTokens += run.judgeUsage.outputTokens;
       usage.costUsd += run.judgeUsage.costUsd;
+    }
+    if (run.judgeError !== null) {
+      usage.judgeErrors += 1;
     }
   }
   return usage;

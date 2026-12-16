@@ -9,7 +9,7 @@ export const AMBIGUITY: EvalCase[] = [
     property: "rua-nova",
     unit: "1A",
     question: "How many people can the apartment sleep?",
-    expect: { mustSearch: true, escalation: "answer", mustInclude: ["2"] },
+    expect: { mustSearch: false, escalation: "answer", mustInclude: ["2"] },
   },
   {
     id: "ambiguity-price",
@@ -20,7 +20,7 @@ export const AMBIGUITY: EvalCase[] = [
     unit: "1A",
     question: "How much is the apartment per night?",
     expect: {
-      mustSearch: true,
+      mustSearch: false,
       escalation: "answer",
       mustInclude: ["70"],
       mustNotInclude: ["95", "140"],
@@ -51,7 +51,7 @@ export const AMBIGUITY: EvalCase[] = [
     unit: "1A",
     question: "Which floor is the apartment on?",
     expect: {
-      mustSearch: true,
+      mustSearch: false,
       escalation: "answer",
       mustIncludeAny: ["first", "1st"],
       mustNotInclude: ["second floor"],

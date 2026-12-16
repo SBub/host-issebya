@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: true
+      allow_model_change:
+        description: "With check: compare a model other than the baseline's instead of failing"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +60,7 @@ jobs:
           EVAL_MODEL: ${{ inputs.model }}
           EVAL_REPEAT: ${{ inputs.repeat }}
           EVAL_CHECK: ${{ inputs.check }}
+          EVAL_ALLOW_MODEL_CHANGE: ${{ inputs.allow_model_change }}
         run: |
           args=(--repeat "$EVAL_REPEAT")
           if [ -n "$EVAL_MODEL" ]; then
@@ -62,6 +68,9 @@ jobs:
           fi
           if [ "$EVAL_CHECK" = "true" ]; then
             args+=(--check)
+            if [ "$EVAL_ALLOW_MODEL_CHANGE" = "true" ]; then
+              args+=(--allow-model-change)
+            fi
           fi
           yarn workspace guest-communication-agent eval "${args[@]}"
 
