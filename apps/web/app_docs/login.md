@@ -240,11 +240,17 @@ are in `supabase/app_docs/guest-conversation-agent-rls.md`.
   `tests/integration/local-supabase.ts` and the seed ids in `tests/integration/demo-seed.ts`.
   Covers OTP login end to end, host tenant isolation, the guest flow, routing a new login to
   "List your property", the seeded demo host and log out, through the real API and session.
+  The guest flow and the other chat flows run on a fixture tenant created by
+  `tests/integration/fixture-tenant.ts` and deleted in `afterAll`, not on the seeded Sea View
+  unit; the seed is only read (demo host login).
 - How the integration test finds the stack: it uses `NEXT_PUBLIC_SUPABASE_URL` and
   `NEXT_PUBLIC_SUPABASE_ANON_KEY` when both are set (for example from `apps/web/.env.development`);
   otherwise it reads `API_URL`, `ANON_KEY` and the Mailpit URL from `yarn supabase status -o env`
-  through `scripts/local-supabase-env.ts`, so no env file is needed. It never reads the service
-  role key. It runs only when the API and Mailpit URLs are local (`127.0.0.1` or `localhost`) and
+  through `scripts/local-supabase-env.ts`, so no env file is needed. The test code never reads
+  the service role key; only `tests/integration/fixture-tenant.ts` reads it from
+  `yarn supabase status -o env`, to create and delete the fixture (see
+  [integration-test-fixture.md](integration-test-fixture.md)). It runs only when the API and
+  Mailpit URLs are local (`127.0.0.1` or `localhost`) and
   `/auth/v1/health` answers; otherwise it skips with "Skipping web integration test: local
   Supabase is not running (yarn supabase start)". When the stack runs but the demo seed is
   missing, it fails and asks for `yarn supabase db reset`. Codes are read from Mailpit

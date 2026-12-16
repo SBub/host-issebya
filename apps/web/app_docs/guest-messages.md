@@ -108,7 +108,8 @@ Issue #52. A host answer the guest has seen in the chat gets no email.
   conversation, refusals, isolation between guests.
 - `apps/web/src/lib/guest-messages.unit.test.ts`, `chat-thread.unit.test.ts`, the `actions` and
   `page` unit tests under `src/app/stay/[unitId]/`.
-- `apps/web/tests/integration/guest-messages.integration.test.ts` (against local Supabase).
+- `apps/web/tests/integration/guest-messages.integration.test.ts` (against local Supabase; chats on
+  a fixture tenant it creates and deletes, not on Sea View, see `integration-test-fixture.md`).
 - `apps/web/src/lib/agent-events.unit.test.ts` (issue #32) and the extended `actions`,
   `guest-messages` and `chat-thread` unit tests (event sent once per `sent` result, the reply
   indicator).

@@ -42,3 +42,7 @@ service role key from `yarn supabase status -o env` and refuses any non-local UR
 `yarn workspace web test` runs the unit tests and an integration test that logs in through OTP
 against the local Supabase. Without `.env.development` it reads the local stack from
 `yarn supabase status -o env`; it skips when the local stack is not running.
+
+The integration tests that chat run on a fixture tenant they create and delete themselves
+(`tests/integration/fixture-tenant.ts`), so a run leaves no rows in the local database. See
+`app_docs/integration-test-fixture.md`.
