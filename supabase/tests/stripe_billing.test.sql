@@ -3,7 +3,7 @@
 -- the subscription status sets the plan, the month's quota follows the plan and keeps used, members
 -- read only their own subscription and only the service role writes.
 begin;
-select plan(60);
+select plan(64);
 select tests.seed_two_tenants();
 
 create temp table period on commit drop as select private.current_period_start() as start;
@@ -316,10 +316,51 @@ select results_eq(
 select set_config('role', 'service_role', true);
 insert into outcome values ('b subscribes', public.apply_stripe_event(
   'evt_b2', 'customer.subscription.created', '2026-12-01 10:00:00+00', 'cus_b', 'sub_b', 'active',
-  null, false, null
+  '2027-01-01 10:00:00+00', false, null
 ));
 reset role;
 select is((select result from outcome where step = 'b subscribes'), 'applied', 'B subscribes');
+
+-- Checkout after the subscription event keeps the renewal date (issue #83).
+select set_config('role', 'service_role', true);
+insert into outcome values ('b checkout', public.apply_stripe_event(
+  'evt_b3', 'checkout.session.completed', '2026-12-01 10:00:01+00', 'cus_b', 'sub_b', 'active',
+  null, false, '00000000-0000-0000-0000-00000000000b'
+));
+reset role;
+select is(
+  (select result from outcome where step = 'b checkout'),
+  'applied',
+  'a checkout after the subscription event is applied'
+);
+select results_eq(
+  $$select current_period_end, cancel_at_period_end, stripe_event_created
+    from public.tenant_subscription where tenant_id = '00000000-0000-0000-0000-00000000000b'$$,
+  $$values ('2027-01-01 10:00:00+00'::timestamptz, false, '2026-12-01 10:00:01+00'::timestamptz)$$,
+  'a checkout keeps the renewal date the subscription event stored'
+);
+
+select set_config('role', 'service_role', true);
+insert into outcome values ('b cancel at end', public.apply_stripe_event(
+  'evt_b4', 'customer.subscription.updated', '2026-12-01 10:00:02+00', 'cus_b', 'sub_b', 'active',
+  '2027-01-01 10:00:00+00', true, null
+));
+insert into outcome values ('b late checkout', public.apply_stripe_event(
+  'evt_b5', 'checkout.session.completed', '2026-12-01 10:00:02+00', 'cus_b', 'sub_b', 'active',
+  null, false, '00000000-0000-0000-0000-00000000000b'
+));
+reset role;
+select is(
+  (select result from outcome where step = 'b late checkout'),
+  'applied',
+  'a same-second checkout after an update is applied'
+);
+select results_eq(
+  $$select current_period_end, cancel_at_period_end
+    from public.tenant_subscription where tenant_id = '00000000-0000-0000-0000-00000000000b'$$,
+  $$values ('2027-01-01 10:00:00+00'::timestamptz, true)$$,
+  'a checkout keeps cancel_at_period_end the subscription event stored'
+);
 
 -- Unique constraints -----------------------------------------------------------------------------
 
