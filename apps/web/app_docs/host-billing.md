@@ -45,6 +45,10 @@ Migration `supabase/migrations/20261216144726_apply_stripe_event_keep_period_on_
 (issue #83) replaces `apply_stripe_event` with the same signature and body except the checkout
 rule (see below).
 
+Migration `supabase/migrations/20261216174500_apply_stripe_event_keep_status_on_checkout.sql`
+(issue #99) replaces `apply_stripe_event` with the same signature and body except that a checkout
+keeps a stored `trialing` status (see below).
+
 - `tenant.stripe_customer_id`: the tenant's Stripe customer, UNIQUE, written only by the service
   role (linked by `apply_stripe_event` from a signed event).
 - `tenant_subscription`: `tenant_id` primary key, `stripe_subscription_id` UNIQUE, `status`,
@@ -79,7 +83,10 @@ Ordering rules (from the function comment):
   `pro` or the incoming one does, so the end of an old subscription never ends the current one.
 - A `checkout.session.completed` for the stored subscription keeps `current_period_end` and
   `cancel_at_period_end`, because the checkout carries no period and Stripe usually sends it after
-  `customer.subscription.created`; every other applied event writes every column.
+  `customer.subscription.created`. It also keeps a stored `trialing` status, because the normalizer
+  always sends `active` for a paid checkout; any other stored status (for example `incomplete`)
+  still becomes `active`, so a paid checkout never leaves the tenant on `free`. Every other applied
+  event writes every column.
 
 Lock order: `tenant`, then `tenant_subscription`, then (through the trigger) `tenant_quota`. The
 tenant row lock serialises every event of a tenant. The first link of a customer is safe in two
@@ -144,7 +151,7 @@ overwrite the plan. It is a support tool now; Stripe billing is the normal path.
 
 - pgTAP: `supabase/tests/stripe_billing.test.sql` (UNIQUEs, isolation, service role only writes,
   idempotency, ordering, status mapping, unknown customer, quota follow, and a checkout after the subscription event for the same
-  subscription keeping the stored period end),
+  subscription keeping the stored period end, and a checkout keeping a stored trialing status),
   `supabase/tests/stripe_event_concurrent.test.sql` (dblink: a second event for a customer being
   linked concurrently applies after the re-lookup),
   `supabase/tests/stripe_event_same_second.test.sql` (documents the arrival-order result of two
