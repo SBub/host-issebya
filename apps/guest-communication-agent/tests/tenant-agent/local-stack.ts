@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AgentSigningKey, readAgentSigningKey } from "@/tenant-agent/agent-token";
+import { probeFetch } from "./probe-fetch";
 import { requireReadyWhenFlagged } from "./require-local-stack";
 
 // The local Supabase stack and the local agent signing key, for the integration test. Reads the
@@ -76,20 +77,19 @@ async function probeLocalAgentStack(): Promise<LocalAgentStack> {
   if (!isLocalUrl(status.API_URL)) {
     return { ready: false, reason: "the Supabase API URL is not local" };
   }
+  let jwks: { keys?: { kid?: string }[] };
   try {
-    const response = await fetch(`${status.API_URL}/auth/v1/.well-known/jwks.json`, {
-      signal: AbortSignal.timeout(2000),
-    });
-    const jwks = (await response.json()) as { keys?: { kid?: string }[] };
-    if (!(jwks.keys ?? []).some((published) => published.kid === key.kid)) {
-      return {
-        ready: false,
-        reason:
-          "the running stack does not publish the local key's kid; restart it (yarn supabase stop && yarn supabase start)",
-      };
-    }
+    const response = await probeFetch(`${status.API_URL}/auth/v1/.well-known/jwks.json`);
+    jwks = (await response.json()) as { keys?: { kid?: string }[] };
   } catch {
     return { ready: false, reason: "the local JWKS is not reachable" };
+  }
+  if (!(jwks.keys ?? []).some((published) => published.kid === key.kid)) {
+    return {
+      ready: false,
+      reason:
+        "the running stack does not publish the local key's kid; restart it (yarn supabase stop && yarn supabase start)",
+    };
   }
   return { ready: true, url: status.API_URL, anonKey: status.ANON_KEY, key };
 }

@@ -34,7 +34,8 @@
   and deletes them in `afterAll` with `deleteFixture`, asserting no leftovers. A seeded user never
   calls `ensure_guest` or `ensure_conversation`.
 - Integration tests report a skip through `skipOrFail` (`tests/integration/local-supabase.ts`),
-  which fails instead under `REQUIRE_LOCAL_STACK=1` (CI).
+  which fails instead under `REQUIRE_LOCAL_STACK=1` (CI). `localSupabase()` probes the stack
+  through `probeFetch` (retries), never a single short-timeout fetch.
 - Component tests that need a DOM are named `*.dom.test.tsx` (the jsdom project in
   `vitest.config.ts`), use `@testing-library/react`, call `afterEach(cleanup)` and mock
   `next/navigation`. Every other test runs on node.

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { probeFetch } from "../tenant-agent/probe-fetch";
 import { requireReadyWhenFlagged } from "../tenant-agent/require-local-stack";
 
 // Test-only, local-only service role access for outbox.integration.test.ts (the outbox and
@@ -57,7 +58,7 @@ async function probeLocalServiceStack(): Promise<LocalServiceStack> {
     return { ready: false, reason: "the Supabase API URL is not local" };
   }
   try {
-    await fetch(`${status.API_URL}/auth/v1/health`, { signal: AbortSignal.timeout(2000) });
+    await probeFetch(`${status.API_URL}/auth/v1/health`);
   } catch {
     return { ready: false, reason: "the local Supabase API is not reachable" };
   }
