@@ -6,8 +6,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 // password) and the membership, and deletes it all afterwards; the property and the chat unit are
 // inserted by the owner's own session (the service role may not run the timezone check). The code
 // under test keeps using the anon key, minted agent tokens or a user session. Deleting the tenant
-// cascades its properties, units, conversations, messages, questions, kb documents, outbox rows
-// and memberships; deleting an auth user cascades its guest row.
+// cascades its properties, units, conversations, messages, questions, kb documents, outbox rows,
+// quota rows, usage events, llm calls and memberships; deleting an auth user cascades its guest row.
 
 export interface FixtureHost {
   email: string;
@@ -28,6 +28,9 @@ export interface FixtureLeftovers {
   message: number;
   kb_document: number;
   guest: number;
+  tenant_quota: number;
+  usage_event: number;
+  llm_call: number;
 }
 
 function check(error: { message: string } | null, what: string): void {
@@ -147,7 +150,7 @@ async function countIn(
   }
   const { count, error } = await service
     .from(table)
-    .select("id", { count: "exact", head: true })
+    .select("*", { count: "exact", head: true })
     .in(column, values);
   check(error, `counting ${table}`);
   return count ?? 0;
@@ -172,5 +175,8 @@ export async function deleteFixture(
     message: await countIn(service, "message", "tenant_id", tenantIds),
     kb_document: await countIn(service, "kb_document", "tenant_id", tenantIds),
     guest: await countIn(service, "guest", "user_id", userIds),
+    tenant_quota: await countIn(service, "tenant_quota", "tenant_id", tenantIds),
+    usage_event: await countIn(service, "usage_event", "tenant_id", tenantIds),
+    llm_call: await countIn(service, "llm_call", "tenant_id", tenantIds),
   };
 }

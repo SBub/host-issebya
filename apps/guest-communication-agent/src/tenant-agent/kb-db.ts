@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAgentClient, failOn } from "@/tenant-agent/agent-db";
 import { type AgentSigningKey, mintTenantToken } from "@/tenant-agent/agent-token";
 import { toPgVector } from "@/tenant-agent/embeddings";
+import { insertLlmCall, type LlmCallRecord } from "@/tenant-agent/llm-calls";
 
 // The embedding job's database access, as the tenant token of one tenant (no conversation): RLS
 // limits it to that tenant, and the kb_document write guard to the embedding columns. Each method
@@ -18,6 +19,8 @@ export interface KbStore {
   read(kbDocumentId: string): Promise<KbEntryText | null>;
   // Compare-and-set on content_hash: 0 when the text changed since it was read, else 1.
   saveEmbedding(kbDocumentId: string, contentHash: string, embedding: number[]): Promise<number>;
+  // The tenant token: only rows without a conversation pass the llm_call insert policy.
+  recordLlmCall(record: LlmCallRecord): Promise<void>;
 }
 
 export function createKbStore(
@@ -66,5 +69,9 @@ export function createKbStore(
     return (data ?? []).length;
   }
 
-  return { read, saveEmbedding };
+  async function recordLlmCall(record: LlmCallRecord): Promise<void> {
+    return insertLlmCall(client(), tenantId, { ...record, conversationId: null });
+  }
+
+  return { read, saveEmbedding, recordLlmCall };
 }

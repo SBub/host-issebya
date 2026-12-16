@@ -1,0 +1,125 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  llmCallError,
+  llmCallStatus,
+  type LlmCallRecord,
+  recordLlmCallSafely,
+  withLlmCallRecord,
+} from "@/tenant-agent/llm-calls";
+
+const base = {
+  conversationId: "00000000-0000-0000-0004-00000000000a",
+  runId: "run-1",
+  purpose: "guest_reply" as const,
+  model: "fallback-model",
+};
+
+function named(name: string, message = "boom"): Error {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}
+
+describe("llmCallStatus", () => {
+  it("maps timeouts and aborts to timeout, anything else to error", () => {
+    expect(llmCallStatus(named("TimeoutError"))).toBe("timeout");
+    expect(llmCallStatus(named("AbortError"))).toBe("timeout");
+    expect(llmCallStatus(new Error("provider 502"))).toBe("error");
+    expect(llmCallStatus("a string")).toBe("error");
+  });
+});
+
+describe("llmCallError", () => {
+  it("keeps the message and truncates it to 1000 characters", () => {
+    expect(llmCallError(new Error("provider 502"))).toBe("provider 502");
+    expect(llmCallError(new Error("x".repeat(1500)))).toHaveLength(1000);
+    expect(llmCallError(new Error(""))).toBe("unknown error");
+  });
+});
+
+describe("recordLlmCallSafely", () => {
+  it("logs and swallows a failed insert", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(
+      recordLlmCallSafely(async () => {
+        throw new Error("permission denied");
+      }),
+    ).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledWith(
+      "[tenant-agent] recording llm_call failed: permission denied",
+    );
+    error.mockRestore();
+  });
+});
+
+describe("withLlmCallRecord", () => {
+  const now = () => new Date("2026-12-16T10:00:00.000Z");
+
+  it("records an ok call with its usage and returns the result", async () => {
+    const rows: LlmCallRecord[] = [];
+    const result = await withLlmCallRecord(
+      base,
+      async (row) => {
+        rows.push(row);
+      },
+      async () => ({ value: 42 }),
+      () => ({ model: "real-model", inputTokens: 3, outputTokens: 2, costUsd: 0.001 }),
+      now,
+    );
+    expect(result).toEqual({ value: 42 });
+    expect(rows).toEqual([
+      {
+        ...base,
+        model: "real-model",
+        inputTokens: 3,
+        outputTokens: 2,
+        costUsd: 0.001,
+        status: "ok",
+        error: null,
+        startedAt: "2026-12-16T10:00:00.000Z",
+        finishedAt: "2026-12-16T10:00:00.000Z",
+      },
+    ]);
+  });
+
+  it("records a failed call without usage and rethrows", async () => {
+    const rows: LlmCallRecord[] = [];
+    await expect(
+      withLlmCallRecord(
+        base,
+        async (row) => {
+          rows.push(row);
+        },
+        async () => {
+          throw named("TimeoutError", "timed out");
+        },
+        () => ({ model: "never", inputTokens: 1, outputTokens: 1, costUsd: 1 }),
+        now,
+      ),
+    ).rejects.toThrow("timed out");
+    expect(rows).toEqual([
+      expect.objectContaining({
+        model: "fallback-model",
+        status: "timeout",
+        error: "timed out",
+        inputTokens: null,
+        outputTokens: null,
+        costUsd: null,
+      }),
+    ]);
+  });
+
+  it("returns the result even when recording fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await withLlmCallRecord(
+      base,
+      async () => {
+        throw new Error("insert failed");
+      },
+      async () => "reply",
+      () => ({ model: "m", inputTokens: null, outputTokens: null, costUsd: null }),
+    );
+    expect(result).toBe("reply");
+    error.mockRestore();
+  });
+});

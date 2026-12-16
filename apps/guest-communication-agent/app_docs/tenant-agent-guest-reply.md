@@ -8,6 +8,8 @@
 - `specs/patch/patch-adw-4f931f8c-complete-step-15-docs.md`
 - `specs/issue-40-adw-55c1327f-sdlc_planner-kb-embeddings-search-tool.md`
 - `specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md`
+- `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
+- `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
 
 ## Overview
 
@@ -22,10 +24,14 @@ id-level reads (the sweepers and `kb_document_tenant`).
   `tenant_id`, `conversation_id`, `message_id` (`events.ts`, zod-validated; invalid data skips).
   The name and id rule are duplicated in `apps/web/src/lib/agent-events.ts`; change both together.
 - Function `guest-reply` (`src/tenant-agent/guest-reply.ts`), `retries: 3`, concurrency 1 per
-  `conversation_id`. Steps:
+  `conversation_id` and 5 per `tenant_id` (`GUEST_REPLY_CONCURRENCY`). Steps:
   - `start-trace`: opens the trace root.
   - `check`: skips on `chat_off`, `newer_message`, `already_answered` or `not_found`, with no
     model call.
+  - `reserve`: `reserve_reply` reserves one reply of the monthly allowance before any model call
+    (idempotent per guest message). At the limit the step `limit-reply` escalates with
+    `LIMIT_QUESTION_TEXT`, saves `LIMIT_REPLY_TEXT` ("The host will reply to you personally.") and
+    the run ends with `limit_reached`: no `load`, model or embedding call.
   - `load`: unit and property facts and the last 20 messages of the thread. The facts come from
     the conversation's own `property_unit_id`, which since issue #44 is the unit of the page the
     guest wrote on (one thread per guest per unit); `agent-db.unit.test.ts` guards it.
@@ -35,15 +41,19 @@ id-level reads (the sweepers and `kb_document_tenant`).
     step `tool-<round>-<index>`; an unknown tool name gets an "unknown tool" result without a step.
     Token usage is summed over rounds, and `save-reply` stores the tool calls and results in
     `turn.messages`. A retry reuses every finished model and tool step. Search details:
-    `tenant-agent-kb-search.md`.
-  - `save-reply`: `save_assistant_reply`, idempotent per guest message.
+    `tenant-agent-kb-search.md`. Each model call and each search embedding writes an `llm_call`
+    row (see `supabase/app_docs/plan-limits-cost-tracking.md`).
+  - `save-reply`: `save_assistant_reply`, idempotent per guest message. It also charges the
+    reservation (`charge_reply`) in the same transaction.
 - `onFailure` (all retries failed): step `save-fallback-reply` (`handleGuestReplyFailure`) saves
   a fixed reply with `turn.fallback = true`, unless there is a newer guest message, an existing
   reply or no message. A conversation whose chat was turned off still gets it: the guest is
   already waiting. Which text (issue #58): the handler calls `AgentStore.isEscalated(message_id)`,
   which reads `unanswered_question` by `message_id` (`onFailure` is a fresh run, so the database
   tells). An escalated question gets `HOLDING_REPLY_TEXT` ("The host has been asked and will reply
-  here.", `src/tenant-agent/prompt.ts`), any other `FALLBACK_REPLY_TEXT`.
+  here.", `src/tenant-agent/prompt.ts`), any other `FALLBACK_REPLY_TEXT`. The step first calls
+  `release_reply` (always, even when the fallback is then skipped), so the fallback is never
+  charged.
 - Prompt rules (`prompt.ts`): for any question about the property or the stay, call
   `search_knowledge_base` first; answer only from the facts and the search results; if neither
   covers the question, say you will ask the host and that they will reply here; the facts, the

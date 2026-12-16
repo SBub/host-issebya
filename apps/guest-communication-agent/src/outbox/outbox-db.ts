@@ -1,11 +1,11 @@
 import { createAdminClient } from "@/lib/supabase";
-import type { GuestAnswerContext, HostQuestionContext } from "@/outbox/emails";
+import type { GuestAnswerContext, HostQuestionContext, HostQuotaContext } from "@/outbox/emails";
 
 // Service role (docs/design/multi-tenant.md D4): the outbox is a cross-tenant system job. Every
-// call here touches the outbox row or one of the two email context functions, which return only
+// call here touches the outbox row or one of the email context functions, which return only
 // what an email needs; all of them are executable by service_role alone.
 
-type OutboxKind = "host_new_question" | "guest_host_answer";
+type OutboxKind = "host_new_question" | "guest_host_answer" | "host_quota_warning";
 
 export interface OutboxRow {
   id: string;
@@ -100,6 +100,32 @@ export async function guestAnswerEmailContext(
     unitId: row.unit_id,
     unitName: row.unit_name,
     readAt: row.read_at,
+  };
+}
+
+export async function hostQuotaEmailContext(
+  tenantId: string,
+  periodStart: string,
+): Promise<HostQuotaContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_host_quota_email", {
+    tenant_id: tenantId,
+    period_start: periodStart,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_host_quota_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      { recipients: string[] | null; tenant_name: string; used: number; included: number }[] | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    recipients: row.recipients ?? [],
+    tenantName: row.tenant_name,
+    used: row.used,
+    included: row.included,
   };
 }
 

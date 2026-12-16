@@ -1,13 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentStore, createAgentStore, type ReplyTurn } from "@/tenant-agent/agent-db";
 import {
+  GUEST_REPLY_CONCURRENCY,
   type GuestReplyDeps,
   handleGuestReplyFailure,
   MAX_TOOL_ROUNDS,
   runGuestReply,
 } from "@/tenant-agent/guest-reply";
 import { ALREADY_ESCALATED_TEXT, ESCALATED_TEXT } from "@/tenant-agent/escalate-tool";
-import { FALLBACK_REPLY_TEXT, HOLDING_REPLY_TEXT } from "@/tenant-agent/prompt";
+import {
+  FALLBACK_REPLY_TEXT,
+  HOLDING_REPLY_TEXT,
+  LIMIT_QUESTION_TEXT,
+  LIMIT_REPLY_TEXT,
+} from "@/tenant-agent/prompt";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
 import {
   fakeClient,
@@ -20,8 +26,12 @@ import {
 import { memoizingStep } from "./memoizing-step";
 
 // The real model and embedding clients pull in OpenRouter; every test injects its own.
-vi.mock("@/tenant-agent/reply-model", () => ({ generateReply: vi.fn() }));
+vi.mock("@/tenant-agent/reply-model", () => ({
+  REPLY_MODEL: "test-model",
+  generateReply: vi.fn(),
+}));
 vi.mock("@/tenant-agent/embeddings", () => ({
+  EMBEDDING_MODEL: "test-embed",
   embedText: vi.fn(),
   toPgVector: (values: number[]) => JSON.stringify(values),
 }));
@@ -32,12 +42,15 @@ const data = {
   message_id: IDS.messageId,
 };
 
+const RUN_ID = "run-guest-1";
+
 const modelReply: GeneratedReply = {
   text: "Check-in is from 15:00.",
   toolCalls: [],
   model: "test-model",
   inputTokens: 120,
   outputTokens: 12,
+  costUsd: 0.0005,
   startedAt: "2026-12-14T12:00:00.000Z",
   finishedAt: "2026-12-14T12:00:02.000Z",
 };
@@ -53,6 +66,7 @@ function toolCallReply(round: number, query = "parking"): GeneratedReply {
     model: "test-model",
     inputTokens: 100,
     outputTokens: 5,
+    costUsd: 0.0001,
     startedAt: `2026-12-14T12:00:0${round}.000Z`,
     finishedAt: `2026-12-14T12:00:0${round}.500Z`,
   };
@@ -82,12 +96,16 @@ interface Harness {
   searchKnowledgeBase: ReturnType<typeof vi.fn>;
   escalate: ReturnType<typeof vi.fn>;
   isEscalated: ReturnType<typeof vi.fn>;
+  reserveReply: ReturnType<typeof vi.fn>;
+  releaseReply: ReturnType<typeof vi.fn>;
   tokens: string[];
   state: FakeState;
 }
 
 // The real createAgentStore over a fake database, so the tokens it mints can be checked.
 function harness(state: FakeState = happyState()): Harness {
+  state.llmCalls = [];
+  state.calls = [];
   const tokens: string[] = [];
   const real = createAgentStore(
     { tenantId: IDS.tenantId, conversationId: IDS.conversationId },
@@ -105,6 +123,8 @@ function harness(state: FakeState = happyState()): Harness {
     real.escalate(messageId, question),
   );
   const isEscalated = vi.fn((messageId: string) => real.isEscalated(messageId));
+  const reserveReply = vi.fn((messageId: string) => real.reserveReply(messageId));
+  const releaseReply = vi.fn((messageId: string) => real.releaseReply(messageId));
   const store: AgentStore = {
     check: real.check,
     load: real.load,
@@ -112,9 +132,17 @@ function harness(state: FakeState = happyState()): Harness {
     searchKnowledgeBase,
     escalate,
     isEscalated,
+    reserveReply,
+    releaseReply,
+    recordLlmCall: real.recordLlmCall,
   };
   const generateReply = vi.fn(async (): Promise<GeneratedReply> => modelReply);
-  const embedText = vi.fn(async () => [0.1, 0.2, 0.3]);
+  const embedText = vi.fn(async () => ({
+    embedding: [0.1, 0.2, 0.3],
+    model: "test-embed",
+    inputTokens: 4,
+    costUsd: 0.000001,
+  }));
   return {
     deps: { store, generateReply, embedText, now },
     generateReply,
@@ -123,6 +151,8 @@ function harness(state: FakeState = happyState()): Harness {
     searchKnowledgeBase,
     escalate,
     isEscalated,
+    reserveReply,
+    releaseReply,
     tokens,
     state,
   };
@@ -137,7 +167,7 @@ describe("runGuestReply", () => {
   it("skips without a model call when chat is off", async () => {
     h = harness({ ...happyState(), chatAvailable: false });
     const { step } = memoizingStep();
-    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "skipped",
       reason: "chat_off",
     });
@@ -148,7 +178,7 @@ describe("runGuestReply", () => {
   it("skips without a model call when a newer guest message exists", async () => {
     h = harness({ ...happyState(), newestGuestMessageId: "00000000-0000-0000-0005-0000000000ff" });
     const { step } = memoizingStep();
-    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "skipped",
       reason: "newer_message",
     });
@@ -158,7 +188,7 @@ describe("runGuestReply", () => {
 
   it("saves one reply to the event's message with the model text and turn", async () => {
     const { step } = memoizingStep();
-    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "replied",
       replyId: IDS.replyId,
     });
@@ -182,10 +212,12 @@ describe("runGuestReply", () => {
   it("reuses the memoized model result when the save is retried", async () => {
     const { step, memo } = memoizingStep();
     h.saveReply.mockRejectedValueOnce(new Error("network down"));
-    await expect(runGuestReply({ data, step, deps: h.deps })).rejects.toThrow("network down");
+    await expect(runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).rejects.toThrow(
+      "network down",
+    );
 
     const retry = memoizingStep(memo);
-    expect(await runGuestReply({ data, step: retry.step, deps: h.deps })).toEqual({
+    expect(await runGuestReply({ data, runId: RUN_ID, step: retry.step, deps: h.deps })).toEqual({
       status: "replied",
       replyId: IDS.replyId,
     });
@@ -194,6 +226,7 @@ describe("runGuestReply", () => {
     expect([...memo.keys()]).toEqual([
       "start-trace",
       "check",
+      "reserve",
       "load",
       "model-call-0",
       "save-reply",
@@ -207,7 +240,7 @@ describe("runGuestReply", () => {
       .mockResolvedValueOnce({ ...modelReply, text: "There is a free spot behind the house." });
     const { step, memo } = memoizingStep();
 
-    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "replied",
       replyId: IDS.replyId,
     });
@@ -219,6 +252,7 @@ describe("runGuestReply", () => {
     expect([...memo.keys()]).toEqual([
       "start-trace",
       "check",
+      "reserve",
       "load",
       "model-call-0",
       "tool-0-0",
@@ -269,7 +303,7 @@ describe("runGuestReply", () => {
     );
     const { step, memo } = memoizingStep();
 
-    expect(await runGuestReply({ data, step, deps: h.deps })).toMatchObject({
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toMatchObject({
       status: "replied",
     });
     expect(h.generateReply).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS + 1);
@@ -298,7 +332,7 @@ describe("runGuestReply", () => {
       toolCalls: [{ toolCallId: "call-x", toolName: "delete_everything", input: {} }],
     });
     const { step, memo } = memoizingStep();
-    await runGuestReply({ data, step, deps: h.deps });
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
     expect([...memo.keys()].some((id) => id.startsWith("tool-"))).toBe(false);
     expect(JSON.stringify(h.generateReply.mock.calls[1][1])).toContain(
       "Unknown tool: delete_everything",
@@ -312,10 +346,14 @@ describe("runGuestReply", () => {
       .mockResolvedValueOnce({ ...modelReply, text: "Behind the house." });
     h.saveReply.mockRejectedValueOnce(new Error("network down"));
     const { step, memo } = memoizingStep();
-    await expect(runGuestReply({ data, step, deps: h.deps })).rejects.toThrow("network down");
+    await expect(runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).rejects.toThrow(
+      "network down",
+    );
 
     const retry = memoizingStep(memo);
-    expect(await runGuestReply({ data, step: retry.step, deps: h.deps })).toMatchObject({
+    expect(
+      await runGuestReply({ data, runId: RUN_ID, step: retry.step, deps: h.deps }),
+    ).toMatchObject({
       status: "replied",
     });
     expect(h.generateReply).toHaveBeenCalledTimes(2);
@@ -332,7 +370,7 @@ describe("runGuestReply", () => {
       .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
     const { step, memo } = memoizingStep();
 
-    expect(await runGuestReply({ data, step, deps: h.deps })).toEqual({
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "replied",
       replyId: IDS.replyId,
     });
@@ -341,6 +379,7 @@ describe("runGuestReply", () => {
     expect([...memo.keys()]).toEqual([
       "start-trace",
       "check",
+      "reserve",
       "load",
       "model-call-0",
       "tool-0-0",
@@ -381,7 +420,7 @@ describe("runGuestReply", () => {
       .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
     const { step, memo } = memoizingStep();
 
-    await runGuestReply({ data, step, deps: h.deps });
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
     expect(h.escalate).toHaveBeenCalledTimes(1);
     expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Sauna?");
     expect([...memo.keys()].filter((id) => id.startsWith("tool-"))).toEqual(["tool-0-0"]);
@@ -397,10 +436,14 @@ describe("runGuestReply", () => {
       .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
     h.saveReply.mockRejectedValueOnce(new Error("network down"));
     const { step, memo } = memoizingStep();
-    await expect(runGuestReply({ data, step, deps: h.deps })).rejects.toThrow("network down");
+    await expect(runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).rejects.toThrow(
+      "network down",
+    );
 
     const retry = memoizingStep(memo);
-    expect(await runGuestReply({ data, step: retry.step, deps: h.deps })).toMatchObject({
+    expect(
+      await runGuestReply({ data, runId: RUN_ID, step: retry.step, deps: h.deps }),
+    ).toMatchObject({
       status: "replied",
     });
     expect(h.escalate).toHaveBeenCalledTimes(1);
@@ -413,7 +456,7 @@ describe("runGuestReply", () => {
     h = harness({ ...happyState(), kbMatches: [parkingMatch] });
     h.generateReply.mockResolvedValueOnce(toolCallReply(0));
     const { step, memo } = memoizingStep();
-    await runGuestReply({ data, step, deps: h.deps });
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
     expect(h.tokens.length).toBeGreaterThanOrEqual(4);
     const stored = [...memo.values()].join("\n");
     for (const token of h.tokens) {
@@ -423,10 +466,170 @@ describe("runGuestReply", () => {
   });
 });
 
+describe("plan limits and cost tracking", () => {
+  it("reserves after the check and before the first model call", async () => {
+    const order: string[] = [];
+    h.reserveReply.mockImplementation(async () => {
+      order.push("reserve");
+      return { status: "reserved", used: 1, included: 500 };
+    });
+    h.generateReply.mockImplementation(async () => {
+      order.push("model");
+      return modelReply;
+    });
+    const { step, memo } = memoizingStep();
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+    expect(order).toEqual(["reserve", "model"]);
+    expect(h.reserveReply).toHaveBeenCalledWith(IDS.messageId);
+    expect([...memo.keys()]).toEqual([
+      "start-trace",
+      "check",
+      "reserve",
+      "load",
+      "model-call-0",
+      "save-reply",
+    ]);
+    expect(h.state.calls?.indexOf("rpc:reserve_reply")).toBeLessThan(
+      h.state.calls?.indexOf("rpc:save_assistant_reply") as number,
+    );
+  });
+
+  it("at the limit answers with the limit reply and escalates, without a model call", async () => {
+    h = harness({ ...happyState(), reserve: { status: "limit_reached", used: 3, included: 2 } });
+    const { step, memo } = memoizingStep();
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
+      status: "limit_reached",
+      replyId: IDS.replyId,
+    });
+    expect(h.generateReply).not.toHaveBeenCalled();
+    expect(h.embedText).not.toHaveBeenCalled();
+    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, LIMIT_QUESTION_TEXT);
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      LIMIT_REPLY_TEXT,
+      expect.objectContaining({ fallback: true, model: null }),
+    );
+    expect([...memo.keys()]).toEqual(["start-trace", "check", "reserve", "limit-reply"]);
+    expect(h.state.llmCalls).toEqual([]);
+  });
+
+  it("reserves once when the run is replayed", async () => {
+    const { step, memo } = memoizingStep();
+    h.saveReply.mockRejectedValueOnce(new Error("network down"));
+    await expect(runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).rejects.toThrow(
+      "network down",
+    );
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep(memo).step, deps: h.deps });
+    expect(h.reserveReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("records one llm_call per model call, the failed one included", async () => {
+    h.generateReply.mockRejectedValueOnce(new Error("provider 502"));
+    const { step, memo } = memoizingStep();
+    await expect(runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).rejects.toThrow(
+      "provider 502",
+    );
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep(memo).step, deps: h.deps });
+    expect(h.state.llmCalls).toEqual([
+      expect.objectContaining({
+        tenant_id: IDS.tenantId,
+        conversation_id: IDS.conversationId,
+        run_id: RUN_ID,
+        purpose: "guest_reply",
+        model: "test-model",
+        status: "error",
+        error: "provider 502",
+        input_tokens: null,
+        cost_usd: null,
+      }),
+      expect.objectContaining({
+        purpose: "guest_reply",
+        status: "ok",
+        error: null,
+        input_tokens: 120,
+        output_tokens: 12,
+        cost_usd: 0.0005,
+      }),
+    ]);
+  });
+
+  it("records an aborted model call as a timeout", async () => {
+    const abort = new Error("aborted");
+    abort.name = "AbortError";
+    h.generateReply.mockRejectedValueOnce(abort);
+    await expect(
+      runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
+    ).rejects.toThrow("aborted");
+    expect(h.state.llmCalls).toEqual([expect.objectContaining({ status: "timeout" })]);
+  });
+
+  it("records the search tool's query embedding next to the model calls", async () => {
+    h.generateReply.mockResolvedValueOnce(toolCallReply(0)).mockResolvedValueOnce(modelReply);
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
+    expect(h.state.llmCalls?.map((row) => row.purpose)).toEqual([
+      "guest_reply",
+      "embedding",
+      "guest_reply",
+    ]);
+    expect(h.state.llmCalls?.[1]).toMatchObject({
+      conversation_id: IDS.conversationId,
+      model: "test-embed",
+      cost_usd: 0.000001,
+    });
+  });
+
+  it("still saves the reply when recording the llm_call fails", async () => {
+    h = harness({ ...happyState(), llmCallError: "permission denied" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(
+      await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
+    ).toEqual({ status: "replied", replyId: IDS.replyId });
+    expect(h.generateReply).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("permission denied"));
+    error.mockRestore();
+  });
+
+  it("limits runs per conversation to 1 and per tenant to 5", () => {
+    expect(GUEST_REPLY_CONCURRENCY).toEqual([
+      { limit: 1, key: "event.data.conversation_id" },
+      { limit: 5, key: "event.data.tenant_id" },
+    ]);
+  });
+});
+
 describe("handleGuestReplyFailure", () => {
+  it("releases the reservation before saving the fallback", async () => {
+    await handleGuestReplyFailure({
+      data,
+      runId: RUN_ID,
+      step: memoizingStep().step,
+      deps: h.deps,
+    });
+    expect(h.releaseReply).toHaveBeenCalledWith(IDS.messageId);
+    const calls = h.state.calls ?? [];
+    expect(calls.indexOf("rpc:release_reply")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("rpc:release_reply")).toBeLessThan(
+      calls.indexOf("rpc:save_assistant_reply"),
+    );
+  });
+
+  it("releases the reservation even when a newer guest message skips the fallback", async () => {
+    h = harness({ ...happyState(), newestGuestMessageId: "00000000-0000-0000-0005-0000000000ff" });
+    expect(
+      await handleGuestReplyFailure({
+        data,
+        runId: RUN_ID,
+        step: memoizingStep().step,
+        deps: h.deps,
+      }),
+    ).toEqual({ status: "skipped", reason: "newer_message" });
+    expect(h.releaseReply).toHaveBeenCalledWith(IDS.messageId);
+    expect(h.saveReply).not.toHaveBeenCalled();
+  });
+
   it("saves exactly one fallback reply", async () => {
     const { step } = memoizingStep();
-    expect(await handleGuestReplyFailure({ data, step, deps: h.deps })).toEqual({
+    expect(await handleGuestReplyFailure({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "fallback",
       replyId: IDS.replyId,
     });
@@ -443,14 +646,14 @@ describe("handleGuestReplyFailure", () => {
     h.generateReply
       .mockResolvedValueOnce(escalateReply(0))
       .mockRejectedValueOnce(new Error("model down"));
-    await expect(runGuestReply({ data, step: memoizingStep().step, deps: h.deps })).rejects.toThrow(
-      "model down",
-    );
+    await expect(
+      runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
+    ).rejects.toThrow("model down");
     expect(h.escalate).toHaveBeenCalledTimes(1);
     expect(h.saveReply).not.toHaveBeenCalled();
 
     const { step } = memoizingStep();
-    expect(await handleGuestReplyFailure({ data, step, deps: h.deps })).toEqual({
+    expect(await handleGuestReplyFailure({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
       status: "fallback",
       replyId: IDS.replyId,
     });
@@ -465,7 +668,9 @@ describe("handleGuestReplyFailure", () => {
   it("saves the fallback even when chat went off: the guest is waiting", async () => {
     h = harness({ ...happyState(), chatAvailable: false });
     const { step } = memoizingStep();
-    expect(await handleGuestReplyFailure({ data, step, deps: h.deps })).toMatchObject({
+    expect(
+      await handleGuestReplyFailure({ data, runId: RUN_ID, step, deps: h.deps }),
+    ).toMatchObject({
       status: "fallback",
     });
   });
@@ -473,11 +678,21 @@ describe("handleGuestReplyFailure", () => {
   it("saves nothing when a newer guest message exists or a reply exists", async () => {
     h = harness({ ...happyState(), newestGuestMessageId: "00000000-0000-0000-0005-0000000000ff" });
     expect(
-      await handleGuestReplyFailure({ data, step: memoizingStep().step, deps: h.deps }),
+      await handleGuestReplyFailure({
+        data,
+        runId: RUN_ID,
+        step: memoizingStep().step,
+        deps: h.deps,
+      }),
     ).toEqual({ status: "skipped", reason: "newer_message" });
     h = harness({ ...happyState(), answered: true });
     expect(
-      await handleGuestReplyFailure({ data, step: memoizingStep().step, deps: h.deps }),
+      await handleGuestReplyFailure({
+        data,
+        runId: RUN_ID,
+        step: memoizingStep().step,
+        deps: h.deps,
+      }),
     ).toEqual({ status: "skipped", reason: "already_answered" });
     expect(h.saveReply).not.toHaveBeenCalled();
   });

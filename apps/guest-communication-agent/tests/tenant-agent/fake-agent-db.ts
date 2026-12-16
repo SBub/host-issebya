@@ -5,14 +5,14 @@ import { type AgentSigningKey, readAgentSigningKey } from "@/tenant-agent/agent-
 export interface FakeQuery {
   table: string;
   filters: Record<string, unknown>;
-  // The patch of an update(), when the query is one.
+  // The patch of an update() or the row of an insert(), when the query is one.
   patch?: Record<string, unknown>;
 }
 
 export type FakeResult = { data: unknown; error: { message: string } | null };
 
 // A stand-in for the supabase-js query builder: records the table and eq() filters of each query
-// (and the patch of an update()) and answers it with resolve(). rpc() calls arrive as table "rpc:<name>" with the args as filters.
+// (and the patch of an update() or the row of an insert()) and answers it with resolve(). rpc() calls arrive as table "rpc:<name>" with the args as filters.
 export function fakeClient(resolve: (query: FakeQuery) => FakeResult): SupabaseClient {
   const client = {
     from(table: string) {
@@ -22,6 +22,10 @@ export function fakeClient(resolve: (query: FakeQuery) => FakeResult): SupabaseC
         select: () => chain,
         update: (patch: Record<string, unknown>) => {
           query.patch = patch;
+          return chain;
+        },
+        insert: (row: Record<string, unknown>) => {
+          query.patch = row;
           return chain;
         },
         order: () => chain,
@@ -74,6 +78,16 @@ export interface FakeState {
   messageExists: boolean;
   escalated?: boolean;
   kbMatches?: { id: string; title: string; body: string; similarity: number }[];
+  // The answer of reserve_reply; reserved by default.
+  reserve?: { status: "reserved" | "limit_reached"; used: number; included: number };
+  // Whether release_reply finds a reserved event; true by default.
+  releasable?: boolean;
+  // Rows inserted into llm_call.
+  llmCalls?: Record<string, unknown>[];
+  // An error for every llm_call insert.
+  llmCallError?: string;
+  // Every rpc name in call order.
+  calls?: string[];
 }
 
 export function happyState(): FakeState {
@@ -91,6 +105,9 @@ export function resolverFor(state: FakeState) {
   return (query: FakeQuery): FakeResult => {
     const ok = (data: unknown): FakeResult => ({ data, error: null });
     const f = query.filters;
+    if (query.table.startsWith("rpc:")) {
+      state.calls = [...(state.calls ?? []), query.table];
+    }
     switch (query.table) {
       case "conversation":
         return ok({
@@ -130,6 +147,19 @@ export function resolverFor(state: FakeState) {
       case "rpc:record_unanswered_question":
         state.escalated = true;
         return ok({ id: IDS.questionId, message_id: f.message_id, question: f.question });
+      case "rpc:reserve_reply":
+        return ok(state.reserve ?? { status: "reserved", used: 1, included: 500 });
+      case "rpc:release_reply": {
+        const released = state.releasable ?? true;
+        state.releasable = false;
+        return ok(released);
+      }
+      case "llm_call":
+        if (state.llmCallError) {
+          return { data: null, error: { message: state.llmCallError } };
+        }
+        state.llmCalls = [...(state.llmCalls ?? []), query.patch ?? {}];
+        return ok(null);
       case "unanswered_question":
         return ok(state.escalated ? { id: IDS.questionId } : null);
       default:

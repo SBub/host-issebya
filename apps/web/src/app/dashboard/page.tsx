@@ -7,6 +7,7 @@ import { hostHomePath, newPropertyPath, propertyPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { setChatEnabled } from "@/app/dashboard/actions";
+import { UsageCard } from "@/app/dashboard/usage-card";
 
 type DashboardUnit = { id: string; name: string; tenant_id: string; chat_enabled: boolean };
 type DashboardProperty = { id: string; name: string; tenant_id: string };
@@ -68,6 +69,7 @@ export default async function DashboardPage() {
             <h2>{tenant.name}</h2>
             <p>Plan: {tenant.plan}</p>
             {role ? <p>Your role: {role}</p> : null}
+            <UsageCard supabase={supabase} tenantId={tenant.id} plan={tenant.plan} />
             <h3>Properties</h3>
             {tenantProperties.length > 0 ? (
               <ul>

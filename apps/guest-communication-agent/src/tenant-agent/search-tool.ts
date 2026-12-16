@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
 import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, KbMatch } from "@/tenant-agent/agent-db";
+import { EMBEDDING_MODEL, type EmbeddingResult } from "@/tenant-agent/embeddings";
+import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 
 // The guest-reply agent's knowledge base tool (issue #40). No side effect worth protecting across
 // a crash, so one steppedSpan (see AGENTS.md, tool tiers). The model chooses only the query: the
@@ -40,7 +42,7 @@ export function formatSearchResults(matches: Pick<KbMatch, "title" | "body">[]):
 
 interface SearchToolDeps {
   store: AgentStore;
-  embedText: (value: string) => Promise<number[]>;
+  embedText: (value: string) => Promise<EmbeddingResult>;
 }
 
 export interface RunSearchParams {
@@ -49,6 +51,9 @@ export interface RunSearchParams {
   stepId: string;
   traceAnchor: TraceAnchor;
   attributes: Record<string, string>;
+  // The query embedding's llm_call row is attributed to this run and conversation.
+  runId: string;
+  conversationId: string;
   deps: SearchToolDeps;
 }
 
@@ -58,6 +63,8 @@ export async function runSearchKnowledgeBase({
   stepId,
   traceAnchor,
   attributes,
+  runId,
+  conversationId,
   deps,
 }: RunSearchParams): Promise<string> {
   async function searchKnowledgeBase(span: Span): Promise<string> {
@@ -65,7 +72,18 @@ export async function runSearchKnowledgeBase({
     if (!parsed.success) {
       return INVALID_QUERY_TEXT;
     }
-    const embedding = await deps.embedText(parsed.data.query);
+    const query = parsed.data.query;
+    const { embedding } = await withLlmCallRecord(
+      { conversationId, runId, purpose: "embedding", model: EMBEDDING_MODEL },
+      deps.store.recordLlmCall,
+      () => deps.embedText(query),
+      (result) => ({
+        model: result.model,
+        inputTokens: result.inputTokens,
+        outputTokens: null,
+        costUsd: result.costUsd,
+      }),
+    );
     const matches = await deps.store.searchKnowledgeBase(embedding);
     span.setAttribute("db.match_count", matches.length);
     return formatSearchResults(matches);

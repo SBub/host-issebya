@@ -69,6 +69,11 @@ procedures, not code documentation) and anything gitignored.
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
   `20261214094327_hosts_no_self_chat_drop_closed_status.sql`).
+- `supabase/app_docs/plan-limits-cost-tracking.md`
+  - Conditions:
+    - When changing `plan`, `tenant_quota`, `usage_event` or `llm_call`, or `reserve_reply`, `charge_reply`, `release_reply` or the charge inside `save_assistant_reply`
+    - When changing how a model or embedding call is recorded in `llm_call`
+    - When a tenant reaches its plan limit or the 80 percent notice, or when changing the Usage card or `admin:usage`
 
 ## apps/web
 

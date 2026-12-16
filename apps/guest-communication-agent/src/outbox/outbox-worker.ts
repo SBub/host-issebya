@@ -3,6 +3,7 @@ import {
   claimOutbox,
   guestAnswerEmailContext,
   hostQuestionEmailContext,
+  hostQuotaEmailContext,
   markFailed,
   markRetry,
   markSent,
@@ -18,6 +19,7 @@ function liveOutboxDeps(): OutboxDeps {
   return {
     hostContext: hostQuestionEmailContext,
     guestContext: guestAnswerEmailContext,
+    quotaContext: hostQuotaEmailContext,
     provider: emailProviderFromEnv(),
     webAppUrl: webAppUrlFromEnv(),
     markSent,

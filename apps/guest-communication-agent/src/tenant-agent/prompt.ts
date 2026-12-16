@@ -6,6 +6,13 @@ export const FALLBACK_REPLY_TEXT =
 
 export const HOLDING_REPLY_TEXT = "The host has been asked and will reply here.";
 
+// The monthly reply limit is reached: no model call, the host answers personally.
+export const LIMIT_REPLY_TEXT = "The host will reply to you personally.";
+
+// The host inbox question at the limit. Never the guest's text: the inbox shows the message.
+export const LIMIT_QUESTION_TEXT =
+  "The monthly AI reply limit is reached, so the assistant did not answer this message. Please reply to the guest personally.";
+
 function formatPrice(cents: number, currency: string): string {
   try {
     return new Intl.NumberFormat("en", { style: "currency", currency }).format(cents / 100);

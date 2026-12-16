@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guestHostAnswerEmail, hostNewQuestionEmail } from "@/outbox/emails";
+import { guestHostAnswerEmail, hostNewQuestionEmail, hostQuotaWarningEmail } from "@/outbox/emails";
 
 const hostCtx = {
   recipients: ["owner@test.local", "staff@test.local"],
@@ -59,5 +59,25 @@ describe("guestHostAnswerEmail", () => {
     );
     expect(email.text).toContain(`https://app.test/chats/${guestCtx.conversationId}`);
     expect(email.html).toContain(`href="https://app.test/chats/${guestCtx.conversationId}"`);
+  });
+});
+
+describe("hostQuotaWarningEmail", () => {
+  const quotaCtx = {
+    recipients: ["owner@test.local", "staff@test.local"],
+    tenantName: "Casa <Sol>",
+    used: 400,
+    included: 500,
+  };
+
+  it("goes to every member with the counts and links to the dashboard", () => {
+    const email = hostQuotaWarningEmail(quotaCtx, "https://app.test/");
+    expect(email.to).toEqual(["owner@test.local", "staff@test.local"]);
+    expect(email.subject).toBe("Casa <Sol> has used 80 percent of its AI replies this month");
+    expect(email.text).toContain("400 of 500");
+    expect(email.text).toContain("10 percent overage");
+    expect(email.text).toContain("https://app.test/dashboard\n");
+    expect(email.html).toContain('href="https://app.test/dashboard"');
+    expect(email.html).toContain("Casa &lt;Sol&gt;");
   });
 });
