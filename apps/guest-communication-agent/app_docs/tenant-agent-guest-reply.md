@@ -91,7 +91,9 @@ this sweeper, `stale_kb_documents` (`kb-embedding-sweeper`) and `kb_document_ten
    in again, because GoTrue now signs with this key too.
 3. Copy the key object into `apps/guest-communication-agent/.env.development` as
    `SUPABASE_AGENT_JWT_PRIVATE_JWK`.
-4. Set `INNGEST_DEV=1` in `apps/web/.env.development`.
+4. `yarn dev` sets `INNGEST_DEV=1` for web and agent.
+5. `yarn dev` from the root; its preflight checks the `kid` against `signing_keys.json` and the
+   running stack.
 
 ## Hosted deploy checklist (owner only, not ADW)
 

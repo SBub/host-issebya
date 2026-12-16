@@ -21,6 +21,8 @@ Design phase. The copied code still assumes a single property and is being resha
   Supabase with pgvector, Braintrust evals). See its `ENGINEERING.md`.
 - `apps/web`: the web app (Next.js App Router): tenant and guest login by email OTP, host
   dashboard, public unit pages. See its `README.md`.
+- `packages/dev-stack`: root `yarn dev` (preflight, local Supabase, every dev service in one log
+  stream). See its `README.md`.
 - `packages/pricing`: pricing helpers (single-property today).
 
 ## Setup
@@ -29,3 +31,28 @@ Design phase. The copied code still assumes a single property and is being resha
 corepack enable
 yarn install
 ```
+
+## Run locally
+
+Prerequisites: Docker running, `supabase/signing_keys.json` (see `.adw/project.md`, Install), and
+`apps/web/.env.development` and `apps/guest-communication-agent/.env.development` (each copied
+from that app's `.env.example` and filled in).
+
+```bash
+yarn dev
+```
+
+It runs preflight checks (env files, required variables, the agent signing key `kid`, free ports),
+starts local Supabase if it is not running and applies pending migrations, then starts in one log
+stream:
+
+- web: http://localhost:3011
+- agent: port 3005
+- Inngest Dev Server: http://localhost:8288
+
+Ctrl+C stops all of it except Supabase; `yarn supabase stop` stops the database.
+
+- One app alone: `yarn dev:web` or `yarn dev:agent`.
+- WhatsApp tooling (ngrok, webhook gateway, Twilio): `yarn dev:whatsapp`.
+- Adding a service (iCal sync worker, Stripe CLI forwarding): one entry in `SERVICES` in
+  `packages/dev-stack/src/services.ts`.

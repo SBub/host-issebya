@@ -5205,6 +5205,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"dev-stack@workspace:packages/dev-stack":
+  version: 0.0.0-use.local
+  resolution: "dev-stack@workspace:packages/dev-stack"
+  dependencies:
+    "@types/node": "npm:^26.1.1"
+    tsx: "npm:^4.23.1"
+    typescript: "npm:^5.9.3"
+    vitest: "npm:^4.1.10"
+  languageName: unknown
+  linkType: soft
+
 "doctrine@npm:^2.1.0":
   version: 2.1.0
   resolution: "doctrine@npm:2.1.0"

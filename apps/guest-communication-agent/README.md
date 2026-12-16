@@ -27,6 +27,9 @@ See the repo root `README.md` for install, environment variables, and how to
 run this app alongside the rest of the monorepo. `.env.example` documents
 every variable this app reads and which value each environment uses.
 
+`yarn dev` at the root runs this app with the web app, Inngest and Supabase;
+`yarn dev:whatsapp` adds the WhatsApp tooling (webhook gateway, ngrok).
+
 Twilio: dev talks to the WhatsApp Sandbox through the ngrok webhook gateway
 (`docs/ngrok-webhook-gateway-sop.md`); production uses the real WhatsApp
 Business sender on the Vercel domain. How that sender was provisioned, and

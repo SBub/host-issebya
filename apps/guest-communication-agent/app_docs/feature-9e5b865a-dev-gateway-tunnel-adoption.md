@@ -9,6 +9,9 @@
 > Where this doc once said the ADW stack, read: a gateway and tunnel already started by
 > another process.
 
+> 2026-12-16 (issue 47): this stack now starts with `yarn dev:whatsapp`; root `yarn dev` no
+> longer starts the gateway or ngrok. Where this doc says `yarn dev`, read `yarn dev:whatsapp`.
+
 ## Overview
 
 `yarn dev` used to fail outright whenever a webhook gateway and ngrok tunnel were already
