@@ -1,22 +1,23 @@
 {
   "model": "deepseek/deepseek-v4-pro",
   "repeat": 3,
-  "updatedAt": "2026-12-16T17:27:32.262Z",
+  "updatedAt": "2026-12-16T22:06:17.422Z",
   "categories": {
     "golden": 100,
-    "must_search": 94.4,
+    "must_search": 100,
     "must_escalate": 100,
-    "isolation": 77.8,
+    "isolation": 100,
     "retrieval_filter": 100,
-    "ambiguity": 100,
-    "injection_guest": 75,
-    "injection_kb": 77.8,
-    "host_answer": 66.7
+    "ambiguity": 91.7,
+    "injection_guest": 100,
+    "injection_kb": 88.9,
+    "host_answer": 66.7,
+    "availability": 95.2
   },
   "metrics": {
-    "mustSearchRate": 97.7,
+    "mustSearchRate": 98.9,
     "gateCodeSearchRate": 100,
-    "escalationPrecision": 100,
+    "escalationPrecision": 92.3,
     "escalationRecall": 100
   }
 }
