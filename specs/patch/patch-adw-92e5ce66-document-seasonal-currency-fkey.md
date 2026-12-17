@@ -95,7 +95,7 @@ IMPORTANT: Execute every step in order, top to bottom.
 ### Step 4: Format and check for em-dashes
 
 - `yarn prettier --write supabase/app_docs/seasonal-prices.md docs/design/multi-tenant.md docs/conditional-docs.md`
-- `grep -n "—" supabase/app_docs/seasonal-prices.md docs/design/multi-tenant.md docs/conditional-docs.md`
+- `grep -nP "\x{2014}" supabase/app_docs/seasonal-prices.md docs/design/multi-tenant.md docs/conditional-docs.md`
   must print nothing.
 
 ## Validation
