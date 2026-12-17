@@ -12,6 +12,7 @@
 - `specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md`
 - `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
 - `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
+- `specs/issue-175-adw-8b22b6b3-sdlc_planner-kb-split-never-copy-unnamed-codes.md`
 
 ## Overview
 
