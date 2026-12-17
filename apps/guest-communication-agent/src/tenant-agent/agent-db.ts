@@ -7,6 +7,7 @@ import {
 } from "@/tenant-agent/agent-token";
 import { toPgVector } from "@/tenant-agent/embeddings";
 import { insertLlmCall, type LlmCallRecord } from "@/tenant-agent/llm-calls";
+import type { SecretSources } from "@/tenant-agent/unit-secrets";
 
 // Every database call of a guest-reply run goes through this store as the agent of one
 // conversation (the conversation token): anon key as apikey, the agent token as the bearer, RLS decides. Each method mints
@@ -134,6 +135,7 @@ export interface AgentStore {
   reserveReply(messageId: string): Promise<ReserveResult>;
   releaseReply(messageId: string): Promise<boolean>;
   recordLlmCall(record: LlmCallRecord): Promise<void>;
+  readSecretSources(): Promise<SecretSources>;
 }
 
 const THREAD_LIMIT = 20;
@@ -499,6 +501,37 @@ export function createAgentStore(
     return insertLlmCall(client(), ids.tenantId, record);
   }
 
+  // The tenant's units and its secret entries, under RLS (tenant-wide, every property).
+  async function readSecretSources(): Promise<SecretSources> {
+    const db = client();
+    const ownUnitId = await conversationUnitId(db);
+    const [units, entries] = await Promise.all([
+      db.from("property_unit").select("id, property_id, name"),
+      db.from("kb_document").select("id, property_id, property_unit_id, body").eq("secret", true),
+    ]);
+    failOn(units.error, "reading the units");
+    failOn(entries.error, "reading the secret entries");
+    return {
+      ownUnitId,
+      units: ((units.data ?? []) as { id: string; property_id: string; name: string }[]).map(
+        (unit) => ({ id: unit.id, propertyId: unit.property_id, name: unit.name }),
+      ),
+      entries: (
+        (entries.data ?? []) as {
+          id: string;
+          property_id: string;
+          property_unit_id: string | null;
+          body: string;
+        }[]
+      ).map((entry) => ({
+        id: entry.id,
+        propertyId: entry.property_id,
+        unitId: entry.property_unit_id,
+        body: entry.body,
+      })),
+    };
+  }
+
   return {
     check,
     load,
@@ -511,5 +544,6 @@ export function createAgentStore(
     reserveReply,
     releaseReply,
     recordLlmCall,
+    readSecretSources,
   };
 }

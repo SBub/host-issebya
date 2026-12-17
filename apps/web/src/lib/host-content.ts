@@ -47,6 +47,7 @@ export type KbRow = {
   kind: string;
   title: string;
   body: string;
+  secret: boolean;
   updated_at: string;
 };
 
@@ -63,7 +64,8 @@ const PROPERTY_COLUMNS = "id, tenant_id, name, address, timezone, updated_at";
 // Never ical_export_token, hashes or embeddings.
 const UNIT_COLUMNS =
   "id, tenant_id, property_id, name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules, chat_enabled, updated_at";
-const KB_COLUMNS = "id, tenant_id, property_id, property_unit_id, kind, title, body, updated_at";
+const KB_COLUMNS =
+  "id, tenant_id, property_id, property_unit_id, kind, title, body, secret, updated_at";
 // content_hash (set by the database from title and body) is read back after a save only to name
 // the kb/changed event, together with updated_at; members may read the hash of their own text.
 const KB_SAVED_COLUMNS = `${KB_COLUMNS}, content_hash`;
@@ -328,7 +330,12 @@ function unitPatch(value: UnitValue): Record<string, unknown> {
 }
 
 function kbPatch(value: KbValue): Record<string, unknown> {
-  return { title: value.title, body: value.body, property_unit_id: value.property_unit_id };
+  return {
+    title: value.title,
+    body: value.body,
+    property_unit_id: value.property_unit_id,
+    secret: value.secret,
+  };
 }
 
 export async function updateProperty(

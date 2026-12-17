@@ -6,6 +6,7 @@ import {
   handleGuestReplyFailure,
   MAX_TOOL_ROUNDS,
   runGuestReply,
+  WITHHELD_REPLY_LOG,
 } from "@/tenant-agent/guest-reply";
 import {
   ALREADY_ESCALATED_TEXT,
@@ -106,6 +107,7 @@ interface Harness {
   isEscalated: ReturnType<typeof vi.fn>;
   reserveReply: ReturnType<typeof vi.fn>;
   releaseReply: ReturnType<typeof vi.fn>;
+  readSecretSources: ReturnType<typeof vi.fn>;
   tokens: string[];
   state: FakeState;
 }
@@ -139,6 +141,7 @@ function harness(state: FakeState = happyState()): Harness {
   const isEscalated = vi.fn((messageId: string) => real.isEscalated(messageId));
   const reserveReply = vi.fn((messageId: string) => real.reserveReply(messageId));
   const releaseReply = vi.fn((messageId: string) => real.releaseReply(messageId));
+  const readSecretSources = vi.fn(() => real.readSecretSources());
   const store: AgentStore = {
     check: real.check,
     load: real.load,
@@ -151,6 +154,7 @@ function harness(state: FakeState = happyState()): Harness {
     reserveReply,
     releaseReply,
     recordLlmCall: real.recordLlmCall,
+    readSecretSources,
   };
   const generateReply = vi.fn(async (): Promise<GeneratedReply> => modelReply);
   const embedText = vi.fn(async () => ({
@@ -171,6 +175,7 @@ function harness(state: FakeState = happyState()): Harness {
     isEscalated,
     reserveReply,
     releaseReply,
+    readSecretSources,
     tokens,
     state,
   };
@@ -247,6 +252,7 @@ describe("runGuestReply", () => {
       "reserve",
       "load",
       "model-call-0",
+      "secret-check",
       "save-reply",
     ]);
   });
@@ -275,6 +281,7 @@ describe("runGuestReply", () => {
       "model-call-0",
       "tool-0-0",
       "model-call-1",
+      "secret-check",
       "save-reply",
     ]);
 
@@ -404,6 +411,7 @@ describe("runGuestReply", () => {
       "model-call-1",
       "tool-1-0",
       "model-call-2",
+      "secret-check",
       "save-reply",
     ]);
 
@@ -613,6 +621,7 @@ describe("plan limits and cost tracking", () => {
       "reserve",
       "load",
       "model-call-0",
+      "secret-check",
       "save-reply",
     ]);
     expect(h.state.calls?.indexOf("rpc:reserve_reply")).toBeLessThan(
@@ -820,6 +829,103 @@ describe("handleGuestReplyFailure", () => {
         deps: h.deps,
       }),
     ).toEqual({ status: "skipped", reason: "already_answered" });
+    expect(h.saveReply).not.toHaveBeenCalled();
+  });
+});
+
+describe("the output check against other units' secrets", () => {
+  const UNIT_1B = "00000000-0000-0000-0002-0000000000bb";
+  const KEY_BOXES_ID = "00000000-0000-0000-0006-0000000000f1";
+  const LEAK = "The key box code is 6047.";
+
+  function secretState(): FakeState {
+    return {
+      ...happyState(),
+      secretUnits: [
+        { id: IDS.unitId, property_id: IDS.propertyId, name: "Apartment 1A" },
+        { id: UNIT_1B, property_id: IDS.propertyId, name: "Apartment 1B" },
+      ],
+      secretEntries: [
+        {
+          id: KEY_BOXES_ID,
+          property_id: IDS.propertyId,
+          property_unit_id: null,
+          body: "Apartment 1A: code 5813. Apartment 1B: code 6047.",
+        },
+      ],
+    };
+  }
+
+  it("saves the holding reply and escalates when the reply has another unit's code", async () => {
+    h = harness(secretState());
+    h.generateReply.mockResolvedValueOnce({ ...modelReply, text: LEAK });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { step, memo } = memoizingStep();
+      expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
+        status: "replied",
+        replyId: IDS.replyId,
+      });
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "What time is check-in?");
+      expect(h.saveReply).toHaveBeenCalledTimes(1);
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.objectContaining({ fallback: false, model: "test-model" }),
+      );
+      expect(h.saveReply.mock.calls.some((call) => call[1] === LEAK)).toBe(false);
+
+      expect(warn).toHaveBeenCalledWith(WITHHELD_REPLY_LOG, {
+        tenant_id: IDS.tenantId,
+        conversation_id: IDS.conversationId,
+        message_id: IDS.messageId,
+        unit_ids: [UNIT_1B],
+        kb_document_ids: [KEY_BOXES_ID],
+      });
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).not.toContain("6047");
+      expect(logged).not.toContain(LEAK);
+      expect(JSON.stringify(memo.get("secret-check"))).not.toContain("6047");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("saves a reply with the guest's own unit's code unchanged", async () => {
+    h = harness(secretState());
+    h.generateReply.mockResolvedValueOnce({ ...modelReply, text: "Your key box code is 5813." });
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      "Your key box code is 5813.",
+      expect.objectContaining({ fallback: false }),
+    );
+  });
+
+  it("reuses the model's own escalation of this turn and still withholds the reply", async () => {
+    h = harness(secretState());
+    h.generateReply
+      .mockResolvedValueOnce(escalateReply(0, "Which key box code is mine?"))
+      .mockResolvedValueOnce({ ...modelReply, text: LEAK });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
+    } finally {
+      warn.mockRestore();
+    }
+    const ids = await Promise.all(h.escalate.mock.results.map((result) => result.value));
+    expect(new Set(ids)).toEqual(new Set([IDS.questionId]));
+    expect(h.saveReply).toHaveBeenCalledTimes(1);
+    expect(h.saveReply.mock.calls[0][1]).toBe(HOLDING_REPLY_TEXT);
+  });
+
+  it("fails closed when the secret entries cannot be read", async () => {
+    h.readSecretSources.mockRejectedValueOnce(new Error("permission denied"));
+    await expect(
+      runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
+    ).rejects.toThrow("permission denied");
     expect(h.saveReply).not.toHaveBeenCalled();
   });
 });

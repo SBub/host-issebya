@@ -63,6 +63,7 @@ describe("kb actions", () => {
       title: "Parking",
       body: "Yard",
       property_unit_id: null,
+      secret: false,
       tenant_id: TENANT_ID,
       property_id: PROPERTY_ID,
     });
@@ -89,6 +90,7 @@ describe("kb actions", () => {
             kind: "entry",
             title: "T",
             body: "B",
+            secret: false,
             updated_at: "v2",
             content_hash: "hash-2",
           },

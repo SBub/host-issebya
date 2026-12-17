@@ -112,6 +112,13 @@ function databaseFor(token: string) {
           { role: "guest", content: "What is the gate code?", created_at: "2026-12-15T12:00:00Z" },
         ]);
       case "property_unit":
+        if (!("id" in f)) {
+          return ok(
+            [A, B]
+              .filter((c) => c.tenantId === claims.tenant_id)
+              .map((c) => ({ id: c.unitId, property_id: c.propertyId, name: "Unit" })),
+          );
+        }
         return ok({
           name: "Unit B",
           type: "apartment",
@@ -128,6 +135,9 @@ function databaseFor(token: string) {
         return ok({ name: "Property B", timezone: "Europe/Lisbon" });
       case "rpc:unit_chat_available":
         return ok(true);
+      case "kb_document":
+        // No entry here is marked secret.
+        return ok([]);
       case "rpc:match_kb": {
         const query = JSON.parse(f.query_embedding as string) as number[];
         const rows = kbRows

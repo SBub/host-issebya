@@ -30,7 +30,7 @@ const UNIT_FIELDS = [
   "house_rules",
   "chat_enabled",
 ] as const;
-const KB_FIELDS = ["title", "body", "applies_to"] as const;
+const KB_FIELDS = ["title", "body", "applies_to", "secret"] as const;
 
 const MAX_NAME = 200;
 const MAX_ADDRESS = 500;
@@ -196,7 +196,12 @@ export function parseUnitForm(formData: FormData): Parsed<UnitValue> {
   };
 }
 
-export type KbValue = { title: string; body: string; property_unit_id: string | null };
+export type KbValue = {
+  title: string;
+  body: string;
+  property_unit_id: string | null;
+  secret: boolean;
+};
 
 export function parseKbForm(formData: FormData): Parsed<KbValue> {
   const values = readValues(formData, KB_FIELDS);
@@ -214,7 +219,12 @@ export function parseKbForm(formData: FormData): Parsed<KbValue> {
   }
   return {
     ok: true,
-    value: { title, body, property_unit_id: appliesTo === "" ? null : appliesTo },
+    value: {
+      title,
+      body,
+      property_unit_id: appliesTo === "" ? null : appliesTo,
+      secret: values.secret === "on",
+    },
     values,
   };
 }
@@ -261,6 +271,12 @@ export function kbFormValues(row: {
   title: string;
   body: string;
   property_unit_id: string | null;
+  secret: boolean;
 }): RawValues {
-  return { title: row.title, body: row.body, applies_to: row.property_unit_id ?? "" };
+  return {
+    title: row.title,
+    body: row.body,
+    applies_to: row.property_unit_id ?? "",
+    secret: row.secret ? "on" : "",
+  };
 }

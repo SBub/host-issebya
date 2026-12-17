@@ -38,6 +38,7 @@ import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import { GET_QUOTE, runGetQuote } from "@/tenant-agent/quote-tool";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
+import { findOtherUnitSecrets } from "@/tenant-agent/unit-secrets";
 
 // The tenant agent's reply to one guest message (issue #32, docs/design/multi-tenant.md D3, D4).
 // Every database call goes through the AgentStore as the agent of this one conversation. Step
@@ -46,6 +47,20 @@ import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/se
 
 // After this many rounds of tool calls the last model call is forced to answer in text.
 export const MAX_TOOL_ROUNDS = 3;
+
+export const WITHHELD_REPLY_LOG =
+  "[guest-reply] withheld a reply that contained another unit's secret";
+
+// escalate_to_host's question limit.
+const MAX_QUESTION_LENGTH = 1000;
+const DEFAULT_WITHHELD_QUESTION = "A guest asked about another unit's access details.";
+
+// Ids only: the step result is memoized by Inngest, so it never holds a secret value.
+interface SecretCheckResult {
+  withheld: boolean;
+  unitIds: string[];
+  entryIds: string[];
+}
 
 type StepTools = GetStepTools<typeof inngest>;
 
@@ -294,7 +309,44 @@ export async function runGuestReply({
       : counts.reduce<number>((sum, count) => sum + (count as number), 0);
   }
 
+  // Before anything is saved: a reply with another unit's secret value never reaches the guest
+  // (unit-secrets.ts). A read error throws, so the run fails closed into the fallback reply.
+  async function checkSecrets(span: Span): Promise<SecretCheckResult> {
+    const sources = await deps.store.readSecretSources();
+    const hit = findOtherUnitSecrets(last.text, sources);
+    span.setAttribute("gca.reply_withheld", hit !== null);
+    return { withheld: hit !== null, unitIds: hit?.unitIds ?? [], entryIds: hit?.entryIds ?? [] };
+  }
+  const secretCheck = await steppedSpan(
+    step,
+    "secret-check",
+    traceAnchor,
+    "tenant_agent.secret_check",
+    attributes,
+    checkSecrets,
+  );
+  if (secretCheck.withheld) {
+    console.warn(WITHHELD_REPLY_LOG, {
+      tenant_id: data.tenant_id,
+      conversation_id: data.conversation_id,
+      message_id: data.message_id,
+      unit_ids: secretCheck.unitIds,
+      kb_document_ids: secretCheck.entryIds,
+    });
+  }
+  const guestQuestion =
+    context.messages
+      .filter((row) => row.role === "guest")
+      .at(-1)
+      ?.content.trim()
+      .slice(0, MAX_QUESTION_LENGTH) || DEFAULT_WITHHELD_QUESTION;
+
+  // Both writes are idempotent per guest message, so a retry or an escalation the model already
+  // made in this turn is reused.
   async function saveReply(): Promise<string> {
+    if (secretCheck.withheld) {
+      await deps.store.escalate(data.message_id, guestQuestion);
+    }
     const turn: ReplyTurn = {
       messages: turnMessages,
       model: last.model,
@@ -304,7 +356,8 @@ export async function runGuestReply({
       finished_at: last.finishedAt,
       fallback: false,
     };
-    return deps.store.saveReply(data.message_id, last.text, turn);
+    const text = secretCheck.withheld ? HOLDING_REPLY_TEXT : last.text;
+    return deps.store.saveReply(data.message_id, text, turn);
   }
   const replyId = await steppedSpan(
     step,

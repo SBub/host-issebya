@@ -8,6 +8,8 @@ interface FixtureKbEntry {
   body: string;
   // null = property-wide, like kb_document.property_unit_id.
   unitKey: string | null;
+  // kb_document.secret: the entry holds codes or passwords (the output check's sources).
+  secret?: boolean;
 }
 
 // The imported calendar of a unit, as check_availability reads it. Absent = no feeds.
