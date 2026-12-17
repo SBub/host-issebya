@@ -137,6 +137,101 @@ describe("findOtherUnitSecrets", () => {
     ).toEqual({ unitIds: [other.id], entryIds: [entry.id] });
   });
 
+  it("attributes values written before their unit (5813 for 1A)", () => {
+    const entry: SecretEntry = {
+      id: "kb-value-first",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Key box codes: 5813 for 1A, 6047 for 1B, 7239 for 2A.",
+    };
+    const hit = (unitId: string) => ({ unitIds: [unitId], entryIds: [entry.id] });
+    expect(findOtherUnitSecrets("6047", sourcesFor([entry]))).toEqual(hit(UNIT_1B));
+    expect(findOtherUnitSecrets("7239", sourcesFor([entry]))).toEqual(hit(UNIT_2A));
+    expect(findOtherUnitSecrets("5813", sourcesFor([entry]))).toBeNull();
+    expect(findOtherUnitSecrets("5813", sourcesFor([entry], UNIT_1B))).toEqual(hit(UNIT_1A));
+    expect(findOtherUnitSecrets("6047", sourcesFor([entry], UNIT_1B))).toBeNull();
+  });
+
+  it("takes the unit from the line above", () => {
+    const entry: SecretEntry = {
+      id: "kb-headings",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Apartment 1A\nKey box: 5813\nApartment 1B\nKey box: 6047",
+    };
+    expect(findOtherUnitSecrets("6047", sourcesFor([entry]))).toEqual({
+      unitIds: [UNIT_1B],
+      entryIds: [entry.id],
+    });
+    expect(findOtherUnitSecrets("5813", sourcesFor([entry]))).toBeNull();
+    expect(findOtherUnitSecrets("5813", sourcesFor([entry], UNIT_1B))).toEqual({
+      unitIds: [UNIT_1A],
+      entryIds: [entry.id],
+    });
+  });
+
+  it("splits a unit name glued to its value", () => {
+    const entry: SecretEntry = {
+      id: "kb-glued",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "1A:5813\n1B:4712",
+    };
+    expect(findOtherUnitSecrets("Use 4712", sourcesFor([entry]))).toEqual({
+      unitIds: [UNIT_1B],
+      entryIds: [entry.id],
+    });
+    expect(findOtherUnitSecrets("5813", sourcesFor([entry]))).toBeNull();
+    expect(extractSecretValues("1B:4712", new Set(["1b"]))).toEqual(["4712"]);
+  });
+
+  it("never shares a value it cannot attribute in a multi-unit entry", () => {
+    const entry: SecretEntry = {
+      id: "kb-spare-safe",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Apartments 1A and 1B share the spare key safe.\n\nSafe code: 9911",
+    };
+    expect(findOtherUnitSecrets("9911", sourcesFor([entry]))).toEqual({
+      unitIds: [UNIT_1B],
+      entryIds: [entry.id],
+    });
+    expect(findOtherUnitSecrets("9911", sourcesFor([entry], UNIT_2A))).toEqual({
+      unitIds: [UNIT_1A, UNIT_1B],
+      entryIds: [entry.id],
+    });
+  });
+
+  it("gives an unattributed value to the one unit the entry names", () => {
+    const entry: SecretEntry = {
+      id: "kb-one-unit",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Apartment 1B notes.\nCheck-out at 11:00.\nSafe code 3344.",
+    };
+    expect(findOtherUnitSecrets("3344", sourcesFor([entry]))).toEqual({
+      unitIds: [UNIT_1B],
+      entryIds: [entry.id],
+    });
+    expect(findOtherUnitSecrets("3344", sourcesFor([entry], UNIT_1B))).toBeNull();
+  });
+
+  it("takes letters-only passwords after is and after Wi-Fi:", () => {
+    for (const body of ["The Wi-Fi password is sunflower", "Wi-Fi: sunflower"]) {
+      const entry: SecretEntry = { id: "kb-wifi-2a", propertyId: PROPERTY, unitId: UNIT_2A, body };
+      expect(findOtherUnitSecrets("It is Sunflower.", sourcesFor([entry]))).toEqual({
+        unitIds: [UNIT_2A],
+        entryIds: [entry.id],
+      });
+    }
+    const values = extractSecretValues(
+      "Wi-Fi: network RuaNova-2A, password fig-garden-2A92",
+      new Set(["apartment", "2a"]),
+    );
+    expect(values).not.toContain("network");
+    expect(values).toContain("fig-garden-2a92");
+  });
+
   it("returns null when the tenant has no secret entries", () => {
     expect(findOtherUnitSecrets("Anything 6047.", sourcesFor([]))).toBeNull();
   });

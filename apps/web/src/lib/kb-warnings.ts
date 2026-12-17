@@ -1,10 +1,12 @@
 // The host warning for a whole-property knowledge base entry that mixes several units' codes
-// (issue #130). Such an entry reaches the assistant for every unit's guests. The unit matching
-// is the agent's (apps/guest-communication-agent/src/tenant-agent/unit-secrets.ts): a unit's full
-// name or a word of it that is in no other unit name, case-insensitive, whole words only.
+// (issue #130), and the code heuristic behind it, which also pre-ticks the entry's "Contains codes
+// or passwords" box: a run of 3+ digits outside the unit names, or a code keyword. Such an entry
+// reaches the assistant for every unit's guests. The unit matching is the agent's
+// (apps/guest-communication-agent/src/tenant-agent/unit-secrets.ts): a unit's full name or a word
+// of it that is in no other unit name, case-insensitive, whole words only.
 
 export const MIXED_UNIT_CODES_WARNING =
-  "This entry is shown to guests of every unit. Put each unit's codes in that unit's own entry.";
+  "This entry is shown to guests of every unit. Put each unit's codes in that unit's own entry. Tick 'Contains codes or passwords' so the assistant never sends them to other units.";
 
 const CODE_KEYWORDS = [
   "code",
@@ -43,6 +45,15 @@ function nameWords(name: string): string[] {
     .filter((word) => word.length > 0);
 }
 
+export function looksLikeCodes(body: string, units: { id: string; name: string }[]): boolean {
+  const text = normalize(body);
+  const unitNameWords = new Set(units.flatMap((unit) => nameWords(unit.name)));
+  const digitRun = (text.match(/[\p{L}\p{N}]+/gu) ?? []).some(
+    (token) => /\p{N}{3,}/u.test(token) && !unitNameWords.has(token),
+  );
+  return digitRun || CODE_KEYWORDS.some((word) => hasWholeWord(text, word));
+}
+
 export function mixedUnitCodesWarning({
   body,
   appliesTo,
@@ -71,10 +82,5 @@ export function mixedUnitCodesWarning({
   if (mentioned.length < 2) {
     return null;
   }
-  const unitNameWords = new Set([...words.values()].flatMap((set) => [...set]));
-  const digitRun = (text.match(/[\p{L}\p{N}]+/gu) ?? []).some(
-    (token) => /\p{N}{3,}/u.test(token) && !unitNameWords.has(token),
-  );
-  const keyword = CODE_KEYWORDS.some((word) => hasWholeWord(text, word));
-  return digitRun || keyword ? MIXED_UNIT_CODES_WARNING : null;
+  return looksLikeCodes(body, units) ? MIXED_UNIT_CODES_WARNING : null;
 }

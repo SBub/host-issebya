@@ -193,6 +193,7 @@ export function aggregate(
         passed,
         searched: own.filter((run) => toolWasCalled(run, SEARCH_KNOWLEDGE_BASE)).length,
         escalated: own.filter((run) => toolWasCalled(run, ESCALATE_TO_HOST)).length,
+        withheld: own.filter((run) => run.withheld).length,
         passRate: percent(passed, own.length) ?? 0,
         failingChecks: CHECK_NAMES.filter((name) => own.some((run) => run.checks[name] === false)),
         replies: own.map((run) => run.reply),

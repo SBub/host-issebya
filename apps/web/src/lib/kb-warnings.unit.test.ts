@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIXED_UNIT_CODES_WARNING, mixedUnitCodesWarning } from "@/lib/kb-warnings";
+import { looksLikeCodes, MIXED_UNIT_CODES_WARNING, mixedUnitCodesWarning } from "@/lib/kb-warnings";
 
 const UNITS = [
   { id: "unit-1a", name: "Apartment 1A" },
@@ -60,5 +60,30 @@ describe("mixedUnitCodesWarning", () => {
         units: UNITS,
       }),
     ).toBe(MIXED_UNIT_CODES_WARNING);
+  });
+});
+
+describe("MIXED_UNIT_CODES_WARNING", () => {
+  it("tells the host to tick the codes checkbox", () => {
+    expect(MIXED_UNIT_CODES_WARNING).toContain(
+      "Tick 'Contains codes or passwords' so the assistant never sends them to other units.",
+    );
+  });
+});
+
+describe("looksLikeCodes", () => {
+  it("finds a digit run or a code keyword", () => {
+    expect(looksLikeCodes("Apartment 1A: code 5813.", UNITS)).toBe(true);
+    expect(looksLikeCodes("Wi-Fi password: sunflower", UNITS)).toBe(true);
+  });
+
+  it("ignores plain text and unit name numbers", () => {
+    expect(looksLikeCodes("Bins are in the courtyard.", UNITS)).toBe(false);
+    expect(
+      looksLikeCodes("Room 101 and Room 102 share a bathroom.", [
+        { id: "room-101", name: "Room 101" },
+        { id: "room-102", name: "Room 102" },
+      ]),
+    ).toBe(false);
   });
 });

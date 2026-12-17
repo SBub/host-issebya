@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { propertyFormValues } from "@/lib/form-values";
-import { loadMemberships, loadPropertyForEdit } from "@/lib/host-content";
+import { loadMemberships, loadPropertyForEdit, type KbSummary } from "@/lib/host-content";
+import { mixedUnitCodesWarning } from "@/lib/kb-warnings";
 import { canCreateKb, canCreateUnit, canDelete, roleFor } from "@/lib/permissions";
 import { kbPath, newKbPath, newUnitPath, propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
@@ -9,6 +10,18 @@ import { isUuid } from "@/lib/uuid";
 import { deleteKbAction } from "@/app/dashboard/kb/actions";
 import { PropertyForm } from "@/app/dashboard/property-form";
 import { updatePropertyAction } from "@/app/dashboard/properties/actions";
+
+// The mixed entry warning for an existing whole-property entry the host has not marked secret.
+function existingEntryWarning(entry: KbSummary, units: { id: string; name: string }[]) {
+  if (entry.secret) {
+    return null;
+  }
+  return mixedUnitCodesWarning({
+    body: entry.body,
+    appliesTo: entry.property_unit_id ?? "",
+    units,
+  });
+}
 
 export default async function PropertyPage({
   params,
@@ -73,26 +86,30 @@ export default async function PropertyPage({
         <h2>Knowledge base</h2>
         {kb.length > 0 ? (
           <ul>
-            {kb.map((entry) => (
-              <li key={entry.id}>
-                <Link href={kbPath(entry.id)}>{entry.title}</Link> (
-                {entry.property_unit_id
-                  ? (unitNames.get(entry.property_unit_id) ?? "One unit")
-                  : "Whole property"}
-                )
-                {canDelete(role) ? (
-                  <>
-                    {" "}
-                    <form
-                      action={deleteKbAction.bind(null, entry.id)}
-                      style={{ display: "inline" }}
-                    >
-                      <button type="submit">Delete</button>
-                    </form>
-                  </>
-                ) : null}
-              </li>
-            ))}
+            {kb.map((entry) => {
+              const warning = existingEntryWarning(entry, units);
+              return (
+                <li key={entry.id}>
+                  <Link href={kbPath(entry.id)}>{entry.title}</Link> (
+                  {entry.property_unit_id
+                    ? (unitNames.get(entry.property_unit_id) ?? "One unit")
+                    : "Whole property"}
+                  )
+                  {canDelete(role) ? (
+                    <>
+                      {" "}
+                      <form
+                        action={deleteKbAction.bind(null, entry.id)}
+                        style={{ display: "inline" }}
+                      >
+                        <button type="submit">Delete</button>
+                      </form>
+                    </>
+                  ) : null}
+                  {warning ? <p role="status">{warning}</p> : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p>No entries yet.</p>

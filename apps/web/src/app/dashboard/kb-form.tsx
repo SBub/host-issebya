@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
-import { mixedUnitCodesWarning } from "@/lib/kb-warnings";
+import { looksLikeCodes, mixedUnitCodesWarning } from "@/lib/kb-warnings";
 import { FormMessage } from "@/app/dashboard/form-message";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
@@ -38,12 +38,16 @@ export function KbForm({
   );
 }
 
-// The inputs stay uncontrolled; body and applies_to are mirrored only for the live warning. This
-// sits inside the keyed form, so a remount with newer values resets the mirror too.
+// The text inputs stay uncontrolled; body and applies_to are mirrored only for the live warning.
+// The secret checkbox is controlled: it is ticked while the body looks like it holds codes, until
+// the host clicks it, and then their choice wins. This sits inside the keyed form, so a remount
+// with newer values resets the mirror and the choice too.
 function KbFields({ values, units }: { values: RawValues; units: { id: string; name: string }[] }) {
   const [body, setBody] = useState(values.body ?? "");
   const [appliesTo, setAppliesTo] = useState(values.applies_to ?? "");
+  const [secretChoice, setSecretChoice] = useState<boolean | null>(null);
   const warning = mixedUnitCodesWarning({ body, appliesTo, units });
+  const secret = secretChoice ?? (values.secret === "on" || looksLikeCodes(body, units));
 
   return (
     <>
@@ -84,8 +88,13 @@ function KbFields({ values, units }: { values: RawValues; units: { id: string; n
       {warning ? <p role="status">{warning}</p> : null}
       <p>
         <label>
-          <input type="checkbox" name="secret" defaultChecked={values.secret === "on"} /> Contains
-          codes or passwords (the assistant never sends them to guests of other units)
+          <input
+            type="checkbox"
+            name="secret"
+            checked={secret}
+            onChange={(event) => setSecretChoice(event.target.checked)}
+          />{" "}
+          Contains codes or passwords (the assistant never sends them to guests of other units)
         </label>
       </p>
     </>

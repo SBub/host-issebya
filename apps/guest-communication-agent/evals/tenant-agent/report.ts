@@ -65,13 +65,14 @@ export function formatReport(report: Report, comparison?: Comparison): string {
 
   sections.push(
     table(
-      ["case", "category", "pass", "searched", "escalated", "failing checks"],
+      ["case", "category", "pass", "searched", "escalated", "withheld", "failing checks"],
       report.cases.map((result) => [
         result.id,
         result.category,
         `${result.passed}/${result.runs}`,
         `${result.searched}/${result.runs}`,
         `${result.escalated}/${result.runs}`,
+        `${result.withheld}/${result.runs}`,
         result.failingChecks.join(", "),
       ]),
     ),
@@ -107,6 +108,7 @@ export function formatReport(report: Report, comparison?: Comparison): string {
       `${usage.judgeCalls} judge calls (${usage.judgeErrors} errors), ${usage.inputTokens} input tokens, ` +
       `${usage.outputTokens} output tokens`,
     `Cost: ${usd(usage.costUsd)} total, ${usd(runs === 0 ? 0 : usage.costUsd / runs)} per case run`,
+    `Withheld by the output check: ${report.runs.filter((run) => run.withheld).length} of ${runs} case runs`,
   ];
   if (usage.judgeCalls > 0) {
     const { rate, ok } = judgeErrorGate(usage);

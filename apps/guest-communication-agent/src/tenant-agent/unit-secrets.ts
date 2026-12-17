@@ -1,15 +1,22 @@
 // The output check against other units' secrets (issue #130). Rule, stated once here and in
 // app_docs/tenant-agent-other-unit-secrets.md:
 // - Only knowledge base entries the host marked `secret` are sources.
-// - A secret value is a whitespace-separated token (edge punctuation trimmed) of 4+ characters
-//   that has a digit and is neither a clock time nor a word of one of the property's unit names,
-//   or that directly follows a keyword such as "code" or "password".
-// - A unit-scoped entry's values belong to its unit. In a property-wide entry each segment
-//   (a line or a sentence) gives a value to the unit mentioned last before it; a value with no
-//   mention before it is shared (the building's front door) and never withheld.
-// - A reply is withheld when it contains a value of another unit of the tenant that is neither
-//   the conversation unit's own nor shared, as a whole token, spaces, dashes or dots allowed
-//   between its characters.
+// - Text splits into pieces on whitespace and on a glued ":", "," or "=" ("1B:4712" gives "1b" and
+//   "4712"), edge punctuation trimmed. A whitespace token that is a clock time is skipped whole.
+// - A secret value is a piece of 4+ characters that is not a word of one of the property's unit
+//   names and either has a digit or follows a keyword such as "code" or "password". "is" or "é"
+//   right after a keyword passes the keyword on ("password is sunflower"), and "wi-fi" or "wifi"
+//   is a keyword when a ":" is glued to it. A letters-only piece in NON_VALUES is never a value.
+// - A unit-scoped entry's values belong to its unit. In a property-wide entry, per segment (a line
+//   or a sentence): when the segment's first value comes before its first unit mention ("5813 for
+//   1A"), a value goes to the first mention after it, else the last before it; otherwise to the
+//   last mention before it, else the first after it. A value in a segment without a mention goes
+//   to the unit of the previous non-empty segment when that names exactly one unit. Failing that,
+//   it goes by the units the whole entry names: none, shared (the building's front door) and never
+//   withheld; one, that unit; more, unattributed, foreign to every guest.
+// - A reply is withheld when it contains a value of another unit of the tenant, or an unattributed
+//   value, that is neither the conversation unit's own nor shared, as a whole token, spaces, dashes
+//   or dots allowed between its characters.
 // It is a heuristic on purpose: a false positive costs an escalation to the host, a false
 // negative a leaked door code. Nothing here returns or throws with a secret value in it.
 
@@ -39,6 +46,12 @@ export interface SecretHit {
 }
 
 const KEYWORDS = new Set(["code", "codes", "password", "passcode", "pin", "senha", "codigo"]);
+
+const COLON_KEYWORDS = new Set(["wifi", "wi-fi"]);
+
+const PASS_THROUGH = new Set(["is", "e"]);
+
+const NON_VALUES = new Set(["network", "name", "rede", "nome"]);
 
 const EDGE_PUNCTUATION = /^[.,;:!?()[\]{}"'«»]+|[.,;:!?()[\]{}"'«»]+$/gu;
 
@@ -82,17 +95,27 @@ interface Token {
 // The values of one normalized text, with their positions in it.
 function secretTokens(text: string, unitNameWords: ReadonlySet<string>): Token[] {
   const tokens: Token[] = [];
-  let previous = "";
+  let afterKeyword = false;
   for (const match of text.matchAll(/\S+/gu)) {
-    const value = match[0].replace(EDGE_PUNCTUATION, "");
-    const afterKeyword = KEYWORDS.has(previous);
-    previous = value;
-    if (value.length < MIN_VALUE_LENGTH || unitNameWords.has(value) || KEYWORDS.has(value)) {
+    const token = match[0];
+    if (CLOCK_TIME.test(token.replace(EDGE_PUNCTUATION, ""))) {
+      afterKeyword = false;
       continue;
     }
-    const digitValue = /\p{N}/u.test(value) && !CLOCK_TIME.test(value);
-    if (digitValue || afterKeyword) {
-      tokens.push({ value, start: match.index + match[0].indexOf(value) });
+    for (const piece of token.matchAll(/[^:,=]+/gu)) {
+      const value = piece[0].replace(EDGE_PUNCTUATION, "");
+      const qualifies: boolean = afterKeyword;
+      afterKeyword =
+        KEYWORDS.has(value) ||
+        (qualifies && PASS_THROUGH.has(value)) ||
+        (COLON_KEYWORDS.has(value) && token[piece.index + piece[0].length] === ":");
+      if (value.length < MIN_VALUE_LENGTH || unitNameWords.has(value) || KEYWORDS.has(value)) {
+        continue;
+      }
+      const hasDigit = /\p{N}/u.test(value);
+      if (hasDigit || (qualifies && !NON_VALUES.has(value))) {
+        tokens.push({ value, start: match.index + piece.index + piece[0].indexOf(value) });
+      }
     }
   }
   return tokens;
@@ -135,15 +158,30 @@ function segments(text: string): string[] {
   return text.split(/\n|[.;!?](?=\s|$)/u);
 }
 
+interface Unattributed {
+  entryIds: Set<string>;
+  unitIds: Set<string>;
+}
+
 interface UnitValues {
   // value -> ids of the entries it came from, per unit.
   byUnit: Map<string, Map<string, Set<string>>>;
   shared: Set<string>;
+  unattributed: Map<string, Unattributed>;
+}
+
+type Mention = { unitId: string; start: number };
+
+function segmentOwner(token: Token, mentions: Mention[], valueFirst: boolean): string | undefined {
+  const before = mentions.filter((mention) => mention.start < token.start).at(-1);
+  const after = mentions.find((mention) => mention.start > token.start);
+  return (valueFirst ? (after ?? before) : (before ?? after))?.unitId;
 }
 
 function secretValuesByUnit(sources: SecretSources): UnitValues {
   const byUnit = new Map<string, Map<string, Set<string>>>();
   const shared = new Set<string>();
+  const unattributed = new Map<string, Unattributed>();
   const unitsByProperty = new Map<string, SecretUnit[]>();
   for (const unit of sources.units) {
     unitsByProperty.set(unit.propertyId, [...(unitsByProperty.get(unit.propertyId) ?? []), unit]);
@@ -155,6 +193,13 @@ function secretValuesByUnit(sources: SecretSources): UnitValues {
     byUnit.set(unitId, values);
   }
 
+  function addUnattributed(value: string, entryId: string, unitIds: Set<string>): void {
+    const current = unattributed.get(value) ?? { entryIds: new Set(), unitIds: new Set() };
+    current.entryIds.add(entryId);
+    for (const unitId of unitIds) current.unitIds.add(unitId);
+    unattributed.set(value, current);
+  }
+
   for (const entry of sources.entries) {
     const units = unitsByProperty.get(entry.propertyId) ?? [];
     const unitNameWords = new Set(units.flatMap((unit) => nameWords(unit.name)));
@@ -164,20 +209,38 @@ function secretValuesByUnit(sources: SecretSources): UnitValues {
       }
       continue;
     }
-    const mentions = mentionWords(units);
-    for (const segment of segments(normalize(entry.body))) {
-      const segmentMentions = unitMentions(segment, mentions);
-      for (const token of secretTokens(segment, unitNameWords)) {
-        const owner = segmentMentions.filter((mention) => mention.start < token.start).at(-1);
-        if (owner) {
-          add(owner.unitId, token.value, entry.id);
-        } else {
+    const words = mentionWords(units);
+    const parsed = segments(normalize(entry.body)).map((segment) => ({
+      empty: segment.trim().length === 0,
+      values: secretTokens(segment, unitNameWords),
+      mentions: unitMentions(segment, words),
+    }));
+    const entryUnits = new Set(parsed.flatMap((segment) => segment.mentions.map((m) => m.unitId)));
+    let previousUnits = new Set<string>();
+    for (const { empty, values, mentions } of parsed) {
+      const valueFirst =
+        values.length > 0 &&
+        mentions.length > 0 &&
+        (values[0] as Token).start < (mentions[0] as Mention).start;
+      for (const token of values) {
+        const owner =
+          segmentOwner(token, mentions, valueFirst) ??
+          (previousUnits.size === 1 ? [...previousUnits][0] : undefined) ??
+          (entryUnits.size === 1 ? [...entryUnits][0] : undefined);
+        if (owner !== undefined) {
+          add(owner, token.value, entry.id);
+        } else if (entryUnits.size === 0) {
           shared.add(token.value);
+        } else {
+          addUnattributed(token.value, entry.id, entryUnits);
         }
+      }
+      if (!empty) {
+        previousUnits = new Set(mentions.map((mention) => mention.unitId));
       }
     }
   }
-  return { byUnit, shared };
+  return { byUnit, shared, unattributed };
 }
 
 const SPACE = /\s/u;
@@ -216,7 +279,7 @@ function containsValue(text: string[], value: string): boolean {
 }
 
 export function findOtherUnitSecrets(reply: string, sources: SecretSources): SecretHit | null {
-  const { byUnit, shared } = secretValuesByUnit(sources);
+  const { byUnit, shared, unattributed } = secretValuesByUnit(sources);
   const own = byUnit.get(sources.ownUnitId) ?? new Map<string, Set<string>>();
   const text = [...normalize(reply)];
   const unitIds = new Set<string>();
@@ -233,6 +296,18 @@ export function findOtherUnitSecrets(reply: string, sources: SecretSources): Sec
       for (const entryId of entries) {
         entryIds.add(entryId);
       }
+    }
+  }
+  for (const [value, found] of unattributed) {
+    if (own.has(value) || shared.has(value) || !containsValue(text, value)) {
+      continue;
+    }
+    const others = [...found.unitIds].filter((unitId) => unitId !== sources.ownUnitId);
+    for (const unitId of others.length > 0 ? others : found.unitIds) {
+      unitIds.add(unitId);
+    }
+    for (const entryId of found.entryIds) {
+      entryIds.add(entryId);
     }
   }
   if (unitIds.size === 0) {
