@@ -63,5 +63,5 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 ## Notes
 
 - Most of the change is in `apps/guest-communication-agent`; it also touches `supabase/` and `apps/web`.
-- `evals/baseline.json` has no `availability` row until the owner runs the eval with `--update-baseline`; `--check` skips rows missing on one side.
+- `evals/baseline.json` has an `availability` row (66.7, 24/36) that `--check` compares like every other category.
 - Extension points: M4 adds `booking` rows (hold or confirmed) to `private.unit_busy_ranges_raw` with the `start_date < p_to and end_date > p_from` predicate, and to the merge in `private.unit_busy_runs` (behind `check_availability`). Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.
