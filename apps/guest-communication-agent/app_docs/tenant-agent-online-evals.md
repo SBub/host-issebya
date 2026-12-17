@@ -5,6 +5,7 @@
 **Specification:**
 [`specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md`](../../../specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md)
 [`specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md`](../../../specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md)
+[`specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md`](../../../specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md)
 
 ## Overview
 
