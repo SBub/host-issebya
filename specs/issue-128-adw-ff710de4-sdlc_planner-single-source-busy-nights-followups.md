@@ -315,7 +315,7 @@ supabase/tests` and fix every other signature or column list it finds.
   `private.unit_busy_rows` to the conditions that name `private.unit_busy_runs`.
 - `apps/guest-communication-agent/evals/tenant-agent/fixture-store.ts` line 59: the comment may
   keep naming `private.unit_busy_runs` (still true); no change unless it now misleads.
-- Check every touched file for em-dashes: `grep -rn $'—' <files>` (the escape, never the literal character) must print nothing.
+- Check every touched file for em-dashes: `grep -rn $'\xe2\x80\x94' <files>` (the escape, never the literal character) must print nothing.
 
 ### 10. Validation
 
