@@ -181,7 +181,7 @@ IMPORTANT: Execute every step in order, top to bottom.
 ### 6. Format and validate
 
 - `yarn prettier --write` on the four edited markdown files, then run the Validation Commands.
-- `grep -n "—" <edited files>` must print nothing (no em-dashes).
+- `grep -nP "\x{2014}" <edited files>` must print nothing (no em-dashes).
 - Commit with a scope-less Conventional Commit (multi-workspace docs change), for example
   `docs: document availability evals and index the availability doc (#112)`, no `Co-Authored-By`,
   "Generated with" or "Authored by" lines.
