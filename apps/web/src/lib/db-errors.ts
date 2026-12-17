@@ -28,6 +28,14 @@ export function isPricePeriodOverlap(error: DbError | null | undefined): boolean
   return error?.code === "23P01" && error.message.includes(`"${PRICE_PERIOD_OVERLAP_CONSTRAINT}"`);
 }
 
+const SEASONAL_CURRENCY_CONSTRAINT = "price_period_unit_currency_fkey";
+
+// A unit currency change refused (23503, ON UPDATE RESTRICT) because the unit has seasonal prices.
+// supabase/tests/price_period_currency.test.sql pins the constraint name.
+export function isSeasonalCurrencyLocked(error: DbError | null | undefined): boolean {
+  return error?.code === "23503" && error.message.includes(`"${SEASONAL_CURRENCY_CONSTRAINT}"`);
+}
+
 // A generic form message for any other database error.
 export function dbErrorText(error: DbError): string {
   if (error.code === "23514") {

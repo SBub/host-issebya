@@ -178,6 +178,31 @@ describe("unit actions", () => {
     });
   });
 
+  it("refuses a currency change the database rejects after the pre-check (a season added in another tab)", async () => {
+    const calls = use(
+      storedUnit("EUR", 0, {
+        data: null,
+        error: {
+          code: "23503",
+          message:
+            'update or delete on table "property_unit" violates foreign key constraint "price_period_unit_currency_fkey" on table "price_period"',
+        },
+      }),
+    );
+    const result = await updateUnitAction(
+      UNIT_ID,
+      INITIAL_FORM_STATE,
+      unitForm({ currency: "USD", loaded_updated_at: VERSION }),
+    );
+    expect(result).toMatchObject({
+      status: "error",
+      message: seasonalCurrencyText("EUR"),
+      updatedAt: VERSION,
+      values: { currency: "USD" },
+    });
+    expect(calls.filter((call) => call.op === "update")).toHaveLength(1);
+  });
+
   it("saves a currency change when the unit has no seasonal prices", async () => {
     const calls = use(storedUnit("EUR", 0, SAVED_ROW));
     const result = await updateUnitAction(

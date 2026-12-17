@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dbErrorText, isDuplicateUnitName } from "@/lib/db-errors";
+import { dbErrorText, isDuplicateUnitName, isSeasonalCurrencyLocked } from "@/lib/db-errors";
 
 describe("isDuplicateUnitName", () => {
   it("matches 23505 on property_unit_property_id_name_key", () => {
@@ -27,6 +27,30 @@ describe("isDuplicateUnitName", () => {
       isDuplicateUnitName({ code: "23503", message: '"property_unit_property_id_name_key"' }),
     ).toBe(false);
     expect(isDuplicateUnitName(null)).toBe(false);
+  });
+});
+
+describe("isSeasonalCurrencyLocked", () => {
+  const message =
+    'update or delete on table "property_unit" violates foreign key constraint "price_period_unit_currency_fkey" on table "price_period"';
+
+  it("matches 23503 on price_period_unit_currency_fkey", () => {
+    expect(isSeasonalCurrencyLocked({ code: "23503", message })).toBe(true);
+  });
+
+  it("does not match 23503 on another foreign key", () => {
+    expect(
+      isSeasonalCurrencyLocked({
+        code: "23503",
+        message:
+          'insert or update on table "price_period" violates foreign key constraint "price_period_unit_fkey"',
+      }),
+    ).toBe(false);
+  });
+
+  it("does not match another code or no error", () => {
+    expect(isSeasonalCurrencyLocked({ code: "23505", message })).toBe(false);
+    expect(isSeasonalCurrencyLocked(null)).toBe(false);
   });
 });
 
