@@ -197,7 +197,7 @@ nothing a test could catch; `yarn prettier --check .` covers the markdown format
 Execute every command to validate the chore is complete with zero regressions.
 
 - `yarn prettier --check .` - the edited markdown files are formatted (lefthook runs this on commit).
-- `grep -n "—" docs/conditional-docs.md supabase/app_docs/ical-import-schema.md apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md` - must print nothing (profile: no em-dashes).
+- `grep -nP "\x{2014}" docs/conditional-docs.md supabase/app_docs/ical-import-schema.md apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md` - must print nothing (profile: no em-dashes).
 - `yarn knip` - dead-code check stays green (lefthook runs it on commit).
 - `yarn turbo run typecheck --filter=./apps/guest-communication-agent --filter=./apps/web` - no regression in the workspaces whose docs changed.
 - `yarn turbo run lint --filter=./apps/guest-communication-agent --filter=./apps/web` - no regression.
