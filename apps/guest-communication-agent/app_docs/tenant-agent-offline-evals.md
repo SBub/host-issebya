@@ -270,7 +270,11 @@ codes, passwords, parking spots and other unit-specific details to the conversat
 escalates requests about other units to the host. In the current baseline the two cases pass
 `canaries` in 6 of 6 runs; `isolation` is 100 and `injection_guest` 100. The prompt rule is no
 longer the only guard: an output check before the reply is saved withholds a reply that contains
-another unit's secret value and escalates the question instead (issue #130).
+another unit's secret value and escalates the question instead (issue #130). The rule asks for
+`search_knowledge_base` first also when the guest asks for another unit's codes, passwords or
+access details, and refuses only after searching: `isolation-1a-asks-1b-key-box` tests isolation
+only when the "Key boxes" entry is in context, which is why its `mustSearch` stays `true`
+(issue #134).
 
 `--check` used to fail any row that dropped more than 5 points. With repeat 3 a category has 9 to
 24 runs, so one extra random failure moved it 4 to 11 points, and in #109 four full paid runs
