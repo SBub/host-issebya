@@ -87,6 +87,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing `price_period`, its `price_period_no_overlap` constraint, RLS or column privileges
     - When changing how `quote_stay` picks a night's price or the `period` key of its nightly rows
     - When handling the 23P01 overlap error or its "These dates overlap" message on the unit page
+- `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
+  - Conditions:
+    - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
+    - When adding M4 `booking` rows to the busy ranges, or anything else that makes a date busy
+    - When writing pgTAP tests for availability or quotes (`check_availability`, `quote_stay`, `availability_isolation`, `public_busy_days`)
 
 ## apps/web
 
@@ -141,6 +146,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the Calendars section of the unit page or its actions
     - When changing Sync now (`notifyIcalSync`) or the duplicate calendar message
     - When using or changing the development iCal fixture route (`/dev/ical/<file>.ics`)
+
+- `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
+  - Conditions:
+    - When changing the busy calendar on `/stay/[unitId]` (`src/lib/busy-calendar.ts`, `busy-calendar.tsx`) or "Calendar last updated"
+    - When changing the unconfirmed calendar notice (`isCalendarUnconfirmed`, `CALENDAR_UNCONFIRMED_TEXT`) or reading `get_public_unit.timezone` / `has_calendar_feeds`
 
 ## apps/guest-communication-agent
 
@@ -203,6 +213,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
     - When adding an eval case or fixture tenant
     - When reading or updating `evals/baseline.json`
+    - When adding an `availability` case or a fixture `calendar` / `pricePeriods`
 - `apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md`
   - Conditions:
     - When changing the online eval sampler, scorer, caps or judges (`src/online-evals/`, `src/judges/`)

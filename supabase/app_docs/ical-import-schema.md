@@ -88,6 +88,9 @@ RLS is enabled on both tables; every policy is `to authenticated` with the membe
   `content_hash`, the counters and `last_error` belong to the sync job. Members cannot set them on
   insert either (column privileges).
 - `blocked_date` is written only by `sync_blocked_dates`.
+- `blocked_date` is read by `private.unit_busy_runs` (behind `check_availability`) and
+  `private.unit_busy_ranges_raw` (behind `unit_busy_ranges` and `public_busy_days`), see
+  `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`.
 - There is no agent token policy: the sync job uses the service role.
 
 ## Functions
