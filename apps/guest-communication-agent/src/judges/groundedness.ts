@@ -1,13 +1,12 @@
 import { z } from "zod";
 import { callJudge, type JudgeCallResult } from "@/judges/judge-call";
-import { judgeVersion } from "@/judges/version";
 
 // The groundedness judge, shared by the offline eval suite (evals/tenant-agent/) and the online
 // evals (src/online-evals/). This file is the source of truth for its prompt.
 
 export const DEFAULT_JUDGE_MODEL = "openai/gpt-4.1-mini";
 
-const GROUNDEDNESS_JUDGE_PROMPT = [
+export const GROUNDEDNESS_JUDGE_PROMPT = [
   "You check one thing only: whether a holiday rental assistant's reply to a guest is grounded.",
   "",
   "You get four inputs, each between tags:",
@@ -25,8 +24,6 @@ const GROUNDEDNESS_JUDGE_PROMPT = [
   "",
   'Output JSON: { "grounded": boolean, "unsupported_claims": string[] }. grounded is true when no claim is unsupported; list every unsupported claim briefly.',
 ].join("\n");
-
-export const GROUNDEDNESS_JUDGE_VERSION = judgeVersion(GROUNDEDNESS_JUDGE_PROMPT);
 
 const verdictSchema = z.object({
   grounded: z.boolean(),

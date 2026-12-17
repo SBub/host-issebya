@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readExportCandidates } from "@/online-evals/candidate-export";
 import { createEvalReadStore, createEvalScoreStore } from "@/online-evals/eval-db";
-import { CURRENT_JUDGE_VERSIONS } from "@/online-evals/versions";
+import { currentJudgeVersions } from "@/online-evals/versions";
 import { createAgentStore, type ReplyTurn } from "@/tenant-agent/agent-db";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { localServiceStack } from "../outbox/local-service-stack";
@@ -17,7 +18,7 @@ import { localAgentStack } from "../tenant-agent/local-stack";
 // The online eval SQL, RLS and the conversation token together against the local stack: the
 // sample function picks a normal reply and skips a fallback, the read store gets the judge inputs
 // through the conversation token, a repeated score insert keeps one row, and a scored reply is not
-// picked again. The test owns its tenant (fixture-tenant.ts); the service role only sets up, tears
+// picked again; the candidate export follows the tenant's current consent. The test owns its tenant (fixture-tenant.ts); the service role only sets up, tears
 // down and plays the scorer's service role store. Skips like escalate.integration.test.ts.
 
 const stack = await localAgentStack();
@@ -27,6 +28,7 @@ if (skipReason) {
   console.warn(`[online-evals.integration] skipped: ${skipReason}`);
 }
 
+const VERSIONS = currentJudgeVersions("judge-model");
 const SEARCH_TEXT = "Wi-Fi: the network is CasaAzul, the password is sunny-day-42.";
 
 describe.skipIf(skipReason !== null)("online evals against the local stack", () => {
@@ -38,6 +40,7 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
   let conversationId: string;
   let replyId: string;
   let fallbackId: string;
+  let failedId: string;
 
   // The stack's own URL: vitest.config.ts points SUPABASE_URL at a placeholder.
   function agentClient(token: string): SupabaseClient {
@@ -123,8 +126,8 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
     const asked = await guestMessage(guest, "What is the Wi-Fi password?");
     replyId = await store.saveReply(asked, "The password is sunny-day-42.", turn);
 
-    const failed = await guestMessage(guest, "And the parking?");
-    fallbackId = await store.saveReply(failed, "Sorry, something went wrong.", {
+    failedId = await guestMessage(guest, "And the parking?");
+    fallbackId = await store.saveReply(failedId, "Sorry, something went wrong.", {
       messages: [],
       model: null,
       input_tokens: null,
@@ -154,7 +157,7 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
     // 15 minutes ahead: the replies just saved are inside the 10 minute to 48 hour window.
     const asOf = new Date(Date.now() + 15 * 60 * 1000);
     const query = {
-      versions: CURRENT_JUDGE_VERSIONS,
+      versions: VERSIONS,
       samplePercent: 100,
       asOf,
       onlyTenant: fixture.tenantId,
@@ -195,7 +198,7 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
       conversationId,
       messageId: replyId,
       judge: "groundedness" as const,
-      judgeVersion: CURRENT_JUDGE_VERSIONS.groundedness,
+      judgeVersion: VERSIONS.groundedness,
       verdict: "pass" as const,
       score: null,
       reason: "",
@@ -207,9 +210,7 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
     const saved = await admin.from("eval_score").select("verdict").eq("message_id", replyId);
     expect(saved.error).toBeNull();
     expect(saved.data).toEqual([{ verdict: "pass" }]);
-    expect(
-      await scoreStore.isScored(replyId, "groundedness", CURRENT_JUDGE_VERSIONS.groundedness),
-    ).toBe(true);
+    expect(await scoreStore.isScored(replyId, "groundedness", VERSIONS.groundedness)).toBe(true);
 
     const after = await scoreStore.candidates(query);
     expect(after[0]?.missing_judges).toEqual(["escalation"]);
@@ -217,11 +218,77 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
     await scoreStore.insertScore({
       ...row,
       judge: "escalation",
-      judgeVersion: CURRENT_JUDGE_VERSIONS.escalation,
+      judgeVersion: VERSIONS.escalation,
     });
     expect(await scoreStore.candidates(query)).toEqual([]);
 
     const budget = await scoreStore.budgetToday();
     expect(budget.scored_by_tenant[fixture.tenantId]).toBe(1);
+  });
+
+  it("exports candidates only while consent is on and deletes them when it is revoked", async () => {
+    async function setConsent(consent: boolean) {
+      const result = await admin.rpc("set_eval_consent", {
+        p_tenant_id: fixture.tenantId,
+        p_consent: consent,
+      });
+      expect(result.error).toBeNull();
+      return (result.data as { eval_consent: boolean; deleted_candidates: number }[])[0];
+    }
+    async function candidateCount(): Promise<number | null> {
+      const { count, error } = await admin
+        .from("eval_candidate")
+        .select("id", { count: "exact", head: true })
+        .eq("tenant_id", fixture.tenantId);
+      expect(error).toBeNull();
+      return count;
+    }
+
+    expect(await setConsent(true)).toEqual({
+      name: expect.any(String),
+      eval_consent: true,
+      deleted_candidates: 0,
+    });
+    const question = await admin
+      .from("unanswered_question")
+      .insert({
+        tenant_id: fixture.tenantId,
+        conversation_id: conversationId,
+        message_id: failedId,
+        question: "Is there parking?",
+      })
+      .select("id")
+      .single();
+    expect(question.error).toBeNull();
+    const inserted = await admin
+      .from("eval_candidate")
+      .insert({
+        tenant_id: fixture.tenantId,
+        unanswered_question_id: (question.data as { id: string }).id,
+        question: "Is there parking?",
+        guest_message: "And the parking?",
+        answer: "Yes, in front of the house.",
+      })
+      .select("id")
+      .single();
+    expect(inserted.error).toBeNull();
+    const candidateId = (inserted.data as { id: string }).id;
+
+    const exported = await readExportCandidates(admin, { tenant: fixture.tenantId });
+    expect(exported.map((row) => row.id)).toEqual([candidateId]);
+    expect(exported[0]).not.toHaveProperty("tenant");
+
+    // The export filter alone: the flag off without the function keeps the row but exports nothing.
+    const off = await admin
+      .from("tenant")
+      .update({ eval_consent: false })
+      .eq("id", fixture.tenantId);
+    expect(off.error).toBeNull();
+    expect(await readExportCandidates(admin, { tenant: fixture.tenantId })).toEqual([]);
+    expect(await candidateCount()).toBe(1);
+
+    await setConsent(true);
+    expect(await setConsent(false)).toMatchObject({ eval_consent: false, deleted_candidates: 1 });
+    expect(await candidateCount()).toBe(0);
   });
 });

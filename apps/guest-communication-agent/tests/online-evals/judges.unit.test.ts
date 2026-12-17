@@ -1,24 +1,29 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
-import { ESCALATION_JUDGE_PROMPT, ESCALATION_JUDGE_VERSION } from "@/judges/escalation";
-import { GROUNDEDNESS_JUDGE_VERSION } from "@/judges/groundedness";
+import { ESCALATION_JUDGE_PROMPT } from "@/judges/escalation";
 import { searchResultsIn, turnEvidence } from "@/judges/inputs";
 import { escalationRates, percent } from "@/judges/metrics";
 import { judgeVersion } from "@/judges/version";
+import { currentJudgeVersions } from "@/online-evals/versions";
 import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import { GET_QUOTE } from "@/tenant-agent/quote-tool";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 
 describe("judgeVersion", () => {
-  it("is stable for the same text and changes when the text changes", () => {
-    expect(judgeVersion("prompt")).toBe(judgeVersion("prompt"));
-    expect(judgeVersion("prompt")).not.toBe(judgeVersion("prompt."));
-    expect(judgeVersion("prompt")).toMatch(/^[0-9a-f]{12}$/);
+  it("is stable for the same prompt and model and changes when either changes", () => {
+    expect(judgeVersion("prompt", "model-a")).toBe(judgeVersion("prompt", "model-a"));
+    expect(judgeVersion("prompt", "model-a")).not.toBe(judgeVersion("prompt.", "model-a"));
+    expect(judgeVersion("prompt", "model-a")).not.toBe(judgeVersion("prompt", "model-b"));
+    expect(judgeVersion("prompt", "model-a")).toMatch(/^[0-9a-f]{12}$/);
   });
 
-  it("gives each judge its own version", () => {
-    expect(GROUNDEDNESS_JUDGE_VERSION).not.toBe(ESCALATION_JUDGE_VERSION);
+  it("gives each judge its own version, and each judge model its own versions", () => {
+    const a = currentJudgeVersions("model-a");
+    const b = currentJudgeVersions("model-b");
+    expect(a.groundedness).not.toBe(a.escalation);
+    expect(a.groundedness).not.toBe(b.groundedness);
+    expect(a.escalation).not.toBe(b.escalation);
   });
 });
 

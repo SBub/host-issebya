@@ -18,7 +18,7 @@ import {
   type OnlineEvalEventData,
   onlineEvalEventDataSchema,
 } from "@/online-evals/events";
-import { CURRENT_JUDGE_VERSIONS } from "@/online-evals/versions";
+import { currentJudgeVersions } from "@/online-evals/versions";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import { buildSystemPrompt } from "@/tenant-agent/prompt";
@@ -59,8 +59,9 @@ export async function runScoreReply({
   step: StepTools;
   deps: ScoreReplyDeps;
 }): Promise<ScoreReplyResult> {
-  // A prompt edited after the event was sent: the sampler sends the new version's event.
-  if (data.judge_version !== CURRENT_JUDGE_VERSIONS[data.judge]) {
+  // A prompt or the judge model changed after the event was sent: the sampler sends the new
+  // version's event.
+  if (data.judge_version !== currentJudgeVersions(deps.config.judgeModel)[data.judge]) {
     return { status: "skipped", reason: "stale_version" };
   }
 

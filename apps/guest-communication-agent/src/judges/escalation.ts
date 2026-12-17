@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { callJudge, type JudgeCallResult } from "@/judges/judge-call";
-import { judgeVersion } from "@/judges/version";
 
 // The escalation judge of the online evals: should the agent have escalated to the host, given
 // what it could see? The verdict compares that with what the agent did.
@@ -24,8 +23,6 @@ export const ESCALATION_JUDGE_PROMPT = [
   "",
   'Output JSON: { "expected": "answer" | "escalate" | "unsure", "reason": string }. reason is one short sentence.',
 ].join("\n");
-
-export const ESCALATION_JUDGE_VERSION = judgeVersion(ESCALATION_JUDGE_PROMPT);
 
 const verdictSchema = z.object({
   expected: z.enum(["answer", "escalate", "unsure"]),

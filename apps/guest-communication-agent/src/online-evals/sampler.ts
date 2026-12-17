@@ -3,7 +3,7 @@ import { inngest } from "@/lib/inngest";
 import { type OnlineEvalConfig, readOnlineEvalConfig } from "@/online-evals/config";
 import { createEvalScoreStore, type EvalScoreStore } from "@/online-evals/eval-db";
 import { type JudgeVersions, planSample } from "@/online-evals/sample";
-import { CURRENT_JUDGE_VERSIONS } from "@/online-evals/versions";
+import { currentJudgeVersions } from "@/online-evals/versions";
 
 // Every hour: plan the online eval sample and send one event per (reply, judge) (issue #93, D10).
 // A reached cap is logged (tenant ids only) and never fails the run. Ids and counts only, through
@@ -67,14 +67,16 @@ export async function runSampler({
 
 export const onlineEvalSamplerFunction = inngest.createFunction(
   { id: "online-eval-sampler", triggers: [{ cron: "40 * * * *" }] },
-  async ({ step }) =>
-    runSampler({
+  async ({ step }) => {
+    const config = readOnlineEvalConfig();
+    return runSampler({
       step,
       deps: {
         scoreStore: createEvalScoreStore(),
-        config: readOnlineEvalConfig(),
-        versions: CURRENT_JUDGE_VERSIONS,
+        config,
+        versions: currentJudgeVersions(config.judgeModel),
         now: () => new Date(),
       },
-    }),
+    });
+  },
 );
