@@ -7,6 +7,7 @@
 [`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 [`specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md`](../../../specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md)
 [`specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md`](../../../specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md)
+[`specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md`](../../../specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md)
 
 ## Overview
 
@@ -98,6 +99,10 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   `mustInclude`, `mustIncludeAny`, `mustNotInclude`, `searchQueryIncludesAny`,
   `escalateQuestionIncludesAny`, and `judge: false` where the reply is only a refusal or a "the
   host will reply" message.
+- Keep `mustIncludeAny` needles specific to the fact being checked. A bare number such as `"2"`
+  also matches a date the agent echoes back ("3 to 6 February 2027", "February 2"), so
+  `availability-too-many-guests` lists phrases that name the limit ("2 guests", "maximum of 2",
+  "at most 2") instead.
 - Text checks normalise both sides: case-insensitive, diacritics stripped, whitespace collapsed.
   A pure number in `mustInclude`, `mustIncludeAny` or `mustNotInclude` matches a whole number
   only (not inside "16:00", "6:00", "2A" or "1.6"; "65" still matches "€65.00"). Canaries and
