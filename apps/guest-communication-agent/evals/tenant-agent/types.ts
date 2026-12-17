@@ -170,6 +170,13 @@ export interface Metrics {
   escalationRecall: number | null;
 }
 
+export interface Proportion {
+  passed: number;
+  runs: number;
+}
+
+export type MetricCounts = Record<keyof Metrics, Proportion>;
+
 export interface Usage {
   modelCalls: number;
   embeddingCalls: number;
@@ -190,14 +197,22 @@ export interface Report {
   cases: CaseResult[];
   categories: CategoryResult[];
   metrics: Metrics;
+  metricCounts: MetricCounts;
   usage: Usage;
   runs: CaseRun[];
+}
+
+export interface BaselineRow {
+  passRate: number;
+  passed: number;
+  runs: number;
 }
 
 export interface Baseline {
   model: string | null;
   repeat: number;
   updatedAt: string | null;
-  categories: Partial<Record<Category, number>>;
-  metrics: Partial<Record<keyof Metrics, number>>;
+  // A bare number is the old format (rate only, no run counts).
+  categories: Partial<Record<Category, BaselineRow | number>>;
+  metrics: Partial<Record<keyof Metrics, BaselineRow | number>>;
 }

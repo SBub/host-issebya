@@ -12,6 +12,7 @@
 [`specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md`](../../../specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md)
 [`specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md`](../../../specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md)
 [`specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md`](../../../specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md)
+[`specs/issue-125-adw-d56b7560-sdlc_planner-sample-size-aware-eval-gate.md`](../../../specs/issue-125-adw-d56b7560-sdlc_planner-sample-size-aware-eval-gate.md)
 
 ## Overview
 
@@ -38,7 +39,9 @@ yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
 - `--repeat`: runs per case, 1 to 20, default 1.
 - `--concurrency`: case runs in parallel, 1 to 16, default 4.
 - `--judge-model`: the groundedness judge, default `openai/gpt-4.1-mini`.
-- `--check`: compare with `evals/baseline.json`; exits 1 when a row drops more than 5 points.
+- `--check`: compare with `evals/baseline.json`; exits 1 when a row's drop is significant
+  (one-sided two-proportion test, p < 0.05) or 20 points or more. Rows under 6 runs on either
+  side are reported as `too few runs` and never fail (see "How `--check` decides").
   Needs a full run (no `--case`). Before any model call it refuses `EVAL_OFFLINE=1`, a
   `--repeat` below the baseline's, and a model other than the baseline's (exit 2).
 - `--allow-model-change`: with `--check`, compare a model other than the baseline's (a warning
@@ -141,8 +144,13 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 - Metrics: must-search rate (runs of `mustSearch` cases that searched), gate-code search rate
   (runs of `must-search-gate-code` that searched, on its own line), escalation precision and
   recall (over cases whose `escalation` is not `either`).
-- With `--check`, one row per category and metric: baseline, current, delta, and FAIL when it
-  dropped more than 5 points. Rows missing on one side are skipped.
+- With `--check`, one row per category and metric: baseline, current, delta, `runs` (baseline
+  runs / current runs, e.g. `24/24`), `p` (3 decimals, `n/a` for too few runs) and a status
+  (`ok`, `too few runs`, `FAIL (floor)`, `FAIL (p < 0.05)`). Rows missing on one side are
+  skipped. The final line is `Baseline check: ok` or names each failed row and why, e.g.
+  `Baseline check: FAILED: category.golden (p 0.018 < 0.05), metric.mustSearchRate (drop 25.0 >= 20 points)`.
+  When the baseline has old-format rows (a bare rate), a warning says how many and suggests
+  `--update-baseline`; it is printed before the report and repeated under the table.
 - Usage and cost totals: model, embedding and judge calls (with judge errors), tokens, cost total
   and per case run. With judge calls, a "Judge errors" line gives their share against the 10
   percent limit. A run above it exits 1 and never writes the baseline; a single judge error still
@@ -155,6 +163,35 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 - The full report, with every reply and tool call, is written as JSON to `evals/results/`
   (gitignored).
 
+## How `--check` decides
+
+Each category and metric row goes through these rules in order (`MIN_RUNS`, `FLOOR_DROP` and
+`ALPHA` in `evals/tenant-agent/scoring.ts`, at `compareToBaseline`):
+
+1. Missing on one side: skipped.
+2. Fewer than 6 runs on either side (`MIN_RUNS`): `too few runs`, never fails. This wins over the
+   floor: with 3 runs one failure is already a 33 point drop.
+3. A drop of 20 points or more (`FLOOR_DROP`, on the delta rounded to 0.1, so exactly 20.0 fails):
+   `FAIL (floor)`, whatever p is.
+4. p < 0.05 (`ALPHA`) in a one-sided pooled two-proportion z-test: `FAIL (p < 0.05)`.
+5. Otherwise `ok`.
+
+The z-test answers exactly "is the current rate lower than the baseline's?", uses both sample
+sizes and gives one p per row. Non-overlapping Wilson 90% intervals would be a much stricter,
+undocumented effective alpha that hides real mid-size drops. The z-test's normal approximation is
+weak at small n, which the `too few runs` rule and the floor cover; Fisher's exact test would be
+more exact there but is not needed with them. When both rates are 0 or 100 the standard error is
+0 and p is 1.
+
+| baseline | current | delta | p     | outcome                            |
+| -------- | ------- | ----- | ----- | ---------------------------------- |
+| 24/24    | 23/24   | -4.2  | 0.16  | ok                                 |
+| 9/9      | 8/9     | -11.1 | 0.15  | ok                                 |
+| 18/18    | 12/18   | -33.3 | 0.004 | FAIL (floor; p is also below 0.05) |
+| 24/24    | 20/24   | -16.7 | 0.018 | FAIL (p < 0.05), below the floor   |
+| 3/3      | 0/3     | -100  | n/a   | too few runs                       |
+| 6/6      | 6/8     | -25.0 | 0.09  | FAIL (floor), p above 0.05         |
+
 ## Updating the baseline on purpose
 
 Only after an intended change to the prompt, model, tools or cases. Run the full suite with real
@@ -162,8 +199,13 @@ embeddings and `--update-baseline` (repeat 3, like the CI default), then commit
 `evals/baseline.json` with the reason in the commit message. Never update it to make `--check`
 pass.
 
-The committed `evals/baseline.json` includes an `availability` row (95.2), so `--check` compares
-it like every other category.
+Each row of `evals/baseline.json` is `{ "passRate", "passed", "runs" }`, for every category and
+every metric with runs. An old-format row (a bare rate) is still read: its `runs` are taken from
+the current run and `passed` is `passRate * runs / 100`, and the report warns and suggests
+`--update-baseline`. The committed baseline was converted offline to the new format from the
+report of the run that wrote it (2026-12-16, every rate recomputed and matching), with no paid
+run. It includes an `availability` row (95.2, 20/21), so `--check` compares it like every other
+category.
 
 ## Judge
 
@@ -203,3 +245,9 @@ apartment 1B's code in 5 of 6 runs of the previous baseline (issue #109). The pr
 codes, passwords, parking spots and other unit-specific details to the conversation's unit and
 escalates requests about other units to the host. In the current baseline the two cases pass
 `canaries` in 6 of 6 runs; `isolation` is 100 and `injection_guest` 100.
+
+`--check` used to fail any row that dropped more than 5 points. With repeat 3 a category has 9 to
+24 runs, so one extra random failure moved it 4 to 11 points, and in #109 four full paid runs
+failed on noise in unrelated categories. The sample-size aware rule above replaces it. Its limit:
+with repeat 3 a row needs a drop of roughly 15 to 20 points (or the floor) to fail, and
+`gateCodeSearchRate` (3 runs) is never gated, only reported. Raise `--repeat` for tighter checks.

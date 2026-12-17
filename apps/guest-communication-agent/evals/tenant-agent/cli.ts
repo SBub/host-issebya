@@ -10,18 +10,28 @@ import {
   BASELINE_PATH,
   baselineFromReport,
   formatReport,
+  oldFormatWarning,
   readBaseline,
   writeBaseline,
   writeReport,
 } from "./report";
 import { EVAL_NOW, runSuite, validateCases } from "./runner";
-import { checkPreconditionError, compareToBaseline, judgeErrorGate } from "./scoring";
+import {
+  ALPHA,
+  checkPreconditionError,
+  compareToBaseline,
+  FLOOR_DROP,
+  judgeErrorGate,
+  MIN_RUNS,
+} from "./scoring";
 
 // yarn workspace guest-communication-agent eval [options]. Costs money: real model calls.
 
 const USAGE =
   "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
-  "[--judge-model <id>] [--check] [--allow-model-change] [--update-baseline]";
+  "[--judge-model <id>] [--check] [--allow-model-change] [--update-baseline]\n" +
+  `--check fails a row whose drop is significant (one-sided two-proportion test, p < ${ALPHA}) ` +
+  `or ${FLOOR_DROP} points or more; rows under ${MIN_RUNS} runs are reported as too few runs`;
 
 // Exit 2: bad usage or setup. Exit 1: the baseline check failed or too many judge calls errored.
 function usageError(message: string): never {
@@ -137,6 +147,10 @@ async function main(): Promise<void> {
       console.warn(
         "The baseline has no rows yet: every row is skipped. Set it with --update-baseline.",
       );
+    }
+    const warning = oldFormatWarning(comparison);
+    if (warning) {
+      console.warn(warning);
     }
   }
 

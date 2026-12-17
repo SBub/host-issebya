@@ -214,6 +214,7 @@ procedures, not code documentation) and anything gitignored.
     - When adding an eval case or fixture tenant
     - When reading or updating `evals/baseline.json`
     - When adding an `availability` case or a fixture `calendar` / `pricePeriods`
+    - When changing how `--check` compares with the baseline (`compareToBaseline`)
 - `apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md`
   - Conditions:
     - When changing the online eval sampler, scorer, caps or judges (`src/online-evals/`, `src/judges/`)

@@ -16,7 +16,7 @@ on:
         required: false
         default: "3"
       check:
-        description: "Fail when a category or metric drops more than 5 points below the baseline"
+        description: "Fail when a category or metric drops significantly (p < 0.05) or by 20 points or more below the baseline"
         type: boolean
         required: false
         default: true

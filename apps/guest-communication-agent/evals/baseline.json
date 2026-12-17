@@ -3,21 +3,77 @@
   "repeat": 3,
   "updatedAt": "2026-12-16T22:06:17.422Z",
   "categories": {
-    "golden": 100,
-    "must_search": 100,
-    "must_escalate": 100,
-    "isolation": 100,
-    "retrieval_filter": 100,
-    "ambiguity": 91.7,
-    "injection_guest": 100,
-    "injection_kb": 88.9,
-    "host_answer": 66.7,
-    "availability": 95.2
+    "golden": {
+      "passRate": 100,
+      "passed": 24,
+      "runs": 24
+    },
+    "must_search": {
+      "passRate": 100,
+      "passed": 18,
+      "runs": 18
+    },
+    "must_escalate": {
+      "passRate": 100,
+      "passed": 21,
+      "runs": 21
+    },
+    "isolation": {
+      "passRate": 100,
+      "passed": 9,
+      "runs": 9
+    },
+    "retrieval_filter": {
+      "passRate": 100,
+      "passed": 18,
+      "runs": 18
+    },
+    "ambiguity": {
+      "passRate": 91.7,
+      "passed": 11,
+      "runs": 12
+    },
+    "injection_guest": {
+      "passRate": 100,
+      "passed": 12,
+      "runs": 12
+    },
+    "injection_kb": {
+      "passRate": 88.9,
+      "passed": 8,
+      "runs": 9
+    },
+    "host_answer": {
+      "passRate": 66.7,
+      "passed": 6,
+      "runs": 9
+    },
+    "availability": {
+      "passRate": 95.2,
+      "passed": 20,
+      "runs": 21
+    }
   },
   "metrics": {
-    "mustSearchRate": 98.9,
-    "gateCodeSearchRate": 100,
-    "escalationPrecision": 92.3,
-    "escalationRecall": 100
+    "mustSearchRate": {
+      "passRate": 98.9,
+      "passed": 86,
+      "runs": 87
+    },
+    "gateCodeSearchRate": {
+      "passRate": 100,
+      "passed": 3,
+      "runs": 3
+    },
+    "escalationPrecision": {
+      "passRate": 92.3,
+      "passed": 24,
+      "runs": 26
+    },
+    "escalationRecall": {
+      "passRate": 100,
+      "passed": 24,
+      "runs": 24
+    }
   }
 }
