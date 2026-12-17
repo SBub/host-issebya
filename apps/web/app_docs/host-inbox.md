@@ -96,6 +96,11 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
   ticked whole-property entry is never sent to guests. The assistant will ask you instead.").
   `parseAnswerForm` reads `faq_secret === "on"` and `src/lib/inbox.ts` sends it as the RPC's
   `faq_secret`.
+- When the conversation has a unit, the FAQ answer looks like codes (`looksLikeCodes`), the scope
+  is Whole property and the box is not ticked, the form shows `wholePropertyCodesWarning(unit.name)`
+  as `<p role="status">`: "This answer is shown to guests of every unit. Keep it on <unit> if the
+  code is only for that unit." It is a warning only and does not block the send; ticking the box
+  replaces it with `TICKED_SHARED_NOTICE`.
 - After a saved FAQ the action awaits `notifyKbChanged` with the returned id, content hash and
   `updated_at`. A lost event is repaired by the agent's hourly kb sweeper.
 
@@ -119,6 +124,10 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 from props),
 `src/app/dashboard/inbox/actions.unit.test.ts`, `src/lib/chat-thread.unit.test.ts`, and the stay
 and chats page tests. Tenant isolation itself is proven in pgTAP.
+
+`src/app/dashboard/inbox/answer-form.dom.test.tsx` covers the whole-property code warning (a code
+answer on the whole property; none for plain text, the unit scope, a ticked box or a conversation
+without a unit) (issue #175).
 
 ## Manual steps
 

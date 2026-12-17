@@ -99,18 +99,24 @@ hosts there; `src/lib/kb-warnings.ts` is web-only.
   "Applies to" that unit, the box ticked, button `Create entry for <unit name>`. Clicking the
   button again replaces the drafts. The host can still edit each draft before saving.
 - `unitDraftBody(body, unit, units)` in `src/lib/kb-warnings.ts` splits the body on newlines. A
-  line naming exactly one unit and not looking like codes is a heading for the lines under it,
-  until a blank line or another line naming a unit. A line naming no unit is kept when there is no
-  heading or the heading is this unit (shared lines); a line naming only this unit is kept; a line
-  naming only other units is dropped; a line naming this unit and another keeps only its
-  sentences naming exactly this unit. The draft is empty when nothing kept names this unit, so a
-  draft never starts with another unit's code.
+  line (or, for a line naming several units, a sentence) goes into a unit's draft only if it names
+  that unit and no other. A line naming no unit goes in only when it directly follows, in the same
+  paragraph, a line kept for that unit and does not look like codes (`looksLikeCodes`). A
+  code-like line naming no unit is never copied into any draft, and a blank line or a dropped line
+  ends the run. The draft is empty when nothing kept names this unit, so a draft never starts with
+  another unit's code.
+- `droppedLines(body, units)`: every line or sentence the split copies into no draft. When it is
+  not empty, the "New unit entries" section shows, above the drafts, `DROPPED_LINES_NOTICE` ("Some
+  lines with codes did not name a unit and were not copied. Add them to the right unit's entry.")
+  as `<p role="status">`, then `DROPPED_LINES_LIST_LABEL` ("Not copied into any unit entry. Keep
+  shared lines in the original whole-property entry, unticked:") and the list of those lines.
 - `otherUnitsWarning({ body, appliesTo, units })`: for a unit entry whose body names another unit,
   returns "This entry is only for <unit>, but it mentions <others>. Remove other units' codes.".
   Shown live in `KbFields` and on the property page
   (`src/app/dashboard/properties/[propertyId]/page.tsx`) for unit entries.
 - `DELETE_ORIGINAL_NOTICE` ("Delete the original whole-property entry so its codes are not kept
-  twice."): shown after a split draft saves, on the edit page only
+  twice."): shown once every split draft has saved (a failed save does not count, a new
+  split starts the count again), on the edit page only
   (`src/app/dashboard/kb/[kbId]/page.tsx`, where the original exists; the new-entry page has
   nothing to delete), with a "Delete original entry" button rendered only for owners
   (`deleteKbAction`, owner only under RLS).
@@ -199,6 +205,12 @@ None. The time zone defaults to the browser's zone on create.
   entry, and the pre-tick only for unit entries; `src/app/dashboard/kb/actions.unit.test.ts`
   covers `createKbDraftAction` (saves, notifies and stays on the page; errors like
   `createKbAction`, without notifying).
+- Issue #175: `kb-warnings.unit.test.ts` covers the two leaking layouts (`## Garden` + blank line +
+  `Key box: 6047`, and `Garden code` + `6047`), the shared two-unit line, unnamed follow-on lines
+  and `droppedLines`; `kb-form.dom.test.tsx` covers the dropped-lines notice and list above the
+  drafts and the delete offer shown only after every draft saved;
+  `src/app/dashboard/inbox/answer-form.dom.test.tsx` covers the whole-property code warning (see
+  `host-inbox.md`).
 - `apps/web/src/app/dashboard/properties/[propertyId]/page.unit.test.ts`: the warning only for an
   unticked mixed whole-property entry.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,
