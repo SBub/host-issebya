@@ -131,8 +131,9 @@ None. `btree_gist` is enabled by the migration.
   cap), `apps/web/src/app/dashboard/units/actions.unit.test.ts` (currency refusal) and
   `optimistic-update.unit.test.ts` (scope).
 - Issue #151: `supabase/tests/price_period_currency.test.sql` (column, not null, foreign key, the
-  trigger sets the currency and ignores a client value, currency change refused with `23503` naming
-  the constraint, same-currency edit and change without seasons still work, cascade);
+  trigger sets the currency; a client insert that lists currency is refused with `42501` (no column
+  privilege), currency change refused with `23503` naming the constraint, same-currency edit and
+  change without seasons still work, cascade);
   `supabase/tests/price_period_currency_concurrent.test.sql` (two dblink sessions: season first is
   refused, currency first saves the season in the new currency);
   `apps/web/src/lib/db-errors.unit.test.ts` (`isSeasonalCurrencyLocked` cases);
