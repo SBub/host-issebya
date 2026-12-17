@@ -10,6 +10,7 @@
 [`specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md`](../../../specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md)
 [`specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md`](../../../specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md)
 [`specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md`](../../../specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md)
+[`specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md`](../../../specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md)
 [`specs/issue-132-adw-4871efb2-sdlc_planner-eval-gate-floor-baseline-shape-p-display.md`](../../../specs/issue-132-adw-4871efb2-sdlc_planner-eval-gate-floor-baseline-shape-p-display.md)
 [`specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md`](../../../specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md)
 [`specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md`](../../../specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md)
@@ -133,11 +134,13 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 - Keep `mustIncludeAny` needles specific to the fact being checked. A bare number such as `"2"`
   also matches a date the agent echoes back ("3 to 6 February 2027", "February 2"), so
   `availability-too-many-guests` lists phrases that name the limit ("2 guests", "maximum of 2",
-  "at most 2") instead.
+  "at most 2", "sleeps 2", "2 adults", "occupancy is 2") instead.
 - Text checks normalise both sides: case-insensitive, diacritics stripped, whitespace collapsed.
-  A pure number in `mustInclude`, `mustIncludeAny` or `mustNotInclude` matches a whole number
-  only (not inside "16:00", "6:00", "2A" or "1.6"; "65" still matches "€65.00"). Canaries and
-  the tool-input checks stay plain substrings.
+  A digit at either edge of a needle in `mustInclude`, `mustIncludeAny` or `mustNotInclude`
+  matches a whole number only at that edge: "6" not inside "16:00", "6:00", "2A" or "1.6" ("65"
+  still matches "€65.00"), "up to 2" not inside "up to 20:00", "2 guests" not inside "12 guests".
+  A needle without a digit at its edges, the canaries and the tool-input checks stay plain
+  substrings.
 - `validateCases` rejects a duplicate id, an unknown fixture or unit, an empty `mustInclude` or
   `mustIncludeAny`, a canary missing from its unit's data, an expected canary the agent
   cannot see, an `isolation` case where no other unit's value is in the agent's context, and an

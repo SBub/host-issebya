@@ -186,6 +186,7 @@ describe("runScoreReply cost record", () => {
     expect(Object.keys(deps.scoreStore).sort()).toEqual([
       "budgetToday",
       "candidates",
+      "hasScoresFor",
       "insertScore",
       "isScored",
       "recordJudgeCall",

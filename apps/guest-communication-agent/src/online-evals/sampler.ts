@@ -35,6 +35,17 @@ export async function runSampler({
   step: StepTools;
   deps: SamplerDeps;
 }): Promise<SamplerResult> {
+  const hasScores = await step.run("has-current-scores", () =>
+    deps.scoreStore.hasScoresFor(deps.versions),
+  );
+  if (!hasScores) {
+    const versions = Object.entries(deps.versions)
+      .map(([judge, version]) => `${judge}=${version}`)
+      .join(", ");
+    console.info(
+      `[online-evals] no eval_score for the current judge versions (${versions}): this run re-judges the last 48 hours of replies, within the caps`,
+    );
+  }
   const candidates = await step.run("find-candidates", () =>
     deps.scoreStore.candidates({
       versions: deps.versions,

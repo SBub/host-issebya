@@ -5,6 +5,7 @@
 **Specification:**
 [`specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md`](../../../specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md)
 [`specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md`](../../../specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md)
+[`specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md`](../../../specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md)
 
 ## Overview
 
@@ -38,6 +39,12 @@ model (`judgeVersion(prompt, model)` in `src/judges/version.ts`, `currentJudgeVe
 `src/online-evals/versions.ts`). Editing a prompt or changing `ONLINE_EVAL_JUDGE_MODEL` makes a new
 version. A new version scores the same replies again (UNIQUE `message_id, judge, judge_version`),
 and the report counts only the current versions, those of the configured model.
+
+A version change (a prompt edit, a judge model change; every version changed with #106) makes the
+next sampler run re-judge every reply of the last 48 hours that is in the sample, within the
+tenant and USD caps, once. The sampler then logs `[online-evals] no eval_score for the current
+judge versions (<judge>=<version>, ...): this run re-judges the last 48 hours of replies, within
+the caps`.
 
 Event id: `eval-<message_id>-<judge>-<judge_version>`, so a resent event is deduplicated. The
 scorer runs at most 2 judge runs per tenant at a time.
@@ -99,7 +106,11 @@ yarn workspace guest-communication-agent eval:consent --tenant <uuid> --on|--off
 ```
 
 `eval:consent` calls `public.set_eval_consent` (service role only). `--off` turns consent off and
-deletes all the tenant's `eval_candidate` rows in one transaction.
+deletes all the tenant's `eval_candidate` rows in one transaction. Turning consent off by any path,
+`set_eval_consent` or a plain `update public.tenant set eval_consent = false`, deletes them through
+the `tenant_eval_consent_off` trigger. The answer trigger reads the consent with `FOR SHARE`, so a
+host answer that races a revoke serializes with it on the tenant row: no candidate survives a
+committed revoke.
 
 When a host answers an escalated question on a tenant that has consented, a trigger stores one
 `eval_candidate` per question (UNIQUE `unanswered_question_id`). The question, the guest message
@@ -148,5 +159,7 @@ per-tenant cap. After that, the cap stops scoring for the rest of the UTC day.
 - `tests/online-evals/online-evals-smoke.unit.test.ts`: the whole path with no network.
 - `tests/online-evals/online-evals.integration.test.ts`: against the local stack.
 - pgTAP: `supabase/tests/eval_score.test.sql`, `eval_candidate.test.sql`,
-  `eval_reply_candidates.test.sql` and `set_eval_consent.test.sql` (revoking consent deletes the
-  candidates, only the service role may call it).
+  `eval_reply_candidates.test.sql`, `set_eval_consent.test.sql` (revoking consent, by the function
+  or a plain update, deletes the candidates, only the service role may call the function) and
+  `eval_consent_concurrent.test.sql` (an answer racing a revoke, in both orders, leaves no
+  candidate).

@@ -1,8 +1,10 @@
 -- public.set_eval_consent (issue #106, D10): sets tenant.eval_consent and, when consent is revoked,
 -- deletes only that tenant's eval_candidate rows in the same call; an unknown tenant returns no
--- row; service role only. Also the partial index serving public.eval_budget_today.
+-- row; service role only. Also the partial index serving public.eval_budget_today. Turning consent
+-- off by any path, a plain update included, deletes the tenant's candidates through the
+-- tenant_eval_consent_off trigger (issue #126).
 begin;
-select plan(11);
+select plan(18);
 select tests.seed_two_tenants();
 
 -- Index ----------------------------------------------------------------------------------------
@@ -65,6 +67,60 @@ select is(
   1,
   'tenant B still has its candidate'
 );
+
+-- A plain update turning consent off (issue #126) ----------------------------------------------
+select has_trigger('public', 'tenant', 'tenant_eval_consent_off', 'tenant has the consent off trigger');
+update public.tenant set eval_consent = false where id = '00000000-0000-0000-0000-00000000000b';
+select is_empty(
+  $$select id from public.eval_candidate where tenant_id = '00000000-0000-0000-0000-00000000000b'$$,
+  'a plain update turning consent off deletes the tenant''s candidates'
+);
+
+update public.tenant set eval_consent = true where id = '00000000-0000-0000-0000-00000000000b';
+insert into public.eval_candidate (tenant_id, unanswered_question_id, question, guest_message, answer)
+values
+  ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0008-00000000000a', 'q', 'g', 'a'),
+  ('00000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0008-00000000000b', 'q', 'g', 'a')
+on conflict (unanswered_question_id) do nothing;
+-- Tenant A's consent is off: a leftover candidate (inserted directly) is not touched by updates
+-- that do not turn consent from on to off.
+update public.tenant set eval_consent = false where id = '00000000-0000-0000-0000-00000000000a';
+select is(
+  (select count(*)::integer from public.eval_candidate
+    where tenant_id = '00000000-0000-0000-0000-00000000000a'),
+  1,
+  'an update from false to false deletes nothing'
+);
+update public.tenant set eval_consent = true where id = '00000000-0000-0000-0000-00000000000a';
+select is(
+  (select count(*)::integer from public.eval_candidate
+    where tenant_id = '00000000-0000-0000-0000-00000000000a'),
+  1,
+  'an update from false to true deletes nothing'
+);
+update public.tenant set name = 'Tenant A renamed' where id = '00000000-0000-0000-0000-00000000000a';
+select is(
+  (select count(*)::integer from public.eval_candidate
+    where tenant_id = '00000000-0000-0000-0000-00000000000a'),
+  1,
+  'an update of another column deletes nothing'
+);
+update public.tenant set eval_consent = false where id = '00000000-0000-0000-0000-00000000000a';
+select is(
+  (select count(*)::integer from public.eval_candidate
+    where tenant_id = '00000000-0000-0000-0000-00000000000b'),
+  1,
+  'a plain update turning consent off for tenant A leaves tenant B''s candidate'
+);
+
+set local role service_role;
+select results_eq(
+  $$select eval_consent, deleted_candidates
+    from public.set_eval_consent('00000000-0000-0000-0000-00000000000b', false)$$,
+  $$values (false, 1)$$,
+  'with the trigger in place set_eval_consent still reports one deleted candidate'
+);
+reset role;
 
 -- Unknown tenant ---------------------------------------------------------------------------------
 set local role service_role;

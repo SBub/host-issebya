@@ -37,27 +37,37 @@ function isDigit(char: string | undefined): boolean {
   return char !== undefined && DIGIT.test(char);
 }
 
-function isWholeNumberAt(text: string, start: number, end: number): boolean {
+function startsWholeNumberAt(text: string, start: number): boolean {
   const before = text[start - 1];
-  const after = text[end];
   if (before !== undefined && LETTER_OR_DIGIT.test(before)) return false;
   if ((before === ":" || before === "." || before === ",") && isDigit(text[start - 2]))
     return false;
+  return true;
+}
+
+function endsWholeNumberAt(text: string, end: number): boolean {
+  const after = text[end];
   if (after !== undefined && LETTER_OR_DIGIT.test(after)) return false;
   if (after === ":" && isDigit(text[end + 1])) return false;
   return true;
 }
 
-// A pure-number needle matches a whole number only: "6" not in "16:00", "6:00", "1.6" or "2A",
-// while "65" still matches "€65.00". Any other needle is a plain substring.
+// A digit at either edge of a needle matches a whole number only at that edge: "6" not in
+// "16:00", "6:00", "1.6" or "2A"; "up to 2" not in "up to 20:00"; "2 guests" not in "12 guests";
+// while "65" still matches "€65.00". A needle without a digit at its edges is a plain substring.
 function containsNeedle(haystack: string, needle: string): boolean {
   const text = normaliseText(haystack);
   const wanted = normaliseText(needle);
-  if (!/^\d+$/.test(wanted)) {
+  const digitStart = isDigit(wanted[0]);
+  const digitEnd = isDigit(wanted[wanted.length - 1]);
+  if (!digitStart && !digitEnd) {
     return text.includes(wanted);
   }
   for (let index = text.indexOf(wanted); index !== -1; index = text.indexOf(wanted, index + 1)) {
-    if (isWholeNumberAt(text, index, index + wanted.length)) {
+    if (
+      (!digitStart || startsWholeNumberAt(text, index)) &&
+      (!digitEnd || endsWholeNumberAt(text, index + wanted.length))
+    ) {
       return true;
     }
   }
