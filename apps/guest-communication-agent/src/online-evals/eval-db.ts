@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type TurnEvidence, turnEvidence } from "@/judges/inputs";
 import { createAdminClient } from "@/lib/supabase";
-import type { JudgeName } from "@/online-evals/events";
+import { JUDGES, type JudgeName } from "@/online-evals/events";
 import type { EvalBudget, JudgeVersions, ReplyCandidate } from "@/online-evals/sample";
 import { createAgentClient, failOn, readUnitFacts, type UnitFacts } from "@/tenant-agent/agent-db";
 import { type AgentSigningKey, mintAgentToken } from "@/tenant-agent/agent-token";
@@ -140,8 +140,8 @@ export interface EvalScoreStore {
   candidates(query: CandidateQuery): Promise<ReplyCandidate[]>;
   budgetToday(asOf?: Date): Promise<EvalBudget>;
   isScored(messageId: string, judge: JudgeName, version: string): Promise<boolean>;
-  // False when no eval_score row exists for any current judge version (a version change).
-  hasScoresFor(versions: JudgeVersions): Promise<boolean>;
+  // The judges with no eval_score row at their current version (a version change), in JUDGES order.
+  judgesWithoutScores(versions: JudgeVersions): Promise<JudgeName[]>;
   insertScore(row: EvalScoreRow): Promise<void>;
   recordJudgeCall(tenantId: string, record: LlmCallRecord): Promise<string>;
 }
@@ -190,14 +190,21 @@ export function createEvalScoreStore(
     return data !== null;
   }
 
-  async function hasScoresFor(versions: JudgeVersions): Promise<boolean> {
-    const { data, error } = await makeClient()
-      .from("eval_score")
-      .select("id")
-      .in("judge_version", Object.values(versions))
-      .limit(1);
-    failOn(error, "reading the eval scores of the current judge versions");
-    return (data ?? []).length > 0;
+  async function judgesWithoutScores(versions: JudgeVersions): Promise<JudgeName[]> {
+    const db = makeClient();
+    const found = await Promise.all(
+      JUDGES.map(async (judge) => {
+        const { data, error } = await db
+          .from("eval_score")
+          .select("id")
+          .eq("judge", judge)
+          .eq("judge_version", versions[judge])
+          .limit(1);
+        failOn(error, "reading the eval scores of the current judge versions");
+        return (data ?? []).length > 0;
+      }),
+    );
+    return JUDGES.filter((_judge, index) => !found[index]);
   }
 
   // ON CONFLICT DO NOTHING on the UNIQUE (message_id, judge, judge_version): a repeat keeps the
@@ -227,5 +234,5 @@ export function createEvalScoreStore(
     return id;
   }
 
-  return { candidates, budgetToday, isScored, hasScoresFor, insertScore, recordJudgeCall };
+  return { candidates, budgetToday, isScored, judgesWithoutScores, insertScore, recordJudgeCall };
 }

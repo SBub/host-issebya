@@ -3,6 +3,8 @@
 -- either order, so after the revoke commits the tenant has no candidates.
 --   A. revoke first: the answer waits for the revoke to commit, then sees consent off.
 --   B. answer first: the revoke waits for the answer to commit, then deletes its candidate.
+--   C. an insert referencing the tenant (FOR KEY SHARE) does not wait for an open revoke (issue
+--      #146): the revoke locks the tenant row FOR NO KEY UPDATE, not FOR UPDATE.
 --
 -- LANDMINE: a second session cannot see this test transaction's uncommitted rows, so the fixture is
 -- committed through a dblink session ('setup') and deleted at the end (and at the start, in case a
@@ -23,7 +25,7 @@
 
 begin;
 create extension if not exists dblink with schema extensions;
-select plan(8);
+select plan(10);
 
 -- True once the backend pid waits on a lock; false after about 10 s, so a session that never
 -- waits fails an assertion instead of hanging.
@@ -36,6 +38,21 @@ begin
     if exists (
       select 1 from pg_stat_activity a where a.pid = target and a.wait_event_type = 'Lock'
     ) then
+      return true;
+    end if;
+    perform pg_sleep(0.05);
+  end loop;
+  return false;
+end;
+$$;
+
+-- True once the dblink connection has its result; false after about 10 s.
+create function pg_temp.finished(conn text) returns boolean
+language plpgsql
+as $$
+begin
+  for i in 1..200 loop
+    if extensions.dblink_is_busy(conn) = 0 then
       return true;
     end if;
     perform pg_sleep(0.05);
@@ -210,6 +227,47 @@ select results_eq(
   ) as t (status text)$$,
   $$values ('answered'::text)$$,
   'answer first: the answer committed'
+);
+
+-- Consent on again, so the revoke below has something to turn off.
+select extensions.dblink_exec(
+  'setup',
+  $$update public.tenant set eval_consent = true
+    where id = '00000000-0000-0000-0000-0000000000c7'$$
+);
+
+-- C. An insert referencing the tenant does not wait for a revoke --------------------------------
+select extensions.dblink_exec('holder', 'begin');
+select * from extensions.dblink(
+  'holder',
+  $$select deleted_candidates
+    from public.set_eval_consent('00000000-0000-0000-0000-0000000000c7', false)$$
+) as t (deleted_candidates integer);
+
+select extensions.dblink_send_query(
+  'racer',
+  $$insert into public.llm_call (
+    tenant_id, run_id, purpose, model, status, started_at, finished_at
+  ) values (
+    '00000000-0000-0000-0000-0000000000c7', 'eval-consent-race', 'eval_judge', 'judge-model',
+    'ok', now(), now()
+  ) returning '1'$$
+);
+insert into outcome values ('c_finished', pg_temp.finished('racer'));
+insert into outcome
+  select 'c_racer', result from extensions.dblink_get_result('racer') as t (result text);
+select * from extensions.dblink_get_result('racer') as t (result text);
+select extensions.dblink_exec('holder', 'commit');
+
+select is(
+  (select result from outcome where step = 'c_finished'),
+  'true',
+  'an insert referencing the tenant does not wait for a revoke'
+);
+select is(
+  (select result from outcome where step = 'c_racer'),
+  '1',
+  'the insert referencing the tenant commits'
 );
 
 select extensions.dblink_disconnect('racer');

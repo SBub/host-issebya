@@ -4,7 +4,12 @@ import type { inngest } from "@/lib/inngest";
 import type { EvalReadStore, JudgeInputs } from "@/online-evals/eval-db";
 import type { OnlineEvalEventData } from "@/online-evals/events";
 import { type OnlineReportRow, summariseOnlineReport } from "@/online-evals/report";
-import { inSample, type OnlineEvalEvent, type ReplyCandidate } from "@/online-evals/sample";
+import {
+  inSample,
+  type JudgeVersions,
+  type OnlineEvalEvent,
+  type ReplyCandidate,
+} from "@/online-evals/sample";
 import { runSampler, type SamplerDeps } from "@/online-evals/sampler";
 import { runScoreReply, type ScoreReplyDeps } from "@/online-evals/score-reply";
 import { currentJudgeVersions } from "@/online-evals/versions";
@@ -126,18 +131,26 @@ function harness(replies: FakeReply[]) {
     });
   }
 
-  // One sampler run; every sent event runs the scorer, like Inngest delivering it.
-  async function sample() {
+  // One sampler run; every sent event runs the scorer, like Inngest delivering it. A shared memo
+  // makes a second call an Inngest replay of the same run.
+  async function sample(
+    options: { versions?: JudgeVersions; memo?: Map<string, string>; tenantDailyCap?: number } = {},
+  ) {
     const sent: OnlineEvalEvent[] = [];
-    const { step } = memoizingStep();
+    const { step } = memoizingStep(options.memo);
     const sendEvent = vi.fn(async (_id: string, events: OnlineEvalEvent[]) => {
       sent.push(...events);
       return { ids: events.map((event) => event.id) };
     });
     const deps: SamplerDeps = {
       scoreStore: db.scoreStore.store,
-      config: { samplePercent: 100, tenantDailyCap: 3, dailyUsdCap: 1, estCostPerJudgeUsd: 0.001 },
-      versions: currentJudgeVersions("judge-model"),
+      config: {
+        samplePercent: 100,
+        tenantDailyCap: options.tenantDailyCap ?? 3,
+        dailyUsdCap: 1,
+        estCostPerJudgeUsd: 0.001,
+      },
+      versions: options.versions ?? currentJudgeVersions("judge-model"),
       now: () => NOW,
     };
     const result = await runSampler({
@@ -181,6 +194,8 @@ describe("online evals, the whole path", () => {
     // No score for the current judge versions yet: the first run logs the re-score once.
     expect(info).toHaveBeenCalledTimes(1);
     expect(info).toHaveBeenCalledWith(expect.stringContaining("re-judges"));
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("groundedness="));
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("escalation="));
     info.mockClear();
     const scoredReplies = new Set([...db.scores.values()].map((row) => row.messageId));
     expect(scoredReplies).toEqual(
@@ -244,5 +259,37 @@ describe("online evals, the whole path", () => {
     );
 
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("logs only the judge whose version changed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const { sample } = harness([reply("a", 1), reply("b", 1)]);
+
+    await sample();
+    info.mockClear();
+
+    const versions = { ...currentJudgeVersions("judge-model"), groundedness: "groundedness-v2" };
+    const second = await sample({ versions });
+    expect(info).toHaveBeenCalledTimes(1);
+    const message = String(info.mock.calls[0]?.[0]);
+    expect(message).toContain("groundedness=groundedness-v2");
+    expect(message).not.toContain("escalation=");
+    expect(second.sent.length).toBeGreaterThan(0);
+    expect(second.sent.every((event) => event.data.judge === "groundedness")).toBe(true);
+  });
+
+  it("logs once when Inngest replays a run", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const { sample } = harness([1, 2, 3, 4, 5].map((index) => reply("a", index)));
+    const memo = new Map<string, string>();
+
+    const first = await sample({ memo, tenantDailyCap: 3 });
+    const replay = await sample({ memo, tenantDailyCap: 3 });
+    expect(first.result.stoppedTenants).toEqual([TENANT_A]);
+    expect(replay.result).toEqual(first.result);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

@@ -212,7 +212,7 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
     expect(saved.data).toEqual([{ verdict: "pass" }]);
     expect(await scoreStore.isScored(replyId, "groundedness", VERSIONS.groundedness)).toBe(true);
     // Global across tenants, so only the "after a score" side is stable on a shared stack.
-    expect(await scoreStore.hasScoresFor(VERSIONS)).toBe(true);
+    expect(await scoreStore.judgesWithoutScores(VERSIONS)).not.toContain("groundedness");
 
     const after = await scoreStore.candidates(query);
     expect(after[0]?.missing_judges).toEqual(["escalation"]);
@@ -222,6 +222,7 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
       judge: "escalation",
       judgeVersion: VERSIONS.escalation,
     });
+    expect(await scoreStore.judgesWithoutScores(VERSIONS)).toEqual([]);
     expect(await scoreStore.candidates(query)).toEqual([]);
 
     const budget = await scoreStore.budgetToday();

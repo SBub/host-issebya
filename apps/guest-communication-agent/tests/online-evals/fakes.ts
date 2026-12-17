@@ -3,6 +3,7 @@ import type { EscalationVerdict } from "@/judges/escalation";
 import type { GroundednessVerdict } from "@/judges/groundedness";
 import type { JudgeCallResult } from "@/judges/judge-call";
 import type { EvalScoreRow, EvalScoreStore, JudgeInputs } from "@/online-evals/eval-db";
+import { JUDGES } from "@/online-evals/events";
 import type { EvalBudget, JudgeVersions, ReplyCandidate } from "@/online-evals/sample";
 import type { LlmCallRecord } from "@/tenant-agent/llm-calls";
 
@@ -62,8 +63,13 @@ export function fakeScoreStore(options: FakeScoreStoreOptions = {}) {
     isScored: vi.fn(async (messageId, judge, version) =>
       scores.has(scoreKey(messageId, judge, version)),
     ),
-    hasScoresFor: vi.fn(async (versions: JudgeVersions) =>
-      [...scores.values()].some((row) => versions[row.judge] === row.judgeVersion),
+    judgesWithoutScores: vi.fn(async (versions: JudgeVersions) =>
+      JUDGES.filter(
+        (judge) =>
+          ![...scores.values()].some(
+            (row) => row.judge === judge && row.judgeVersion === versions[judge],
+          ),
+      ),
     ),
     insertScore: vi.fn(async (row: EvalScoreRow) => {
       const key = scoreKey(row.messageId, row.judge, row.judgeVersion);

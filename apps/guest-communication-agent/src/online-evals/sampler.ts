@@ -2,7 +2,7 @@ import type { GetStepTools } from "inngest";
 import { inngest } from "@/lib/inngest";
 import { type OnlineEvalConfig, readOnlineEvalConfig } from "@/online-evals/config";
 import { createEvalScoreStore, type EvalScoreStore } from "@/online-evals/eval-db";
-import { type JudgeVersions, planSample } from "@/online-evals/sample";
+import { type JudgeVersions, planSample, type SamplePlan } from "@/online-evals/sample";
 import { currentJudgeVersions } from "@/online-evals/versions";
 
 // Every hour: plan the online eval sample and send one event per (reply, judge) (issue #93, D10).
@@ -35,17 +35,19 @@ export async function runSampler({
   step: StepTools;
   deps: SamplerDeps;
 }): Promise<SamplerResult> {
-  const hasScores = await step.run("has-current-scores", () =>
-    deps.scoreStore.hasScoresFor(deps.versions),
-  );
-  if (!hasScores) {
-    const versions = Object.entries(deps.versions)
-      .map(([judge, version]) => `${judge}=${version}`)
-      .join(", ");
-    console.info(
-      `[online-evals] no eval_score for the current judge versions (${versions}): this run re-judges the last 48 hours of replies, within the caps`,
-    );
+  // Logs live inside the steps: a memoized step does not run again on an Inngest replay, so each
+  // line prints once per run.
+  async function findNewJudges() {
+    const newJudges = await deps.scoreStore.judgesWithoutScores(deps.versions);
+    if (newJudges.length > 0) {
+      const versions = newJudges.map((judge) => `${judge}=${deps.versions[judge]}`).join(", ");
+      console.info(
+        `[online-evals] no eval_score for the current judge versions (${versions}): this run re-judges the last 48 hours of replies for these judges, within the caps`,
+      );
+    }
+    return newJudges;
   }
+  await step.run("has-current-scores", findNewJudges);
   const candidates = await step.run("find-candidates", () =>
     deps.scoreStore.candidates({
       versions: deps.versions,
@@ -54,17 +56,26 @@ export async function runSampler({
   );
   const budget = await step.run("budget", () => deps.scoreStore.budgetToday(deps.now()));
 
-  const plan = planSample({ candidates, budget, config: deps.config, versions: deps.versions });
-  if (plan.stopped.tenant.length > 0) {
-    console.warn(
-      `[online-evals] tenant daily cap (${deps.config.tenantDailyCap}) reached for ${plan.stopped.tenant.join(", ")}`,
-    );
+  async function planAndWarn(): Promise<SamplePlan> {
+    const planned = planSample({
+      candidates,
+      budget,
+      config: deps.config,
+      versions: deps.versions,
+    });
+    if (planned.stopped.tenant.length > 0) {
+      console.warn(
+        `[online-evals] tenant daily cap (${deps.config.tenantDailyCap}) reached for ${planned.stopped.tenant.join(", ")}`,
+      );
+    }
+    if (planned.stopped.usd) {
+      console.warn(
+        `[online-evals] daily USD cap (${deps.config.dailyUsdCap}) reached, spent ${budget.spent_usd}`,
+      );
+    }
+    return planned;
   }
-  if (plan.stopped.usd) {
-    console.warn(
-      `[online-evals] daily USD cap (${deps.config.dailyUsdCap}) reached, spent ${budget.spent_usd}`,
-    );
-  }
+  const plan = await step.run("plan", planAndWarn);
   if (plan.events.length > 0) {
     await step.sendEvent("send-eval-events", plan.events);
   }
