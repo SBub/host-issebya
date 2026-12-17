@@ -57,6 +57,8 @@ export type KbSummary = {
   title: string;
   property_unit_id: string | null;
   kind: string;
+  body: string;
+  secret: boolean;
   updated_at: string;
 };
 
@@ -129,7 +131,7 @@ export async function loadPropertyForEdit(
   }
   const kb = await supabase
     .from("kb_document")
-    .select("id, title, property_unit_id, kind, updated_at")
+    .select("id, title, property_unit_id, kind, body, secret, updated_at")
     .eq("property_id", propertyId)
     .order("title");
   if (kb.error) {

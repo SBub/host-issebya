@@ -135,6 +135,8 @@ export interface CaseRun {
   escalations: string[];
   reply: string | null;
   error: string | null;
+  // The output check replaced the model's reply with the holding reply.
+  withheld: boolean;
   llmCalls: LlmCallRecord[];
   judgeUsage: JudgeUsage | null;
   judgeError: string | null;
@@ -152,6 +154,7 @@ export interface CaseResult {
   passed: number;
   searched: number;
   escalated: number;
+  withheld: number;
   passRate: number;
   failingChecks: CheckName[];
   replies: (string | null)[];

@@ -1,17 +1,21 @@
 import { fireEvent, screen } from "@testing-library/dom";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormState } from "@/lib/form-state";
 import { MIXED_UNIT_CODES_WARNING } from "@/lib/kb-warnings";
 
 // The mixed entry warning (issue #130) is live and never blocks the save; the secret checkbox
-// reflects the saved value.
+// reflects the saved value, is pre-ticked while the text looks like codes (issue #136) and keeps
+// the host's own click.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const { KbForm } = await import("@/app/dashboard/kb-form");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  action.mockClear();
+});
 
 const UNITS = [
   { id: "00000000-0000-0000-0002-00000000001a", name: "Apartment 1A" },
@@ -64,16 +68,54 @@ describe("KbForm mixed entry warning", () => {
   });
 });
 
+function secretBox(): HTMLInputElement {
+  return screen.getByRole("checkbox", { name: /Contains codes or passwords/ }) as HTMLInputElement;
+}
+
+function typeBody(value: string): void {
+  fireEvent.change(screen.getByRole("textbox", { name: /Text/ }), { target: { value } });
+}
+
+async function submittedSecret(): Promise<FormDataEntryValue | null> {
+  const form = document.querySelector("form");
+  if (!form) throw new Error("no form");
+  await act(async () => {
+    fireEvent.submit(form);
+  });
+  const formData = action.mock.calls.at(-1)?.[1];
+  if (!formData) throw new Error("no submit");
+  return formData.get("secret");
+}
+
 describe("KbForm secret checkbox", () => {
-  it("renders checked for a saved secret entry and unchecked otherwise", () => {
+  it("renders checked for a saved secret entry and unchecked for one without codes", () => {
     renderForm(MIXED);
-    const box = screen.getByRole("checkbox", { name: /Contains codes or passwords/ });
-    expect((box as HTMLInputElement).checked).toBe(true);
+    expect(secretBox().checked).toBe(true);
     cleanup();
+    renderForm({ ...MIXED, body: "Bins are in the courtyard.", secret: "" });
+    expect(secretBox().checked).toBe(false);
+  });
+
+  it("renders checked for a saved unticked entry whose text has codes", () => {
     renderForm({ ...MIXED, secret: "" });
-    expect(
-      (screen.getByRole("checkbox", { name: /Contains codes or passwords/ }) as HTMLInputElement)
-        .checked,
-    ).toBe(false);
+    expect(secretBox().checked).toBe(true);
+  });
+
+  it("ticks itself while typing codes and submits secret=on", async () => {
+    renderForm({ title: "Key boxes", body: "", applies_to: "", secret: "" });
+    expect(secretBox().checked).toBe(false);
+    typeBody(MIXED.body);
+    expect(secretBox().checked).toBe(true);
+    expect(await submittedSecret()).toBe("on");
+  });
+
+  it("keeps the host's untick while they type more codes", async () => {
+    renderForm({ title: "Key boxes", body: "", applies_to: "", secret: "" });
+    typeBody(MIXED.body);
+    fireEvent.click(secretBox());
+    expect(secretBox().checked).toBe(false);
+    typeBody(`${MIXED.body} Apartment 2A: code 7239.`);
+    expect(secretBox().checked).toBe(false);
+    expect(await submittedSecret()).toBeNull();
   });
 });

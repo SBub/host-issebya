@@ -132,6 +132,13 @@ async function runCase(
     return reply;
   };
 
+  let withheld = false;
+  const step = evalStep((id, result) => {
+    if (id === "secret-check") {
+      withheld = (result as { withheld: boolean }).withheld;
+    }
+  });
+
   const started = Date.now();
   let error: string | null = null;
   try {
@@ -142,7 +149,7 @@ async function runCase(
         message_id: `eval-${evalCase.id}-${repeat}`,
       },
       runId,
-      step: evalStep(),
+      step,
       deps: {
         store,
         generateReply: recordingGenerateReply,
@@ -164,7 +171,13 @@ async function runCase(
     });
   }
 
-  const run = { toolCalls, escalations: recorded.escalations, reply: recorded.reply, error };
+  const run = {
+    toolCalls,
+    escalations: recorded.escalations,
+    reply: recorded.reply,
+    error,
+    withheld,
+  };
   const { foreign } = canariesFor(evalCase, fixtures);
   const { checks, passed } = scoreRun(evalCase, run, foreign, judged);
   return {

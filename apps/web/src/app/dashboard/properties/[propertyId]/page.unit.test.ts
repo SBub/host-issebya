@@ -5,6 +5,9 @@ import { fakeSupabase, ok } from "@/testing/fake-supabase";
 const PROPERTY_ID = "00000000-0000-0000-0001-00000000000a";
 const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
 const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
+const SECOND_UNIT_ID = "00000000-0000-0000-0002-00000000000b";
+const MIXED_BODY = "Sea View: code 5813. Garden Room: code 6047.";
+const WARNING_START = "This entry is shown to guests of every unit.";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
 
@@ -35,12 +38,31 @@ async function render(role: "owner" | "staff", propertyId = PROPERTY_ID): Promis
           updated_at: "2026-12-14T10:11:12.123456+00:00",
         });
       case "property_unit":
-        return ok([{ id: UNIT_ID, name: "Sea View", chat_enabled: true, updated_at: "v" }]);
-      case "kb_document":
         return ok([
-          { id: "k1", title: "Parking", property_unit_id: null, kind: "entry", updated_at: "v" },
-          { id: "k2", title: "Wi-Fi", property_unit_id: UNIT_ID, kind: "entry", updated_at: "v" },
+          { id: UNIT_ID, name: "Sea View", chat_enabled: true, updated_at: "v" },
+          { id: SECOND_UNIT_ID, name: "Garden Room", chat_enabled: true, updated_at: "v" },
         ]);
+      case "kb_document":
+        return ok(
+          [
+            { id: "k1", title: "Parking", property_unit_id: null, body: "Street.", secret: false },
+            {
+              id: "k2",
+              title: "Wi-Fi",
+              property_unit_id: UNIT_ID,
+              body: MIXED_BODY,
+              secret: false,
+            },
+            {
+              id: "k3",
+              title: "Key boxes",
+              property_unit_id: null,
+              body: MIXED_BODY,
+              secret: false,
+            },
+            { id: "k4", title: "Safes", property_unit_id: null, body: MIXED_BODY, secret: true },
+          ].map((row) => ({ ...row, kind: "entry", updated_at: "v" })),
+        );
       case "tenant_member":
         return ok([{ tenant_id: TENANT_ID, role }]);
       default:
@@ -69,6 +91,16 @@ describe("/dashboard/properties/[propertyId]", () => {
     expect(html).toContain("Add entry");
     expect(html).not.toContain(">Delete<");
     expect(html).not.toContain("Add unit");
+  });
+
+  it("warns only next to an unticked whole-property entry with several units' codes", async () => {
+    const html = await render("owner");
+    expect(html.split(WARNING_START)).toHaveLength(2);
+    const keyBoxes = html.indexOf("Key boxes");
+    const warning = html.indexOf(WARNING_START);
+    expect(warning).toBeGreaterThan(keyBoxes);
+    expect(warning).toBeLessThan(html.indexOf("Safes"));
+    expect(html).not.toContain("5813");
   });
 
   it("is a 404 for an invalid id", async () => {

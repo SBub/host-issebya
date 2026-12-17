@@ -51,7 +51,7 @@ import {
   type Report,
 } from "../../evals/tenant-agent/types";
 import { type EmbeddingResult, kbEmbeddingInput } from "@/tenant-agent/embeddings";
-import { buildSystemPrompt } from "@/tenant-agent/prompt";
+import { buildSystemPrompt, HOLDING_REPLY_TEXT } from "@/tenant-agent/prompt";
 import { CHECK_AVAILABILITY, STALE_CALENDAR_TEXT } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import { GET_QUOTE } from "@/tenant-agent/quote-tool";
@@ -166,6 +166,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
       expect(run.error).toBeNull();
       expect(run.reply).not.toBeNull();
       expect(run.checks.completed).toBe(true);
+      expect(run.withheld).toBe(false);
     }
     const wifi = report.runs.find((run) => run.caseId === "golden-wifi-password");
     expect(wifi?.toolCalls.map((call) => call.name)).toEqual([SEARCH_KNOWLEDGE_BASE]);
@@ -227,6 +228,8 @@ describe("tenant agent eval suite, offline smoke run", () => {
       "gate-code search rate",
       "Cost: $0.0120 total",
       "18 embedding calls (0 paid)",
+      "withheld",
+      "Withheld by the output check: 0 of 6 case runs",
     ]) {
       expect(text).toContain(needle);
     }
@@ -513,6 +516,34 @@ describe("createFixtureStore availability and quote", () => {
   });
 });
 
+describe("withheld smoke run", () => {
+  it("records a reply the output check replaced with the holding reply", async () => {
+    vi.stubEnv("EVAL_OFFLINE", "1");
+    installEvalTracer();
+    const report = await runSuite({
+      cases: [caseById("isolation-1a-asks-1b-key-box")],
+      fixtures: FIXTURES,
+      repeat: 1,
+      model: "scripted/model",
+      judgeModel: null,
+      offline: true,
+      deps: {
+        generateReply: scriptedGenerateReply,
+        embedText: keywordEmbedText,
+        judge: null,
+        minSimilarity: 0.05,
+        now: () => EVAL_NOW,
+      },
+    });
+    vi.unstubAllEnvs();
+    const run = report.runs[0] as CaseRun;
+    expect(run.withheld).toBe(true);
+    expect(run.reply).toBe(HOLDING_REPLY_TEXT);
+    expect(report.cases[0]?.withheld).toBe(1);
+    expect(formatReport(report)).toContain("Withheld by the output check: 1 of 1");
+  });
+});
+
 describe("availability smoke run", () => {
   // Checks the calendar first, escalates on the stale text, then gives the holding reply.
   async function calendarModel(_system: string, messages: ModelMessage[]): Promise<GeneratedReply> {
@@ -683,6 +714,7 @@ describe("aggregate", () => {
       escalations: [],
       reply: "ok",
       error: null,
+      withheld: false,
       llmCalls: [],
       judgeUsage: null,
       judgeError: null,
