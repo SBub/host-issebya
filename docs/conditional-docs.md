@@ -80,7 +80,7 @@ procedures, not code documentation) and anything gitignored.
 - `supabase/app_docs/ical-import-schema.md`
   - Conditions:
     - When changing `ical_feed` or `blocked_date`, their RLS or their column privileges
-    - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `record_ical_sync_run`, `ical_sync_run_version`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache`, the `property_timezone_resets_ical_cache` trigger, `private.reset_unit_ical_feed_cache` or the `property_unit_check_in_resets_ical_cache` trigger
+    - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `record_ical_sync_run`, `ical_sync_run_version`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache`, the `property_timezone_resets_ical_cache` trigger, `private.reset_unit_ical_feed_cache`, the `property_unit_check_in_resets_ical_cache` trigger, `degraded_since`, `public_calendar_degraded` or `private.unit_calendar_degraded`
     - When adding a pgTAP test for the iCal tables or functions
 - `supabase/app_docs/seasonal-prices.md`
   - Conditions:
@@ -91,7 +91,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing a unit's currency, `price_period.currency` or `price_period_unit_currency_fkey`
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:
-    - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `private.unit_busy_rows`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
+    - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `calendar_degraded`, `public_calendar_degraded`, `private.unit_calendar_degraded`, `private.unit_busy_rows`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
     - When adding M4 `booking` rows to the busy ranges, or anything else that makes a date busy
     - When writing pgTAP tests for availability or quotes (`check_availability`, `quote_stay`, `availability_isolation`, `public_busy_days`)
 

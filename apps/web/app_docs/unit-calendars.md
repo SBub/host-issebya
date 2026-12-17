@@ -7,6 +7,7 @@
 - `specs/issue-94-adw-3708e250-sdlc_planner-ical-calendar-import-sync.md`
 - `specs/patch/patch-adw-3708e250-add-ical-import-docs.md`
 - `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
+- `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 
 ## Overview
 
@@ -27,6 +28,9 @@ user's session; RLS does the scoping.
 - Each feed: its source label, its host only (`feedHost`; the path and query may carry a private
   token, so the URL is never shown), last synced time in the property's timezone, last error, and
   Sync now and Remove buttons.
+- When the feed's `degraded_since` is set (selected by `loadIcalFeeds` since issue #155: some
+  events could not be read), the feed also shows "Guests are told the host will confirm dates until
+  this is fixed." (`ICAL_FEED_DEGRADED_TEXT`).
 - Blocked dates overlapping the next 90 days from today in the property's timezone, each with its
   feed's source ("Removed calendar" when the feed is no longer in the list).
 
@@ -81,4 +85,5 @@ the fixtures and the scenarios to try.
   unit.
 - `src/lib/ical-events.unit.test.ts`: the event shape and id, the swallowed failed send.
 - `src/app/dev/ical/[file]/route.unit.test.ts`: 404 outside development, the name guard, ETag and 304.
-- `page.unit.test.ts`: the unit page renders the Calendars section.
+- `page.unit.test.ts`: the unit page renders the Calendars section, and a degraded feed shows the
+  sentence that guests are told the host will confirm dates (issue #155).
