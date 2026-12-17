@@ -3,11 +3,13 @@ import { act, cleanup, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormState } from "@/lib/form-state";
 import {
+  DELETE_ANYWAY_QUESTION,
   DELETE_ORIGINAL_NOTICE,
   DROPPED_LINES_NOTICE,
   MIXED_UNIT_CODES_WARNING,
   SPLIT_ENTRY_WARNING,
   TICKED_SHARED_NOTICE,
+  UNSAVED_CODES_NOTICE,
 } from "@/lib/kb-warnings";
 
 // The warnings are live and never block the save: a whole-property entry naming two or more units
@@ -23,7 +25,9 @@ import {
 // line or sentence is copied into any draft (a non-code line only when it holds its unit's full
 // name), each unsaved draft has a Discard this draft button, the delete offer shows once at least
 // one draft is saved and none is unsaved, and the edit page's Delete entry button is rendered by
-// the form and hidden while a split has unsaved drafts.
+// the form and hidden while a split has unsaved drafts. Since issue #185 the Split button is hidden
+// while a split has drafts on screen, and when a code line of the original is in no saved draft
+// body, Delete original entry first lists those lines and asks before deleting.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -403,15 +407,103 @@ describe("KbForm delete the original", () => {
     expect(deleteEntryButton()).toBeNull();
   });
 
-  it("starts the count again on a new split", async () => {
+  function typeIntoDraft(index: number, text: string): void {
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    const form = section.querySelectorAll("form")[index] as HTMLFormElement;
+    const textarea = form.querySelector('textarea[name="body"]') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: text } });
+  }
+
+  // The list right after UNSAVED_CODES_NOTICE (the dropped lines have a list of their own).
+  function missingListed(): string[] {
+    const list = screen.getByText(UNSAVED_CODES_NOTICE).nextElementSibling as HTMLElement;
+    return within(list)
+      .queryAllByRole("listitem")
+      .map((node) => node.textContent ?? "");
+  }
+
+  it("asks before deleting when a code line is in no saved entry", async () => {
+    savedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    await saveBothDrafts();
+    expect(statuses()).not.toContain(UNSAVED_CODES_NOTICE);
+    fireEvent.click(screen.getByRole("button", { name: "Delete original entry" }));
+    expect(deleteAction).not.toHaveBeenCalled();
+    expect(statuses()).toContain(UNSAVED_CODES_NOTICE);
+    expect(missingListed()).toEqual(["Apartment 1A: code 5813.", "Apartment 1B: code 6047."]);
+    expect(screen.getByText(DELETE_ANYWAY_QUESTION)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(statuses()).not.toContain(UNSAVED_CODES_NOTICE);
+    expect(screen.queryByRole("button", { name: "Delete anyway" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete original entry" })).toBeTruthy();
+    expect(deleteAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete original entry" }));
+    const anyway = screen.getByRole("button", { name: "Delete anyway" });
+    await act(async () => {
+      fireEvent.submit(anyway.closest("form") as HTMLFormElement);
+    });
+    expect(deleteAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists only the code lines missing from saved entries", async () => {
     savedDraft();
     savedDraft();
     renderForm(MIXED, EDITED, true, true);
     clickSplit();
+    typeIntoDraft(0, "apartment  1A:   CODE 5813.");
     await saveDraftAt(0);
+    await saveDraftAt(1);
+    fireEvent.click(screen.getByRole("button", { name: "Delete original entry" }));
+    expect(missingListed()).toEqual(["Apartment 1B: code 6047."]);
+  });
+
+  it("deletes directly when every code line is in a saved entry", async () => {
+    savedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
     clickSplit();
+    typeIntoDraft(0, "Apartment 1A: code 5813.");
+    typeIntoDraft(1, "Apartment 1B: code 6047.");
     await saveDraftAt(0);
-    expectNoOffer();
+    await saveDraftAt(1);
+    const button = screen.getByRole("button", { name: "Delete original entry" });
+    await act(async () => {
+      fireEvent.submit(button.closest("form") as HTMLFormElement);
+    });
+    expect(deleteAction).toHaveBeenCalledTimes(1);
+    expect(statuses()).not.toContain(UNSAVED_CODES_NOTICE);
+  });
+
+  it("counts a discarded draft's code as missing", async () => {
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    typeIntoDraft(0, "Apartment 1A: code 5813.");
+    await saveDraftAt(0);
+    fireEvent.click(discardButtons()[0] as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Delete original entry" }));
+    expect(deleteAction).not.toHaveBeenCalled();
+    expect(missingListed()).toEqual(["Apartment 1B: code 6047."]);
+  });
+
+  it("hides Split into unit entries while a split is open", async () => {
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    const splitButton = (): HTMLElement | null =>
+      screen.queryByRole("button", { name: "Split into unit entries" });
+    clickSplit();
+    expect(splitButton()).toBeNull();
+    await saveDraftAt(0);
+    expect(splitButton()).toBeNull();
+    expect(discardButtons()).toHaveLength(1);
+    cleanup();
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    fireEvent.click(discardButtons()[0] as HTMLElement);
+    fireEvent.click(discardButtons()[0] as HTMLElement);
+    expect(splitButton()).toBeTruthy();
   });
 });
 

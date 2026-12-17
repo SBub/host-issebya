@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  codeLines,
   DROPPED_LINES_NOTICE,
   droppedLines,
+  linesMissingFrom,
   looksLikeCodes,
   MIXED_UNIT_CODES_WARNING,
   mixedUnitCodesWarning,
@@ -151,6 +153,14 @@ describe("looksLikeCodes", () => {
   it("finds a digit run or a code keyword", () => {
     expect(looksLikeCodes("Apartment 1A: code 5813.", UNITS)).toBe(true);
     expect(looksLikeCodes("Wi-Fi password: sunflower", UNITS)).toBe(true);
+  });
+
+  it("counts Wi-Fi and network words as code words (issue #185)", () => {
+    expect(looksLikeCodes("Sea View Wi-Fi: SeaNet, moonlight.", UNITS)).toBe(true);
+    expect(looksLikeCodes("Wifi: GardenNet", UNITS)).toBe(true);
+    expect(looksLikeCodes("Network: GardenNet", UNITS)).toBe(true);
+    expect(looksLikeCodes("Rede: CasaNet", UNITS)).toBe(true);
+    expect(looksLikeCodes("Bins are in the courtyard.", UNITS)).toBe(false);
   });
 
   it("ignores plain text and unit name numbers", () => {
@@ -355,5 +365,50 @@ describe("otherUnitsWarning", () => {
       otherUnitsWarning({ body: "Apartment 1A: 5813.", appliesTo: "unit-1a", units: TWO }),
     ).toBeNull();
     expect(otherUnitsWarning({ body: "Code 5813.", appliesTo: "unit-1a", units: TWO })).toBeNull();
+  });
+});
+
+describe("Wi-Fi words count as codes (issue #185)", () => {
+  const GARDEN = { id: "garden", name: "Garden Apartment" };
+  const SEA = { id: "sea", name: "Sea View Apartment" };
+  const GS = [GARDEN, SEA];
+  const BODY = "Garden Apartment Wi-Fi: GardenNet, sunflower. Sea View Wi-Fi: SeaNet, moonlight.";
+
+  it("copies the Wi-Fi line into no draft and lists it as dropped", () => {
+    expect(unitDraftBody(BODY, GARDEN, GS)).toBe("");
+    expect(unitDraftBody(BODY, SEA, GS)).toBe("");
+    expect(droppedLines(BODY, GS)).toEqual([BODY]);
+  });
+});
+
+describe("codeLines", () => {
+  it("returns only the code-like lines or sentences", () => {
+    expect(
+      codeLines(
+        "Apartment 1A: code 5813. Apartment 1B: code 6047.\nBins are in the courtyard.",
+        UNITS,
+      ),
+    ).toEqual(["Apartment 1A: code 5813.", "Apartment 1B: code 6047."]);
+  });
+});
+
+describe("linesMissingFrom", () => {
+  it("ignores case, diacritics and spacing", () => {
+    expect(linesMissingFrom(["Código: 5813."], ["Front door.\ncodigo:   5813. Thanks"])).toEqual(
+      [],
+    );
+  });
+
+  it("lists a line found in no body, once", () => {
+    expect(
+      linesMissingFrom(
+        ["Apartment 1A: code 5813.", "Apartment 1B: code 6047.", "Apartment 1B: code 6047."],
+        ["apartment 1a: CODE 5813."],
+      ),
+    ).toEqual(["Apartment 1B: code 6047."]);
+  });
+
+  it("lists every line when there is no body", () => {
+    expect(linesMissingFrom(["a 123", "b 456"], [])).toEqual(["a 123", "b 456"]);
   });
 });
