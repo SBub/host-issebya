@@ -258,16 +258,16 @@ export function parseFeed(
   for (const event of vevents) {
     let uid: string | null = null;
     let missingUid = false;
-    // An event without a readable UID still has its dates read, so an old one counts as old.
+    // An event without a readable UID (missing, or not read yet because reading threw) counts as
+    // noUid, so the apply marks the feed degraded; it still has its dates read, so an old one
+    // counts as old.
     const countInvalid = () => {
-      if (missingUid) {
+      if (missingUid || uid === null) {
         skipped.noUid += 1;
         return;
       }
       skipped.invalid += 1;
-      if (uid !== null) {
-        invalid.add(uid);
-      }
+      invalid.add(uid);
     };
     try {
       if (event.hasProperty("rrule") || event.hasProperty("recurrence-id")) {

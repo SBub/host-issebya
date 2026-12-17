@@ -98,7 +98,7 @@ E2E: none yet.
 `yarn workspace guest-communication-agent eval` (the tenant agent's eval suite: real model, costs
 money) is never run by the test phase; only its offline smoke test runs inside `yarn turbo run test`.
 
-lefthook runs prettier, lint, typecheck and knip on every commit and `yarn turbo run test` on every
+lefthook runs prettier, lint, typecheck, knip and `yarn check:em-dash` on every commit and `yarn turbo run test` on every
 push. Never bypass it.
 
 ## Ports
@@ -136,7 +136,10 @@ push. Never bypass it.
 - Never kill a process this run did not start.
 - Never read, print or copy a secret into a tracked file; never fabricate an env value.
 - Never put project tests under `.claude/commands/e2e/` (a symlink into the shared toolkit).
-- No em-dashes in any file.
+- No em-dash (U+2014) in any file, specs and patch specs included; never write the character,
+  even inside a grep. Check with `yarn check:em-dash` (tracked files only, also run by lefthook
+  pre-commit and CI); never a recursive `grep -r` over directories, which also scans `.next/` and
+  `node_modules/`.
 
 ## Documentation
 

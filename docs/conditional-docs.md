@@ -309,3 +309,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing local database configuration
     - The local Supabase is this project's own Docker database (`project_id = "host-issebya"`, ports 54530 to 54539; never change them). It holds no real data: plans may run `yarn supabase start`, `yarn supabase db reset` and `yarn supabase test db` against it, as `.adw/project.md` Tests prescribes
     - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project
+
+- `scripts/check-no-em-dash.sh` (read the file header)
+  - Conditions:
+    - When a plan or spec needs to check the no-em-dash rule: run `yarn check:em-dash`, never a recursive grep
+    - When changing lefthook pre-commit or the CI `check` job

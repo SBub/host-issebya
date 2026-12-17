@@ -116,9 +116,10 @@ describe("hostIcalFeedFailingEmail", () => {
     consecutiveFailures: 9,
     degradedSince: null,
   };
+  const NOW = new Date("2026-12-16T12:00:00Z");
 
   it("goes to the owners, names the source and host and links to the unit", () => {
-    const email = hostIcalFeedFailingEmail(feedCtx, "https://app.test/");
+    const email = hostIcalFeedFailingEmail(feedCtx, "https://app.test/", NOW);
     expect(email.to).toEqual(["owner@test.local"]);
     expect(email.subject).toBe("A calendar for Unit <A> has not synced for 24 hours");
     expect(email.text).toContain("The Airbnb calendar (www.airbnb.com)");
@@ -130,7 +131,7 @@ describe("hostIcalFeedFailingEmail", () => {
   });
 
   it("never contains a feed URL, only the host", () => {
-    const email = hostIcalFeedFailingEmail(feedCtx, "https://app.test");
+    const email = hostIcalFeedFailingEmail(feedCtx, "https://app.test", NOW);
     for (const part of [email.subject, email.text, email.html]) {
       expect(part).not.toContain("https://www.airbnb.com");
       expect(part).not.toContain("/calendar/");
@@ -146,6 +147,7 @@ describe("hostIcalFeedFailingEmail", () => {
         degradedSince: "2026-12-15T08:30:00Z",
       },
       "https://app.test",
+      NOW,
     );
     expect(email.subject).toBe(
       "Some events in a calendar for Unit <A> could not be read for 24 hours",
@@ -164,12 +166,62 @@ describe("hostIcalFeedFailingEmail", () => {
     }
   });
 
-  it("keeps the failing wording for a failing feed that is also degraded", () => {
+  it("keeps the failing wording for a failing feed degraded for less than 24 hours", () => {
     const email = hostIcalFeedFailingEmail(
-      { ...feedCtx, degradedSince: "2026-12-15T08:30:00Z" },
+      { ...feedCtx, degradedSince: "2026-12-16T08:00:00Z" },
       "https://app.test",
+      NOW,
     );
     expect(email.subject).toBe("A calendar for Unit <A> has not synced for 24 hours");
     expect(email.text).toContain("since 2026-12-14 10:00 UTC");
+  });
+
+  it("uses the degraded wording when a fetch fails on a feed degraded for 24 hours", () => {
+    const email = hostIcalFeedFailingEmail(
+      {
+        ...feedCtx,
+        consecutiveFailures: 1,
+        failingSince: "2026-12-16T11:50:00Z",
+        degradedSince: "2026-12-15T08:30:00Z",
+      },
+      "https://app.test",
+      NOW,
+    );
+    expect(email.subject).toBe(
+      "Some events in a calendar for Unit <A> could not be read for 24 hours",
+    );
+    expect(email.text).toContain("could not be read since 2026-12-15 08:30 UTC");
+    expect(email.text).not.toContain("has not synced");
+    expect(email.text).not.toContain("2026-12-16 11:50");
+  });
+
+  it("says the external calendar for a feed from Other", () => {
+    const failing = hostIcalFeedFailingEmail(
+      { ...feedCtx, source: "other" },
+      "https://app.test",
+      NOW,
+    );
+    expect(failing.text).toContain("The external calendar (www.airbnb.com)");
+    expect(failing.text).not.toContain("an external");
+
+    const degraded = hostIcalFeedFailingEmail(
+      {
+        ...feedCtx,
+        source: "other",
+        consecutiveFailures: 0,
+        degradedSince: "2026-12-15T08:30:00Z",
+      },
+      "https://app.test",
+      NOW,
+    );
+    expect(degraded.text).toContain("Some events in the external calendar");
+    expect(degraded.text).not.toContain("an external");
+
+    const unknown = hostIcalFeedFailingEmail(
+      { ...feedCtx, source: "ics" },
+      "https://app.test",
+      NOW,
+    );
+    expect(unknown.text).toContain("The external calendar");
   });
 });

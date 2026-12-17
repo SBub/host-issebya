@@ -25,11 +25,7 @@ jobs:
 
       # Profile rule: no em-dashes in any file.
       - name: No em-dashes
-        run: |
-          if LC_ALL=C git grep -n $'\xe2\x80\x94' -- .; then
-            echo "Em-dash found in the files above; replace each with a hyphen."
-            exit 1
-          fi
+        run: yarn check:em-dash
 
       - name: Lint (ESLint)
         run: yarn turbo run lint

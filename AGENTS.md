@@ -26,7 +26,7 @@ tables, deploy steps) to `AGENTS.md` or `CLAUDE.md`. That belongs in
   corepack), never npm or npx.
 - Conventional-commit messages. No `Co-Authored-By` trailer.
 - lefthook runs on every commit (format, lint, typecheck, knip on staged
-  files) and every push (tests). Hooks install automatically via
+  files, and the tracked-files em-dash check) and every push (tests). Hooks install automatically via
   `postinstall` on `yarn install`, no manual step.
 - Workspaces live under `apps/*` and `packages/*`, orchestrated by Turborepo.
 

@@ -64,15 +64,21 @@ and by `sync_blocked_dates` or `record_ical_fetch_failure` once the feed has bee
 hours (see `supabase/app_docs/ical-import-schema.md`). Its context reader is
 `outbox_ical_feed_failing_email(ical_feed_id)` (service role), which since issue #155 also returns
 `degraded_since`, read into the context as `degradedSince`. `hostIcalFeedFailingEmail`
-(`src/outbox/emails.ts`) picks the wording:
+(`src/outbox/emails.ts`, optional third parameter `now`, default `new Date()`) picks the wording:
 
-- Degraded (`consecutiveFailures` is 0 and `degradedSince` is set): subject
+- Degraded (`degradedSince` is set and either at least 24 hours before `now` or
+  `consecutiveFailures` is 0): subject
   `Some events in a calendar for <unit> could not be read for 24 hours`, intro
   `Some events in the <label> calendar<host> linked to <unit> could not be read since <since> UTC. Guests are told the host will confirm dates until this is fixed.`
   with `<since>` taken from `degradedSince`.
 - Otherwise (failing): subject `A calendar for <unit> has not synced for 24 hours`, intro
   `The <label> calendar<host> linked to <unit> has not synced since <since> UTC. Its blocked dates stay as they were at the last successful sync.`
   with `<since>` taken from `failingSince`.
+
+A degraded feed whose latest fetch failed minutes after a success still gets the degraded wording
+once it has been degraded for 24 hours, since "has not synced for 24 hours" would be false. The
+`<label>` of source `other` (and of an unknown source) is `external`, so the text reads "the
+external calendar".
 
 Both add the last error, the advice to check or re-link the calendar and a link to the unit.
 
