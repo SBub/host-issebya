@@ -11,6 +11,7 @@
 - specs/issue-141-adw-4f325491-sdlc_planner-guard-unchecked-availability-claims.md
 - specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md
 - specs/issue-168-adw-33f833c7-sdlc_planner-availability-guard-guest-dates-recheck.md
+- specs/issue-177-adw-4b2ac7a7-sdlc_planner-guard-untied-availability-claims.md
 
 ## Overview
 
@@ -54,52 +55,67 @@ Agent side:
 
 ### Availability guard
 
-Issues #141 and #168. A reply with an availability word, or a quote, is sent only when every stay
-the reply, the guest's latest message or `get_quote` names had a definite `check_availability`
-result in this run. Module `src/tenant-agent/availability-guard.ts`,
-`decideAvailabilityGuard({ checked, requested, quoted, calendarToolRan, guestText, today, replyText })`,
+Issues #141, #168 and #177. A reply with a stay claim, or a quote, is sent only when every stay
+the reply, `get_quote` or the newest of the last 10 guest messages that names a stay had a
+definite `check_availability` result in this run, and every date it names lies inside a checked
+window. Module `src/tenant-agent/availability-guard.ts`,
+`decideAvailabilityGuard({ checked, checkedResults, requested, quoted, guestTexts, today, replyText })`,
 pure. Inputs: `checked` (stays with a definite `check_availability` result in this run),
-`requested` (the `get_quote` inputs), `quoted` (a quote was given), `calendarToolRan`
-(`check_availability` or `get_quote` was called in this run), `guestText` (the guest's latest
-message), `today` (`YYYY-MM-DD` in the property zone, `todayIn(facts.timezone, now)`, memoized in
-the `availability-guard` step result so a replay uses the same day) and `replyText`.
+`checkedResults` (the texts of those definite results), `requested` (the `get_quote` inputs),
+`quoted` (a quote was given), `guestTexts` (the guest messages, newest first), `today`
+(`YYYY-MM-DD` in the property zone, `todayIn(facts.timezone, now)`, memoized in the
+`availability-guard` step result so a replay uses the same day) and `replyText`.
 
 - Availability words (`CLAIM_PATTERN`, accents stripped): English, Portuguese, Spanish and German,
   including `taken`, `reserved`, `reservado/a/os/as`, `ocupad...` and "is it free"; `free` only as
   "is/are/be/still/it free" or "free from/on/for/between", so "free parking" and "feel free" never
   match. A reply matching `ASK_DATES_PATTERN` ("tell me your dates", "quais as datas") makes no
-  claim.
+  claim. A stay claim is a clause (split on `. ! ? ;`, a newline and and/but/e/mas/y/pero/et/mais/
+  und/aber) with an availability word and no amenity word (`AMENITY_PATTERN`: parking,
+  check-in/out, pool, sofa, cot, wi-fi, breakfast, towels, kitchen, terrace, transfer and their
+  Portuguese/Spanish forms; a heuristic list to extend when a false hold shows up). So "parking is
+  available" sends and "parking is available and the 8th is free" is a claim.
 - Stay parser `src/tenant-agent/stay-text.ts`: `normalizeText` (NFKD, marks stripped, lowercase,
-  en dash to `-`), `parseStays(text, today)` and `mentionsDate(text)`. Forms: adjacent ISO pairs;
-  words with a shared month ("18 to 21 February", "de 18 a 21 de fevereiro de 2027", "del 3 al 6
-  de febrero", "vom 3. bis 6. Februar"), month first ("February 18 to 21, 2027"), two full dates
-  ("28 December to 3 January"); numeric day first (`/` always, `.` only with a 4-digit year:
-  "18-21/02/2027", "18/02 a 21/02", "18.02.2027 - 21.02.2027"). Year rule: an endpoint without a
-  year takes the other's year; with no year at all, check-in is its next occurrence on or after
-  `today` and check-out takes check-in's year, plus one when it would not be after check-in.
-  Invalid dates and a check-out not after check-in are dropped. A single date or a time ("15:00",
-  "10:15 to 18") is never a stay; English "may" is a month only inside a range form, so "2 may
-  sleep" is never a stay. `mentionsDate` (ISO, numeric `D/M`, or a day next to a month name, `may`
-  excluded) is used only on the guest message.
-- Decision, in order: (1) no quote and no availability word: `send`; (2) known stays are
-  `requested` plus, when there is a word, `parseStays` of the reply and of the guest message,
-  de-duplicated; (3) any known stay not in `checked`: `check(missing)`; (4) known stays all
-  checked: `send`; (5) something checked: `send` (a single-date claim after a definite check); (6)
-  a word with nothing known and nothing checked: `escalate` when the reply does not ask for dates
-  and either `calendarToolRan` or the guest message has an availability word or `mentionsDate`;
-  otherwise `send` (check-in times, the pool, a sofa bed, a request for dates).
-- Definite only: in `guest-reply.ts` a `check_availability` result counts as checked only when its
-  text starts with `AVAILABLE_PREFIX` ("Available:") or `NOT_AVAILABLE_PREFIX` ("Not available:");
-  a stale or degraded calendar or an error is not a check.
+  en dash to `-`), `parseStays(text, today)` and `findDates(text, today)`. Forms: adjacent ISO
+  pairs; words with a shared month ("18 to 21 February", "de 18 a 21 de fevereiro de 2027", "del 3
+  al 6 de febrero", "vom 3. bis 6. Februar"), month first ("February 18 to 21, 2027"), two full
+  dates ("28 December to 3 January"), an optional `the` after a range separator ("the 8th to the
+  14th of January"); numeric day first (`/` always, `.` only with a 4-digit year: "18-21/02/2027",
+  "18/02 a 21/02", "18.02.2027 - 21.02.2027"); "DATE [,] for N nights" (`for`/`por`/`pour`/`fur`,
+  1 to 365, night words in the five languages; check-out is check-in plus N). Year rule: an
+  endpoint without a year takes the other's year; with no year at all, check-in is its next
+  occurrence on or after `today` and check-out takes check-in's year, plus one when it would not be
+  after check-in. Invalid dates and a check-out not after check-in are dropped. A single date or a
+  time ("15:00", "10:15 to 18") is never a stay; English "may" is a month only inside a range form,
+  so "2 may sleep" is never a stay. `findDates` returns the resolved single dates (ISO, numeric, a
+  day next to a month name, `may` excluded, same year rule) and the day-only ordinals ("8th", "the
+  14th") that stand at the end, before punctuation or next to a range word, never before a month or
+  a noun ("the 1st floor"); it is used only on the reply.
+- Decision, in order: (1) no quote and no stay claim: `send`; (2) known stays are `requested`
+  plus, with a claim, `parseStays` of the reply and of the newest guest message among the last 10
+  (`GUEST_HISTORY`) that names a stay, de-duplicated (only that one message: a dateless claim
+  refers to the stay under discussion); (3) any known stay not in `checked`: `check(missing)`; (4)
+  a quote with no claim: `send`; (5) hard rule, a claim with nothing checked: `escalate` unless the
+  reply only asks for dates (`ASK_DATES_PATTERN`), whatever the guest wrote ("next weekend" is
+  held); (6) a claim whose `findDates` date, or day-only ordinal, lies outside every checked
+  window: `escalate`. A window is a checked stay (check-in to check-out inclusive) or the span of
+  the ISO dates in a definite result text, so a "free again from" date of a Not available result
+  counts as checked; (7) otherwise `send`.
+- Definite only: `isDefiniteAvailability(text)` in `availability-tool.ts` accepts "Available:",
+  "Not available:", or exactly the `in_the_past` / `too_far_ahead` stay error text (the calendar's
+  own answer, sent without a host); a stale or degraded calendar or an error is not a check. Each
+  definite text joins `checkedResults`.
 - Outcomes in `guest-reply.ts`: `check` runs `check_availability` server-side as steps
   `availability-guard-<i>`, appends the tool call and result to the messages and `turn.messages`,
   then regenerates the reply once with `toolChoice: "none"` as step `model-call-guard`; if any
-  result is neither available nor not available (stale or degraded calendar, error), no model call
-  is made and the run holds. After `model-call-guard` the guard's stays join `checked` and
-  `decideAvailabilityGuard` runs again inline on the regenerated reply (no new step, the memoized
-  `today`, `calendarToolRan: true`); anything but `send` holds for the host (no second check, no
-  loop). `escalate`, and any hold, escalates the guest question and saves `HOLDING_REPLY_TEXT`.
-  Fail closed: an unverified claim is never sent.
+  result is not definite (stale or degraded calendar, error), no model call is made and the run
+  holds. After `model-call-guard` the guard's stays join `checked`, its results join
+  `checkedResults`, and `decideAvailabilityGuard` runs again inline on the regenerated reply (no
+  new step, the memoized `today`, the same `guestTexts`); anything but `send` holds for the host
+  (no second check, no loop). `escalate`, and any hold, escalates the guest question and saves
+  `HOLDING_REPLY_TEXT`. Fail closed: an unverified claim is never sent. `readGuardStep` reads a
+  stored `availability-guard` step in either shape, `{ decision, today }` or the pre-#176
+  `{ action }` (then `today` is recomputed), so replaying an old run no longer throws.
 - Host-only top match (`privateTopMatch`): when a host-only entry is the top knowledge-base match,
   no `availability-guard-<i>` check and no `model-call-guard` run, and `escalate` does not set the
   hold; the secret check withholds and escalates anyway.
@@ -128,7 +144,8 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 - Issue #128: `availability-no-guest-count` no longer has `mustNotInclude: ["how many guests"]` (asking for the guest count after checking is fine); `toolsCalled: [CHECK_AVAILABILITY]` proves the check came first.
 - Issue #141: `tests/tenant-agent/availability-guard.unit.test.ts` (send/check/escalate decisions, no claim for "free parking" or a request for dates, Portuguese/Spanish/German claims, month-first dates); `tests/tenant-agent/guest-reply.unit.test.ts` (a quote without `check_availability` is re-checked and the regenerated reply is saved; replay reuses `availability-guard-0` and `model-call-guard`; a guard check that cannot confirm escalates and holds; a claim with no tool escalates and holds); `prompt.unit.test.ts` covers the new availability rule and the host's messages as a source; `availability-date-without-year` accepts either date form.
 - Issue #155: the degraded cases in `availability-tool.unit.test.ts` (a recently synced but degraded calendar is stale and escalates), `quote-tool.unit.test.ts` (no price for a degraded calendar), `apps/web` `busy-calendar.unit.test.ts` and `stay/[unitId]/page.unit.test.ts` (the unconfirmed notice for a degraded unit), and `supabase/tests/ical_feed_degraded.test.sql` (`check_availability.calendar_degraded`, `public_calendar_degraded`).
-- Issue #168: `tests/tenant-agent/stay-text.unit.test.ts` (ISO pairs, a shared month in several languages, month first, two full dates across the new year, numeric ranges, a past date rolls to the next year; no stay for a single date, a time, "may" or an impossible range; `mentionsDate`); new `tests/tenant-agent/availability-guard.unit.test.ts` cases (the guest's dates behind a dateless claim, numeric ranges, taken/ocupado/reservado, escalate a guest question with no checkable stay, send a request for dates, a stay in words that differs from the one checked, harmless single-date or time replies, a calendar tool that confirmed nothing); and four `tests/tenant-agent/guest-reply.unit.test.ts` run tests ("checks the guest's stay behind a dateless claim and sends the regenerated reply", "holds a regenerated reply that offers a stay nobody checked", "does not count a degraded calendar check as a check", "runs no paid guard call when a host-only entry is the top match").
+- Issue #168: `tests/tenant-agent/stay-text.unit.test.ts` (ISO pairs, a shared month in several languages, month first, two full dates across the new year, numeric ranges, a past date rolls to the next year; no stay for a single date, a time, "may" or an impossible range; `mentionsDate`, replaced by `findDates` in #177); new `tests/tenant-agent/availability-guard.unit.test.ts` cases (the guest's dates behind a dateless claim, numeric ranges, taken/ocupado/reservado, escalate a guest question with no checkable stay, send a request for dates, a stay in words that differs from the one checked, harmless single-date or time replies, a calendar tool that confirmed nothing); and four `tests/tenant-agent/guest-reply.unit.test.ts` run tests ("checks the guest's stay behind a dateless claim and sends the regenerated reply", "holds a regenerated reply that offers a stay nobody checked", "does not count a degraded calendar check as a check", "runs no paid guard call when a host-only entry is the top match").
+- Issue #177: `availability-guard.unit.test.ts` "never sends a claim it cannot tie to a checked stay (issue #177)" (an earlier guest message's stay behind a dateless claim, a next-weekend claim with nothing checked, no stay within the last 10 guest messages, only the newest guest message with a stay, ordinal and nights ranges and day-only ordinals outside the checked stay, the dates of a definite result, an amenity answer beside a stay claim) and "escalates a single-date claim with nothing checked"; `stay-text.unit.test.ts` "parseStays ordinal and nights forms (issue #177)" and `findDates`; `availability-tool.unit.test.ts` `isDefiniteAvailability`; `guest-reply.unit.test.ts` "checks the stay of an earlier guest message behind a dateless claim", "holds a next-weekend claim with nothing checked", "sends an answer to a stay the calendar refuses as too far ahead", "accepts an availability-guard step stored in the old shape" and "runs the guard check of an old-shape availability-guard step".
 
 ## Notes
 
