@@ -6,6 +6,7 @@
 [`specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md`](../../../specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md)
 [`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 [`specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md`](../../../specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md)
+[`specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md`](../../../specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md)
 
 ## Overview
 
@@ -123,6 +124,9 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   leaves that run's `grounded` null, not failed.
   Embedding calls include the guest-query embeddings and the KB-entry embeddings the fixture store
   makes (each entry visible to the case's unit once per searching case run).
+  The usage line gives the embedding calls and, in brackets, the paid ones (calls with input
+  tokens above 0); disk-cache hits, shared in-flight waiters and offline keyword embeddings are
+  not paid.
 - The full report, with every reply and tool call, is written as JSON to `evals/results/`
   (gitignored).
 
@@ -144,13 +148,14 @@ unit facts, the search results, the host's messages and the reply, and returns `
 ## Cost
 
 The run that wrote the baseline: model `deepseek/deepseek-v4-pro`, judge `openai/gpt-4.1-mini`,
-real embeddings, repeat 3 (132 case runs): 274 model calls, 536 embedding calls, 84 judge calls
+real embeddings, repeat 3 (132 case runs): 274 model calls, 536 embedding calls (this run predates the paid count), 84 judge calls
 (0 errors), 287,141 input and 29,995 output tokens, about USD 0.17. Count on about USD 0.15 to
 0.20 per full repeat-3 run.
 
-KB-entry embeddings are included in the embedding-call count and the cost. On a cold cache those
-calls are paid and show in the cost; on a warm cache (`evals/.cache/embeddings/`) they count as
-calls at $0.
+KB-entry embeddings are recorded once per searching case run, so the embedding-call count
+grows with `--repeat`. The paid count is what costs money: a cold cache pays once per distinct
+text and concurrent case runs share one in-flight request, while a warm cache
+(`evals/.cache/embeddings/`) pays nothing.
 
 ## Known gap
 

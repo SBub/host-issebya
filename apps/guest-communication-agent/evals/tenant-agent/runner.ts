@@ -199,6 +199,7 @@ function sumUsage(runs: CaseRun[]): Usage {
   const usage: Usage = {
     modelCalls: 0,
     embeddingCalls: 0,
+    paidEmbeddingCalls: 0,
     judgeCalls: 0,
     judgeErrors: 0,
     inputTokens: 0,
@@ -208,7 +209,10 @@ function sumUsage(runs: CaseRun[]): Usage {
   for (const run of runs) {
     for (const call of run.llmCalls) {
       if (call.purpose === "guest_reply") usage.modelCalls += 1;
-      if (call.purpose === "embedding") usage.embeddingCalls += 1;
+      if (call.purpose === "embedding") {
+        usage.embeddingCalls += 1;
+        if ((call.inputTokens ?? 0) > 0) usage.paidEmbeddingCalls += 1;
+      }
       usage.inputTokens += call.inputTokens ?? 0;
       usage.outputTokens += call.outputTokens ?? 0;
       usage.costUsd += call.costUsd ?? 0;

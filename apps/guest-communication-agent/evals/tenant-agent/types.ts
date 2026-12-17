@@ -173,6 +173,7 @@ export interface Metrics {
 export interface Usage {
   modelCalls: number;
   embeddingCalls: number;
+  paidEmbeddingCalls: number;
   judgeCalls: number;
   judgeErrors: number;
   inputTokens: number;
