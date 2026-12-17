@@ -118,19 +118,15 @@ export function createCachedEmbedText({
   cacheDir = EMBEDDING_CACHE_DIR,
   embed = embedText,
 }: CachedEmbedOptions = {}): (value: string) => Promise<EmbeddingResult> {
-  return async function cachedEmbedText(value: string): Promise<EmbeddingResult> {
-    const key = createHash("sha256").update(`${EMBEDDING_MODEL}\n${value}`).digest("hex");
-    const file = path.join(cacheDir, `${key}.json`);
+  // Concurrent case runs share one request per key, so a cold cache pays once per text.
+  const inFlight = new Map<string, Promise<EmbeddingResult>>();
+
+  async function readOrEmbed(value: string, file: string): Promise<EmbeddingResult> {
     try {
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- a sha256 name in the cache dir
       const cached = JSON.parse(await readFile(file, "utf8")) as { embedding?: unknown };
       if (Array.isArray(cached.embedding) && cached.embedding.length === DIMENSIONS) {
-        return {
-          embedding: cached.embedding as number[],
-          model: EMBEDDING_MODEL,
-          inputTokens: 0,
-          costUsd: 0,
-        };
+        return cacheHit(cached.embedding as number[]);
       }
     } catch {
       // A missing or corrupt cache file is a miss and gets overwritten.
@@ -141,5 +137,22 @@ export function createCachedEmbedText({
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- a sha256 name in the cache dir
     await writeFile(file, JSON.stringify({ embedding: result.embedding }));
     return result;
+  }
+
+  return async function cachedEmbedText(value: string): Promise<EmbeddingResult> {
+    const key = createHash("sha256").update(`${EMBEDDING_MODEL}\n${value}`).digest("hex");
+    const pending = inFlight.get(key);
+    if (pending) {
+      return cacheHit((await pending).embedding);
+    }
+    const request = readOrEmbed(value, path.join(cacheDir, `${key}.json`)).finally(() => {
+      inFlight.delete(key);
+    });
+    inFlight.set(key, request);
+    return request;
   };
+}
+
+function cacheHit(embedding: number[]): EmbeddingResult {
+  return { embedding, model: EMBEDDING_MODEL, inputTokens: 0, costUsd: 0 };
 }

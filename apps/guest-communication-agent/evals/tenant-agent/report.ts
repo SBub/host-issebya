@@ -81,7 +81,7 @@ export function formatReport(report: Report, comparison?: Comparison): string {
   const runs = report.runs.length;
   const { usage } = report;
   const usageLines = [
-    `Usage: ${usage.modelCalls} model calls, ${usage.embeddingCalls} embedding calls, ` +
+    `Usage: ${usage.modelCalls} model calls, ${usage.embeddingCalls} embedding calls (${usage.paidEmbeddingCalls} paid), ` +
       `${usage.judgeCalls} judge calls (${usage.judgeErrors} errors), ${usage.inputTokens} input tokens, ` +
       `${usage.outputTokens} output tokens`,
     `Cost: ${usd(usage.costUsd)} total, ${usd(runs === 0 ? 0 : usage.costUsd / runs)} per case run`,

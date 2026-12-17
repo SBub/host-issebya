@@ -8,12 +8,14 @@
 -- end. A running local outbox worker may claim the queued warning; the assertions count rows by
 -- dedupe_key, not by status.
 
--- The dblink connection string, from the environment `supabase test db` gives pg_prove (PGHOST,
--- PGPORT, PGPASSWORD), defaulting to this project's local db container and the local-only
+-- The dblink connection string. dblink connects from inside the db container, so it never reads
+-- the client's PGHOST, PGPORT or PGPASSWORD (a host export such as PGHOST=127.0.0.1 PGPORT=54532
+-- would point it at the container itself). Override with DBLINK_HOST, DBLINK_PORT,
+-- DBLINK_PASSWORD; the defaults are this project's db container alias, 5432 and the local-only
 -- Supabase CLI password.
-\getenv dblink_host PGHOST
-\getenv dblink_port PGPORT
-\getenv dblink_password PGPASSWORD
+\getenv dblink_host DBLINK_HOST
+\getenv dblink_port DBLINK_PORT
+\getenv dblink_password DBLINK_PASSWORD
 \if :{?dblink_host} \else \set dblink_host supabase_db_host-issebya \endif
 \if :{?dblink_port} \else \set dblink_port 5432 \endif
 \if :{?dblink_password} \else \set dblink_password postgres \endif
