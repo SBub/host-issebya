@@ -95,6 +95,8 @@ export interface FakeState {
   llmCallError?: string;
   // Every rpc name in call order.
   calls?: string[];
+  // The content of the latest guest message; "What time is check-in?" by default.
+  guestText?: string;
   // The raw jsonb of check_availability and quote_stay; defaults below.
   availability?: unknown;
   quote?: unknown;
@@ -157,7 +159,11 @@ export function resolverFor(state: FakeState) {
         if ("reply_to_message_id" in f) return ok(state.answered ? [{ id: IDS.replyId }] : []);
         if (f.role === "guest") return ok([{ id: state.newestGuestMessageId }]);
         return ok([
-          { role: "guest", content: "What time is check-in?", created_at: "2026-12-14T12:00:00Z" },
+          {
+            role: "guest",
+            content: state.guestText ?? "What time is check-in?",
+            created_at: "2026-12-14T12:00:00Z",
+          },
           { role: "assistant", content: "Hello!", created_at: "2026-12-14T11:00:00Z" },
         ]);
       case "property_unit":

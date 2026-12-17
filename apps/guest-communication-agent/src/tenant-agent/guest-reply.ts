@@ -2,6 +2,7 @@ import type { Span } from "@opentelemetry/api";
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import type { GetStepTools } from "inngest";
 import { inngest } from "@/lib/inngest";
+import { todayIn } from "@/lib/local-date";
 import { startTraceRoot, steppedSpan } from "@/lib/tracing";
 import {
   type AgentStore,
@@ -72,6 +73,12 @@ interface SecretCheckResult {
   privateEntry: boolean;
   unitIds: string[];
   entryIds: string[];
+}
+
+interface GuardStepResult {
+  decision: GuardDecision;
+  // The property's date the decision used, memoized so a replay re-checks with the same day.
+  today: string;
 }
 
 type StepTools = GetStepTools<typeof inngest>;
@@ -194,6 +201,7 @@ export async function runGuestReply({
   const checkedStays: StayDates[] = [];
   const requestedStays: StayDates[] = [];
   let quoted = false;
+  let calendarToolRan = false;
 
   async function runTool(
     call: GeneratedReply["toolCalls"][number],
@@ -223,8 +231,10 @@ export async function runGuestReply({
         now: deps.now(),
         deps: { store: deps.store },
       });
+      calendarToolRan = true;
       const stay = stayDatesSchema.safeParse(call.input);
-      if (stay.success) {
+      const definite = text.startsWith(AVAILABLE_PREFIX) || text.startsWith(NOT_AVAILABLE_PREFIX);
+      if (stay.success && definite) {
         checkedStays.push(stay.data);
       }
       return text;
@@ -239,6 +249,7 @@ export async function runGuestReply({
         now: deps.now(),
         deps: { store: deps.store },
       });
+      calendarToolRan = true;
       const stay = stayDatesSchema.safeParse(call.input);
       if (stay.success) {
         requestedStays.push(stay.data);
@@ -338,15 +349,21 @@ export async function runGuestReply({
   // Must run before secret-check and save-reply, which act on the reply actually sent. Its
   // check_availability calls are server-side, not tool calls of the model.
   const loopReply = last.text;
-  async function decideGuard(span: Span): Promise<GuardDecision> {
+  const latestGuestText =
+    context.messages.filter((row) => row.role === "guest").at(-1)?.content ?? "";
+  async function decideGuard(span: Span): Promise<GuardStepResult> {
+    const today = todayIn(context.facts.timezone, deps.now());
     const decision = decideAvailabilityGuard({
       checked: checkedStays,
       requested: requestedStays,
       quoted,
+      calendarToolRan,
+      guestText: latestGuestText,
+      today,
       replyText: loopReply,
     });
     span.setAttribute("gca.availability_guard", decision.action);
-    return decision;
+    return { decision, today };
   }
   const guard = await steppedSpan(
     step,
@@ -356,12 +373,13 @@ export async function runGuestReply({
     attributes,
     decideGuard,
   );
-  let holdForHost = guard.action === "escalate";
-  if (guard.action === "check") {
+  // A host-only top match withholds and escalates in secret-check anyway: no paid guard call.
+  let holdForHost = guard.decision.action === "escalate" && !privateTopMatch;
+  if (guard.decision.action === "check" && !privateTopMatch) {
     const callParts: ToolCallPart[] = [];
     const resultParts: ToolResultPart[] = [];
     const values: string[] = [];
-    for (const [index, stay] of guard.stays.entries()) {
+    for (const [index, stay] of guard.decision.stays.entries()) {
       const toolCallId = `availability-guard-${index}`;
       const value = await runCheckAvailability({
         input: stay,
@@ -395,6 +413,20 @@ export async function runGuestReply({
         throw new Error("[tenant-agent] the guard's model call returned no text");
       }
       last = regenerated;
+      checkedStays.push(...guard.decision.stays);
+      // Pure and built from memoized values only, so a replay decides the same way without a step.
+      const recheck = decideAvailabilityGuard({
+        checked: checkedStays,
+        requested: requestedStays,
+        quoted,
+        calendarToolRan: true,
+        guestText: latestGuestText,
+        today: guard.today,
+        replyText: regenerated.text,
+      });
+      if (recheck.action !== "send") {
+        holdForHost = true;
+      }
     } else {
       holdForHost = true;
     }
@@ -449,11 +481,7 @@ export async function runGuestReply({
     });
   }
   const guestQuestion =
-    context.messages
-      .filter((row) => row.role === "guest")
-      .at(-1)
-      ?.content.trim()
-      .slice(0, MAX_QUESTION_LENGTH) || DEFAULT_WITHHELD_QUESTION;
+    latestGuestText.trim().slice(0, MAX_QUESTION_LENGTH) || DEFAULT_WITHHELD_QUESTION;
 
   // Both writes are idempotent per guest message, so a retry or an escalation the model already
   // made in this turn is reused.

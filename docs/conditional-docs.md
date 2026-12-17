@@ -237,7 +237,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `check_availability`, `quote_stay`, `public_busy_days` or the busy-range merge in SQL, including adding `booking` rows (M4) or seasonal prices (M3.3)
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
     - When changing `private.unit_busy_rows`, `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
-    - When changing the availability guard (`availability-guard.ts`) or which replies need a `check_availability` call
+    - When changing the availability guard (`availability-guard.ts`, the stay parser `stay-text.ts`) or which replies need a `check_availability` call
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`
   - Conditions:

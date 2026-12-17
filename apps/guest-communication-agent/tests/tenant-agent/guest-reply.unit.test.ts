@@ -684,6 +684,7 @@ describe("availability and quote tools", () => {
   });
 
   it("escalates and holds an availability claim made without any calendar tool", async () => {
+    h = harness({ ...happyState(), guestText: "Is it free on 3 February?" });
     h.generateReply.mockResolvedValueOnce({
       ...modelReply,
       text: "Yes, the room is free on 3 February.",
@@ -695,7 +696,81 @@ describe("availability and quote tools", () => {
     expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
     expect(h.checkAvailability).not.toHaveBeenCalled();
     expect(h.generateReply).toHaveBeenCalledTimes(1);
-    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "What time is check-in?");
+    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Is it free on 3 February?");
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_REPLY_TEXT, expect.anything());
+  });
+
+  it("checks the guest's stay behind a dateless claim and sends the regenerated reply", async () => {
+    h = harness({ ...happyState(), guestText: "Is it free 3 to 6 February 2027?" });
+    h.generateReply
+      .mockResolvedValueOnce({ ...modelReply, text: "Yes, the room is available for those dates!" })
+      .mockResolvedValueOnce({ ...modelReply, text: "Yes, 3 to 6 February is free." });
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(memo.has("availability-guard-0")).toBe(true);
+    expect(memo.has("model-call-guard")).toBe(true);
+    expect(h.checkAvailability).toHaveBeenCalledWith(stay.checkIn, stay.checkOut);
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      "Yes, 3 to 6 February is free.",
+      expect.anything(),
+    );
+  });
+
+  it("holds a regenerated reply that offers a stay nobody checked", async () => {
+    h = harness({
+      ...happyState(),
+      availability: {
+        ...FRESH_AVAILABILITY,
+        available: false,
+        overlapping: [{ start_date: "2027-02-04", end_date: "2027-02-05" }],
+      },
+    });
+    h.generateReply
+      .mockResolvedValueOnce(
+        calendarReply(0, [
+          { toolCallId: "call-q", toolName: "get_quote", input: { ...stay, guests: 2 } },
+        ]),
+      )
+      .mockResolvedValueOnce({ ...modelReply, text: UNCHECKED_REPLY })
+      .mockResolvedValueOnce({
+        ...modelReply,
+        text: "Those dates are taken, but 2027-02-10 to 2027-02-13 is available.",
+      });
+    const { step } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(JSON.stringify(h.generateReply.mock.calls[2][1])).toContain("Not available:");
+    expect(h.checkAvailability).toHaveBeenCalledTimes(2);
+    expect(h.generateReply).toHaveBeenCalledTimes(3);
+    expect(h.escalate).toHaveBeenCalledTimes(1);
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_REPLY_TEXT, expect.anything());
+  });
+
+  it("does not count a degraded calendar check as a check", async () => {
+    h = harness({
+      ...happyState(),
+      availability: { ...FRESH_AVAILABILITY, calendar_degraded: true },
+    });
+    h.generateReply
+      .mockResolvedValueOnce(
+        calendarReply(0, [{ toolCallId: "call-a", toolName: "check_availability", input: stay }]),
+      )
+      .mockResolvedValueOnce({
+        ...modelReply,
+        text: "Yes, 2027-02-03 to 2027-02-06 is available.",
+      });
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(memo.get("availability-guard-0")).toContain("cannot be confirmed");
+    expect(memo.has("model-call-guard")).toBe(false);
+    expect(h.escalate).toHaveBeenCalledTimes(1);
     expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_REPLY_TEXT, expect.anything());
   });
 });
@@ -1094,6 +1169,28 @@ describe("the output check against other units' secrets", () => {
         unitIds: [],
         entryIds: [],
       });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("runs no paid guard call when a host-only entry is the top match", async () => {
+    h = harness({ ...secretState(), kbPrivateShared: [{ id: PRIVATE_SHARED_ID, rank: 1 }] });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "spare key code"))
+      .mockResolvedValueOnce({
+        ...modelReply,
+        text: "The room is available from 2027-02-03 to 2027-02-06.",
+      });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { step, memo } = memoizingStep();
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+      expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+      expect(memo.has("model-call-guard")).toBe(false);
+      expect(h.generateReply).toHaveBeenCalledTimes(2);
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.saveReply.mock.calls[0][1]).toBe(HOLDING_REPLY_TEXT);
     } finally {
       warn.mockRestore();
     }
