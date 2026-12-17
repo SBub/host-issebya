@@ -24,7 +24,8 @@
     "lint:fix": "turbo run lint:fix && prettier --write .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "knip": "knip"
+    "knip": "knip",
+    "check:em-dash": "bash scripts/check-no-em-dash.sh"
   },
   "devDependencies": {
     "eslint": "^9",

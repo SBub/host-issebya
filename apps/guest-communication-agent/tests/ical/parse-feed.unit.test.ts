@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import ICAL from "ical.js";
+import { describe, expect, it, vi } from "vitest";
 import { parseFeed } from "@/ical/parse-feed";
 import { addDays } from "@/lib/local-date";
 
@@ -276,6 +277,45 @@ describe("parseFeed", () => {
     expect(result.events).toEqual([]);
     expect(result.invalidUids).toEqual([]);
     expect(result.skipped).toEqual({ ...NONE, noUid: 2 });
+  });
+
+  it("counts an event that throws before its UID is read as noUid", () => {
+    const calendar = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:ok",
+      "DTSTART;VALUE=DATE:20270110",
+      "DTEND;VALUE=DATE:20270112",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:boom",
+      "DTSTART;VALUE=DATE:20270120",
+      "DTEND;VALUE=DATE:20270122",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const original = ICAL.Component.prototype.hasProperty;
+    const spy = vi.spyOn(ICAL.Component.prototype, "hasProperty").mockImplementation(function (
+      this: ICAL.Component,
+      name: string,
+    ) {
+      if (this.getFirstPropertyValue("uid") === "boom") {
+        throw new Error("unreadable event");
+      }
+      return original.call(this, name);
+    });
+    try {
+      const result = parseFeed(calendar, LISBON);
+      if (!result.ok) {
+        throw new Error("expected the calendar to parse");
+      }
+      expect(result.events.map((e) => e.uid)).toEqual(["ok"]);
+      expect(result.invalidUids).toEqual([]);
+      expect(result.skipped).toEqual({ ...NONE, noUid: 1 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("keeps the last of duplicate UIDs", () => {

@@ -119,22 +119,30 @@ const ICAL_SOURCE_LABELS: Record<string, string> = {
   airbnb: "Airbnb",
   booking: "Booking.com",
   vrbo: "VRBO",
-  other: "an external",
+  other: "external",
 };
 
-// The feed host, never the feed URL.
+const DAY_MS = 86_400_000;
+
 function utcMinute(iso: string): string {
   return new Date(iso).toISOString().slice(0, 16).replace("T", " ");
 }
 
+// The feed host, never the feed URL.
 export function hostIcalFeedFailingEmail(
   ctx: HostIcalFeedFailingContext,
   webAppUrl: string,
+  now: Date = new Date(),
 ): Email {
   const link = `${baseUrl(webAppUrl)}/dashboard/units/${ctx.unitId}`;
-  const label = ICAL_SOURCE_LABELS[ctx.source] ?? "an external";
+  const label = ICAL_SOURCE_LABELS[ctx.source] ?? "external";
   const host = ctx.feedHost ? ` (${ctx.feedHost})` : "";
-  const degraded = ctx.consecutiveFailures === 0 && ctx.degradedSince !== null;
+  // Degraded for 24 hours wins: a failed fetch on a degraded feed may follow a success minutes
+  // ago, so "has not synced for 24 hours" would be false (record_ical_fetch_failure queues for
+  // either reason).
+  const degradedFor24h =
+    ctx.degradedSince !== null && now.getTime() - Date.parse(ctx.degradedSince) >= DAY_MS;
+  const degraded = ctx.degradedSince !== null && (ctx.consecutiveFailures === 0 || degradedFor24h);
   const since = utcMinute(degraded && ctx.degradedSince ? ctx.degradedSince : ctx.failingSince);
   const intro = degraded
     ? `Some events in the ${label} calendar${host} linked to ${ctx.unitName} could not be read since ${since} UTC. Guests are told the host will confirm dates until this is fixed.`

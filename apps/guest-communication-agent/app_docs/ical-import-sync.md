@@ -105,7 +105,8 @@ a press and the scheduler never sync a feed twice for one due time (`events.ts` 
   warning and its `etag` and `content_hash` are cleared (issue #128). The sentence is "Some events
   in this calendar could not be read." unless UIDs are also kept, which keeps the sentence above.
   An event without a UID still has its dates read: an old one counts as `old`, so it never raises
-  the warning (issue #154); one whose dates cannot be read counts as `noUid`, never `invalid`.
+  the warning (issue #154); one whose dates cannot be read counts as `noUid`, never `invalid`. An event whose reading throws
+  before its UID is read also counts as `noUid`, so the feed is marked degraded.
 - An apply with kept UIDs or unreadable events also marks the feed degraded (`degraded_since`,
   issue #155). The agent then treats the unit's calendar as stale and hands over to the host
   (`calendar_degraded`), the guest page shows the unconfirmed notice, and the host page says
