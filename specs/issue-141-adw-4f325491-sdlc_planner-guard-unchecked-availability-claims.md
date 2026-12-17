@@ -338,19 +338,13 @@ otherwise set `holdForHost = true` and make no model call.
 - Run the Validation Commands below (typecheck, lint, prettier, knip, unit tests, build) and fix
   every failure without weakening a rule or a test.
 
-### 9. Regenerate the baseline (real model, costs about USD 0.5)
+### 9. Baseline regeneration: deferred to #145 (owner decision, 2026-12-17)
 
-- Needs `OPENROUTER_API_KEY` in `apps/guest-communication-agent/.env.development` (copied by
-  install). If it is missing, stop and report it; never invent it.
-- Run once: `yarn workspace guest-communication-agent eval --repeat 3 --check --update-baseline`.
-- It writes `evals/baseline.json` (unless judge errors exceed 10 percent) and a report under
-  `evals/results/` (gitignored, not committed). Record from its output: run timestamp, per-category
-  rates (`availability`, `host_answer`), the `--check` verdict against the old baseline, model and
-  judge calls, tokens and cost.
-- Read the new report's runs of the six cases from the issue. If any still fails, note the case,
-  the check and the reason (for example the model still skips `check_availability` and only the
-  guard's check backed the reply) in the doc; do not change case expectations to hide it.
-- Do not re-run to fish for a better number.
+- Do NOT run the paid eval here. The OpenRouter account ran out of credits, and the owner decided
+  that the baseline is regenerated exactly once, in issue #145, after #141, #149 and the needle
+  changes have all merged. `evals/baseline.json` is left unchanged by this issue.
+- The code guard and its unit tests are the acceptance for #141. The doc update that needs run
+  numbers is also deferred to #145.
 
 ### 10. Documentation
 
