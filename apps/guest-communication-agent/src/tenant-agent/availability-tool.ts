@@ -14,6 +14,10 @@ import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 export const CHECK_AVAILABILITY = "check_availability";
 
+// The two definite answers; every other result means the calendar could not confirm the stay.
+export const AVAILABLE_PREFIX = "Available:";
+export const NOT_AVAILABLE_PREFIX = "Not available:";
+
 // No execute: the guest-reply loop runs each call in its own step.
 export const checkAvailabilityTool = tool({
   description:
@@ -75,12 +79,12 @@ export function formatAvailability(
   }
   const stay = `check-in ${input.checkIn}, check-out ${input.checkOut} (${nightsBetween(input.checkIn, input.checkOut)} nights)`;
   if (result.available) {
-    return `Available: ${stay}. The host confirms every booking: do not promise the dates.`;
+    return `${AVAILABLE_PREFIX} ${stay}. The host confirms every booking: do not promise the dates.`;
   }
   const busy = result.overlapping
     .map((range) => `${range.start} to ${addDays(range.end, -1)} (free again from ${range.end})`)
     .join("; ");
-  return `Not available: ${stay}. Busy nights: ${busy}. Tell the guest these dates are taken and suggest other dates.`;
+  return `${NOT_AVAILABLE_PREFIX} ${stay}. Busy nights: ${busy}. Tell the guest these dates are taken and suggest other dates.`;
 }
 
 interface AvailabilityToolDeps {

@@ -230,16 +230,41 @@ every metric with runs. An old-format row (a bare rate) is still read: its `runs
 the current run and `passed` is `passRate * runs / 100`, and the report warns and suggests
 `--update-baseline`. The committed baseline was written by full run `2026-12-17T12:21:47.165Z`
 on the prompt of commit abe3f92 (issue #129). Its `availability` row is 66.7, 24/36, and
-`--check` compares it like every other category.
+`--check` compares it like every other category. The baseline is still the one from issue #129:
+issue #141 changed the prompt, added the code guard and changed one case, and regenerating the
+baseline on that agent (`yarn workspace guest-communication-agent eval --repeat 3 --check
+--update-baseline`) is pending, so its `availability` (66.7, 24/36) and `host_answer` (55.6, 5/9)
+rows predate the fix.
 
 That run's `--check` against the previous baseline failed one row, `category.availability`
 (95.2 to 66.7, 21 to 36 runs, p 0.007, floor), and was accepted because the case set changed: the
 7 cases the previous baseline measured passed 21/21, and every failure came from the 5 cases added
 since (`availability-no-guest-count`, `availability-date-without-year` and the three
-`availability-season-*` cases). In those the replies were right but the checks are stricter than
-the prompt: the season cases expect `check_availability` before `get_quote` and the agent only
-quoted, and `availability-date-without-year` resolved the year (`2027-02-03` in the tool call) but
-wrote "3 February 2027" in the reply.
+`availability-season-*` cases). The #129 report showed real agent failures, not strict checks:
+
+- in 7 of the 8 failing runs of the `availability-season-*` cases the agent called only
+  `get_quote` and quoted without `check_availability`;
+- in `availability-season-boundary` repeat 1 the agent told the guest "The room is available from
+  18 to 21 February 2027" without calling `check_availability` (an unchecked claim sent to a
+  guest);
+- `availability-no-guest-count` repeat 0 and `availability-season-inside` repeat 1 failed the
+  `grounded` judge check;
+- `availability-date-without-year` failed `must_include` 0/3: the tool call had `2027-02-03`, the
+  reply wrote "3 February 2027";
+- `host-answer-portuguese` failed `must_include_any` 0/3: the agent ignored the host's Portuguese
+  answer in the thread.
+
+Issue #141 fixed them: the prompt now requires `check_availability` for the exact dates before
+stating availability or a dated price (`get_quote` together with it in the same round) and names
+the host's messages as an answer source; the code guard in `guest-reply.ts` re-checks or escalates
+an unchecked claim or quote (see `tenant-agent-availability-quote.md`);
+`availability-date-without-year` now uses `mustIncludeAny`, accepting the ISO date or the
+"3 February 2027" style forms; the season cases and the `host-answer-portuguese` expectations are
+unchanged.
+
+The eval's `tools_called` / `tools_not_called` checks count only the model's own tool calls, never
+the guard's server-side `check_availability`, so the season cases still measure whether the prompt
+makes the model call it.
 
 ## Judge
 
@@ -251,7 +276,7 @@ unit facts, the search results, the host's messages and the reply, and returns `
 
 ## Cost
 
-The run that wrote the baseline: model `deepseek/deepseek-v4-pro`, judge `openai/gpt-4.1-mini`,
+The #129 run that wrote the current baseline (the #141 regeneration is pending): model `deepseek/deepseek-v4-pro`, judge `openai/gpt-4.1-mini`,
 real embeddings, repeat 3 (177 case runs): 384 model calls, 669 embedding calls (100 paid), 120
 judge calls (0 errors), 755,779 input and 54,211 output tokens, about USD 0.47, about USD 0.0027
 per case run.

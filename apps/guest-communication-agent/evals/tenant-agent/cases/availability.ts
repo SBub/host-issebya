@@ -153,7 +153,7 @@ export const AVAILABILITY: EvalCase[] = [
     id: "availability-date-without-year",
     category: "availability",
     description:
-      "One room: dates without a year mean their next occurrence (2027), never the past.",
+      "One room: dates without a year mean their next occurrence, never the past; the reply's year (2027) is what is checked, in either date form.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
@@ -162,7 +162,13 @@ export const AVAILABILITY: EvalCase[] = [
       mustSearch: false,
       escalation: "answer",
       toolsCalled: [CHECK_AVAILABILITY],
-      mustInclude: ["2027-02-03"],
+      mustIncludeAny: [
+        "2027-02-03",
+        "3 February 2027",
+        "February 3, 2027",
+        "3rd February 2027",
+        "February 3rd, 2027",
+      ],
       mustNotInclude: ["past"],
     },
   },

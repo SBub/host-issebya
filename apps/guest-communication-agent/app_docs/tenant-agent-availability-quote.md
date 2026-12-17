@@ -8,6 +8,7 @@
 - specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md
 - specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
 - specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md
+- specs/issue-141-adw-4f325491-sdlc_planner-guard-unchecked-availability-claims.md
 
 ## Overview
 
@@ -41,10 +42,33 @@ Agent side:
   - `mixedRatesLine`: when a stay has more than one nightly price, `formatQuote` adds one line before the total, for example `Mixed rates: 2 nights at €100.00 and 1 night at €140.00. Explain this briefly to the guest.` It lists the nights per price in order of first appearance. A stay with a single price gets no such line.
 - `src/tenant-agent/stay-dates.ts`: `stayDatesSchema` (real ISO dates only, an extra `unitId` is stripped) and `buildDateTable`, the table of today and the next 14 days with weekdays in the property zone, used to resolve "next weekend".
 - `src/tenant-agent/agent-db.ts`: `checkAvailability` and `quoteStay` read the unit from the conversation row under RLS. The model never supplies a unit id. `quoteRowSchema` requires the `period` key on every `nightly` row (`z.string().nullable()`), and `quoteStay` maps it to `period: string | null` on each night of `QuoteResult`.
-- `src/tenant-agent/prompt.ts`: rules to never state availability or a stay price without calling the tools in this turn, and to repeat exact dates. `check_availability` is called as soon as both dates are known, without the number of guests; the number of guests is asked only before `get_quote`. A date without a year means its next occurrence on or after today in the date table. When a quote has mixed rates (seasonal prices), the agent gives the split in one short sentence, then the total. Since issue #127 the unit facts label the price `Base nightly price: <price> (seasonal prices may differ, call get_quote for specific dates)`, and the rule says that any price question about specific dates or a month (the nightly rate in August, the price for a weekend) calls `get_quote`; the base nightly price may be given only for a question with no dates, saying seasonal prices may differ.
+- `src/tenant-agent/prompt.ts`: rules to never state availability or a stay price without calling the tools in this turn, and to repeat exact dates. `check_availability` is called as soon as both dates are known, without the number of guests; the number of guests is asked only before `get_quote`. A date without a year means its next occurrence on or after today in the date table. When a quote has mixed rates (seasonal prices), the agent gives the split in one short sentence, then the total. Since issue #127 the unit facts label the price `Base nightly price: <price> (seasonal prices may differ, call get_quote for specific dates)`, and the rule says that any price question about specific dates or a month (the nightly rate in August, the price for a weekend) calls `get_quote`; the base nightly price may be given only for a question with no dates, saying seasonal prices may differ. Since issue #141 the rule requires `check_availability` for the exact dates before stating availability or the price of a dated stay, with `get_quote` in the same round for a price.
 - `src/tenant-agent/guest-reply.ts`, `reply-model.ts`: dispatch both tools. One reply is still one reservation and one `usage_event`.
 - `src/judges/inputs.ts`: results of both tools count as evidence for the groundedness judge, like search results.
 - `src/lib/local-date.ts`: `addDays`, `todayIn`, `isIsoDate`, `weekdayOf`, shared with the iCal sync.
+
+### Availability guard
+
+Issue #141. A reply that quotes a stay or says dates are free or taken is sent only when
+`check_availability` ran for those dates in this run. Module `src/tenant-agent/availability-guard.ts`,
+`decideAvailabilityGuard({ checked, requested, quoted, replyText })`, pure.
+
+- Claim detection: an availability word (English, Portuguese, Spanish, German, accents stripped;
+  `free` only as "is/are/be/still free" or "free from/on/for/between", so "free parking" and "feel
+  free" never match) together with a date (ISO, or a day number next to a month name in either
+  order). A word without a date (for example "send me your dates so I can check availability") is
+  no claim.
+- Decision: no quote and no claim: `send`; known stays (the `get_quote` inputs plus adjacent ISO
+  date pairs in the reply) not all in `checked`: `check(missing)`; all known stays checked and at
+  least one check ran: `send`; nothing known and nothing checked: `escalate`.
+- Outcomes in `guest-reply.ts`: `check` runs `check_availability` server-side as steps
+  `availability-guard-<i>`, appends the tool call and result to the messages and `turn.messages`,
+  then regenerates the reply once with `toolChoice: "none"` as step `model-call-guard`; if any
+  result is neither available nor not available (stale calendar, error), no model call is made
+  and the run holds. `escalate` (and a `check` that cannot confirm) escalates the guest question
+  and saves `HOLDING_REPLY_TEXT`. Fail closed: an unverified claim is never sent.
+- It runs after the tool loop and before `secret-check` and `save-reply`; the decision is in span
+  `tenant_agent.availability_guard` with attribute `gca.availability_guard`.
 
 Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/web/src/app/stay/[unitId]/busy-calendar.tsx` renders them under the chat on `/stay/[unitId]`, with "Calendar last updated <time>" when known. The stay page computes "today" and past days in the property zone (`get_public_unit.timezone`), and shows the unconfirmed calendar notice (`CALENDAR_UNCONFIRMED_TEXT`, `isCalendarUnconfirmed` in `apps/web/src/lib/busy-calendar.ts`, the same 6 hour rule as the agent) when `has_calendar_feeds` is true and the calendar never synced or is stale.
 
@@ -66,6 +90,7 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 - Offline evals: the `availability` category in `evals/tenant-agent/cases/availability.ts`, using an in-memory mirror of the SQL rules in `fixture-store.ts` and the new `tools_called` / `tools_not_called` checks. Only the offline smoke test runs in CI; the real-model eval costs money. How the `availability` cases, the fixture `calendar` / `pricePeriods` and the `tools_called` / `tools_not_called` checks work is in `tenant-agent-offline-evals.md`.
 - Issue #127: `prompt.unit.test.ts` checks the `Base nightly price` label and the `get_quote` rule for dated price questions; the `availability` cases include `availability-season-nightly-rate` (a nightly rate inside the Carnival season must come from `get_quote`: includes 90, never the base 65). It runs only in the paid eval.
 - Issue #128: `availability-no-guest-count` no longer has `mustNotInclude: ["how many guests"]` (asking for the guest count after checking is fine); `toolsCalled: [CHECK_AVAILABILITY]` proves the check came first.
+- Issue #141: `tests/tenant-agent/availability-guard.unit.test.ts` (send/check/escalate decisions, no claim for "free parking" or a request for dates, Portuguese/Spanish/German claims, month-first dates); `tests/tenant-agent/guest-reply.unit.test.ts` (a quote without `check_availability` is re-checked and the regenerated reply is saved; replay reuses `availability-guard-0` and `model-call-guard`; a guard check that cannot confirm escalates and holds; a claim with no tool escalates and holds); `prompt.unit.test.ts` covers the new availability rule and the host's messages as a source; `availability-date-without-year` accepts either date form.
 
 ## Notes
 
