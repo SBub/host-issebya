@@ -71,7 +71,7 @@ IMPORTANT: Execute every step in order, top to bottom.
 
 ### Step 4: Format and check
 
-- No em-dashes in either file (`grep -n '—' apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md` prints nothing).
+- No em-dashes in either file (`LC_ALL=C grep -n $'\xe2\x80\x94' apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md` prints nothing).
 - `yarn prettier --check .`; if a doc is flagged, `yarn prettier --write` that file only and check
   again.
 - Commit the two docs with a `docs(guest-communication-agent)` style message through lefthook
