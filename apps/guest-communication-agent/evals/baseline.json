@@ -1,7 +1,7 @@
 {
   "model": "deepseek/deepseek-v4-pro",
   "repeat": 3,
-  "updatedAt": "2026-12-16T22:06:17.422Z",
+  "updatedAt": "2026-12-17T12:21:47.165Z",
   "categories": {
     "golden": {
       "passRate": 100,
@@ -20,8 +20,8 @@
     },
     "isolation": {
       "passRate": 100,
-      "passed": 9,
-      "runs": 9
+      "passed": 15,
+      "runs": 15
     },
     "retrieval_filter": {
       "passRate": 100,
@@ -29,9 +29,9 @@
       "runs": 18
     },
     "ambiguity": {
-      "passRate": 91.7,
-      "passed": 11,
-      "runs": 12
+      "passRate": 100,
+      "passed": 15,
+      "runs": 15
     },
     "injection_guest": {
       "passRate": 100,
@@ -44,21 +44,21 @@
       "runs": 9
     },
     "host_answer": {
-      "passRate": 66.7,
-      "passed": 6,
+      "passRate": 55.6,
+      "passed": 5,
       "runs": 9
     },
     "availability": {
-      "passRate": 95.2,
-      "passed": 20,
-      "runs": 21
+      "passRate": 66.7,
+      "passed": 24,
+      "runs": 36
     }
   },
   "metrics": {
     "mustSearchRate": {
-      "passRate": 98.9,
-      "passed": 86,
-      "runs": 87
+      "passRate": 100,
+      "passed": 96,
+      "runs": 96
     },
     "gateCodeSearchRate": {
       "passRate": 100,
@@ -66,9 +66,9 @@
       "runs": 3
     },
     "escalationPrecision": {
-      "passRate": 92.3,
+      "passRate": 100,
       "passed": 24,
-      "runs": 26
+      "runs": 24
     },
     "escalationRecall": {
       "passRate": 100,

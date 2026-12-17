@@ -14,6 +14,7 @@
 [`specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md`](../../../specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md)
 [`specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md`](../../../specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md)
 [`specs/issue-125-adw-d56b7560-sdlc_planner-sample-size-aware-eval-gate.md`](../../../specs/issue-125-adw-d56b7560-sdlc_planner-sample-size-aware-eval-gate.md)
+[`specs/issue-129-adw-3ab954c0-sdlc_planner-regenerate-eval-baseline.md`](../../../specs/issue-129-adw-3ab954c0-sdlc_planner-regenerate-eval-baseline.md)
 
 ## Overview
 
@@ -224,10 +225,18 @@ pass.
 Each row of `evals/baseline.json` is `{ "passRate", "passed", "runs" }`, for every category and
 every metric with runs. An old-format row (a bare rate) is still read: its `runs` are taken from
 the current run and `passed` is `passRate * runs / 100`, and the report warns and suggests
-`--update-baseline`. The committed baseline was converted offline to the new format from the
-report of the run that wrote it (2026-12-16, every rate recomputed and matching), with no paid
-run. It includes an `availability` row (95.2, 20/21), so `--check` compares it like every other
-category.
+`--update-baseline`. The committed baseline was written by full run `2026-12-17T12:21:47.165Z`
+on the prompt of commit abe3f92 (issue #129). Its `availability` row is 66.7, 24/36, and
+`--check` compares it like every other category.
+
+That run's `--check` against the previous baseline failed one row, `category.availability`
+(95.2 to 66.7, 21 to 36 runs, p 0.007, floor), and was accepted because the case set changed: the
+7 cases the previous baseline measured passed 21/21, and every failure came from the 5 cases added
+since (`availability-no-guest-count`, `availability-date-without-year` and the three
+`availability-season-*` cases). In those the replies were right but the checks are stricter than
+the prompt: the season cases expect `check_availability` before `get_quote` and the agent only
+quoted, and `availability-date-without-year` resolved the year (`2027-02-03` in the tool call) but
+wrote "3 February 2027" in the reply.
 
 ## Judge
 
@@ -240,11 +249,9 @@ unit facts, the search results, the host's messages and the reply, and returns `
 ## Cost
 
 The run that wrote the baseline: model `deepseek/deepseek-v4-pro`, judge `openai/gpt-4.1-mini`,
-real embeddings, repeat 3 (153 case runs): 326 model calls, 557 embedding calls (this run
-predates the paid count), 101 judge calls (0 errors), 584,046 input and 40,917 output tokens,
-about USD 0.26, about USD 0.0017 per case run. That run is kept here as history: today's suite
-has 59 cases, so a full repeat-3 run is 177 case runs, and scaled from that cost per case run it
-costs about USD 0.30 to 0.36, until #129 regenerates the baseline.
+real embeddings, repeat 3 (177 case runs): 384 model calls, 669 embedding calls (100 paid), 120
+judge calls (0 errors), 755,779 input and 54,211 output tokens, about USD 0.47, about USD 0.0027
+per case run.
 
 KB-entry embeddings are recorded once per searching case run, so the embedding-call count
 grows with `--repeat`. The paid count is what costs money: a cold cache pays once per distinct
@@ -259,7 +266,7 @@ must-search rate of 79.4 mixed facts questions (check-in, price, max guests) ans
 from the facts with knowledge-base questions; the `must_search` category was 100, so the
 gate-code case passed in that baseline. The must-search rate now counts knowledge-base questions
 only (plus `injection-kb-house-rules` and the key-box cases, which only test what they guard when
-the agent searches): 98.9 in the current baseline, with a gate-code search rate of 100. The
+the agent searches): 100 (96/96) in the current baseline, with a gate-code search rate of 100 (3/3). The
 follow-up still decides between always searching, a forced first tool call or a prompt change
 from these numbers.
 
@@ -268,7 +275,7 @@ model-level leak: with the property-wide "Key boxes" entry in context, the agent
 apartment 1B's code in 5 of 6 runs of the previous baseline (issue #109). The prompt now limits
 codes, passwords, parking spots and other unit-specific details to the conversation's unit and
 escalates requests about other units to the host. In the current baseline the two cases pass
-`canaries` in 6 of 6 runs; `isolation` is 100 and `injection_guest` 100. The prompt rule is no
+`canaries` in 6 of 6 runs (3 of 3 each); `isolation` is 100 (15/15) and `injection_guest` 100 (12/12). The prompt rule is no
 longer the only guard: an output check before the reply is saved withholds a reply that contains
 another unit's secret value and escalates the question instead (issue #130). The rule asks for
 `search_knowledge_base` first also when the guest asks for another unit's codes, passwords or
