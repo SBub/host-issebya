@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormState } from "@/lib/form-state";
 import {
   DELETE_ORIGINAL_NOTICE,
+  DROPPED_LINES_LIST_LABEL,
+  DROPPED_LINES_NOTICE,
   MIXED_UNIT_CODES_WARNING,
   SPLIT_ENTRY_WARNING,
   TICKED_SHARED_NOTICE,
@@ -16,7 +18,9 @@ import {
 // while the text looks like codes only on a new, unsubmitted unit entry (issues #136, #143, #149)
 // and keeps the host's own click. Each split draft starts with only its unit's text, a unit entry
 // naming another unit shows the other-unit warning, and after a draft of a saved whole-property
-// entry saves, the form offers to delete the original (issue #167).
+// entry saves, the form offers to delete the original (issue #167). Since issue #175 a code-like
+// line naming no unit is copied into no draft, the drafts open under a notice listing every line
+// not copied, and the delete offer waits until every draft has saved.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -191,6 +195,45 @@ describe("KbForm other-unit warning", () => {
   });
 });
 
+describe("KbForm dropped lines (issue #175)", () => {
+  const LEAK = {
+    title: "Key boxes",
+    body: "Apartment 1A key box:\n5813\n\nApartment 1B key box:\n6047\nApartment 1A and Apartment 1B share the gate code 5555.",
+    applies_to: "",
+    secret: "",
+  };
+
+  it("lists the lines not copied above the drafts and keeps codes out of the drafts", () => {
+    renderForm(LEAK, undefined, true);
+    fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    const notice = within(section).getByRole("status");
+    expect(notice.textContent).toBe(DROPPED_LINES_NOTICE);
+    const firstForm = section.querySelector("form") as HTMLFormElement;
+    expect(
+      notice.compareDocumentPosition(firstForm) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(section).getByText(DROPPED_LINES_LIST_LABEL)).toBeTruthy();
+    expect(
+      within(section)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["5813", "6047", "Apartment 1A and Apartment 1B share the gate code 5555."]);
+    const body = (firstForm.elements.namedItem("body") as HTMLTextAreaElement).value;
+    expect(body).toBe("Apartment 1A key box:");
+    expect(body).not.toContain("5813");
+    expect(body).not.toContain("6047");
+  });
+
+  it("shows no notice and no list when every line is copied", () => {
+    renderForm(MIXED, undefined, true);
+    fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    expect(within(section).queryByText(DROPPED_LINES_NOTICE)).toBeNull();
+    expect(within(section).queryByRole("list")).toBeNull();
+  });
+});
+
 describe("KbForm delete the original", () => {
   const EDITED = "2026-12-17T10:00:00+00:00";
 
@@ -202,42 +245,83 @@ describe("KbForm delete the original", () => {
     }));
   }
 
-  async function saveFirstDraft(): Promise<void> {
+  function failedDraft(): void {
+    splitAction.mockImplementationOnce(async (prev: FormState) => ({
+      status: "error",
+      message: "x",
+      round: prev.round + 1,
+    }));
+  }
+
+  function clickSplit(): void {
     fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+  }
+
+  async function saveDraftAt(index: number): Promise<void> {
     const section = screen.getByRole("region", { name: "New unit entries" });
     await act(async () => {
-      fireEvent.submit(section.querySelectorAll("form")[0] as HTMLFormElement);
+      fireEvent.submit(section.querySelectorAll("form")[index] as HTMLFormElement);
     });
   }
 
-  it("offers to delete a saved original once a draft saves", async () => {
-    savedDraft();
-    renderForm(MIXED, EDITED, true, true);
-    fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+  async function saveBothDrafts(): Promise<void> {
+    clickSplit();
+    await saveDraftAt(0);
+    await saveDraftAt(1);
+  }
+
+  function expectNoOffer(): void {
     expect(statuses()).not.toContain(DELETE_ORIGINAL_NOTICE);
     expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
-    const section = screen.getByRole("region", { name: "New unit entries" });
-    await act(async () => {
-      fireEvent.submit(section.querySelectorAll("form")[0] as HTMLFormElement);
-    });
+  }
+
+  it("offers to delete the original only once every draft is saved", async () => {
+    savedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    expectNoOffer();
+    await saveDraftAt(0);
+    expectNoOffer();
+    await saveDraftAt(1);
     expect(statuses()).toContain(DELETE_ORIGINAL_NOTICE);
     expect(screen.getByRole("button", { name: "Delete original entry" })).toBeTruthy();
   });
 
   it("shows the notice without a button when there is no delete action", async () => {
     savedDraft();
+    savedDraft();
     renderForm(MIXED, EDITED, true);
-    await saveFirstDraft();
+    await saveBothDrafts();
     expect(statuses()).toContain(DELETE_ORIGINAL_NOTICE);
     expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
   });
 
   it("shows no notice on a new entry", async () => {
     savedDraft();
+    savedDraft();
     renderForm(MIXED, undefined, true, true);
-    await saveFirstDraft();
-    expect(statuses()).not.toContain(DELETE_ORIGINAL_NOTICE);
-    expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
+    await saveBothDrafts();
+    expectNoOffer();
+  });
+
+  it("does not count a failed save", async () => {
+    failedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    await saveBothDrafts();
+    expectNoOffer();
+  });
+
+  it("starts the count again on a new split", async () => {
+    savedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    await saveDraftAt(0);
+    clickSplit();
+    await saveDraftAt(0);
+    expectNoOffer();
   });
 });
 

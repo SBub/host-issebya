@@ -5,6 +5,9 @@ import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import {
   DELETE_ORIGINAL_NOTICE,
+  DROPPED_LINES_LIST_LABEL,
+  DROPPED_LINES_NOTICE,
+  droppedLines,
   looksLikeCodes,
   mixedUnitCodesWarning,
   otherUnitsWarning,
@@ -25,6 +28,11 @@ interface SplitDraft {
   body: string;
 }
 
+interface SplitResult {
+  drafts: SplitDraft[];
+  dropped: string[];
+}
+
 export function KbForm({
   action,
   initial,
@@ -41,12 +49,13 @@ export function KbForm({
   submitLabel: string;
   // Saves one split draft without leaving the page; without it there is no Split button.
   splitAction?: Action;
-  // Deletes the original entry (edit page, owners only); offered after a split draft saves.
+  // Deletes the original entry (edit page, owners only); offered once every split draft saves.
   deleteAction?: () => Promise<void>;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
-  const [split, setSplit] = useState<{ round: number; drafts: SplitDraft[] } | null>(null);
-  const [draftSaved, setDraftSaved] = useState(false);
+  // saved counts the drafts saved in this split; each draft's button is disabled after "Saved.",
+  // so a draft adds at most one, and a failed save adds none.
+  const [split, setSplit] = useState<(SplitResult & { round: number; saved: number }) | null>(null);
   const view = formView(state, initial, initialUpdatedAt);
   // The edit page always passes initialUpdatedAt, so this is a new entry not yet submitted.
   const prefillSecret = initialUpdatedAt === undefined && state.values === undefined;
@@ -54,8 +63,8 @@ export function KbForm({
   // create it twice.
   const created = initialUpdatedAt === undefined && state.status === "saved";
 
-  function startSplit(drafts: SplitDraft[]): void {
-    setSplit((current) => ({ round: (current?.round ?? 0) + 1, drafts }));
+  function startSplit({ drafts, dropped }: SplitResult): void {
+    setSplit((current) => ({ round: (current?.round ?? 0) + 1, drafts, dropped, saved: 0 }));
   }
 
   async function saveDraft(prev: FormState, formData: FormData): Promise<FormState> {
@@ -64,14 +73,19 @@ export function KbForm({
     }
     const next = await splitAction(prev, formData);
     if (next.status === "saved") {
-      setDraftSaved(true);
+      setSplit((current) => current && { ...current, saved: current.saved + 1 });
     }
     return next;
   }
 
-  // Only a saved whole-property entry (the edit page) has an original left to delete.
+  // Only a saved whole-property entry (the edit page) has an original left to delete, and only
+  // once every draft is saved: deleting redirects, which would lose the unsaved drafts.
   const offerDelete =
-    draftSaved && initialUpdatedAt !== undefined && (initial.applies_to ?? "") === "";
+    split !== null &&
+    split.drafts.length > 0 &&
+    split.saved >= split.drafts.length &&
+    initialUpdatedAt !== undefined &&
+    (initial.applies_to ?? "") === "";
 
   return (
     <>
@@ -103,6 +117,17 @@ export function KbForm({
       {split && splitAction ? (
         <section aria-labelledby="split-heading">
           <h2 id="split-heading">New unit entries</h2>
+          {split.dropped.length > 0 ? (
+            <>
+              <p role="status">{DROPPED_LINES_NOTICE}</p>
+              <p>{DROPPED_LINES_LIST_LABEL}</p>
+              <ul>
+                {split.dropped.map((line, index) => (
+                  <li key={index}>{line}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
           {split.drafts.map((draft) => (
             <KbForm
               key={`${split.round}:${draft.unit.id}`}
@@ -125,7 +150,8 @@ export function KbForm({
 
 // The text inputs stay uncontrolled; title, body and applies_to are mirrored only for the live
 // warnings and the split drafts. Each split draft starts with only its unit's lines or sentences
-// (unitDraftBody), never another unit's code. The secret checkbox is controlled: it shows the stored or
+// (unitDraftBody), never another unit's code nor a code-like line naming no unit; every line copied
+// into no draft (droppedLines) is listed above the drafts (issue #175). The secret checkbox is controlled: it shows the stored or
 // submitted value; only on a new entry not yet submitted (prefillSecret) that applies to a unit is
 // it also ticked while the body looks like it holds codes, so a shared front door code is never
 // hidden from every guest by default. Once the host clicks it, their choice wins. This sits inside
@@ -139,7 +165,7 @@ function KbFields({
   values: RawValues;
   units: Unit[];
   prefillSecret: boolean;
-  onSplit?: (drafts: SplitDraft[]) => void;
+  onSplit?: (split: SplitResult) => void;
 }) {
   const [title, setTitle] = useState(values.title ?? "");
   const [body, setBody] = useState(values.body ?? "");
@@ -206,13 +232,14 @@ function KbFields({
               <button
                 type="button"
                 onClick={() =>
-                  onSplit(
-                    splitUnits.map((unit) => ({
+                  onSplit({
+                    drafts: splitUnits.map((unit) => ({
                       unit,
                       title,
                       body: unitDraftBody(body, unit, units),
                     })),
-                  )
+                    dropped: droppedLines(body, units),
+                  })
                 }
               >
                 Split into unit entries

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  DROPPED_LINES_NOTICE,
+  droppedLines,
   looksLikeCodes,
   MIXED_UNIT_CODES_WARNING,
   mixedUnitCodesWarning,
@@ -9,6 +11,7 @@ import {
   splitEntryUnits,
   TICKED_SHARED_NOTICE,
   unitDraftBody,
+  wholePropertyCodesWarning,
 } from "@/lib/kb-warnings";
 
 const UNITS = [
@@ -171,23 +174,104 @@ describe("unitDraftBody", () => {
     expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B: code 6047.");
   });
 
-  it("keeps lines naming no unit and drops other units' lines", () => {
+  it("drops lines naming no unit and other units' lines", () => {
     const body = "Wifi password: sunflower\nApartment 1A key box 5813\nApartment 1B key box 6047";
-    expect(unitDraftBody(body, A, TWO)).toBe("Wifi password: sunflower\nApartment 1A key box 5813");
-    expect(unitDraftBody(body, B, TWO)).toBe("Wifi password: sunflower\nApartment 1B key box 6047");
+    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A key box 5813");
+    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B key box 6047");
+    expect(droppedLines(body, TWO)).toEqual(["Wifi password: sunflower"]);
   });
 
-  it("follows unit headings until a blank line", () => {
+  it("never copies a code line that names no unit, even under a unit heading", () => {
     const body = "Apartment 1A\nKey box 5813\n\nApartment 1B\nKey box 6047";
-    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A\nKey box 5813");
-    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B\nKey box 6047");
-    expect(unitDraftBody(body, A, TWO)).not.toContain("6047");
+    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A");
+    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B");
+    expect(droppedLines(body, TWO)).toEqual(["Key box 5813", "Key box 6047"]);
   });
 
   it("is empty when nothing names only the unit", () => {
     const body = "Apartment 1A and Apartment 1B share code 6047";
     expect(unitDraftBody(body, A, TWO)).toBe("");
     expect(unitDraftBody(body, B, TWO)).toBe("");
+    expect(droppedLines(body, TWO)).toEqual(["Apartment 1A and Apartment 1B share code 6047"]);
+  });
+});
+
+describe("unitDraftBody and droppedLines, no guessing (issue #175)", () => {
+  const GARDEN = { id: "unit-garden", name: "Garden" };
+  const SEA = { id: "unit-sea", name: "Sea View" };
+  const GS = [GARDEN, SEA];
+
+  function expectNoCodes(body: string): void {
+    for (const unit of GS) {
+      expect(unitDraftBody(body, unit, GS)).not.toContain("6047");
+      expect(unitDraftBody(body, unit, GS)).not.toContain("1234");
+    }
+  }
+
+  it("does not copy a code on the line under a unit line into any draft", () => {
+    const body = "Garden key box:\n6047\n\nSea View key box:\n1234";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden key box:");
+    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View key box:");
+    expectNoCodes(body);
+    expect(droppedLines(body, GS)).toEqual(["6047", "1234"]);
+  });
+
+  it("does not copy a code after a heading and a blank line", () => {
+    const body = "## Garden\n\nKey box: 6047\n\n## Sea View\n\nKey box: 1234";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("## Garden");
+    expect(unitDraftBody(body, SEA, GS)).toBe("## Sea View");
+    expectNoCodes(body);
+    expect(droppedLines(body, GS)).toEqual(["Key box: 6047", "Key box: 1234"]);
+  });
+
+  it("does not copy a bare code line under a unit code line", () => {
+    const body = "Garden code\n6047\nSea View code\n1234";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden code");
+    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View code");
+    expect(droppedLines(body, GS)).toEqual(["6047", "1234"]);
+  });
+
+  it("lists a line naming two units as dropped", () => {
+    const body =
+      "Sea View and Garden share the gate code 5555.\nGarden code 6047\nSea View code 1234";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden code 6047");
+    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View code 1234");
+    expect(droppedLines(body, GS)).toEqual(["Sea View and Garden share the gate code 5555."]);
+  });
+
+  it("keeps a non-code line directly continuing a unit line", () => {
+    const body = "Garden key box 6047\nLeft of the front door\n\nSea View key box 1234";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden key box 6047\nLeft of the front door");
+    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View key box 1234");
+    expect(droppedLines(body, GS)).toEqual([]);
+  });
+
+  it("drops a non-code line after a dropped code line", () => {
+    const body = "Garden key box:\n6047\nLeft of the door\nSea View key box 1234";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden key box:");
+    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View key box 1234");
+    expect(droppedLines(body, GS)).toEqual(["6047", "Left of the door"]);
+  });
+
+  it("drops a leading line naming no unit instead of sharing it", () => {
+    const body = "Wifi password: sunflower\nGarden code 6047\nSea View code 1234";
+    expect(unitDraftBody(body, GARDEN, GS)).not.toContain("sunflower");
+    expect(unitDraftBody(body, SEA, GS)).not.toContain("sunflower");
+    expect(droppedLines(body, GS)).toEqual(["Wifi password: sunflower"]);
+  });
+
+  it("tells the host about the lines not copied", () => {
+    expect(DROPPED_LINES_NOTICE).toBe(
+      "Some lines with codes did not name a unit and were not copied. Add them to the right unit's entry.",
+    );
+  });
+});
+
+describe("wholePropertyCodesWarning", () => {
+  it("names the unit", () => {
+    expect(wholePropertyCodesWarning("Garden")).toBe(
+      "This answer is shown to guests of every unit. Keep it on Garden if the code is only for that unit.",
+    );
   });
 });
 
