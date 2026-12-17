@@ -1,7 +1,7 @@
-// The host warning for a whole-property knowledge base entry that mixes several units' codes
-// (issue #130), and the code heuristic behind it, which also pre-ticks the entry's "Contains codes
-// or passwords" box: a run of 3+ digits outside the unit names, or a code keyword. Such an entry
-// reaches the assistant for every unit's guests. The unit matching is the agent's
+// The host warning for a whole-property knowledge base entry of a multi-unit property that names
+// any unit and looks like it holds codes (issues #130, #143), and the code heuristic behind it,
+// which also pre-ticks a new entry's "Contains codes or passwords" box: a run of 3+ digits outside
+// the unit names, or a code keyword. Such an entry reaches the assistant for every unit's guests. The unit matching is the agent's
 // (apps/guest-communication-agent/src/tenant-agent/unit-secrets.ts): a unit's full name or a word
 // of it that is in no other unit name, case-insensitive, whole words only.
 
@@ -79,7 +79,7 @@ export function mixedUnitCodesWarning({
       (mention) => mention.length > 0 && hasWholeWord(text, mention),
     );
   });
-  if (mentioned.length < 2) {
+  if (mentioned.length === 0) {
     return null;
   }
   return looksLikeCodes(body, units) ? MIXED_UNIT_CODES_WARNING : null;

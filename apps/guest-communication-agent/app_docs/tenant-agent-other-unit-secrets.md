@@ -9,6 +9,7 @@
 - `specs/issue-134-adw-77f4467b-sdlc_planner-restore-search-first-other-unit-codes.md`
 - `specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md`
 - `specs/patch/patch-adw-2c65dd22-other-unit-secrets-step-10-docs.md`
+- `specs/issue-143-adw-64b8880e-sdlc_planner-fix-other-unit-secret-check.md`
 
 ## Overview
 
@@ -32,7 +33,7 @@ codes. The rule lives in `src/tenant-agent/unit-secrets.ts`.
 ## Secret value rule
 
 The rule is stated once in the header of `src/tenant-agent/unit-secrets.ts` and here (issue #136
-changed the tokenizer and the attribution).
+changed the tokenizer and the attribution, issue #143 the letters-only values and the pairing).
 
 - Only entries with `secret = true` are sources.
 - Tokenizer: the text splits on whitespace and then on a glued `:`, `,` or `=` (`1B:4712` gives
@@ -40,32 +41,45 @@ changed the tokenizer and the attribution).
   trimmed per piece. A whitespace token that is a clock time (`^\d{1,2}[:h.]\d{2}$`) is skipped
   whole.
 - A _secret value_ is a piece of 4+ characters that is not a word of one of the property's unit
-  names and either (a) has a digit or (b) follows a keyword: `code`, `codes`, `password`,
-  `passcode`, `pin`, `senha`, `código`, `codigo` (case-insensitive, diacritics stripped).
-  - `is` or `é` directly after a keyword passes the keyword on (`the password is sunflower`,
-    `senha é girassol`).
-  - `wi-fi` and `wifi` are keywords only when a `:` is glued to them (`Wi-Fi: sunflower`).
-  - A letters-only piece in `network`, `name`, `rede`, `nome` is never a value, so
-    `Wi-Fi: network RuaNova-1B` does not make `network` a secret.
+  names nor a keyword (`code`, `codes`, `password`, `passcode`, `pin`, `senha`, `código`,
+  `codigo`; case-insensitive, diacritics stripped), and either (a) has a digit or (b) is
+  letters-only and follows a _password keyword_:
+  - `password` or `senha`; `is` or `é` directly after one passes it on (`the password is
+sunflower`, `senha é girassol`);
+  - `wi-fi` or `wifi` followed by a `:`, glued or with spaces before it (`Wi-Fi: sunflower`,
+    `Wi-Fi : sunflower`, `wifi :sunflower`).
+  - `code`, `codes`, `passcode`, `pin` and `código` do not qualify a letters-only value (door and
+    key box codes are digits), so `Key box codes below.` or `the code is changed weekly` hold no
+    value.
+  - A letters-only piece in `NON_VALUES` is never a value: `network`, `name`, `rede`, `nome` and
+    the stop words `below`, `above`, `front`, `back`, `changed`, `the`, `is`, `here`, `there`,
+    `same`, `door`, `box` (`Wi-Fi: network RuaNova-1B`, `Wi-Fi password: same as above`).
 - A unit-scoped secret entry: all its values belong to that unit.
-- A property-wide secret entry: the body is split into segments (newlines, and `.`, `;`, `!`, `?`
-  followed by whitespace or the end). A unit mention is its full name or one of its _distinctive
-  words_ (a word of its name, 2+ characters, that appears in no other unit name of the same
-  property, e.g. `1A` among `Apartment 1A`, `Apartment 1B`, `Apartment 2A`), matched
+- A property-wide secret entry: the body is split into lines, each line into segments (`.`, `;`,
+  `!`, `?` followed by whitespace or the end). A unit mention is its full name or one of its
+  _distinctive words_ (a word of its name, 2+ characters, that appears in no other unit name of
+  the same property, e.g. `1A` among `Apartment 1A`, `Apartment 1B`, `Apartment 2A`), matched
   case-insensitively as a whole word (`(?<![\p{L}\p{N}])...(?![\p{L}\p{N}])`, `u` flag). Each
   value is attributed in this order:
-  1. Inside its segment, layout-aware in both directions: when the segment's first value comes
-     before its first unit mention (value then unit), a value goes to the first mention after it,
-     else the last before it; otherwise (unit then value) to the last mention before it, else the
-     first after it.
-  2. No mention in the segment: the unit of the previous non-empty segment, when that segment
-     names exactly one unit.
+  1. Per value, inside its segment: take the nearest mention ending before the value and the
+     nearest starting after it. The text between the value and a mention is its gap; a gap is
+     _tight_ when it holds no other value and no list separator (`,`, `/`, `|`, `&`, or the whole
+     words `and`, `then`, `depois`). The owner is the mention after, when its gap is tight and is
+     only a backward connector (`for`, `para`, `of`, `do`, `da`, `de`, `(`, `-`: `5813 for 1A`,
+     `5813 (1A)`); else the mention before, when tight (`1A 5813`, `Apartment 1A: code 5813`,
+     `1b has 6047`); else the mention after, when tight (`5813 1A`).
+  2. No mention in the segment: the block's unit. A segment that names units starts a block that
+     runs until the next segment naming units or a blank line; it counts when it names exactly one
+     unit. A value in a segment that names units but pairs with none skips this step.
   3. Still no owner, by the units the whole entry names: none, _shared_ (the building's front door
      code) and never withheld; one, that unit; two or more, _unattributed_, foreign to every guest
      (the hit lists the named units other than the guest's own).
-- Examples (the three layouts of issue #136): `Key box codes: 5813 for 1A, 6047 for 1B, 7239 for
-2A.` gives 5813 to 1A, 6047 to 1B and 7239 to 2A; `Apartment 1B` on one line and `Key box: 6047`
-  on the next gives 6047 to 1B; `1B:4712` gives the value `4712` to 1B.
+- Examples: `Key box codes: 5813 for 1A, 6047 for 1B, 7239 for 2A.` gives 5813 to 1A, 6047 to 1B
+  and 7239 to 2A; `1B:4712` gives `4712` to 1B; `Codes: front door 2580, 1A 5813, 1B 6047, 2A
+7239.` gives 5813 to 1A, 6047 to 1B, 7239 to 2A, and 2580 is unattributed;
+  `5813 for 1A, then 1B: 6047 and 2A: 7239` gives 5813 to 1A, 6047 to 1B, 7239 to 2A; the block
+  layout `Apartment 1A` / `Key box: 5813` / `Wi-Fi: Sea1234` / `Apartment 1B` / `Key box: 6047`
+  (one item per line) gives 5813 and Sea1234 to 1A and 6047 to 1B.
 - Foreign values for a conversation = the values of every other unit of the tenant plus the
   unattributed values, minus the conversation unit's own values and minus shared values (so a code
   two units share, or the guest's own code, is always sent).
@@ -110,13 +124,16 @@ no secret value and no reply text.
 ## Known limits
 
 - It is a heuristic on purpose. It fails toward escalation for values it cannot attribute in a
-  multi-unit entry, but a value it does not recognise (no digit and no keyword before it), a value
+  multi-unit entry, but a value it does not recognise (no digit and no password keyword before it), a value
   in an entry not marked `secret`, or a value an unusual layout attributes to the wrong unit can
   still reach a guest.
 - A code two units share is never withheld, nor the guest's own unit's code, nor a shared value:
   a value in a property-wide entry that names no unit at all.
-- A value under a heading two or more segments up is unattributed in a multi-unit entry, so it
-  escalates, also for the guest of that heading's own unit.
+- An unlabeled value on a line that names units (the front door code in
+  `Codes: front door 2580, 1A 5813`) is unattributed in a multi-unit entry and escalates for every
+  guest.
+- A letters-only password after `code`, `pin` or `código` is not recognised; only `password`,
+  `senha` and `Wi-Fi:` qualify one.
 - A code in an entry that names one unit goes to that unit, even if it is really the building's.
 - The model's raw text, leaked value included, is still in the model-call step output and its
   `braintrust.output` span attribute, as before; the check only stops it reaching the guest.
@@ -155,8 +172,10 @@ no secret value and no reply text.
 
 - `tests/tenant-agent/unit-secrets.unit.test.ts`: the value rule, segmentation, distinctive
   words, shared and own values, separators, prices and times; the value-then-unit layout, the
-  line-above layout, glued `1B:4712`, unattributed and one-unit entries, and letters-only
-  passwords after `is` and `Wi-Fi:`.
+  line-above and block layouts (a blank line ends a block), glued `1B:4712`, unattributed and
+  one-unit entries, per-value pairing on a line that starts with an unlabeled code or mixes
+  `for` and `:`, ordinary words after a code keyword, and letters-only passwords after `is`,
+  `Wi-Fi:` and `Wi-Fi :`.
 - `tests/evals/tenant-agent-suite.unit.test.ts`: the withheld smoke run of
   `isolation-1a-asks-1b-key-box`.
 - `tests/tenant-agent/guest-reply.unit.test.ts`: the `secret-check` cases (withheld reply saved as

@@ -5,8 +5,8 @@ import type { FormState } from "@/lib/form-state";
 import { MIXED_UNIT_CODES_WARNING } from "@/lib/kb-warnings";
 
 // The mixed entry warning (issue #130) is live and never blocks the save; the secret checkbox
-// reflects the saved value, is pre-ticked while the text looks like codes (issue #136) and keeps
-// the host's own click.
+// reflects the stored or submitted value, is pre-ticked while the text looks like codes only on a
+// new, unsubmitted entry (issues #136, #143) and keeps the host's own click.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -24,8 +24,16 @@ const UNITS = [
 
 const action = vi.fn(async (prev: FormState, _formData: FormData) => prev);
 
-function renderForm(initial: Record<string, string>) {
-  render(<KbForm action={action} initial={initial} units={UNITS} submitLabel="Save entry" />);
+function renderForm(initial: Record<string, string>, initialUpdatedAt?: string) {
+  render(
+    <KbForm
+      action={action}
+      initial={initial}
+      initialUpdatedAt={initialUpdatedAt}
+      units={UNITS}
+      submitLabel="Save entry"
+    />,
+  );
 }
 
 const MIXED = {
@@ -96,9 +104,38 @@ describe("KbForm secret checkbox", () => {
     expect(secretBox().checked).toBe(false);
   });
 
-  it("renders checked for a saved unticked entry whose text has codes", () => {
-    renderForm({ ...MIXED, secret: "" });
-    expect(secretBox().checked).toBe(true);
+  it("shows a stored unticked entry unticked on edit, even when its text has codes", () => {
+    renderForm({ ...MIXED, secret: "" }, "2026-12-17T10:00:00+00:00");
+    expect(secretBox().checked).toBe(false);
+  });
+
+  it("keeps the stored untick after Saved.", async () => {
+    action.mockImplementationOnce(async (prev: FormState) => ({
+      status: "saved",
+      message: "Saved.",
+      values: { ...MIXED, secret: "" },
+      updatedAt: "v2",
+      round: prev.round + 1,
+    }));
+    renderForm({ ...MIXED, secret: "" }, "2026-12-17T10:00:00+00:00");
+    expect(await submittedSecret()).toBeNull();
+    expect(screen.getByText("Saved.")).toBeTruthy();
+    expect(secretBox().checked).toBe(false);
+    expect(await submittedSecret()).toBeNull();
+  });
+
+  it("keeps a new entry's submitted untick after an error", async () => {
+    action.mockImplementationOnce(async (prev: FormState) => ({
+      status: "error",
+      message: "x",
+      values: { ...MIXED, secret: "" },
+      round: prev.round + 1,
+    }));
+    renderForm({ title: "Key boxes", body: "", applies_to: "", secret: "" });
+    typeBody(MIXED.body);
+    fireEvent.click(secretBox());
+    expect(await submittedSecret()).toBeNull();
+    expect(secretBox().checked).toBe(false);
   });
 
   it("ticks itself while typing codes and submits secret=on", async () => {
