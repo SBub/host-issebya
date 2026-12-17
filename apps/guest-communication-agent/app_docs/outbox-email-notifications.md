@@ -10,6 +10,7 @@
 - `specs/issue-68-adw-2b18ee8d-sdlc_planner-outbox-tests-isolate-from-worker.md`
 - `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
 - `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
+- `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 
 ## Overview
 
@@ -39,11 +40,12 @@ test scope).
 
 ## Kinds
 
-| kind                 | cause                                           | dedupe key                   | payload                                     | `send_after`    |
-| -------------------- | ----------------------------------------------- | ---------------------------- | ------------------------------------------- | --------------- |
-| `host_new_question`  | `unanswered_question` insert                    | `uq-notify-<question id>`    | `{unanswered_question_id, conversation_id}` | now             |
-| `guest_host_answer`  | `message` insert with `role = 'host'`           | `guest-notify-<message id>`  | `{message_id, conversation_id}`             | now + 5 minutes |
-| `host_quota_warning` | `reserve_reply` crossing 80 percent of included | `quota-80-<tenant>-<period>` | `{tenant_id, period_start}`                 | now             |
+| kind                     | cause                                               | dedupe key                          | payload                                     | `send_after`    |
+| ------------------------ | --------------------------------------------------- | ----------------------------------- | ------------------------------------------- | --------------- |
+| `host_new_question`      | `unanswered_question` insert                        | `uq-notify-<question id>`           | `{unanswered_question_id, conversation_id}` | now             |
+| `guest_host_answer`      | `message` insert with `role = 'host'`               | `guest-notify-<message id>`         | `{message_id, conversation_id}`             | now + 5 minutes |
+| `host_quota_warning`     | `reserve_reply` crossing 80 percent of included     | `quota-80-<tenant>-<period>`        | `{tenant_id, period_start}`                 | now             |
+| `host_ical_feed_failing` | `record_ical_fetch_failure` or `sync_blocked_dates` | `ical-failing-<feed_id>-<UTC date>` | `{ical_feed_id}`                            | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -56,6 +58,23 @@ tells the owners and staff `used of included`, states "A <overagePercent> percen
 conversations going" (the sentence is omitted when it is 0) and links `<WEB_APP_URL>/dashboard`,
 with no guest data. A payload without `tenant_id` or `period_start` fails; a missing quota row is
 skipped as `quota_gone`.
+
+`host_ical_feed_failing` is queued by `record_ical_fetch_failure` after 24 hours without success,
+and by `sync_blocked_dates` or `record_ical_fetch_failure` once the feed has been degraded for 24
+hours (see `supabase/app_docs/ical-import-schema.md`). Its context reader is
+`outbox_ical_feed_failing_email(ical_feed_id)` (service role), which since issue #155 also returns
+`degraded_since`, read into the context as `degradedSince`. `hostIcalFeedFailingEmail`
+(`src/outbox/emails.ts`) picks the wording:
+
+- Degraded (`consecutiveFailures` is 0 and `degradedSince` is set): subject
+  `Some events in a calendar for <unit> could not be read for 24 hours`, intro
+  `Some events in the <label> calendar<host> linked to <unit> could not be read since <since> UTC. Guests are told the host will confirm dates until this is fixed.`
+  with `<since>` taken from `degradedSince`.
+- Otherwise (failing): subject `A calendar for <unit> has not synced for 24 hours`, intro
+  `The <label> calendar<host> linked to <unit> has not synced since <since> UTC. Its blocked dates stay as they were at the last successful sync.`
+  with `<since>` taken from `failingSince`.
+
+Both add the last error, the advice to check or re-link the calendar and a link to the unit.
 
 ## Table and statuses
 
@@ -104,6 +123,9 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 - `message_gone`: the host message no longer exists.
 - `read`: the guest read the answer (`message.read_at` is set).
 - `quota_gone`: the tenant or its quota month no longer exists (`host_quota_warning`).
+- `feed_gone`: the calendar feed no longer exists (`host_ical_feed_failing`).
+- `recovered`: the feed has `consecutive_failures = 0` and `degraded_since` null
+  (`host_ical_feed_failing`); a degraded feed with no failures still gets the email (issue #155).
 
 ## Attempts guard
 

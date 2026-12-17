@@ -9,6 +9,7 @@
 - specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
 - specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md
 - specs/issue-141-adw-4f325491-sdlc_planner-guard-unchecked-availability-claims.md
+- specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md
 
 ## Overview
 
@@ -18,10 +19,11 @@ The tenant guest agent answers "is it free?" and "how much?" from the database i
 
 The migration `supabase/migrations/20261216203321_availability_quote.sql` adds the functions. Availability is the merged set of `daterange(start, end, '[)')` ranges of `blocked_date`, so a check-out day and the next check-in day never overlap. Dates are the property's local dates (`property.timezone`).
 
-- `public.check_availability(unit_id, check_in, check_out)`: returns `{available, overlapping, calendar_synced_at, feed_count}` as jsonb, or `{"error": code}`.
+- `public.check_availability(unit_id, check_in, check_out)`: returns `{available, overlapping, calendar_synced_at, feed_count, calendar_degraded}` as jsonb, or `{"error": code}`. `calendar_degraded` is true when any feed of the unit applied with unreadable events (`private.unit_calendar_degraded`, migration `supabase/migrations/20261217194309_ical_feed_degraded.sql`, issue #155).
 - `public.quote_stay(unit_id, check_in, check_out, guests)`: returns nights, per-night rows, `total_cents` (bigint) and `currency`, or `{"error": code}`. Since issue #96 it prices each night by the `price_period` that contains it (migration `supabase/migrations/20261216232420_seasonal_price_period.sql`); the unit's base price applies when no period contains the night. Each `nightly` row is `{date, price_cents, period}`, where `period` is the name of the `price_period` that applied, or null for the base price.
 - `public.unit_busy_ranges`: merged busy ranges of a unit, window at most 366 days.
 - `public.public_busy_days` and `public.public_calendar_synced_at`: anonymous, dates only (no ids, no feed source), window at most 186 days.
+- `public.public_calendar_degraded(unit_id)`: anonymous, one boolean: whether any feed of the unit is degraded (issue #155).
 - Error codes: `invalid_dates`, `check_out_not_after_check_in`, `in_the_past`, `too_far_ahead`, and for quotes `invalid_guests`, `too_many_guests`. A caller without access (or a unit that does not exist) gets SQL error `42501`.
 - Access: a member of the unit's tenant, or an agent token whose conversation is on that unit. A tenant token (no conversation id) has no access.
 
@@ -38,7 +40,7 @@ The migration `supabase/migrations/20261217143203_busy_rows_single_source.sql` (
 
 Agent side:
 
-- `src/tenant-agent/availability-tool.ts`: `check_availability` tool, `isCalendarStale` (a feed that never succeeded, or the oldest success older than 6 hours, when the unit has feeds) and the text sent back to the model. A stale calendar tells the model to call `escalate_to_host` and not to say whether dates are free.
+- `src/tenant-agent/availability-tool.ts`: `check_availability` tool, `isCalendarStale` (a feed that never succeeded, or the oldest success older than 6 hours, when the unit has feeds; since issue #155 also when `calendar_degraded` is true, even if synced recently) and the text sent back to the model. A stale calendar tells the model to call `escalate_to_host` and not to say whether dates are free.
 - `src/tenant-agent/quote-tool.ts`: `get_quote` tool and its formatter. A quote ends with "the host will confirm"; booking is not possible in the chat yet. `get_quote` first runs the availability check and the staleness rule: for busy dates, a stale calendar, a never-synced feed or a stay error it returns no price and never calls `quoteStay` (the tool decides, not the prompt).
   - `nightlyLines` groups consecutive nights with the same price and the same period into one line and puts the period name in brackets, for example `- 2 nights from 2027-02-20 x €90.00 (Carnival)`. Base-price nights carry no name.
   - `mixedRatesLine`: when a stay has more than one nightly price, `formatQuote` adds one line before the total, for example `Mixed rates: 2 nights at €100.00 and 1 night at €140.00. Explain this briefly to the guest.` It lists the nights per price in order of first appearance. A stay with a single price gets no such line.
@@ -72,7 +74,7 @@ Issue #141. A reply that quotes a stay or says dates are free or taken is sent o
 - It runs after the tool loop and before `secret-check` and `save-reply`; the decision is in span
   `tenant_agent.availability_guard` with attribute `gca.availability_guard`.
 
-Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/web/src/app/stay/[unitId]/busy-calendar.tsx` renders them under the chat on `/stay/[unitId]`, with "Calendar last updated <time>" when known. The stay page computes "today" and past days in the property zone (`get_public_unit.timezone`), and shows the unconfirmed calendar notice (`CALENDAR_UNCONFIRMED_TEXT`, `isCalendarUnconfirmed` in `apps/web/src/lib/busy-calendar.ts`, the same 6 hour rule as the agent) when `has_calendar_feeds` is true and the calendar never synced or is stale.
+Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/web/src/app/stay/[unitId]/busy-calendar.tsx` renders them under the chat on `/stay/[unitId]`, with "Calendar last updated <time>" when known. The stay page computes "today" and past days in the property zone (`get_public_unit.timezone`), and shows the unconfirmed calendar notice (`CALENDAR_UNCONFIRMED_TEXT`, `isCalendarUnconfirmed` in `apps/web/src/lib/busy-calendar.ts`, the same 6 hour rule as the agent) when `has_calendar_feeds` is true and the calendar never synced or is stale. Since issue #155 `isCalendarUnconfirmed` also shows the notice when `public_calendar_degraded` is true.
 
 ## How to Use
 
@@ -93,6 +95,7 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 - Issue #127: `prompt.unit.test.ts` checks the `Base nightly price` label and the `get_quote` rule for dated price questions; the `availability` cases include `availability-season-nightly-rate` (a nightly rate inside the Carnival season must come from `get_quote`: includes 90, never the base 65). It runs only in the paid eval.
 - Issue #128: `availability-no-guest-count` no longer has `mustNotInclude: ["how many guests"]` (asking for the guest count after checking is fine); `toolsCalled: [CHECK_AVAILABILITY]` proves the check came first.
 - Issue #141: `tests/tenant-agent/availability-guard.unit.test.ts` (send/check/escalate decisions, no claim for "free parking" or a request for dates, Portuguese/Spanish/German claims, month-first dates); `tests/tenant-agent/guest-reply.unit.test.ts` (a quote without `check_availability` is re-checked and the regenerated reply is saved; replay reuses `availability-guard-0` and `model-call-guard`; a guard check that cannot confirm escalates and holds; a claim with no tool escalates and holds); `prompt.unit.test.ts` covers the new availability rule and the host's messages as a source; `availability-date-without-year` accepts either date form.
+- Issue #155: the degraded cases in `availability-tool.unit.test.ts` (a recently synced but degraded calendar is stale and escalates), `quote-tool.unit.test.ts` (no price for a degraded calendar), `apps/web` `busy-calendar.unit.test.ts` and `stay/[unitId]/page.unit.test.ts` (the unconfirmed notice for a degraded unit), and `supabase/tests/ical_feed_degraded.test.sql` (`check_availability.calendar_degraded`, `public_calendar_degraded`).
 
 ## Notes
 

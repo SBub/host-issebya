@@ -31,7 +31,7 @@ const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 export const INVALID_DATES_TEXT =
   "Invalid dates: pass checkIn and checkOut as real dates in the form YYYY-MM-DD.";
 
-export const STALE_CALENDAR_TEXT = `The calendar of this unit was not updated recently, so availability cannot be confirmed right now. Do not say whether the dates are free. Call ${ESCALATE_TO_HOST} with the guest's exact dates, then tell the guest you cannot confirm availability right now and the host will confirm in this chat.`;
+export const STALE_CALENDAR_TEXT = `The calendar of this unit is not confirmed right now (it was not updated recently or some of its events could not be read), so availability cannot be confirmed. Do not say whether the dates are free. Call ${ESCALATE_TO_HOST} with the guest's exact dates, then tell the guest you cannot confirm availability right now and the host will confirm in this chat.`;
 
 const STAY_ERROR_TEXT: Record<StayErrorCode, string> = {
   invalid_dates: INVALID_DATES_TEXT,
@@ -51,14 +51,20 @@ function nightsBetween(checkIn: string, checkOut: string): number {
   return Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / 86_400_000);
 }
 
-// A calendar is stale when any feed never succeeded or the oldest success is over 6 hours old. A
-// unit without feeds has only the host's own calendar, never stale.
+// A calendar is stale when any feed never succeeded, is degraded or the oldest success is over 6
+// hours old. A unit without feeds has only the host's own calendar, never stale.
 export function isCalendarStale(
-  result: Pick<Extract<AvailabilityResult, { ok: true }>, "calendarSyncedAt" | "feedCount">,
+  result: Pick<
+    Extract<AvailabilityResult, { ok: true }>,
+    "calendarSyncedAt" | "feedCount" | "calendarDegraded"
+  >,
   now: Date,
 ): boolean {
   if (result.feedCount === 0) {
     return false;
+  }
+  if (result.calendarDegraded) {
+    return true;
   }
   if (result.calendarSyncedAt === null) {
     return true;

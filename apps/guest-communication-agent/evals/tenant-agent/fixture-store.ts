@@ -204,6 +204,7 @@ export function createFixtureStore({
         overlapping,
         calendarSyncedAt: unit.calendar?.syncedAt ?? null,
         feedCount: unit.calendar?.feedCount ?? 0,
+        calendarDegraded: unit.calendar?.degraded ?? false,
       };
     },
     async quoteStay(checkIn, checkOut, guests) {

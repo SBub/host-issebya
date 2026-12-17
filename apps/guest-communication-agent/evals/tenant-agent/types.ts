@@ -19,6 +19,8 @@ interface FixtureCalendar {
   blocked: { start: string; end: string }[];
   feedCount: number;
   syncedAt: string | null;
+  // Some events of a feed could not be read; absent = every event was read.
+  degraded?: boolean;
 }
 
 // A seasonal price of a unit, as price_period stores it: [start, end), end is exclusive.

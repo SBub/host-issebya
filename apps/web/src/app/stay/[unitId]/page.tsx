@@ -52,13 +52,14 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   const now = new Date();
   const today = todayIn(unit.timezone, now);
   const range = busyCalendarRange(today);
-  const [busy, synced] = await Promise.all([
+  const [busy, synced, degraded] = await Promise.all([
     supabase.rpc("public_busy_days", {
       unit_id: unit.id,
       from_date: range.from,
       to_date: range.to,
     }),
     supabase.rpc("public_calendar_synced_at", { unit_id: unit.id }),
+    supabase.rpc("public_calendar_degraded", { unit_id: unit.id }),
   ]);
   if (busy.error) {
     return failOnDbError({ status: busy.status, error: busy.error }, "Could not load the calendar");
@@ -69,11 +70,18 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
       "Could not load the calendar",
     );
   }
+  if (degraded.error) {
+    return failOnDbError(
+      { status: degraded.status, error: degraded.error },
+      "Could not load the calendar",
+    );
+  }
   const busyDays = ((busy.data ?? []) as { day: string }[]).map((row) => row.day);
   const syncedAt = (synced.data as string | null) ?? null;
   const unconfirmed = isCalendarUnconfirmed({
     hasFeeds: unit.has_calendar_feeds,
     syncedAt,
+    degraded: degraded.data === true,
     now,
   });
 

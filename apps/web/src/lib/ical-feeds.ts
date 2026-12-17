@@ -10,6 +10,8 @@ import { failOnDbError } from "@/lib/supabase/db-failure";
 export const ICAL_SOURCE_TEXT = "Choose where this calendar comes from.";
 export const ICAL_URL_TEXT = "Paste the calendar's https link.";
 export const ICAL_FEED_LINKED_TEXT = "Calendar linked. The first sync runs within 15 minutes.";
+export const ICAL_FEED_DEGRADED_TEXT =
+  "Guests are told the host will confirm dates until this is fixed.";
 const BLOCKED_DATES_DAYS = 90;
 const URL_MAX = 2000;
 
@@ -73,6 +75,8 @@ export type IcalFeedRow = {
   last_success_at: string | null;
   last_error: string | null;
   consecutive_failures: number;
+  // Set while the feed applies with unreadable events: guests see the calendar as unconfirmed.
+  degraded_since: string | null;
 };
 
 export type BlockedRange = { start_date: string; end_date: string; source: IcalSource | null };
@@ -83,7 +87,9 @@ export async function loadIcalFeeds(
 ): Promise<IcalFeedRow[]> {
   const { data, error, status } = await supabase
     .from("ical_feed")
-    .select("id, source, url, last_synced_at, last_success_at, last_error, consecutive_failures")
+    .select(
+      "id, source, url, last_synced_at, last_success_at, last_error, consecutive_failures, degraded_since",
+    )
     .eq("property_unit_id", unitId)
     .order("created_at");
   if (error) {

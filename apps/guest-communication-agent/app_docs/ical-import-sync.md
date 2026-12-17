@@ -10,6 +10,7 @@
 - `specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`
 - `specs/patch/patch-adw-9e46f998-document-ical-sync-fail-closed.md`
 - `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
+- `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 
 ## Overview
 
@@ -105,6 +106,10 @@ a press and the scheduler never sync a feed twice for one due time (`events.ts` 
   in this calendar could not be read." unless UIDs are also kept, which keeps the sentence above.
   An event without a UID still has its dates read: an old one counts as `old`, so it never raises
   the warning (issue #154); one whose dates cannot be read counts as `noUid`, never `invalid`.
+- An apply with kept UIDs or unreadable events also marks the feed degraded (`degraded_since`,
+  issue #155). The agent then treats the unit's calendar as stale and hands over to the host
+  (`calendar_degraded`), the guest page shows the unconfirmed notice, and the host page says
+  guests are told the host will confirm dates. A fully readable apply clears it.
 - A suspicious empty feed (no events while the feed has blocked dates) is held back
   (`empty_hold`). It is applied only on the 3rd empty fetch in a row (`EMPTY_APPLY_AFTER = 3`). An
   empty feed that never had dates is applied at once. A feed is "empty" only when it has no valid
@@ -112,9 +117,12 @@ a press and the scheduler never sync a feed twice for one due time (`events.ts` 
 - Backoff after failures: 15 min, 30 min, 1 h, then doubling up to 6 h
   (`failureBackoffMinutes`).
 - The failing-feed email (`host_ical_feed_failing`) is queued by `record_ical_fetch_failure` once
-  the feed has had no success for 24 hours, at most once per feed and UTC day. The outbox worker
-  renders it with `hostIcalFeedFailingEmail` (`src/outbox/emails.ts`): the source, the feed host
-  only, failing since, the last error and a link to the unit.
+  the feed has had no success for 24 hours, and by `sync_blocked_dates` or
+  `record_ical_fetch_failure` once the feed has been degraded for 24 hours (issue #155), at most
+  once per feed and UTC day. The outbox worker renders it with `hostIcalFeedFailingEmail`
+  (`src/outbox/emails.ts`): the source, the feed host only, failing since, the last error and a
+  link to the unit. When `consecutiveFailures` is 0 and `degradedSince` is set it uses the
+  degraded wording instead (see `outbox-email-notifications.md`).
 
 ## Fetch safety (`fetch-feed.ts`, `address-guard.ts`)
 
@@ -193,6 +201,9 @@ never the URL itself. The failing email and `last_error` never contain it either
   before the run loaded the feed, ends `stale` when the host saved after, falls back to the event's
   version when no row matches and never looks one up without a run id) and
   `parse-feed.unit.test.ts` (an old event without a UID counts as `old`).
+- Issue #155 is covered by `tests/ical/ical-degraded-email.integration.test.ts` (local stack: a
+  feed degraded for 24 hours queues one failing-feed email per UTC day carrying `degraded_since`;
+  a freshly degraded feed queues none).
 - By hand, with root `yarn dev`: on a unit page link
   `http://localhost:3011/dev/ical/airbnb-sample.ics` (served by
   `apps/web/src/app/dev/ical/[file]/route.ts` in development only), press Sync now, then edit the

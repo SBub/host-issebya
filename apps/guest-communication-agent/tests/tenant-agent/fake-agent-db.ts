@@ -113,6 +113,7 @@ export const FRESH_AVAILABILITY = {
   overlapping: [],
   calendar_synced_at: "2026-12-14T11:00:00+00:00",
   feed_count: 1,
+  calendar_degraded: false,
 };
 
 export const THREE_NIGHT_QUOTE = {

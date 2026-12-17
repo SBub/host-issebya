@@ -25,6 +25,7 @@ const FREE: AvailabilityResult = {
   overlapping: [],
   calendarSyncedAt: NOW.toISOString(),
   feedCount: 1,
+  calendarDegraded: false,
 };
 
 function quote(priceCents: number, currency = "EUR"): QuoteResult {
@@ -79,6 +80,12 @@ describe("runGetQuote", () => {
     ["never synced", null],
   ])("gives no price when the calendar was %s", async (_label, calendarSyncedAt) => {
     const h = harness(quote(10000), { ...FREE, calendarSyncedAt });
+    expect(await h.run(INPUT)).toBe(STALE_CALENDAR_TEXT);
+    expect(h.quoteStay).not.toHaveBeenCalled();
+  });
+
+  it("gives no price when a recently synced calendar is degraded", async () => {
+    const h = harness(quote(10000), { ...FREE, calendarDegraded: true });
     expect(await h.run(INPUT)).toBe(STALE_CALENDAR_TEXT);
     expect(h.quoteStay).not.toHaveBeenCalled();
   });

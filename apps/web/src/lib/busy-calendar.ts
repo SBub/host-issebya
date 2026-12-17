@@ -104,19 +104,24 @@ export const CALENDAR_UNCONFIRMED_TEXT = "Calendar not confirmed, the host will 
 // isCalendarStale uses the same 6 hours).
 const UNCONFIRMED_AFTER_MS = 6 * 60 * 60 * 1000;
 
-// A unit with feeds whose calendar never synced or synced over 6 hours ago. A unit without feeds
-// has only the host's own calendar, never unconfirmed.
+// A unit with feeds whose calendar never synced, is degraded (some events could not be read) or
+// synced over 6 hours ago. A unit without feeds has only the host's own calendar, never unconfirmed.
 export function isCalendarUnconfirmed({
   hasFeeds,
   syncedAt,
+  degraded,
   now,
 }: {
   hasFeeds: boolean;
   syncedAt: string | null;
+  degraded: boolean;
   now: Date;
 }): boolean {
   if (!hasFeeds) {
     return false;
+  }
+  if (degraded) {
+    return true;
   }
   if (syncedAt === null) {
     return true;

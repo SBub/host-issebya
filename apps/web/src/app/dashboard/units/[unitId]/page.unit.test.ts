@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { UNIT_DELETE_CONFIRM_TEXT } from "@/lib/host-content";
+import { ICAL_FEED_DEGRADED_TEXT } from "@/lib/ical-feeds";
 import { fakeSupabase, ok } from "@/testing/fake-supabase";
 
 const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
@@ -45,6 +46,7 @@ const feedRows = [
     last_success_at: "2026-12-15T10:15:00+00:00",
     last_error: "The calendar answered with HTTP 500.",
     consecutive_failures: 3,
+    degraded_since: null,
   },
 ];
 const blockedRows = [{ ical_feed_id: FEED_ID, start_date: "2026-12-20", end_date: "2026-12-23" }];
@@ -133,6 +135,24 @@ describe("/dashboard/units/[unitId]", () => {
       expect(html).toContain("Blocked dates (next 90 days)");
       expect(html).toContain("2026-12-20 to 2026-12-23 (checkout), Airbnb");
     }
+  });
+
+  it("tells the host that guests see a degraded feed's dates as unconfirmed", async () => {
+    expect(await render("owner")).not.toContain(ICAL_FEED_DEGRADED_TEXT);
+    const html = await render("owner", UNIT_ID, {
+      feeds: [
+        {
+          ...feedRows[0],
+          last_error: "Some events in this calendar could not be read.",
+          consecutive_failures: 0,
+          degraded_since: "2026-12-15T10:15:00+00:00",
+        },
+      ],
+      blocked: blockedRows,
+    });
+    expect(html).toContain("Last error: Some events in this calendar could not be read.");
+    expect(html).toContain(ICAL_FEED_DEGRADED_TEXT);
+    expect(html.indexOf(ICAL_FEED_DEGRADED_TEXT)).toBeGreaterThan(html.indexOf("Last error:"));
   });
 
   it("says when no calendar is linked and nothing is blocked", async () => {

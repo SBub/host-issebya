@@ -21,6 +21,8 @@ type Case = {
   unitName?: string;
   busyDays?: string[];
   syncedAt?: string | null;
+  degraded?: boolean;
+  degradedError?: Result;
   calendarError?: Result;
   timezone?: string;
   hasFeeds?: boolean;
@@ -35,6 +37,12 @@ const state = vi.hoisted(() => ({
     unitName?: string;
     busyDays?: string[];
     syncedAt?: string | null;
+    degraded?: boolean;
+    degradedError?: {
+      data: unknown;
+      error: { code?: string; message: string } | null;
+      status?: number;
+    };
     timezone?: string;
     hasFeeds?: boolean;
     hasSeasonalPrices?: boolean;
@@ -89,6 +97,11 @@ vi.mock("@/lib/supabase/server", () => ({
       }
       if (name === "public_calendar_synced_at") {
         return { data: state.current.syncedAt ?? null, error: null };
+      }
+      if (name === "public_calendar_degraded") {
+        return (
+          state.current.degradedError ?? { data: state.current.degraded ?? false, error: null }
+        );
       }
       if (name === "conversation_host_name") {
         state.hostNameCalls.push(args);
@@ -361,6 +374,10 @@ describe("/stay/[unitId]", () => {
         name: "public_calendar_synced_at",
         args: { unit_id: UNIT_ID },
       });
+      expect(state.rpcCalls).toContainEqual({
+        name: "public_calendar_degraded",
+        args: { unit_id: UNIT_ID },
+      });
     });
 
     it("marks busy days and shows when the calendar was last updated", async () => {
@@ -408,6 +425,17 @@ describe("/stay/[unitId]", () => {
       expect(html).toContain(CALENDAR_UNCONFIRMED_TEXT);
     });
 
+    it("says the calendar is not confirmed for a recently synced but degraded unit", async () => {
+      const html = await render({
+        chatAvailable: false,
+        tables: {},
+        hasFeeds: true,
+        syncedAt: "2026-12-16T08:00:00+00:00",
+        degraded: true,
+      });
+      expect(html).toContain(CALENDAR_UNCONFIRMED_TEXT);
+    });
+
     it("has no unconfirmed notice for a recent sync or a unit without feeds", async () => {
       expect(
         await render({
@@ -431,6 +459,19 @@ describe("/stay/[unitId]", () => {
           chatAvailable: false,
           tables: {},
           calendarError: { data: null, error: { message: "boom" }, status: 500 },
+        }),
+      ).rejects.toThrow("Could not load the calendar: boom");
+    });
+
+    it("sends a degraded read error through failOnDbError", async () => {
+      await expect(
+        render({ chatAvailable: false, tables: {}, degradedError: JWT_EXPIRED }),
+      ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
+      await expect(
+        render({
+          chatAvailable: false,
+          tables: {},
+          degradedError: { data: null, error: { message: "boom" }, status: 500 },
         }),
       ).rejects.toThrow("Could not load the calendar: boom");
     });

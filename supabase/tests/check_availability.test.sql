@@ -80,7 +80,8 @@ select is(
     'overlapping', pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
       'start_date', tests.local_day(20), 'end_date', tests.local_day(27))),
     'calendar_synced_at', null,
-    'feed_count', 1),
+    'feed_count', 1,
+    'calendar_degraded', false),
   'a row of the unit that ended long before the stay does not change the result'
 );
 select is(
@@ -153,7 +154,8 @@ select is(
 select is(
   public.check_availability('00000000-0000-0000-0002-0000000000a3',
     tests.local_day(1), tests.local_day(2)),
-  '{"available": true, "overlapping": [], "calendar_synced_at": null, "feed_count": 0}'::jsonb,
+  '{"available": true, "overlapping": [], "calendar_synced_at": null, "feed_count": 0,
+    "calendar_degraded": false}'::jsonb,
   'a unit without feeds: available, no sync time, feed_count 0'
 );
 

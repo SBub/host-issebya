@@ -10,6 +10,8 @@
 - `specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`
 - `specs/patch/patch-adw-9e46f998-document-ical-sync-fail-closed.md`
 - `specs/issue-154-adw-fcfab212-sdlc_planner-ical-review-follow-ups.md`
+- `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
+- `specs/patch/patch-adw-71292d50-document-ical-feed-degraded.md`
 
 ## Overview
 
@@ -21,7 +23,8 @@ fetches it and stores its busy ranges as `blocked_date` rows. Export is not part
 Migrations: `supabase/migrations/20261216194421_ical_import_sync.sql` and the follow-ups in
 `supabase/migrations/20261216210633_ical_sync_follow_ups.sql` and
 `supabase/migrations/20261216222300_ical_sync_fail_closed.sql`, and
-`supabase/migrations/20261217191802_ical_sync_run_version.sql` (issue #154). The sync job itself is
+`supabase/migrations/20261217191802_ical_sync_run_version.sql` (issue #154), and
+`supabase/migrations/20261217194309_ical_feed_degraded.sql` (issue #155). The sync job itself is
 described in `apps/guest-communication-agent/app_docs/ical-import-sync.md`, the dashboard in
 `apps/web/app_docs/unit-calendars.md`.
 
@@ -31,24 +34,32 @@ described in `apps/guest-communication-agent/app_docs/ical-import-sync.md`, the 
 
 One external calendar of a unit: configuration plus sync health.
 
-| Column                 | Meaning                                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------------- |
-| `tenant_id`            | immutable (`ical_feed_tenant_id_immutable` trigger)                                                     |
-| `property_unit_id`     | composite foreign key (`tenant_id`, `property_unit_id`) to `property_unit`, cascades                    |
-| `source`               | `airbnb`, `booking`, `vrbo` or `other`                                                                  |
-| `url`                  | at most 2000 characters, https only (see below); may carry a private token                              |
-| `etag`                 | the last `ETag` the feed answered with (at most 500 characters), sent as `If-None-Match`                |
-| `content_hash`         | sha256 hex of the last applied body (at most 128 characters)                                            |
-| `next_sync_at`         | when the feed is due; defaults to now plus a random 0 to 15 minutes, indexed                            |
-| `last_synced_at`       | the last attempt of any outcome                                                                         |
-| `last_success_at`      | the last successful fetch (applied or unchanged)                                                        |
-| `last_error`           | a plain sentence for the host (at most 500 characters), never the URL                                   |
-| `consecutive_failures` | failed fetches or parses in a row, `>= 0`                                                               |
-| `consecutive_empty`    | suspicious empty fetches held back in a row, `>= 0`                                                     |
-| `sync_version`         | the fencing token of every sync write, `bigint >= 0`, default 0, +1 on every apply and on a cache reset |
-| `sync_run_id`          | the Inngest run id of the latest per-feed sync run that loaded the feed (1 to 200 characters), nullable |
-| `sync_run_version`     | the `sync_version` that run read, `bigint >= 0`, nullable: the fence of its `onFailure` (issue #154)    |
-| `updated_at`           | maintained by a `moddatetime` trigger                                                                   |
+| Column                 | Meaning                                                                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tenant_id`            | immutable (`ical_feed_tenant_id_immutable` trigger)                                                                                                                                                                                       |
+| `property_unit_id`     | composite foreign key (`tenant_id`, `property_unit_id`) to `property_unit`, cascades                                                                                                                                                      |
+| `source`               | `airbnb`, `booking`, `vrbo` or `other`                                                                                                                                                                                                    |
+| `url`                  | at most 2000 characters, https only (see below); may carry a private token                                                                                                                                                                |
+| `etag`                 | the last `ETag` the feed answered with (at most 500 characters), sent as `If-None-Match`                                                                                                                                                  |
+| `content_hash`         | sha256 hex of the last applied body (at most 128 characters)                                                                                                                                                                              |
+| `next_sync_at`         | when the feed is due; defaults to now plus a random 0 to 15 minutes, indexed                                                                                                                                                              |
+| `last_synced_at`       | the last attempt of any outcome                                                                                                                                                                                                           |
+| `last_success_at`      | the last successful fetch (applied or unchanged)                                                                                                                                                                                          |
+| `last_error`           | a plain sentence for the host (at most 500 characters), never the URL                                                                                                                                                                     |
+| `consecutive_failures` | failed fetches or parses in a row, `>= 0`                                                                                                                                                                                                 |
+| `consecutive_empty`    | suspicious empty fetches held back in a row, `>= 0`                                                                                                                                                                                       |
+| `sync_version`         | the fencing token of every sync write, `bigint >= 0`, default 0, +1 on every apply and on a cache reset                                                                                                                                   |
+| `sync_run_id`          | the Inngest run id of the latest per-feed sync run that loaded the feed (1 to 200 characters), nullable                                                                                                                                   |
+| `sync_run_version`     | the `sync_version` that run read, `bigint >= 0`, nullable: the fence of its `onFailure` (issue #154)                                                                                                                                      |
+| `degraded_since`       | timestamptz, null: since when the feed applies with unreadable events (kept UIDs or events without a readable UID); null after a fully readable apply. Written only by `sync_blocked_dates`; members read it, never write it (issue #155) |
+| `updated_at`           | maintained by a `moddatetime` trigger                                                                                                                                                                                                     |
+
+Health states (issue #155):
+
+- ok: `degraded_since` is null and `consecutive_failures = 0`.
+- degraded: `degraded_since` is set. The apply succeeded but some events could not be read, so the
+  unit's busy days are not confirmed.
+- failed: `consecutive_failures > 0`.
 
 Constraints:
 
@@ -114,23 +125,29 @@ RLS is enabled on both tables; every policy is `to authenticated` with the membe
 
 Every function is `security definer` with `search_path = ''`.
 
-| Function                                                                                                                         | Caller                                     | Grant           |
-| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------- |
-| `private.ical_sync_slot(ts)`                                                                                                     | the two functions below that return a slot | none (internal) |
-| `request_ical_sync(feed_id)`                                                                                                     | the dashboard's Sync now                   | `authenticated` |
-| `claim_due_ical_feeds(batch_size default 500)`                                                                                   | the agent's `ical-scheduler` cron          | `service_role`  |
-| `sync_blocked_dates(feed_id, events, etag, content_hash, expected_version, keep_uids default '{}', unreadable_events default 0)` | `ical-feed-sync`, apply                    | `service_role`  |
-| `mark_ical_unchanged(feed_id, expected_version)`                                                                                 | `ical-feed-sync`, 304 or same hash         | `service_role`  |
-| `record_ical_empty_hold(feed_id, expected_version)`                                                                              | `ical-feed-sync`, suspicious empty fetch   | `service_role`  |
-| `record_ical_fetch_failure(feed_id, error, retry_in_minutes, expected_version)`                                                  | `ical-feed-sync`, fetch or parse error     | `service_role`  |
-| `outbox_ical_feed_failing_email(ical_feed_id)`                                                                                   | the outbox worker                          | `service_role`  |
-| `record_ical_sync_run(feed_id, run_id, sync_version)`                                                                            | `ical-feed-sync`, first step               | `service_role`  |
-| `ical_sync_run_version(feed_id, run_id)`                                                                                         | `ical-feed-sync`, `onFailure`              | `service_role`  |
+| Function                                                                                                                         | Caller                                                            | Grant                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------- |
+| `private.ical_sync_slot(ts)`                                                                                                     | the two functions below that return a slot                        | none (internal)                                       |
+| `request_ical_sync(feed_id)`                                                                                                     | the dashboard's Sync now                                          | `authenticated`                                       |
+| `claim_due_ical_feeds(batch_size default 500)`                                                                                   | the agent's `ical-scheduler` cron                                 | `service_role`                                        |
+| `sync_blocked_dates(feed_id, events, etag, content_hash, expected_version, keep_uids default '{}', unreadable_events default 0)` | `ical-feed-sync`, apply                                           | `service_role`                                        |
+| `mark_ical_unchanged(feed_id, expected_version)`                                                                                 | `ical-feed-sync`, 304 or same hash                                | `service_role`                                        |
+| `record_ical_empty_hold(feed_id, expected_version)`                                                                              | `ical-feed-sync`, suspicious empty fetch                          | `service_role`                                        |
+| `record_ical_fetch_failure(feed_id, error, retry_in_minutes, expected_version)`                                                  | `ical-feed-sync`, fetch or parse error                            | `service_role`                                        |
+| `outbox_ical_feed_failing_email(ical_feed_id)`                                                                                   | the outbox worker                                                 | `service_role`                                        |
+| `record_ical_sync_run(feed_id, run_id, sync_version)`                                                                            | `ical-feed-sync`, first step                                      | `service_role`                                        |
+| `ical_sync_run_version(feed_id, run_id)`                                                                                         | `ical-feed-sync`, `onFailure`                                     | `service_role`                                        |
+| `private.unit_calendar_degraded(unit_id)`                                                                                        | `check_availability`, `public_calendar_degraded`; no access check | none (revoked from `public`, `anon`, `authenticated`) |
+| `public_calendar_degraded(unit_id)`                                                                                              | the guest page (`/stay/[unitId]`), anyone; one boolean            | `anon`, `authenticated`                               |
 
 Exact signatures: `sync_blocked_dates(uuid, jsonb, text, text, bigint, text[], integer)`,
 `mark_ical_unchanged(uuid, bigint)`, `record_ical_empty_hold(uuid, bigint)`,
 `record_ical_fetch_failure(uuid, text, integer, bigint)`; the older signatures are dropped.
 `record_ical_sync_run(uuid, text, bigint)`, `ical_sync_run_version(uuid, text)`.
+
+`private.unit_calendar_degraded(unit_id)` is true when any feed of the unit has `degraded_since`
+set; `check_availability` now also returns it as `calendar_degraded` (issue #155), see
+`apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`.
 
 - `record_ical_sync_run`: sets `sync_run_id` and `sync_run_version` of the feed, returns false when
   the feed is gone, raises on an empty run id or a negative version. Never touches `sync_version`,
@@ -167,6 +184,13 @@ Exact signatures: `sync_blocked_dates(uuid, jsonb, text, text, bigint, text[], i
   the default). `events` that is not an array raises `22023`; a bad
   range raises `23514` and rolls back everything. Idempotent, never touches another feed. No row
   when the feed is gone.
+  Degraded state (issue #155): when `keep_uids` is not empty or `unreadable_events > 0` it sets
+  `degraded_since` to `coalesce(degraded_since, now())`, so the first time is kept; a fully
+  readable apply sets it to null. Both happen only under the `sync_version = expected_version`
+  fence, so a stale apply leaves it untouched. Once the feed has been degraded for 24 hours it
+  queues `host_ical_feed_failing` in the same transaction (same dedupe key, at most once per feed
+  and UTC day). `mark_ical_unchanged`, `record_ical_empty_hold` and `record_ical_fetch_failure`
+  never change `degraded_since`.
 - `mark_ical_unchanged`: success without change. Clears the failure state and resets
   `consecutive_empty` to 0 (an unchanged fetch breaks a run of empty fetches); keeps the blocked
   dates, `etag` and `content_hash`. Writes only when `sync_version = expected_version`. Returns
@@ -177,11 +201,14 @@ Exact signatures: `sync_blocked_dates(uuid, jsonb, text, text, bigint, text[], i
 - `record_ical_fetch_failure`: `consecutive_failures + 1`, `last_error` (cut to 500 characters),
   next try in `retry_in_minutes` clamped to 1 to 360 (default 15). Blocked dates are untouched.
   When the feed has had no success for 24 hours (`coalesce(last_success_at, created_at)`), it
-  queues the failing-feed email in the same transaction and returns true; a written failure
+  queues the failing-feed email in the same transaction and returns true. It also queues it when
+  the feed has been degraded for 24 hours (`degraded_since <= now() - 24 hours`, issue #155), not
+  only after 24 hours without success. A written failure
   without the email returns false. Writes only when `sync_version = expected_version`; otherwise
   (or when the feed is gone) nothing changes, it returns null and queues no email (issue #128).
 - `outbox_ical_feed_failing_email`: the tenant owners' emails, tenant and unit names, unit id,
-  source, the feed host only (never the URL), last error, failing since and the failure count.
+  source, the feed host only (never the URL), last error, failing since, the failure count and
+  `degraded_since` (issue #155).
 
 ## Timezone and check-in changes
 
@@ -211,7 +238,8 @@ sends that same id.
 
 Outbox kind `host_ical_feed_failing` (added to `outbox_kind_check`), payload
 `{"ical_feed_id": ...}`, dedupe key `ical-failing-<feed_id>-<UTC date YYYY-MM-DD>` with
-`on conflict do nothing`: at most one email per feed per UTC day. See
+`on conflict do nothing`: at most one email per feed per UTC day. It is queued after 24 hours
+without success or after 24 hours degraded (issue #155). See
 `apps/guest-communication-agent/app_docs/outbox-email-notifications.md` for how the outbox sends it.
 
 ## Tests
@@ -238,6 +266,11 @@ pgTAP files in `supabase/tests/`:
   `content_hash`, only for that property, bumps `sync_version` and sets `next_sync_at`; an
   in-flight apply is `stale`; the `check_in_time` trigger; its function is not executable by
   `authenticated` or `anon`.
+- `ical_feed_degraded.test.sql` (issue #155): `degraded_since` is set and its first time kept,
+  cleared on a readable apply, untouched by a stale apply and by the other health writes, the
+  24-hour email from an apply and from a failure, `check_availability.calendar_degraded` and
+  `public_calendar_degraded`.
+- `check_availability.test.sql`: updated for the `calendar_degraded` key (issue #155).
 
 Run them against the local stack only:
 
