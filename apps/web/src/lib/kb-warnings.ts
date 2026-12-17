@@ -10,17 +10,21 @@
 //   offers to split into one entry per unit.
 // - mixedUnitCodesWarning: the property page's warning for a whole-property entry naming a unit
 //   with codes.
-// - unitDraftBody: the text one split draft starts with. Lines split on newlines. A line naming
-//   exactly one unit and not looking like codes is a heading for the lines under it, until a blank
-//   line or another line naming a unit. A line naming no unit is kept when there is no heading or
-//   the heading is this unit; a line naming only this unit is kept; a line naming only other units
-//   is dropped; a line naming this unit and another keeps only its sentences naming exactly this
-//   unit. Empty when nothing kept names this unit, so a draft never starts with another unit's
-//   code.
+// - unitDraftBody: the text one split draft starts with, never a guess (issue #175). Lines split
+//   on newlines. A line naming exactly one unit goes into that unit's draft; a line naming two or
+//   more units is split into sentences, and each sentence naming exactly one unit goes into that
+//   unit's draft. A line naming no unit goes into a draft only when it directly follows, in the same
+//   paragraph, a line kept for that unit and does not look like codes; a code-like line naming no
+//   unit is never copied, and a blank or dropped line ends the run. Empty when nothing kept names
+//   this unit, so a draft never starts with another unit's code.
+// - droppedLines: every line or sentence the split copies into no draft, listed for the host under
+//   DROPPED_LINES_NOTICE and DROPPED_LINES_LIST_LABEL so shared lines stay in the original entry.
 // - otherUnitsWarning: a unit entry whose body names another unit, shown live in the form and on
 //   the property page.
-// - DELETE_ORIGINAL_NOTICE: shown after a split draft saves, so the original whole-property entry
-//   does not keep every code.
+// - DELETE_ORIGINAL_NOTICE: shown once every split draft has saved, so the original whole-property
+//   entry does not keep every code.
+// - wholePropertyCodesWarning: the inbox FAQ answer that looks like codes, set to the whole
+//   property and not ticked, is shown to guests of every unit.
 // The name helpers (normalize, isWordChar, nameWords) live in packages/unit-names, shared with the
 // agent's other-unit secret check.
 
@@ -34,6 +38,16 @@ export const SPLIT_ENTRY_WARNING =
 
 export const DELETE_ORIGINAL_NOTICE =
   "Delete the original whole-property entry so its codes are not kept twice.";
+
+export const DROPPED_LINES_NOTICE =
+  "Some lines with codes did not name a unit and were not copied. Add them to the right unit's entry.";
+
+export const DROPPED_LINES_LIST_LABEL =
+  "Not copied into any unit entry. Keep shared lines in the original whole-property entry, unticked:";
+
+export function wholePropertyCodesWarning(unitName: string): string {
+  return `This answer is shown to guests of every unit. Keep it on ${unitName} if the code is only for that unit.`;
+}
 
 export const TICKED_SHARED_NOTICE =
   "A ticked whole-property entry is never sent to guests. The assistant will ask you instead.";
@@ -130,8 +144,55 @@ export function otherUnitsWarning({
   return `This entry is only for ${unit.name}, but it mentions ${others.map((other) => other.name).join(", ")}. Remove other units' codes.`;
 }
 
-function namesOnly<T extends { id: string }>(named: T[], unit: T): boolean {
-  return named.length === 1 && named[0]?.id === unit.id;
+interface LinePart<T> {
+  owner: T | null;
+  text: string;
+}
+
+interface AssignedLine<T> {
+  blank: boolean;
+  parts: LinePart<T>[];
+}
+
+// Gives every line, or every sentence of a line naming two or more units, its owner unit or null.
+function assignParts<T extends { id: string; name: string }>(
+  body: string,
+  units: T[],
+): AssignedLine<T>[] {
+  const lines: AssignedLine<T>[] = [];
+  let previous: T | null = null;
+  for (const line of body.split(/\r?\n/)) {
+    if (line.trim() === "") {
+      lines.push({ blank: true, parts: [] });
+      previous = null;
+      continue;
+    }
+    const named = namedUnits(line, units);
+    if (named.length === 1) {
+      const owner = named[0] ?? null;
+      lines.push({ blank: false, parts: [{ owner, text: line }] });
+      previous = owner;
+    } else if (named.length >= 2) {
+      const parts = line
+        .trim()
+        .split(/(?<=[.!?;])\s+/u)
+        .map((sentence) => {
+          const inSentence = namedUnits(sentence, units);
+          return {
+            owner: inSentence.length === 1 ? (inSentence[0] ?? null) : null,
+            text: sentence,
+          };
+        });
+      lines.push({ blank: false, parts });
+      previous = null;
+    } else if (previous !== null && !looksLikeCodes(line, units)) {
+      lines.push({ blank: false, parts: [{ owner: previous, text: line }] });
+    } else {
+      lines.push({ blank: false, parts: [{ owner: null, text: line }] });
+      previous = null;
+    }
+  }
+  return lines;
 }
 
 export function unitDraftBody<T extends { id: string; name: string }>(
@@ -141,31 +202,18 @@ export function unitDraftBody<T extends { id: string; name: string }>(
 ): string {
   const kept: string[] = [];
   let namesUnit = false;
-  let heading: T | null = null;
-  for (const line of body.split(/\r?\n/)) {
-    const named = namedUnits(line, units);
-    if (named.length === 0) {
-      if (line.trim() === "") {
-        heading = null;
-      }
-      if (heading === null || heading.id === unit.id) {
-        kept.push(line);
-      }
+  for (const line of assignParts(body, units)) {
+    if (line.blank) {
+      kept.push("");
       continue;
     }
-    heading = named.length === 1 && !looksLikeCodes(line, units) ? (named[0] ?? null) : null;
-    if (namesOnly(named, unit)) {
-      kept.push(line);
+    const owned = line.parts.filter((part) => part.owner?.id === unit.id).map((part) => part.text);
+    if (owned.length === 0) {
+      continue;
+    }
+    kept.push(owned.join(" "));
+    if (owned.some((text) => namedUnits(text, units).some((named) => named.id === unit.id))) {
       namesUnit = true;
-    } else if (named.some((candidate) => candidate.id === unit.id)) {
-      const sentences = line
-        .trim()
-        .split(/(?<=[.!?;])\s+/u)
-        .filter((sentence) => namesOnly(namedUnits(sentence, units), unit));
-      if (sentences.length > 0) {
-        kept.push(sentences.join(" "));
-        namesUnit = true;
-      }
     }
   }
   if (!namesUnit) {
@@ -175,4 +223,14 @@ export function unitDraftBody<T extends { id: string; name: string }>(
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+export function droppedLines<T extends { id: string; name: string }>(
+  body: string,
+  units: T[],
+): string[] {
+  return assignParts(body, units)
+    .flatMap((line) => line.parts)
+    .filter((part) => part.owner === null && part.text.trim() !== "")
+    .map((part) => part.text.trim());
 }

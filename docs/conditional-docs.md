@@ -112,6 +112,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the dashboard forms or actions for properties, units or knowledge base entries
     - When saving a row with optimistic locking (`updated_at`) or handling the conflict message
     - When changing `get_public_unit` fields or the `/stay/[unitId]` page, or the unit name UNIQUE
+    - When changing how a whole-property KB entry is split into unit drafts (`unitDraftBody`, `droppedLines`) or the unit-code warnings
 - `apps/web/app_docs/absolute-imports.md`
   - Conditions:
     - When adding or moving files under `apps/web/src/` and choosing import paths
@@ -126,6 +127,7 @@ procedures, not code documentation) and anything gitignored.
   - Conditions:
     - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
     - When changing how a host answer is saved as FAQ or sends `kb/changed`
+    - When changing the whole-property code warning on the inbox answer form
     - When changing the Dismiss action or its failure handling
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
     - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
