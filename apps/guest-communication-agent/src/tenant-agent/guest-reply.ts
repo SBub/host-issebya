@@ -15,9 +15,8 @@ import {
 } from "@/tenant-agent/agent-db";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
 import {
-  AVAILABLE_PREFIX,
   CHECK_AVAILABILITY,
-  NOT_AVAILABLE_PREFIX,
+  isDefiniteAvailability,
   runCheckAvailability,
 } from "@/tenant-agent/availability-tool";
 import { decideAvailabilityGuard, type GuardDecision } from "@/tenant-agent/availability-guard";
@@ -200,8 +199,8 @@ export async function runGuestReply({
   // Rebuilt from step results, so a replay records the same stays.
   const checkedStays: StayDates[] = [];
   const requestedStays: StayDates[] = [];
+  const checkedResults: string[] = [];
   let quoted = false;
-  let calendarToolRan = false;
 
   async function runTool(
     call: GeneratedReply["toolCalls"][number],
@@ -231,11 +230,10 @@ export async function runGuestReply({
         now: deps.now(),
         deps: { store: deps.store },
       });
-      calendarToolRan = true;
       const stay = stayDatesSchema.safeParse(call.input);
-      const definite = text.startsWith(AVAILABLE_PREFIX) || text.startsWith(NOT_AVAILABLE_PREFIX);
-      if (stay.success && definite) {
+      if (stay.success && isDefiniteAvailability(text)) {
         checkedStays.push(stay.data);
+        checkedResults.push(text);
       }
       return text;
     }
@@ -249,7 +247,6 @@ export async function runGuestReply({
         now: deps.now(),
         deps: { store: deps.store },
       });
-      calendarToolRan = true;
       const stay = stayDatesSchema.safeParse(call.input);
       if (stay.success) {
         requestedStays.push(stay.data);
@@ -349,23 +346,33 @@ export async function runGuestReply({
   // Must run before secret-check and save-reply, which act on the reply actually sent. Its
   // check_availability calls are server-side, not tool calls of the model.
   const loopReply = last.text;
-  const latestGuestText =
-    context.messages.filter((row) => row.role === "guest").at(-1)?.content ?? "";
+  const guestTexts = context.messages
+    .filter((row) => row.role === "guest")
+    .map((row) => row.content)
+    .reverse();
+  const latestGuestText = guestTexts[0] ?? "";
   async function decideGuard(span: Span): Promise<GuardStepResult> {
     const today = todayIn(context.facts.timezone, deps.now());
     const decision = decideAvailabilityGuard({
       checked: checkedStays,
+      checkedResults,
       requested: requestedStays,
       quoted,
-      calendarToolRan,
-      guestText: latestGuestText,
+      guestTexts,
       today,
       replyText: loopReply,
     });
     span.setAttribute("gca.availability_guard", decision.action);
     return { decision, today };
   }
-  const guard = await steppedSpan(
+  // Runs stored before the step result held { decision, today } hold { action } at the top level.
+  function readGuardStep(stored: GuardStepResult | GuardDecision): GuardStepResult {
+    if ("decision" in stored) {
+      return stored;
+    }
+    return { decision: stored, today: todayIn(context.facts.timezone, deps.now()) };
+  }
+  const stored: GuardStepResult | GuardDecision = await steppedSpan(
     step,
     "availability-guard",
     traceAnchor,
@@ -373,6 +380,7 @@ export async function runGuestReply({
     attributes,
     decideGuard,
   );
+  const guard = readGuardStep(stored);
   // A host-only top match withholds and escalates in secret-check anyway: no paid guard call.
   let holdForHost = guard.decision.action === "escalate" && !privateTopMatch;
   if (guard.decision.action === "check" && !privateTopMatch) {
@@ -403,10 +411,7 @@ export async function runGuestReply({
     const guardResult: ModelMessage = { role: "tool", content: resultParts };
     messages.push(guardCall, guardResult);
     turnMessages.push(guardCall, guardResult);
-    const definite = values.every(
-      (value) => value.startsWith(AVAILABLE_PREFIX) || value.startsWith(NOT_AVAILABLE_PREFIX),
-    );
-    if (definite) {
+    if (values.every(isDefiniteAvailability)) {
       const regenerated = await modelCall("model-call-guard", "none");
       rounds.push(regenerated);
       if (regenerated.text.length === 0) {
@@ -414,13 +419,14 @@ export async function runGuestReply({
       }
       last = regenerated;
       checkedStays.push(...guard.decision.stays);
+      checkedResults.push(...values);
       // Pure and built from memoized values only, so a replay decides the same way without a step.
       const recheck = decideAvailabilityGuard({
         checked: checkedStays,
+        checkedResults,
         requested: requestedStays,
         quoted,
-        calendarToolRan: true,
-        guestText: latestGuestText,
+        guestTexts,
         today: guard.today,
         replyText: regenerated.text,
       });

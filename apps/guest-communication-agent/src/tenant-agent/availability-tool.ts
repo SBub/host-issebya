@@ -14,9 +14,9 @@ import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 export const CHECK_AVAILABILITY = "check_availability";
 
-// The two definite answers; every other result means the calendar could not confirm the stay.
-export const AVAILABLE_PREFIX = "Available:";
-export const NOT_AVAILABLE_PREFIX = "Not available:";
+// The two answers for a stay the calendar can check (see isDefiniteAvailability).
+const AVAILABLE_PREFIX = "Available:";
+const NOT_AVAILABLE_PREFIX = "Not available:";
 
 // No execute: the guest-reply loop runs each call in its own step.
 export const checkAvailabilityTool = tool({
@@ -45,6 +45,16 @@ const STAY_ERROR_TEXT: Record<StayErrorCode, string> = {
 
 export function stayErrorText(error: StayErrorCode): string {
   return STAY_ERROR_TEXT[error];
+}
+
+// The calendar's own answer for the stay, so the guard needs no host.
+export function isDefiniteAvailability(text: string): boolean {
+  return (
+    text.startsWith(AVAILABLE_PREFIX) ||
+    text.startsWith(NOT_AVAILABLE_PREFIX) ||
+    text === stayErrorText("in_the_past") ||
+    text === stayErrorText("too_far_ahead")
+  );
 }
 
 function nightsBetween(checkIn: string, checkOut: string): number {

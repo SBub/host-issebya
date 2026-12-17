@@ -11,8 +11,8 @@ function decide(
     checked: [],
     requested: [],
     quoted: false,
-    calendarToolRan: false,
-    guestText: "What time is check-in?",
+    checkedResults: [],
+    guestTexts: ["What time is check-in?"],
     today: "2026-12-14",
     replyText,
     ...overrides,
@@ -74,12 +74,12 @@ describe("decideAvailabilityGuard", () => {
 
   it("escalates a claim with no known dates and nothing checked", () => {
     expect(
-      decide("Yes, the room is free on 3 February.", { guestText: "Is it free on 3 February?" }),
+      decide("Yes, the room is free on 3 February.", { guestTexts: ["Is it free on 3 February?"] }),
     ).toEqual({ action: "escalate" });
   });
 
-  it("sends a single-date claim when the guest asked nothing about availability", () => {
-    expect(decide("Yes, the room is free on 3 February.")).toEqual({ action: "send" });
+  it("escalates a single-date claim with nothing checked", () => {
+    expect(decide("Yes, the room is free on 3 February.")).toEqual({ action: "escalate" });
   });
 
   it("checks ranges in Portuguese, Spanish and German", () => {
@@ -95,7 +95,7 @@ describe("decideAvailabilityGuard", () => {
       stays: [stay],
     });
     expect(
-      decide("The room is available on February 3rd.", { guestText: "Free on February 3rd?" }),
+      decide("The room is available on February 3rd.", { guestTexts: ["Free on February 3rd?"] }),
     ).toEqual({ action: "escalate" });
   });
 
@@ -108,12 +108,12 @@ describe("decideAvailabilityGuard", () => {
     it("checks the guest's dates behind a dateless claim", () => {
       expect(
         decide("Yes, the room is available for those dates!", {
-          guestText: "Is it free 18 to 21 February 2027?",
+          guestTexts: ["Is it free 18 to 21 February 2027?"],
         }),
       ).toEqual(february);
       expect(
         decide("Sim, o quarto está disponível nessas datas.", {
-          guestText: "Está livre de 18 a 21 de fevereiro de 2027?",
+          guestTexts: ["Está livre de 18 a 21 de fevereiro de 2027?"],
         }),
       ).toEqual(february);
     });
@@ -132,18 +132,20 @@ describe("decideAvailabilityGuard", () => {
     });
 
     it("escalates a claim when the guest asked without a stay it can check", () => {
-      expect(decide("Yes, it is available!", { guestText: "Is it free next weekend?" })).toEqual({
-        action: "escalate",
-      });
+      expect(decide("Yes, it is available!", { guestTexts: ["Is it free next weekend?"] })).toEqual(
+        {
+          action: "escalate",
+        },
+      );
       expect(
-        decide("Sim, está disponível!", { guestText: "Está livre no próximo fim de semana?" }),
+        decide("Sim, está disponível!", { guestTexts: ["Está livre no próximo fim de semana?"] }),
       ).toEqual({ action: "escalate" });
     });
 
     it("sends a request for dates", () => {
       expect(
         decide("Please tell me your dates so I can check availability.", {
-          guestText: "Is it available in March?",
+          guestTexts: ["Is it available in March?"],
         }),
       ).toEqual({ action: "send" });
     });
@@ -155,7 +157,7 @@ describe("decideAvailabilityGuard", () => {
       action: "check",
       stays: [{ checkIn: "2027-01-08", checkOut: "2027-01-14" }],
     };
-    const options = { checked: [january], calendarToolRan: true };
+    const options = { checked: [january] };
     expect(decide("6 to 9 January is taken, but 8 to 14 January is available.", options)).toEqual(
       expected,
     );
@@ -179,18 +181,98 @@ describe("decideAvailabilityGuard", () => {
     }
     expect(
       decide("2 may sleep on the sofa bed, which is available on request.", {
-        guestText: "We are 4, can 2 may sleep on the sofa?",
+        guestTexts: ["We are 4, can 2 may sleep on the sofa?"],
       }),
     ).toEqual({ action: "send" });
   });
 
   it("does not count a calendar tool that confirmed nothing", () => {
-    const options = { calendarToolRan: true };
-    expect(decide("Yes, 18 to 20 January is available.", options)).toEqual({
+    expect(decide("Yes, 18 to 20 January is available.")).toEqual({
       action: "check",
       stays: [{ checkIn: "2027-01-18", checkOut: "2027-01-20" }],
     });
-    expect(decide("Yes, it is available.", options)).toEqual({ action: "escalate" });
-    expect(decide("Sim, está disponível.", options)).toEqual({ action: "escalate" });
+    expect(decide("Yes, it is available.")).toEqual({ action: "escalate" });
+    expect(decide("Sim, está disponível.")).toEqual({ action: "escalate" });
+  });
+
+  describe("never sends a claim it cannot tie to a checked stay (issue #177)", () => {
+    const february = { checkIn: "2027-02-18", checkOut: "2027-02-21" };
+
+    it("checks the stay of an earlier guest message behind a dateless claim", () => {
+      expect(
+        decide("Yes, those dates are available, please book on the website.", {
+          guestTexts: ["Great, can we book it then?", "Is it free 18 to 21 February 2027?"],
+        }),
+      ).toEqual({ action: "check", stays: [february] });
+    });
+
+    it("escalates a next-weekend claim with nothing checked", () => {
+      expect(
+        decide("Yes, the flat is available next weekend!", {
+          guestTexts: ["Can we come next weekend?"],
+        }),
+      ).toEqual({ action: "escalate" });
+    });
+
+    it("escalates a claim no guest message within the last 10 ties to a stay", () => {
+      expect(
+        decide("Yes, it is available, please book on the website.", {
+          guestTexts: ["Great, can we book it then?", "Is the flat quiet?"],
+        }),
+      ).toEqual({ action: "escalate" });
+      const fillers = Array.from({ length: 10 }, (_, index) => `Message ${String(index)}`);
+      expect(
+        decide("Yes, it is available, please book on the website.", {
+          guestTexts: [...fillers, "Is it free 18 to 21 February 2027?"],
+        }),
+      ).toEqual({ action: "escalate" });
+    });
+
+    it("checks only the newest guest message that names a stay", () => {
+      expect(
+        decide("Yes, those dates are available.", {
+          guestTexts: ["What about 1 to 4 March?", "Is it free 18 to 21 February 2027?"],
+        }),
+      ).toEqual({ action: "check", stays: [{ checkIn: "2027-03-01", checkOut: "2027-03-04" }] });
+    });
+
+    it("checks ordinal and nights ranges and holds day-only ordinals outside the checked stay", () => {
+      const options = { checked: [{ checkIn: "2027-01-06", checkOut: "2027-01-09" }] };
+      const expected = {
+        action: "check",
+        stays: [{ checkIn: "2027-01-08", checkOut: "2027-01-14" }],
+      };
+      expect(decide("The 8th to the 14th of January is available.", options)).toEqual(expected);
+      expect(decide("From 8 January for 6 nights it is available.", options)).toEqual(expected);
+      expect(decide("The 8th until the 14th is available.", options)).toEqual({
+        action: "escalate",
+      });
+      expect(decide("The 6th to the 9th is taken.", options)).toEqual({ action: "send" });
+    });
+
+    it("counts the dates of a definite result as checked and holds any other date", () => {
+      const options = {
+        checked: [stay],
+        checkedResults: [
+          "Not available: check-in 2027-02-03, check-out 2027-02-06 (3 nights). Busy nights: 2027-02-01 to 2027-02-09 (free again from 2027-02-10). Tell the guest these dates are taken and suggest other dates.",
+        ],
+      };
+      expect(
+        decide("Sorry, those dates are taken; it is free again from 10 February.", options),
+      ).toEqual({ action: "send" });
+      expect(
+        decide("Sorry, those dates are taken; it is free again from 20 February.", options),
+      ).toEqual({ action: "escalate" });
+    });
+
+    it("sends an amenity answer and holds a stay claim beside it", () => {
+      const options = { guestTexts: ["Is parking available on 18 February?"] };
+      expect(decide("Yes, parking is available behind the house.", options)).toEqual({
+        action: "send",
+      });
+      expect(decide("Parking is free, and the flat is available next weekend.", options)).toEqual({
+        action: "escalate",
+      });
+    });
   });
 });
