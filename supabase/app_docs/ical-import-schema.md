@@ -9,6 +9,7 @@
 - `specs/issue-110-adw-02e1a07e-sdlc_planner-ical-sync-follow-up-fixes.md`
 - `specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`
 - `specs/patch/patch-adw-9e46f998-document-ical-sync-fail-closed.md`
+- `specs/issue-154-adw-fcfab212-sdlc_planner-ical-review-follow-ups.md`
 
 ## Overview
 
@@ -19,7 +20,8 @@ fetches it and stores its busy ranges as `blocked_date` rows. Export is not part
 
 Migrations: `supabase/migrations/20261216194421_ical_import_sync.sql` and the follow-ups in
 `supabase/migrations/20261216210633_ical_sync_follow_ups.sql` and
-`supabase/migrations/20261216222300_ical_sync_fail_closed.sql`. The sync job itself is
+`supabase/migrations/20261216222300_ical_sync_fail_closed.sql`, and
+`supabase/migrations/20261217191802_ical_sync_run_version.sql` (issue #154). The sync job itself is
 described in `apps/guest-communication-agent/app_docs/ical-import-sync.md`, the dashboard in
 `apps/web/app_docs/unit-calendars.md`.
 
@@ -44,6 +46,8 @@ One external calendar of a unit: configuration plus sync health.
 | `consecutive_failures` | failed fetches or parses in a row, `>= 0`                                                               |
 | `consecutive_empty`    | suspicious empty fetches held back in a row, `>= 0`                                                     |
 | `sync_version`         | the fencing token of every sync write, `bigint >= 0`, default 0, +1 on every apply and on a cache reset |
+| `sync_run_id`          | the Inngest run id of the latest per-feed sync run that loaded the feed (1 to 200 characters), nullable |
+| `sync_run_version`     | the `sync_version` that run read, `bigint >= 0`, nullable: the fence of its `onFailure` (issue #154)    |
 | `updated_at`           | maintained by a `moddatetime` trigger                                                                   |
 
 Constraints:
@@ -73,6 +77,10 @@ stored (guest names live there).
   `blocked_date_unit_fkey` (`tenant_id`, `property_unit_id`) to `property_unit`, both cascading.
 - No `moddatetime` trigger: `sync_blocked_dates` moves `updated_at` only when the dates change, so
   an unchanged re-sync leaves the row identical. `tenant_id` is immutable.
+- Indexes: `blocked_date_unit_start_idx` (`property_unit_id`, `start_date`) and
+  `blocked_date_unit_end_idx` (`property_unit_id`, `end_date`). The second serves
+  `private.unit_busy_runs`, which reads `private.unit_busy_rows` with an `'infinity'` upper bound so
+  only `end_date > from` narrows (issue #154).
 
 ## RLS and privileges
 
@@ -86,12 +94,20 @@ RLS is enabled on both tables; every policy is `to authenticated` with the membe
 
 - `ical_feed` has no update policy and no update privilege: `next_sync_at`, `etag`,
   `content_hash`, the counters and `last_error` belong to the sync job. Members cannot set them on
-  insert either (column privileges).
+  insert either (column privileges). The same holds for `sync_run_id` and `sync_run_version`
+  (written only by `record_ical_sync_run`); the table-level select lets members read them, which is
+  harmless (a run id and a version, no secret).
 - `blocked_date` is written only by `sync_blocked_dates`.
-- `blocked_date` is read only by `private.unit_busy_rows`, the single source of busy rows, which
-  `private.unit_busy_runs` (behind `check_availability`) and `private.unit_busy_ranges_raw` (behind
-  `unit_busy_ranges` and `public_busy_days`) both read (issue #128), see
+- Busy rows for availability and the public calendar are read only through
+  `private.unit_busy_rows`, the single source of busy rows, which `private.unit_busy_runs` (behind
+  `check_availability`) and `private.unit_busy_ranges_raw` (behind `unit_busy_ranges` and
+  `public_busy_days`) both read (issue #128), see
   `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`.
+- Two readers read `blocked_date` directly: the host's calendar list in the dashboard
+  (`apps/web/src/lib/ical-feeds.ts`, `loadUpcomingBlockedDates`, under the member's session and
+  RLS) and the agent's `loadFeedForSync` (`apps/guest-communication-agent/src/ical/ical-db.ts`,
+  service role, whether the feed has rows at all). M4 bookings will therefore not appear in the
+  host's iCal list, which reads `blocked_date` only.
 - There is no agent token policy: the sync job uses the service role.
 
 ## Functions
@@ -108,10 +124,19 @@ Every function is `security definer` with `search_path = ''`.
 | `record_ical_empty_hold(feed_id, expected_version)`                                                                              | `ical-feed-sync`, suspicious empty fetch   | `service_role`  |
 | `record_ical_fetch_failure(feed_id, error, retry_in_minutes, expected_version)`                                                  | `ical-feed-sync`, fetch or parse error     | `service_role`  |
 | `outbox_ical_feed_failing_email(ical_feed_id)`                                                                                   | the outbox worker                          | `service_role`  |
+| `record_ical_sync_run(feed_id, run_id, sync_version)`                                                                            | `ical-feed-sync`, first step               | `service_role`  |
+| `ical_sync_run_version(feed_id, run_id)`                                                                                         | `ical-feed-sync`, `onFailure`              | `service_role`  |
 
 Exact signatures: `sync_blocked_dates(uuid, jsonb, text, text, bigint, text[], integer)`,
 `mark_ical_unchanged(uuid, bigint)`, `record_ical_empty_hold(uuid, bigint)`,
 `record_ical_fetch_failure(uuid, text, integer, bigint)`; the older signatures are dropped.
+`record_ical_sync_run(uuid, text, bigint)`, `ical_sync_run_version(uuid, text)`.
+
+- `record_ical_sync_run`: sets `sync_run_id` and `sync_run_version` of the feed, returns false when
+  the feed is gone, raises on an empty run id or a negative version. Never touches `sync_version`,
+  `next_sync_at` or the health columns.
+- `ical_sync_run_version`: the version recorded for that run id; null when the feed is gone or a
+  later run replaced the row (`onFailure` then falls back to the event's `sync_version`).
 
 - `request_ical_sync`: moves `next_sync_at` to the current minute at the latest, only for a feed of
   the caller's tenants, and returns `(source, slot, sync_version)`. No row when the feed is not the
@@ -196,7 +221,7 @@ pgTAP files in `supabase/tests/`:
 - `ical_feed.test.sql`: member isolation (owners and staff), no write of the sync columns, the
   UNIQUE and its name, https only, Sync now scoped to members and the same slot twice in a minute.
 - `blocked_date.test.sql`: members read and never write, the UNIQUE, end after start, a blocked
-  date always belongs to its feed's unit, cascades.
+  date always belongs to its feed's unit, cascades, and `blocked_date_unit_end_idx`.
 - `sync_blocked_dates.test.sql`: idempotency, deletes, in-place updates, no other feed touched,
   health reset, full rollback on a bad range, service role only, and the fence: two applies from
   the same version, the second is `stale` and the first one's rows stay. Also kept UIDs, the
@@ -206,6 +231,9 @@ pgTAP files in `supabase/tests/`:
   (including the reset of `consecutive_empty`), the email context and the grants (new signatures).
   Also the stale version cases of the three health functions: no write, null (fetch failure and
   empty hold), false (unchanged), no outbox row; `claim_due_ical_feeds` returns `sync_version`.
+- `ical_sync_run.test.sql`: the run columns and functions exist, are security definer and service
+  role only, write and read by run id, never move `sync_version` or the health columns, a later run
+  replaces the row; members cannot set the columns on insert or update them.
 - `ical_timezone_change.test.sql`: a property timezone change clears the feeds' `etag` and
   `content_hash`, only for that property, bumps `sync_version` and sets `next_sync_at`; an
   in-flight apply is `stale`; the `check_in_time` trigger; its function is not executable by

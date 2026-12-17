@@ -227,6 +227,57 @@ describe("parseFeed", () => {
     expect(result.skipped).toEqual({ ...NONE, noUid: 2 });
   });
 
+  it("counts an old event without a UID as old, never as noUid", () => {
+    const calendar = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20240301",
+      "DTEND;VALUE=DATE:20240305",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:   ",
+      "DTSTART;VALUE=DATE:20240610",
+      "DTEND;VALUE=DATE:20240612",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:readable",
+      "DTSTART;VALUE=DATE:20270120",
+      "DTEND;VALUE=DATE:20270122",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const result = parseFeed(calendar, LISBON);
+    if (!result.ok) {
+      throw new Error("expected the calendar to parse");
+    }
+    expect(result.events.map((e) => e.uid)).toEqual(["readable"]);
+    expect(result.invalidUids).toEqual([]);
+    expect(result.skipped).toEqual({ ...NONE, old: 2 });
+  });
+
+  it("counts a recent event without a UID, or without a UID and a start, as noUid", () => {
+    const calendar = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "DTSTART;VALUE=DATE:20270110",
+      "DTEND;VALUE=DATE:20270112",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "DTEND;VALUE=DATE:20270118",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const result = parseFeed(calendar, LISBON);
+    if (!result.ok) {
+      throw new Error("expected the calendar to parse");
+    }
+    expect(result.events).toEqual([]);
+    expect(result.invalidUids).toEqual([]);
+    expect(result.skipped).toEqual({ ...NONE, noUid: 2 });
+  });
+
   it("keeps the last of duplicate UIDs", () => {
     expect(parseOk("duplicate-uid.ics").events).toEqual([
       { uid: "other", start: "2027-06-05", end: "2027-06-06" },

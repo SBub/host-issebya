@@ -80,7 +80,7 @@ procedures, not code documentation) and anything gitignored.
 - `supabase/app_docs/ical-import-schema.md`
   - Conditions:
     - When changing `ical_feed` or `blocked_date`, their RLS or their column privileges
-    - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache`, the `property_timezone_resets_ical_cache` trigger, `private.reset_unit_ical_feed_cache` or the `property_unit_check_in_resets_ical_cache` trigger
+    - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `record_ical_sync_run`, `ical_sync_run_version`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache`, the `property_timezone_resets_ical_cache` trigger, `private.reset_unit_ical_feed_cache` or the `property_unit_check_in_resets_ical_cache` trigger
     - When adding a pgTAP test for the iCal tables or functions
 - `supabase/app_docs/seasonal-prices.md`
   - Conditions:
@@ -229,6 +229,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the iCal scheduler, the per-feed sync, the fetcher, the SSRF guard or the parser (`src/ical/`)
     - When changing the backoff, the empty-feed hold or the failing-feed email
     - When debugging a calendar feed that does not sync
+    - When changing how `onFailure` fences a failed run
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:

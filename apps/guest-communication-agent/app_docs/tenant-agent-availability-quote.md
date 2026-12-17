@@ -30,9 +30,11 @@ The migration `supabase/migrations/20261216225247_availability_quote_follow_ups.
 - `check_availability.overlapping` is now the unclipped merged busy run that touches the stay, from `private.unit_busy_runs(unit_id, from, to)`: its `end_date` is the first free day (the check-out day of the run), even past the stay's check-out, and adjacent runs are chained. `private.unit_busy_runs` is revoked from `public`, `anon` and `authenticated`.
 - `private.unit_busy_ranges_raw` filters on the plain columns with `start_date < p_to and end_date > p_from` (the same as the `'[)'` daterange overlap), so `blocked_date_unit_start_idx` serves it.
 
+- `get_public_unit` gains `timezone` (the property's IANA zone) and `has_calendar_feeds` (one boolean, never a feed URL or id).
+
 The migration `supabase/migrations/20261217143203_busy_rows_single_source.sql` (issue #128) gives "is this night busy?" one source of truth: `private.unit_busy_rows(unit_id, from, to)` returns the busy rows `(start_date, end_date)` of a unit that overlap `[from, to)` (today only `blocked_date`), with the `start_date < p_to and end_date > p_from` predicate. Both readers go only through it: `private.unit_busy_runs` (behind `check_availability` and the `get_quote` gate) calls it with `to = 'infinity'`, so only `end_date > from` filters and a chain past the stay's end still merges, and `private.unit_busy_ranges_raw` (behind `unit_busy_ranges` and `public_busy_days`) calls it with its real window. It is revoked from `public`, `anon` and `authenticated`.
 
-- `get_public_unit` gains `timezone` (the property's IANA zone) and `has_calendar_feeds` (one boolean, never a feed URL or id).
+`blocked_date_unit_end_idx` (`property_unit_id`, `end_date`) serves the `end_date > from` filter of `private.unit_busy_runs` (issue #154); M4's `booking` table needs the same (`property_unit_id`, `end_date`) index next to its (`property_unit_id`, `start_date`) one.
 
 Agent side:
 

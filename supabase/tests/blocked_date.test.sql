@@ -2,7 +2,7 @@
 -- dates and never write them (only sync_blocked_dates does); UNIQUE (ical_feed_id, ical_uid);
 -- end after start; a blocked date always belongs to its feed's unit; deleting a unit cascades.
 begin;
-select plan(15);
+select plan(16);
 select tests.seed_two_tenants();
 
 -- Reads --------------------------------------------------------------------------------------
@@ -118,6 +118,11 @@ select is_empty(
 select isnt_empty(
   $$select id from public.blocked_date where id = '00000000-0000-0000-000a-00000000000b'$$,
   'blocked date B stays'
+);
+
+select has_index(
+  'public', 'blocked_date', 'blocked_date_unit_end_idx', array['property_unit_id', 'end_date'],
+  'blocked_date_unit_end_idx serves the end_date > from filter of unit_busy_runs'
 );
 
 select * from finish();

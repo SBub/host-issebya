@@ -257,7 +257,13 @@ export function parseFeed(
 
   for (const event of vevents) {
     let uid: string | null = null;
+    let missingUid = false;
+    // An event without a readable UID still has its dates read, so an old one counts as old.
     const countInvalid = () => {
+      if (missingUid) {
+        skipped.noUid += 1;
+        return;
+      }
       skipped.invalid += 1;
       if (uid !== null) {
         invalid.add(uid);
@@ -275,11 +281,10 @@ export function parseFeed(
       }
       const uidValue = event.getFirstPropertyValue("uid");
       const uidText = typeof uidValue === "string" ? uidValue.trim() : "";
-      if (uidText.length === 0 || uidText.length > 1000) {
-        skipped.noUid += 1;
-        continue;
+      missingUid = uidText.length === 0 || uidText.length > 1000;
+      if (!missingUid) {
+        uid = uidText;
       }
-      uid = uidText;
       const dtstart = propertyTime(event, "dtstart");
       if (!dtstart) {
         countInvalid();
@@ -312,6 +317,10 @@ export function parseFeed(
       }
       if (end < oldBefore) {
         skipped.old += 1;
+        continue;
+      }
+      if (missingUid) {
+        skipped.noUid += 1;
         continue;
       }
       // Duplicate UIDs: the last one wins.
