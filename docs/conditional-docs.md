@@ -281,6 +281,16 @@ procedures, not code documentation) and anything gitignored.
 
 ---
 
+## packages/unit-names
+
+- `packages/unit-names/AGENTS.md` - always, for any change under that package
+- `packages/unit-names/README.md`
+  - Conditions:
+    - When changing how unit names are normalised or split into words
+    - When changing `kb-warnings.ts` or `unit-secrets.ts` name matching
+
+---
+
 ## Cross-cutting constraints
 
 - `.adw/project.md`

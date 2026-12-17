@@ -12,6 +12,7 @@
 - `specs/issue-143-adw-64b8880e-sdlc_planner-fix-other-unit-secret-check.md`
 - `specs/issue-149-adw-6cbb98d2-sdlc_planner-unit-secrets-without-parsing.md`
 - `specs/patch/patch-adw-6cbb98d2-write-step-14-documentation.md`
+- `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
 
 ## Overview
 
@@ -37,6 +38,10 @@ belongs to) with four rules that need no parsing:
 
 The output check lives in `src/tenant-agent/unit-secrets.ts`, the private shared filter in
 `match_kb`, `match_kb_private_shared`, `agent-db.ts`, `search-tool.ts` and `guest-reply.ts`.
+
+The name helpers `normalize`, `isWordChar` and `nameWords` now live in `packages/unit-names`,
+shared with the web KB warnings (`apps/web/src/lib/kb-warnings.ts`), so both sides match unit
+names the same way.
 
 ## The `secret` flag
 
