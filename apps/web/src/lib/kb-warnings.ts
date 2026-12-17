@@ -1,12 +1,24 @@
-// The host warning for a whole-property knowledge base entry of a multi-unit property that names
-// any unit and looks like it holds codes (issues #130, #143), and the code heuristic behind it,
-// which also pre-ticks a new entry's "Contains codes or passwords" box: a run of 3+ digits outside
-// the unit names, or a code keyword. Such an entry reaches the assistant for every unit's guests. The unit matching is the agent's
-// (apps/guest-communication-agent/src/tenant-agent/unit-secrets.ts): a unit's full name or a word
-// of it that is in no other unit name, case-insensitive, whole words only.
+// Host-facing copy and checks for knowledge base entries of a multi-unit property (issues #130,
+// #143, #149). Web-only: the agent never parses unit names out of an entry; a unit's codes reach
+// only its guests because they live in that unit's own entry, and a ticked whole-property entry
+// is never sent to the assistant.
+// - looksLikeCodes: a run of 3+ digits outside the unit names, or a code keyword. It pre-ticks a
+//   new unit entry's "Contains codes or passwords" box.
+// - namedUnits: the units a body names, by full name or by a word of the name that is in no other
+//   unit name, case and diacritics ignored, whole words only.
+// - splitEntryUnits: a whole-property entry naming two or more units with codes, which the form
+//   offers to split into one entry per unit.
+// - mixedUnitCodesWarning: the property page's warning for a whole-property entry naming a unit
+//   with codes.
 
 export const MIXED_UNIT_CODES_WARNING =
-  "This entry is shown to guests of every unit. Put each unit's codes in that unit's own entry. Tick 'Contains codes or passwords' so the assistant never sends them to other units.";
+  "This entry is shown to guests of every unit. Put each unit's codes in that unit's own entry.";
+
+export const SPLIT_ENTRY_WARNING =
+  "Codes for one unit belong in that unit's own entry. Split this entry so each unit's guests get only their code.";
+
+export const TICKED_SHARED_NOTICE =
+  "A ticked whole-property entry is never sent to guests. The assistant will ask you instead.";
 
 const CODE_KEYWORDS = [
   "code",
@@ -54,21 +66,10 @@ export function looksLikeCodes(body: string, units: { id: string; name: string }
   return digitRun || CODE_KEYWORDS.some((word) => hasWholeWord(text, word));
 }
 
-export function mixedUnitCodesWarning({
-  body,
-  appliesTo,
-  units,
-}: {
-  body: string;
-  appliesTo: string;
-  units: { id: string; name: string }[];
-}): string | null {
-  if (appliesTo !== "" || units.length < 2) {
-    return null;
-  }
+export function namedUnits<T extends { id: string; name: string }>(body: string, units: T[]): T[] {
   const text = normalize(body);
   const words = new Map(units.map((unit) => [unit.id, new Set(nameWords(unit.name))]));
-  const mentioned = units.filter((unit) => {
+  return units.filter((unit) => {
     const own = words.get(unit.id) ?? new Set<string>();
     const distinctive = [...own].filter(
       (word) =>
@@ -79,7 +80,32 @@ export function mixedUnitCodesWarning({
       (mention) => mention.length > 0 && hasWholeWord(text, mention),
     );
   });
-  if (mentioned.length === 0) {
+}
+
+interface EntryDraft<T> {
+  body: string;
+  appliesTo: string;
+  units: T[];
+}
+
+export function splitEntryUnits<T extends { id: string; name: string }>({
+  body,
+  appliesTo,
+  units,
+}: EntryDraft<T>): T[] {
+  if (appliesTo !== "" || units.length < 2) {
+    return [];
+  }
+  const named = namedUnits(body, units);
+  return named.length >= 2 && looksLikeCodes(body, units) ? named : [];
+}
+
+export function mixedUnitCodesWarning({
+  body,
+  appliesTo,
+  units,
+}: EntryDraft<{ id: string; name: string }>): string | null {
+  if (appliesTo !== "" || units.length < 2 || namedUnits(body, units).length === 0) {
     return null;
   }
   return looksLikeCodes(body, units) ? MIXED_UNIT_CODES_WARNING : null;

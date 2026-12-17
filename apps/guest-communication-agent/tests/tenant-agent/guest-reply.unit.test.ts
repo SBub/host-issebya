@@ -5,6 +5,7 @@ import {
   type GuestReplyDeps,
   handleGuestReplyFailure,
   MAX_TOOL_ROUNDS,
+  PRIVATE_ENTRY_LOG,
   runGuestReply,
   WITHHELD_REPLY_LOG,
 } from "@/tenant-agent/guest-reply";
@@ -19,6 +20,7 @@ import {
   LIMIT_QUESTION_TEXT,
   LIMIT_REPLY_TEXT,
 } from "@/tenant-agent/prompt";
+import { PRIVATE_ENTRY_NOTICE } from "@/tenant-agent/search-tool";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
 import { STALE_CALENDAR_TEXT } from "@/tenant-agent/availability-tool";
 import {
@@ -835,7 +837,10 @@ describe("handleGuestReplyFailure", () => {
 
 describe("the output check against other units' secrets", () => {
   const UNIT_1B = "00000000-0000-0000-0002-0000000000bb";
-  const KEY_BOXES_ID = "00000000-0000-0000-0006-0000000000f1";
+  const OWN_KEY_BOX_ID = "00000000-0000-0000-0006-0000000000f0";
+  const KEY_BOX_1B_ID = "00000000-0000-0000-0006-0000000000f1";
+  const PRIVATE_SHARED_ID = "00000000-0000-0000-0006-0000000000f2";
+  const PRIVATE_SHARED_BODY = "Spare keys: 1A 9911, 1B 9922.";
   const LEAK = "The key box code is 6047.";
 
   function secretState(): FakeState {
@@ -847,10 +852,22 @@ describe("the output check against other units' secrets", () => {
       ],
       secretEntries: [
         {
-          id: KEY_BOXES_ID,
+          id: OWN_KEY_BOX_ID,
+          property_id: IDS.propertyId,
+          property_unit_id: IDS.unitId,
+          body: "Your key box is in the lobby. Code 5813.",
+        },
+        {
+          id: KEY_BOX_1B_ID,
+          property_id: IDS.propertyId,
+          property_unit_id: UNIT_1B,
+          body: "Your key box is in the lobby. Code 6047.",
+        },
+        {
+          id: PRIVATE_SHARED_ID,
           property_id: IDS.propertyId,
           property_unit_id: null,
-          body: "Apartment 1A: code 5813. Apartment 1B: code 6047.",
+          body: PRIVATE_SHARED_BODY,
         },
       ],
     };
@@ -881,7 +898,7 @@ describe("the output check against other units' secrets", () => {
         conversation_id: IDS.conversationId,
         message_id: IDS.messageId,
         unit_ids: [UNIT_1B],
-        kb_document_ids: [KEY_BOXES_ID],
+        kb_document_ids: [KEY_BOX_1B_ID],
       });
       const logged = JSON.stringify(warn.mock.calls);
       expect(logged).not.toContain("6047");
@@ -896,6 +913,31 @@ describe("the output check against other units' secrets", () => {
     h = harness(secretState());
     h.generateReply.mockResolvedValueOnce({ ...modelReply, text: "Your key box code is 5813." });
     await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      "Your key box code is 5813.",
+      expect.objectContaining({ fallback: false }),
+    );
+  });
+
+  it("sends the guest's own unit-scoped ticked entry to the model and saves its code", async () => {
+    h = harness({
+      ...secretState(),
+      kbMatches: [
+        {
+          id: OWN_KEY_BOX_ID,
+          title: "Key box",
+          body: "Your key box is in the lobby. Code 5813.",
+          similarity: 0.7,
+        },
+      ],
+    });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "key box code"))
+      .mockResolvedValueOnce({ ...modelReply, text: "Your key box code is 5813." });
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
+    expect(JSON.stringify(h.generateReply.mock.calls[1][1])).toContain("Code 5813.");
     expect(h.escalate).not.toHaveBeenCalled();
     expect(h.saveReply).toHaveBeenCalledWith(
       IDS.messageId,
@@ -919,6 +961,58 @@ describe("the output check against other units' secrets", () => {
     expect(new Set(ids)).toEqual(new Set([IDS.questionId]));
     expect(h.saveReply).toHaveBeenCalledTimes(1);
     expect(h.saveReply.mock.calls[0][1]).toBe(HOLDING_REPLY_TEXT);
+  });
+
+  it("withholds and escalates once when a host-only entry is the top match", async () => {
+    h = harness({ ...secretState(), kbPrivateShared: [{ id: PRIVATE_SHARED_ID, rank: 1 }] });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "spare key code"))
+      .mockResolvedValueOnce({ ...modelReply, text: "Let me check the spare key for you." });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { step, memo } = memoizingStep();
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "What time is check-in?");
+      expect(h.saveReply).toHaveBeenCalledTimes(1);
+      expect(h.saveReply.mock.calls[0][1]).toBe(HOLDING_REPLY_TEXT);
+
+      const modelSaw = JSON.stringify(h.generateReply.mock.calls[1][1]);
+      expect(modelSaw).toContain(PRIVATE_ENTRY_NOTICE);
+      expect(modelSaw).not.toContain("9911");
+      expect(modelSaw).not.toContain(PRIVATE_SHARED_BODY);
+
+      expect(warn).toHaveBeenCalledWith(PRIVATE_ENTRY_LOG, {
+        tenant_id: IDS.tenantId,
+        conversation_id: IDS.conversationId,
+        message_id: IDS.messageId,
+      });
+      expect(warn).not.toHaveBeenCalledWith(WITHHELD_REPLY_LOG, expect.anything());
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("9911");
+      expect(JSON.parse(memo.get("secret-check") as string)).toEqual({
+        withheld: true,
+        privateEntry: true,
+        unitIds: [],
+        entryIds: [],
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the reply when a host-only entry ranks below the top", async () => {
+    h = harness({
+      ...secretState(),
+      kbMatches: [parkingMatch],
+      kbPrivateShared: [{ id: PRIVATE_SHARED_ID, rank: 2 }],
+    });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "Where can I park?"))
+      .mockResolvedValueOnce({ ...modelReply, text: "There is a free spot behind the house." });
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
+    expect(JSON.stringify(h.generateReply.mock.calls[1][1])).toContain(PRIVATE_ENTRY_NOTICE);
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply.mock.calls[0][1]).toBe("There is a free spot behind the house.");
   });
 
   it("fails closed when the secret entries cannot be read", async () => {

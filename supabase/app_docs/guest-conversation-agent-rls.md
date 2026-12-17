@@ -421,6 +421,31 @@ is described in `apps/web/app_docs/guest-messages.md`.
   `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`.
 - Tests: `supabase/tests/kb_document_secret.test.sql`.
 
+## match_kb exclusion and match_kb_private_shared (migration 20261217173805)
+
+- Migration `supabase/migrations/20261217173805_match_kb_private_shared.sql` (issue #149). A ticked
+  whole-property entry (`secret = true`, `property_unit_id is null`), a private shared entry, is
+  never returned to the agent; it learns only the entry's id and rank and escalates the guest's
+  question. No data changes.
+- The old five-argument `public.match_kb(extensions.vector, uuid, uuid, integer, double precision)`
+  is dropped and recreated with six arguments: `(query_embedding, property_id, property_unit_id,
+match_count default 5, min_similarity default 0.3, exclude_private_shared boolean default true)`.
+  The body, return columns (`id, title, body, property_unit_id, similarity`), `security invoker`
+  and `search_path = ''` are unchanged; the only addition is
+  `and not (exclude_private_shared and k.secret and k.property_unit_id is null)`. The grants are
+  the same: all revoked from `public` and `anon`, execute to `authenticated`.
+- `public.match_kb_private_shared(query_embedding, property_id, property_unit_id, match_count
+default 5, min_similarity default 0.3)` returns `(id uuid, rank integer)` only, never title or
+  body: the ticked whole-property entries among the unfiltered top `match_count` rows (same scope,
+  similarity floor, order by distance then id, and clamp to 1..20 as `match_kb`), with their
+  `row_number()` rank among all those rows, ordered by rank. It is `security invoker`, so the
+  caller's RLS (`kb_document_select_agent`, `kb_document_select_member`) limits it to the caller's
+  tenant. Grants: all revoked from `public` and `anon`, execute to `authenticated`.
+- Agent use: `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md` and
+  `tenant-agent-kb-search.md`.
+- Tests: `supabase/tests/match_kb_private_shared.test.sql` (new); `supabase/tests/match_kb.test.sql`
+  now checks `anon` against the six-argument signature.
+
 ## Tests
 
 `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` now also creates:
@@ -519,6 +544,15 @@ rows, the conversation token updates 0 rows, members get `42501` on the embeddin
 `content_hash`, `stale_kb_documents` and `kb_document_tenant` executable by the service role
 only), `match_kb.test.sql` (isolation with "The gate code is 4471.", unit scoping, null embedding,
 threshold, order, limit, `anon` and guest) and `property_unit_embedding_dropped.test.sql`.
+
+Migration `20261217173805` adds `match_kb_private_shared.test.sql` (16 tests): `match_kb` with the
+default and with `exclude_private_shared => true` never returns a ticked whole-property entry, but
+still returns the unticked whole-property entry and the unit's own ticked entry; with `false` it
+returns it; a unit never gets another unit's ticked entry; `match_kb_private_shared` returns only
+the ticked whole-property id, ranked after the entries above it, nothing outside `match_count` or
+below `min_similarity`, and clamps `match_count` above 20; tenant B's conversation token never
+gets tenant A's private shared entry while A's finds its own; `anon` cannot run it. In
+`match_kb.test.sql` the `anon` privilege check uses the six-argument signature.
 
 Migration `20261215104621` adds `conversation_per_unit.test.sql`: same guest and unit give one
 conversation, two units of one property give two, another guest on the same unit gets their own,

@@ -5,7 +5,7 @@ import { propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { KbForm } from "@/app/dashboard/kb-form";
-import { createKbAction } from "@/app/dashboard/kb/actions";
+import { createKbAction, createKbDraftAction } from "@/app/dashboard/kb/actions";
 
 export default async function NewKbPage({ params }: { params: Promise<{ propertyId: string }> }) {
   const { propertyId } = await params;
@@ -29,6 +29,7 @@ export default async function NewKbPage({ params }: { params: Promise<{ property
         initial={{ title: "", body: "", applies_to: "", secret: "" }}
         units={loaded.units}
         submitLabel="Create entry"
+        splitAction={createKbDraftAction.bind(null, propertyId)}
       />
     </main>
   );

@@ -7,6 +7,7 @@
 - `specs/issue-40-adw-55c1327f-sdlc_planner-kb-embeddings-search-tool.md`
 - `specs/patch/patch-adw-55c1327f-complete-step-14-docs.md`
 - `specs/issue-48-adw-c2816ad8-sdlc_planner-kb-sweeper-event-id-dedupe.md`
+- `specs/issue-149-adw-6cbb98d2-sdlc_planner-unit-secrets-without-parsing.md`
 
 ## Overview
 
@@ -53,8 +54,16 @@ embedding columns were dropped. The guest-reply agent finds entries with the
   `property_id` are stripped and never read. Each call runs in its own step
   (`runSearchKnowledgeBase`): it embeds the query and calls `AgentStore.searchKnowledgeBase`,
   which reads `property_id` and `property_unit_id` of the token's conversation under RLS (the
-  server's source of truth, never the model) and calls `match_kb`. A conversation without a unit
-  gets no results. Results are `<entry title="...">` blocks, or `NO_MATCHING_ENTRIES_TEXT`.
+  server's source of truth, never the model) and calls `match_kb` with
+  `exclude_private_shared: true` and `match_kb_private_shared` in parallel (issue #149). It returns
+  `KbSearchResult { matches, privateShared }`: the matches the model may see, and the id and rank
+  of each ticked whole-property entry that ranked inside the top results. A conversation without a
+  unit gets `{ matches: [], privateShared: [] }` and no RPC is called. Results are
+  `<entry title="...">` blocks, or `NO_MATCHING_ENTRIES_TEXT`. When `privateShared` is not empty,
+  `PRIVATE_ENTRY_NOTICE` is appended after the blocks, or replaces `NO_MATCHING_ENTRIES_TEXT`, and
+  the tool reports `privateTopMatch` when one has rank 1, so `guest-reply` withholds the reply and
+  escalates; see `tenant-agent-other-unit-secrets.md`. The span gets `db.match_count` and
+  `db.private_match_count`.
 
 ## Tokens
 
@@ -70,12 +79,23 @@ embedding columns were dropped. The guest-reply agent finds entries with the
 ## match_kb and the threshold
 
 `public.match_kb(query_embedding, property_id, property_unit_id, match_count default 5,
-min_similarity default 0.3)` is security invoker with no tenant filter: RLS decides. It returns
+min_similarity default 0.3, exclude_private_shared boolean default true)` is security invoker with no tenant filter: RLS decides. It returns
 the entries of the property for the whole property or that unit, with an embedding and a cosine
 similarity of at least `min_similarity`, ordered by distance then id; `match_count` is clamped to
 1..20. 0.3 is the floor for text-embedding-3-small: unrelated short texts score about 0.1 to 0.2,
 a matching question and entry about 0.35 to 0.7 (the same floor as the legacy `match_documents`).
 Tune it with the D10 evals, not by guessing.
+
+`exclude_private_shared` (issue #149, migration `20261217173805_match_kb_private_shared.sql`): when
+true, the default, ticked whole-property rows (`secret` and `property_unit_id is null`) are never
+returned, so a private shared entry never reaches the model. The agent passes it explicitly.
+
+`public.match_kb_private_shared(query_embedding, property_id, property_unit_id, match_count
+default 5, min_similarity default 0.3)` takes the same arguments minus the flag and returns only
+`id` and `rank` (never title or body) of the ticked whole-property entries that would rank inside
+the unfiltered top `match_count`. Rank counts every entry ranked above it, so rank 1 means the
+entry would have been the top result. It is security invoker, so RLS limits it to the caller's
+tenant.
 
 ## Why no vector index
 
@@ -95,16 +115,20 @@ rows with per-tenant partial indexes or pgvector iterative scans.
   - `kb-sweeper`: each stale entry is re-sent with an id of its own for the sweep hour; a still
     stale entry is retried at the next hour with a new id; the same hour keeps the same id;
     `sweepHourUtc` is the UTC hour as `YYYYMMDDHH`.
-  - `search-tool`: a property id in the arguments is ignored.
+  - `search-tool`: a property id in the arguments is ignored; the private entry notice and
+    `privateTopMatch` for a rank-1 match, the notice alone for a lower rank or no other match.
+  - `agent-db`: `searchKnowledgeBase` passes `exclude_private_shared: true`, maps the private
+    shared ids and ranks, and throws on a bad row from `match_kb_private_shared`.
   - `guest-reply`: a factual question calls the tool, at most 3 rounds, retry reuse.
   - `kb-isolation`: "The gate code is 4471." of tenant A never reaches tenant B's tool output,
     prompt, saved turn or reply.
 - `tests/tenant-agent/kb-search.integration.test.ts` runs against the local stack and skips like
-  `agent-token.integration.test.ts`.
+  `agent-token.integration.test.ts`. It also calls `match_kb` with `exclude_private_shared` and
+  `match_kb_private_shared`.
 - Web: `src/lib/kb-events.unit.test.ts` sends the `kb-<id>-<content_hash>-<updated_at digits>`
   id, the same id when one save is sent twice, and a new id for a reverted edit;
   `src/app/dashboard/kb/actions.unit.test.ts` passes the saved row's `updated_at`.
-- pgTAP: `kb_embedding.test.sql`, `match_kb.test.sql` and
+- pgTAP: `kb_embedding.test.sql`, `match_kb.test.sql`, `match_kb_private_shared.test.sql` and
   `property_unit_embedding_dropped.test.sql` (details in
   `supabase/app_docs/guest-conversation-agent-rls.md`). `kb_embedding.test.sql` also checks that
   `stale_kb_documents` lists the newest edit first.

@@ -242,6 +242,7 @@ procedures, not code documentation) and anything gitignored.
     - When a guest reply was withheld or a host asks why a reply became "The host has been asked"
     - When changing how property-wide entries reach the model
     - When the agent refuses a guest asking about another unit's code without searching first, or the other-unit prompt rule changes
+    - When changing `match_kb_private_shared` or the private shared entry rule
 
 ---
 

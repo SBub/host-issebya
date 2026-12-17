@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { looksLikeCodes, MIXED_UNIT_CODES_WARNING, mixedUnitCodesWarning } from "@/lib/kb-warnings";
+import {
+  looksLikeCodes,
+  MIXED_UNIT_CODES_WARNING,
+  mixedUnitCodesWarning,
+  namedUnits,
+  SPLIT_ENTRY_WARNING,
+  splitEntryUnits,
+  TICKED_SHARED_NOTICE,
+} from "@/lib/kb-warnings";
 
 const UNITS = [
   { id: "unit-1a", name: "Apartment 1A" },
@@ -81,10 +89,55 @@ describe("mixedUnitCodesWarning", () => {
   });
 });
 
-describe("MIXED_UNIT_CODES_WARNING", () => {
-  it("tells the host to tick the codes checkbox", () => {
-    expect(MIXED_UNIT_CODES_WARNING).toContain(
-      "Tick 'Contains codes or passwords' so the assistant never sends them to other units.",
+describe("namedUnits", () => {
+  it("returns the named units in the order of units, by full name or distinctive word", () => {
+    expect(namedUnits("2A: 7239. Apartment 1A: 5813.", UNITS)).toEqual([UNITS[0], UNITS[2]]);
+    expect(namedUnits("código do 1a", UNITS)).toEqual([UNITS[0]]);
+    expect(namedUnits("Bins are in the courtyard.", UNITS)).toEqual([]);
+  });
+
+  it("does not take a word every unit name shares", () => {
+    expect(namedUnits("The apartment has a balcony.", UNITS)).toEqual([]);
+  });
+});
+
+describe("splitEntryUnits", () => {
+  it("returns the named units of a whole-property entry with several units' codes", () => {
+    expect(splitEntryUnits({ body: KEY_BOXES, appliesTo: "", units: UNITS })).toEqual(UNITS);
+    expect(
+      splitEntryUnits({ body: "Key boxes: 1A 5813, 1B 6047", appliesTo: "", units: UNITS }),
+    ).toEqual([UNITS[0], UNITS[1]]);
+  });
+
+  it("returns nothing for one named unit, no codes, a unit entry or a one-unit property", () => {
+    expect(
+      splitEntryUnits({ body: "Apartment 1A: code 5813.", appliesTo: "", units: UNITS }),
+    ).toEqual([]);
+    expect(
+      splitEntryUnits({
+        body: "1A faces the garden, 1B faces the street.",
+        appliesTo: "",
+        units: UNITS,
+      }),
+    ).toEqual([]);
+    expect(splitEntryUnits({ body: KEY_BOXES, appliesTo: "unit-1a", units: UNITS })).toEqual([]);
+    expect(
+      splitEntryUnits({ body: KEY_BOXES, appliesTo: "", units: [UNITS[0] as (typeof UNITS)[0]] }),
+    ).toEqual([]);
+  });
+});
+
+describe("copy", () => {
+  it("tells the host to move unit codes into unit entries, without the tick advice", () => {
+    expect(MIXED_UNIT_CODES_WARNING).toBe(
+      "This entry is shown to guests of every unit. Put each unit's codes in that unit's own entry.",
+    );
+    expect(MIXED_UNIT_CODES_WARNING).not.toContain("Tick");
+    expect(SPLIT_ENTRY_WARNING).toBe(
+      "Codes for one unit belong in that unit's own entry. Split this entry so each unit's guests get only their code.",
+    );
+    expect(TICKED_SHARED_NOTICE).toBe(
+      "A ticked whole-property entry is never sent to guests. The assistant will ask you instead.",
     );
   });
 });

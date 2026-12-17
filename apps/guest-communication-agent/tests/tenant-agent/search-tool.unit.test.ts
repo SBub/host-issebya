@@ -3,6 +3,7 @@ import { createAgentStore } from "@/tenant-agent/agent-db";
 import {
   formatSearchResults,
   NO_MATCHING_ENTRIES_TEXT,
+  PRIVATE_ENTRY_NOTICE,
   runSearchKnowledgeBase,
 } from "@/tenant-agent/search-tool";
 import {
@@ -77,13 +78,17 @@ describe("runSearchKnowledgeBase", () => {
       property_id: OTHER_PROPERTY,
       property_unit_id: OTHER_UNIT,
     });
-    expect(output).toBe('<entry title="Gate">\nRing twice.\n</entry>');
+    expect(output).toEqual({
+      text: '<entry title="Gate">\nRing twice.\n</entry>',
+      privateTopMatch: false,
+    });
     expect(h.embedText).toHaveBeenCalledWith("gate code");
     const search = h.queries.find((query) => query.table === "rpc:match_kb");
     expect(search?.filters).toEqual({
       query_embedding: "[0.5,0.5]",
       property_id: IDS.propertyId,
       property_unit_id: IDS.unitId,
+      exclude_private_shared: true,
     });
     expect(h.queries.find((query) => query.table === "conversation")?.filters).toEqual({
       id: IDS.conversationId,
@@ -120,20 +125,73 @@ describe("runSearchKnowledgeBase", () => {
   });
 
   it("says nothing matched when the search is empty", async () => {
-    expect(await harness().run({ query: "sauna" })).toBe(NO_MATCHING_ENTRIES_TEXT);
+    expect(await harness().run({ query: "sauna" })).toEqual({
+      text: NO_MATCHING_ENTRIES_TEXT,
+      privateTopMatch: false,
+    });
   });
 
   it("returns no entries for a conversation without a unit", async () => {
     const h = harness({ ...happyState(), unitId: null });
-    expect(await h.run({ query: "parking" })).toBe(NO_MATCHING_ENTRIES_TEXT);
+    expect(await h.run({ query: "parking" })).toEqual({
+      text: NO_MATCHING_ENTRIES_TEXT,
+      privateTopMatch: false,
+    });
     expect(h.queries.some((query) => query.table === "rpc:match_kb")).toBe(false);
   });
 
   it("refuses an invalid query without embedding it", async () => {
     const h = harness();
-    expect(await h.run({ query: "" })).toMatch(/Invalid search/);
-    expect(await h.run({ property_id: OTHER_PROPERTY })).toMatch(/Invalid search/);
+    expect(await h.run({ query: "" })).toEqual({
+      text: expect.stringMatching(/Invalid search/),
+      privateTopMatch: false,
+    });
+    expect((await h.run({ property_id: OTHER_PROPERTY })).text).toMatch(/Invalid search/);
     expect(h.embedText).not.toHaveBeenCalled();
+  });
+});
+
+describe("runSearchKnowledgeBase private shared entries", () => {
+  const parking = { id: "k1", title: "Parking", body: "In the yard.", similarity: 0.6 };
+
+  it("appends the notice and reports a rank-1 private match", async () => {
+    const h = harness({
+      ...happyState(),
+      kbMatches: [parking],
+      kbPrivateShared: [{ id: "kb-private", rank: 1 }],
+    });
+    expect(await h.run({ query: "key box code" })).toEqual({
+      text: `<entry title="Parking">\nIn the yard.\n</entry>\n\n${PRIVATE_ENTRY_NOTICE}`,
+      privateTopMatch: true,
+    });
+  });
+
+  it("only adds the notice for a lower-ranked private match", async () => {
+    const h = harness({
+      ...happyState(),
+      kbMatches: [parking],
+      kbPrivateShared: [{ id: "kb-private", rank: 3 }],
+    });
+    expect(await h.run({ query: "parking" })).toEqual({
+      text: `<entry title="Parking">\nIn the yard.\n</entry>\n\n${PRIVATE_ENTRY_NOTICE}`,
+      privateTopMatch: false,
+    });
+  });
+
+  it("replaces the no-match text with the notice when nothing else matched", async () => {
+    const h = harness({ ...happyState(), kbPrivateShared: [{ id: "kb-private", rank: 1 }] });
+    expect(await h.run({ query: "key box code" })).toEqual({
+      text: PRIVATE_ENTRY_NOTICE,
+      privateTopMatch: true,
+    });
+  });
+
+  it("leaves the text unchanged without a private match", async () => {
+    const h = harness({ ...happyState(), kbMatches: [parking] });
+    expect(await h.run({ query: "parking" })).toEqual({
+      text: '<entry title="Parking">\nIn the yard.\n</entry>',
+      privateTopMatch: false,
+    });
   });
 });
 

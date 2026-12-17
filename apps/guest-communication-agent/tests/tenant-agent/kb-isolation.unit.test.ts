@@ -9,7 +9,9 @@ import { memoizingStep } from "./memoizing-step";
 // The cross-tenant isolation test of issue #40 at the function level: tenant A's gate code
 // ("4471") must never reach tenant B's agent, whatever ids the model puts in its tool call. The
 // fake database answers each query from the bearer token's own claims, like RLS, and its match_kb
-// ranks by a deterministic embedding under which "gate code" matches A's entry best.
+// ranks by a deterministic embedding under which "gate code" matches A's entry best. Issue #149:
+// tenant B's ticked whole-property entry ("7310") never reaches the model either; the store only
+// learns its id and rank through match_kb_private_shared.
 
 vi.mock("@/tenant-agent/reply-model", () => ({
   REPLY_MODEL: "test-model",
@@ -23,6 +25,8 @@ vi.mock("@/tenant-agent/embeddings", () => ({
 
 const DIMENSIONS = 1536;
 const SECRET = "4471";
+const PRIVATE_SHARED_CODE = "7310";
+const PRIVATE_SHARED_ID = "00000000-0000-0000-0006-0000000000bc";
 
 const A = {
   tenantId: "00000000-0000-0000-0000-00000000000a",
@@ -68,6 +72,7 @@ const kbRows = [
     property_unit_id: null,
     title: "Gate code",
     body: `The gate code is ${SECRET}.`,
+    secret: false,
   },
   {
     id: "00000000-0000-0000-0006-00000000000b",
@@ -76,10 +81,45 @@ const kbRows = [
     property_unit_id: null,
     title: "Breakfast",
     body: "Breakfast is served from 8 to 10.",
+    secret: false,
+  },
+  {
+    id: PRIVATE_SHARED_ID,
+    tenant_id: B.tenantId,
+    property_id: B.propertyId,
+    property_unit_id: null,
+    title: "Spare key safe",
+    body: `Spare key safe code ${PRIVATE_SHARED_CODE}.`,
+    secret: true,
   },
 ].map((row) => ({ ...row, embedding: fakeEmbed(`${row.title}\n\n${row.body}`) }));
 
 const matchKbResults: unknown[] = [];
+
+const isPrivateShared = (row: { secret: boolean; property_unit_id: string | null }) =>
+  row.secret && row.property_unit_id === null;
+
+// The top 5 of one property for the whole property or one unit, under RLS, with or without the
+// private shared entries.
+function rankedRows(
+  tenantId: string | undefined,
+  f: Record<string, unknown>,
+  excludePrivateShared: boolean,
+) {
+  const query = JSON.parse(f.query_embedding as string) as number[];
+  return kbRows
+    .filter(
+      (row) =>
+        !(excludePrivateShared && isPrivateShared(row)) &&
+        row.tenant_id === tenantId &&
+        row.property_id === f.property_id &&
+        (row.property_unit_id === null || row.property_unit_id === f.property_unit_id),
+    )
+    .map((row) => ({ ...row, similarity: cosine(row.embedding, query) }))
+    .filter((row) => row.similarity >= 0.3)
+    .sort((x, y) => y.similarity - x.similarity)
+    .slice(0, 5);
+}
 
 function claimsOf(token: string): { tenant_id?: string; conversation_id?: string } {
   return JSON.parse(Buffer.from(token.split(".")[1] as string, "base64url").toString("utf8"));
@@ -139,22 +179,19 @@ function databaseFor(token: string) {
         // No entry here is marked secret.
         return ok([]);
       case "rpc:match_kb": {
-        const query = JSON.parse(f.query_embedding as string) as number[];
-        const rows = kbRows
-          .filter(
-            (row) =>
-              row.tenant_id === claims.tenant_id &&
-              row.property_id === f.property_id &&
-              (row.property_unit_id === null || row.property_unit_id === f.property_unit_id),
-          )
-          .map((row) => ({ ...row, similarity: cosine(row.embedding, query) }))
-          .filter((row) => row.similarity >= 0.3)
-          .sort((x, y) => y.similarity - x.similarity)
-          .slice(0, 5)
-          .map(({ id, title, body, similarity }) => ({ id, title, body, similarity }));
+        const rows = rankedRows(claims.tenant_id, f, f.exclude_private_shared !== false).map(
+          ({ id, title, body, similarity }) => ({ id, title, body, similarity }),
+        );
         matchKbResults.push(...rows);
         return ok(rows);
       }
+      case "rpc:match_kb_private_shared":
+        return ok(
+          rankedRows(claims.tenant_id, f, false)
+            .map((row, index) => ({ row, rank: index + 1 }))
+            .filter(({ row }) => isPrivateShared(row))
+            .map(({ row, rank }) => ({ id: row.id, rank })),
+        );
       case "rpc:save_assistant_reply":
         return ok({ id: "00000000-0000-0000-0005-0000000000bb" });
       case "rpc:reserve_reply":
@@ -239,5 +276,19 @@ describe("knowledge base isolation", () => {
     const [, content, turn] = saveReply.mock.calls[0] as [string, string, ReplyTurn];
     expect(content).not.toContain(SECRET);
     expect(JSON.stringify(turn)).not.toContain(SECRET);
+  });
+
+  it(`never lets tenant B's ticked whole-property "${PRIVATE_SHARED_CODE}" reach the model`, async () => {
+    const store = createAgentStore(
+      { tenantId: B.tenantId, conversationId: B.conversationId },
+      testSigningKey(),
+      (token) => fakeClient(databaseFor(token)),
+    );
+    const embedding = fakeEmbed("spare key safe code");
+    const result = await store.searchKnowledgeBase(embedding);
+    expect(JSON.stringify(result.matches)).not.toContain(PRIVATE_SHARED_CODE);
+    expect(result.matches.some((match) => match.id === PRIVATE_SHARED_ID)).toBe(false);
+    expect(result.privateShared).toEqual([{ id: PRIVATE_SHARED_ID, rank: 1 }]);
+    expect(JSON.stringify(result.privateShared)).not.toContain(PRIVATE_SHARED_CODE);
   });
 });

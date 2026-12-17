@@ -113,6 +113,13 @@ describe("buildSystemPrompt", () => {
     );
     expect(rule).toBeLessThan(prompt.lastIndexOf("<facts>"));
   });
+
+  it("escalates instead of guessing an entry visible only to the host", () => {
+    expect(prompt).toContain(
+      "When the search results say an entry is visible only to the host, do not guess its content: call escalate_to_host with the guest's question.",
+    );
+    expect(prompt.indexOf("visible only to the host")).toBeLessThan(prompt.lastIndexOf("<facts>"));
+  });
 });
 
 describe("toModelMessages", () => {

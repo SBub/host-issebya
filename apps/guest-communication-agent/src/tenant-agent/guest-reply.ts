@@ -51,6 +51,9 @@ export const MAX_TOOL_ROUNDS = 3;
 export const WITHHELD_REPLY_LOG =
   "[guest-reply] withheld a reply that contained another unit's secret";
 
+export const PRIVATE_ENTRY_LOG =
+  "[guest-reply] withheld a reply because the question matched a host-only entry";
+
 // escalate_to_host's question limit.
 const MAX_QUESTION_LENGTH = 1000;
 const DEFAULT_WITHHELD_QUESTION = "A guest asked about another unit's access details.";
@@ -58,6 +61,8 @@ const DEFAULT_WITHHELD_QUESTION = "A guest asked about another unit's access det
 // Ids only: the step result is memoized by Inngest, so it never holds a secret value.
 interface SecretCheckResult {
   withheld: boolean;
+  // A ticked whole-property entry was the top match of a search in this turn.
+  privateEntry: boolean;
   unitIds: string[];
   entryIds: string[];
 }
@@ -176,10 +181,15 @@ export async function runGuestReply({
   // One successful escalation per turn: a later call gets a fixed answer without a step or a
   // database call. An invalid call does not count, so the model can correct its input.
   let escalated = false;
+  // A ticked whole-property entry ranked first in a search of this turn: the reply is withheld.
+  let privateTopMatch = false;
 
-  async function runTool(call: GeneratedReply["toolCalls"][number], stepId: string) {
+  async function runTool(
+    call: GeneratedReply["toolCalls"][number],
+    stepId: string,
+  ): Promise<string> {
     if (call.toolName === SEARCH_KNOWLEDGE_BASE) {
-      return runSearchKnowledgeBase({
+      const outcome = await runSearchKnowledgeBase({
         input: call.input,
         step,
         stepId,
@@ -189,6 +199,8 @@ export async function runGuestReply({
         conversationId: data.conversation_id,
         deps: { store: deps.store, embedText: deps.embedText },
       });
+      privateTopMatch ||= outcome.privateTopMatch;
+      return outcome.text;
     }
     if (call.toolName === CHECK_AVAILABILITY) {
       return runCheckAvailability({
@@ -309,13 +321,21 @@ export async function runGuestReply({
       : counts.reduce<number>((sum, count) => sum + (count as number), 0);
   }
 
-  // Before anything is saved: a reply with another unit's secret value never reaches the guest
-  // (unit-secrets.ts). A read error throws, so the run fails closed into the fallback reply.
+  // Before anything is saved: a reply to a question whose top match is a host-only entry, or with
+  // another unit's secret value, never reaches the guest (unit-secrets.ts). A read error throws,
+  // so the run fails closed into the fallback reply.
   async function checkSecrets(span: Span): Promise<SecretCheckResult> {
     const sources = await deps.store.readSecretSources();
     const hit = findOtherUnitSecrets(last.text, sources);
-    span.setAttribute("gca.reply_withheld", hit !== null);
-    return { withheld: hit !== null, unitIds: hit?.unitIds ?? [], entryIds: hit?.entryIds ?? [] };
+    const withheld = privateTopMatch || hit !== null;
+    span.setAttribute("gca.reply_withheld", withheld);
+    span.setAttribute("gca.private_entry_matched", privateTopMatch);
+    return {
+      withheld,
+      privateEntry: privateTopMatch,
+      unitIds: hit?.unitIds ?? [],
+      entryIds: hit?.entryIds ?? [],
+    };
   }
   const secretCheck = await steppedSpan(
     step,
@@ -325,7 +345,14 @@ export async function runGuestReply({
     attributes,
     checkSecrets,
   );
-  if (secretCheck.withheld) {
+  if (secretCheck.privateEntry) {
+    console.warn(PRIVATE_ENTRY_LOG, {
+      tenant_id: data.tenant_id,
+      conversation_id: data.conversation_id,
+      message_id: data.message_id,
+    });
+  }
+  if (secretCheck.unitIds.length > 0) {
     console.warn(WITHHELD_REPLY_LOG, {
       tenant_id: data.tenant_id,
       conversation_id: data.conversation_id,
