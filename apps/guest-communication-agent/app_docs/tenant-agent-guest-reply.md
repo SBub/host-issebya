@@ -43,13 +43,17 @@ id-level reads (the sweepers and `kb_document_tenant`).
     `turn.messages`. A retry reuses every finished model and tool step. Search details:
     `tenant-agent-kb-search.md`. Each model call and each search embedding writes an `llm_call`
     row (see `supabase/app_docs/plan-limits-cost-tracking.md`).
-  - `availability-guard`, `availability-guard-<i>`, `model-call-guard` (issue #141): after the
-    tool loop and before `secret-check`, `decideAvailabilityGuard` decides whether the final reply
-    may be sent. A quote or a dated availability claim whose stay `check_availability` did not
-    check in this run is re-checked server-side (`availability-guard-<i>`) and the reply is
-    regenerated once with `toolChoice` `none` (`model-call-guard`); when the check cannot confirm,
-    or a claim names no known dates, the question is escalated and `HOLDING_REPLY_TEXT` is saved.
-    The secret check and `save-reply` use the reply actually sent. Details:
+  - `availability-guard`, `availability-guard-<i>`, `model-call-guard` (issues #141 and #168):
+    after the tool loop and before `secret-check`, `decideAvailabilityGuard` decides whether the
+    final reply may be sent. A quote or an availability claim (dates from the reply, the guest's
+    message or `get_quote`) whose stay `check_availability` did not check in this run is
+    re-checked server-side (`availability-guard-<i>`) and the reply is regenerated once with
+    `toolChoice` `none` (`model-call-guard`); when the check cannot confirm, or a claim names no
+    stay to check, the question is escalated and `HOLDING_REPLY_TEXT` is saved. The regenerated
+    reply is guarded again inline (no new step) and held with `HOLDING_REPLY_TEXT` when it would
+    need another check or escalation. When a host-only entry is the top match, no guard check
+    (`availability-guard-<i>`) and no `model-call-guard` run, and the secret check withholds and
+    escalates. The secret check and `save-reply` use the reply actually sent. Details:
     `tenant-agent-availability-quote.md`.
   - `save-reply`: `save_assistant_reply`, idempotent per guest message. It also charges the
     reservation (`charge_reply`) in the same transaction.
