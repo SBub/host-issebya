@@ -71,6 +71,7 @@ export function UnitForm({
             name="nightly_price"
             type="number"
             min={0}
+            max={100000}
             step="0.01"
             required
             defaultValue={view.values.nightly_price}

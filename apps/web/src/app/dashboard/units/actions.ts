@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { DUPLICATE_UNIT_NAME_TEXT, dbErrorText, isDuplicateUnitName } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parseUnitForm } from "@/lib/form-values";
-import { createUnit, deleteUnit, updateUnit } from "@/lib/host-content";
+import { createUnit, deleteUnit, seasonalCurrencyText, updateUnit } from "@/lib/host-content";
 import {
   CONFLICT_TEXT,
   NOT_FOUND_TEXT,
@@ -98,6 +98,13 @@ export async function updateUnitAction(
         message: "Saved.",
         values: parsed.values,
         updatedAt: result.row.updated_at,
+      });
+    case "currency_locked":
+      return nextFormState(prev, {
+        status: "error",
+        message: seasonalCurrencyText(result.currency),
+        values: parsed.values,
+        updatedAt: loaded,
       });
     case "conflict":
       return nextFormState(prev, {

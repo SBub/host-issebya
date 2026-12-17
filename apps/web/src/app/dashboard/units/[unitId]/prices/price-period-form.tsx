@@ -33,7 +33,8 @@ export function PricePeriodForm({
       <p>
         <label>
           Name <input name="name" required maxLength={100} defaultValue={view.values.name} />
-        </label>
+        </label>{" "}
+        <small>Guests may see this name.</small>
       </p>
       <p>
         <label>

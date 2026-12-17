@@ -24,7 +24,8 @@ describe("buildSystemPrompt", () => {
     const block = prompt.slice(prompt.lastIndexOf("<facts>"), prompt.lastIndexOf("</facts>"));
     expect(block).toContain("Check-in time: 15:00");
     expect(block).toContain("Check-out time: 11:00");
-    expect(block).toContain("€120.50");
+    expect(block).toContain("Base nightly price: €120.50");
+    expect(block).toContain("seasonal prices may differ");
     expect(block).toContain("wifi, parking");
     expect(block).toContain("No parties.");
   });
@@ -62,6 +63,13 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("If the dates or the number of guests are missing");
     expect(prompt).toContain("tell the guest you cannot confirm availability right now");
     expect(prompt).toContain("after a quote say the host will confirm, never promise the dates");
+  });
+
+  it("sends every dated price question to get_quote instead of the base price", () => {
+    expect(prompt).toContain(
+      "For any price question about specific dates or a month (the nightly rate in August, the price for a weekend), call get_quote; the base nightly price in the facts may be given only for a question with no dates, and then say seasonal prices may differ.",
+    );
+    expect(prompt).not.toContain("may be quoted only as the price per night");
   });
 
   it("resolves a date without a year to its next occurrence", () => {

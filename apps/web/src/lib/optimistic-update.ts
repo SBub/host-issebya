@@ -29,6 +29,7 @@ export function readLoadedVersion(formData: FormData): string | null {
 // `loadedUpdatedAt` is the exact string Postgres returned and is passed through untouched: no
 // `new Date`, no `toISOString`. Postgres keeps microseconds, a JavaScript Date only milliseconds,
 // so a round trip through Date would never match and every save would look like a conflict.
+// `scope` adds equality filters to both queries, so a row outside it is not_found, never conflict.
 export async function updateWithVersion<T>(
   supabase: SupabaseClient,
   table: VersionedTable,
@@ -36,13 +37,13 @@ export async function updateWithVersion<T>(
   loadedUpdatedAt: string,
   patch: Record<string, unknown>,
   columns: string,
+  scope: Record<string, string> = {},
 ): Promise<VersionedResult<T>> {
-  const { data, error } = await supabase
-    .from(table)
-    .update(patch)
-    .eq("id", id)
-    .eq("updated_at", loadedUpdatedAt)
-    .select(columns);
+  let update = supabase.from(table).update(patch).eq("id", id).eq("updated_at", loadedUpdatedAt);
+  for (const [column, value] of Object.entries(scope)) {
+    update = update.eq(column, value);
+  }
+  const { data, error } = await update.select(columns);
   if (error) {
     return { status: "error", error };
   }
@@ -52,11 +53,11 @@ export async function updateWithVersion<T>(
   }
 
   // Zero rows: either someone saved first (the row still exists) or it is gone or hidden by RLS.
-  const { data: existing, error: readError } = await supabase
-    .from(table)
-    .select("id")
-    .eq("id", id)
-    .maybeSingle();
+  let reread = supabase.from(table).select("id").eq("id", id);
+  for (const [column, value] of Object.entries(scope)) {
+    reread = reread.eq(column, value);
+  }
+  const { data: existing, error: readError } = await reread.maybeSingle();
   if (readError) {
     return { status: "error", error: readError };
   }

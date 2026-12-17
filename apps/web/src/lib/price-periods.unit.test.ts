@@ -85,8 +85,8 @@ describe("parsePricePeriodForm", () => {
     }
   });
 
-  it("refuses a negative, three-decimal or empty price and accepts 0", () => {
-    for (const nightly_price of ["-1", "10.555", "", "abc"]) {
+  it("refuses a negative, three-decimal, empty or too large price and accepts 0 to 100000", () => {
+    for (const nightly_price of ["-1", "10.555", "", "abc", "99999999", "100000.01"]) {
       expect(parsePricePeriodForm(form({ nightly_price }))).toMatchObject({
         ok: false,
         error: PRICE_PERIOD_PRICE_TEXT,
@@ -95,6 +95,10 @@ describe("parsePricePeriodForm", () => {
     expect(parsePricePeriodForm(form({ nightly_price: "0" }))).toMatchObject({
       ok: true,
       value: { nightly_price_cents: 0 },
+    });
+    expect(parsePricePeriodForm(form({ nightly_price: "100000" }))).toMatchObject({
+      ok: true,
+      value: { nightly_price_cents: 10_000_000 },
     });
   });
 });

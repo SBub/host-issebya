@@ -87,7 +87,7 @@ export async function updatePricePeriodAction(
   }
 
   const supabase = await createClient();
-  const result = await updatePricePeriod(supabase, periodId, loaded, parsed.value);
+  const result = await updatePricePeriod(supabase, unitId, periodId, loaded, parsed.value);
   switch (result.status) {
     case "saved":
       revalidatePath(unitPath(unitId));

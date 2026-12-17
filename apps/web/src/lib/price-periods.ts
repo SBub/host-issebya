@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type DbError, dbErrorText, isPricePeriodOverlap } from "@/lib/db-errors";
-import { priceToCents, type Parsed, type RawValues } from "@/lib/form-values";
+import { NIGHTLY_PRICE_TEXT, priceToCents, type Parsed, type RawValues } from "@/lib/form-values";
 import { updateWithVersion, type VersionedResult } from "@/lib/optimistic-update";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { priceInputValue } from "@/lib/unit-display";
@@ -13,8 +13,7 @@ import { priceInputValue } from "@/lib/unit-display";
 const NAME_MAX = 100;
 export const PRICE_PERIOD_NAME_TEXT = `Enter a name of 1 to ${NAME_MAX} characters.`;
 export const PRICE_PERIOD_DATES_TEXT = "Enter a start date and an end date after it.";
-export const PRICE_PERIOD_PRICE_TEXT =
-  "Enter a nightly price like 120 or 120.50 (at most two decimals).";
+export const PRICE_PERIOD_PRICE_TEXT = NIGHTLY_PRICE_TEXT;
 export const PRICE_PERIOD_ADDED_TEXT = "Seasonal price added.";
 export const OVERLAP_FALLBACK_TEXT = "These dates overlap another seasonal price.";
 
@@ -147,9 +146,11 @@ export async function addPricePeriod(
   return { status: "created" };
 }
 
-// Saves only while updated_at still equals the version the form loaded.
+// Saves only while updated_at still equals the version the form loaded, and only a period of
+// `unitId`: RLS scopes to the tenant, not the unit.
 export async function updatePricePeriod(
   supabase: SupabaseClient,
+  unitId: string,
   periodId: string,
   loadedUpdatedAt: string,
   value: PricePeriodValue,
@@ -161,6 +162,7 @@ export async function updatePricePeriod(
     loadedUpdatedAt,
     { ...value },
     COLUMNS,
+    { property_unit_id: unitId },
   );
 }
 

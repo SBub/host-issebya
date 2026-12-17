@@ -153,8 +153,27 @@ describe("seasonal price actions", () => {
       filters: [
         ["id", PERIOD_ID],
         ["updated_at", LOADED],
+        ["property_unit_id", UNIT_ID],
       ],
     });
+  });
+
+  it("is not found when the period belongs to another unit", async () => {
+    const calls = use((call) => (call.op === "update" ? ok([]) : ok(null)));
+    const result = await updatePricePeriodAction(
+      UNIT_ID,
+      PERIOD_ID,
+      INITIAL_FORM_STATE,
+      periodForm({ loaded_updated_at: LOADED }),
+    );
+    expect(result).toMatchObject({ status: "not_found", message: NOT_FOUND_TEXT });
+    const [update, reread] = calls.filter((call) => call.table === "price_period");
+    expect(update.filters).toContainEqual(["property_unit_id", UNIT_ID]);
+    expect(reread.op).toBe("select");
+    expect(reread.filters).toEqual([
+      ["id", PERIOD_ID],
+      ["property_unit_id", UNIT_ID],
+    ]);
   });
 
   it("names the other period on an edit overlap, excluding the edited one", async () => {
