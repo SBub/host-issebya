@@ -148,7 +148,7 @@ Execute every command to validate the bug is fixed with zero regressions.
 - `yarn supabase start` - local stack (idempotent).
 - `yarn supabase db reset` - applies the new migration on the local database only.
 - `yarn supabase test db` - all pgTAP, including `eval_consent_concurrent.test.sql`, `set_eval_consent.test.sql` and `eval_candidate.test.sql`. Run once before step 2 to see the new tests fail, and again at the end to see them pass.
-- `grep -rn $'—' supabase/migrations supabase/tests apps/guest-communication-agent/app_docs apps/guest-communication-agent/src apps/guest-communication-agent/evals specs/issue-126-*` - no em-dashes (must print nothing).
+- `grep -rnP '\x{2014}' supabase/migrations supabase/tests apps/guest-communication-agent/app_docs apps/guest-communication-agent/src apps/guest-communication-agent/evals specs/issue-126-*` - no em-dashes (must print nothing).
 
 ## Notes
 
