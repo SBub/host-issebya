@@ -234,6 +234,12 @@ procedures, not code documentation) and anything gitignored.
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
     - When changing `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
 
+- `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`
+  - Conditions:
+    - When changing the reply output check, `kb_document.secret` or `unit-secrets.ts`
+    - When a guest reply was withheld or a host asks why a reply became "The host has been asked"
+    - When changing how property-wide entries reach the model
+
 ---
 
 ## packages/dev-stack

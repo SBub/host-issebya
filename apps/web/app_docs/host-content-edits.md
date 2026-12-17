@@ -31,6 +31,32 @@ real guard; the UI only hides what RLS would refuse.
 - `tenant_id` is never read from a form: on create it comes from the caller's owned membership
   (property) or from the parent property row re-read under RLS (unit, kb entry).
 
+### Codes and passwords in knowledge base entries (issue #130)
+
+- Checkbox "Contains codes or passwords (the assistant never sends them to guests of other units)"
+  in `apps/web/src/app/dashboard/kb-form.tsx`, form value `secret`. `parseKbForm` in
+  `src/lib/form-values.ts` reads it as `secret: values.secret === "on"`; `src/lib/host-content.ts`
+  writes it to `kb_document.secret` (migration `20261217102704_kb_document_secret.sql`). The agent
+  uses only entries marked this way to find each unit's codes; see
+  `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`.
+- Mixed entry warning: `mixedUnitCodesWarning({ body, appliesTo, units })` in
+  `src/lib/kb-warnings.ts` returns `MIXED_UNIT_CODES_WARNING` ("This entry is shown to guests of
+  every unit. Put each unit's codes in that unit's own entry.") when all of these hold, otherwise
+  null:
+  - "Applies to" is the whole property (`appliesTo === ""`) and the property has at least two
+    units;
+  - the body mentions at least two different units: a unit's full name, or a word of its name
+    (2+ characters) that is in no other unit name of the property, case-insensitive, diacritics
+    stripped, whole words only (the agent's matching in `unit-secrets.ts`);
+  - the body looks like it holds codes: a word with a run of 3 or more digits that is not a word of
+    a unit name, or one of the whole words `code`, `password`, `passcode`, `pin`, `key box`,
+    `keybox`, `senha`, `codigo` (so `código` too).
+- The warning is live and never blocks the save: `KbFields` keeps the inputs uncontrolled and
+  mirrors `body` and `applies_to` in state from their `onChange` handlers, then renders the text
+  as `<p role="status">` under "Applies to". It shows on the new entry page while typing and on the
+  entry page of a saved mixed entry. Live, not only after save, because the create action
+  redirects to the property page, where a save-time warning would never be seen.
+
 Files:
 
 - `supabase/migrations/20261214124533_property_updated_at_unique_unit_name.sql`: `property.updated_at`
@@ -71,6 +97,10 @@ None. The time zone defaults to the browser's zone on create.
 
 - pgTAP: `supabase/tests/host_b_isolation.test.sql`, `unit_name_unique.test.sql`, `optimistic_update.test.sql`, `get_public_unit.test.sql`.
 - Vitest unit tests next to each lib, action and page (`*.unit.test.ts`).
+- `apps/web/src/lib/kb-warnings.unit.test.ts`: the mixed entry warning rule.
+- `apps/web/src/app/dashboard/kb-form.dom.test.tsx` (jsdom): the warning for a saved mixed
+  whole-property entry, hidden after choosing one unit or typing plain text, and the `secret`
+  checkbox checked from its initial value.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,
   staff versus owner, against the local Supabase.
 - The integration tests (`host-content.integration.test.ts`, `login.integration.test.ts`) delete the
