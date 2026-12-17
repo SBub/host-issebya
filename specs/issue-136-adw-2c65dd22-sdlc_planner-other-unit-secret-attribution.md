@@ -376,7 +376,7 @@ Execute every command to validate the bug is fixed with zero regressions.
 - `yarn supabase start` - the database tests run whenever `supabase/tests/` exists (local only).
 - `yarn supabase db reset` - rebuild the local database from migrations and seed (local only).
 - `yarn supabase test db` - pgTAP, unchanged schema still passes.
-- `grep -rn "—" apps/guest-communication-agent/src/tenant-agent/unit-secrets.ts apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md apps/web/src/lib/kb-warnings.ts apps/web/app_docs/host-content-edits.md specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md` - must print nothing (no em-dashes).
+- `grep -rnP '\x{2014}' apps/guest-communication-agent/src/tenant-agent/unit-secrets.ts apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md apps/web/src/lib/kb-warnings.ts apps/web/app_docs/host-content-edits.md specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md` - must print nothing (no em-dashes).
 
 ## Notes
 

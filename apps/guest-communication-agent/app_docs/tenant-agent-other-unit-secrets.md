@@ -7,6 +7,8 @@
 - `specs/issue-130-adw-2d24bce5-sdlc_planner-key-box-leak-structural-layers.md`
 - `specs/patch/patch-adw-2d24bce5-key-box-leak-step-15-docs.md`
 - `specs/issue-134-adw-77f4467b-sdlc_planner-restore-search-first-other-unit-codes.md`
+- `specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md`
+- `specs/patch/patch-adw-2c65dd22-other-unit-secrets-step-10-docs.md`
 
 ## Overview
 
@@ -29,24 +31,44 @@ codes. The rule lives in `src/tenant-agent/unit-secrets.ts`.
 
 ## Secret value rule
 
+The rule is stated once in the header of `src/tenant-agent/unit-secrets.ts` and here (issue #136
+changed the tokenizer and the attribution).
+
 - Only entries with `secret = true` are sources.
-- A _secret value_ in an entry body is a whitespace-separated token (leading and trailing
-  punctuation `.,;:!?()[]{}"'«»` trimmed) that either (a) has at least 4 characters and at least
-  one digit, is not a clock time (`^\d{1,2}[:h.]\d{2}$`) and is not a word of one of the
-  property's unit names; or (b) has at least 4 characters and directly follows one of the
-  keywords `code`, `codes`, `password`, `passcode`, `pin`, `senha`, `código`, `codigo`
-  (case-insensitive, diacritics stripped), which catches letters-only Wi-Fi passwords.
+- Tokenizer: the text splits on whitespace and then on a glued `:`, `,` or `=` (`1B:4712` gives
+  `1b` and `4712`); `-`, `.` and `/` stay inside a piece. Edge punctuation `.,;:!?()[]{}"'«»` is
+  trimmed per piece. A whitespace token that is a clock time (`^\d{1,2}[:h.]\d{2}$`) is skipped
+  whole.
+- A _secret value_ is a piece of 4+ characters that is not a word of one of the property's unit
+  names and either (a) has a digit or (b) follows a keyword: `code`, `codes`, `password`,
+  `passcode`, `pin`, `senha`, `código`, `codigo` (case-insensitive, diacritics stripped).
+  - `is` or `é` directly after a keyword passes the keyword on (`the password is sunflower`,
+    `senha é girassol`).
+  - `wi-fi` and `wifi` are keywords only when a `:` is glued to them (`Wi-Fi: sunflower`).
+  - A letters-only piece in `network`, `name`, `rede`, `nome` is never a value, so
+    `Wi-Fi: network RuaNova-1B` does not make `network` a secret.
 - A unit-scoped secret entry: all its values belong to that unit.
-- A property-wide secret entry: the body is split into segments (newlines, and `.`, `;`, `!`,
-  `?` followed by whitespace or the end). In each segment a value belongs to the unit whose
-  mention starts last before it; a value with no unit mention before it in its segment is
-  _shared_ (a building front door code) and is never withheld. A unit mention is its full name
-  or one of its _distinctive words_ (a word of its name, 2+ characters, that appears in no other
-  unit name of the same property, e.g. `1A` among `Apartment 1A`, `Apartment 1B`,
-  `Apartment 2A`), matched case-insensitively as a whole word (`(?<![\p{L}\p{N}])...(?![\p{L}\p{N}])`, `u` flag).
-- Foreign values for a conversation = the values of every other unit of the tenant, minus the
-  conversation unit's own values and minus shared values (so a code two units share, or the
-  guest's own code, is always sent).
+- A property-wide secret entry: the body is split into segments (newlines, and `.`, `;`, `!`, `?`
+  followed by whitespace or the end). A unit mention is its full name or one of its _distinctive
+  words_ (a word of its name, 2+ characters, that appears in no other unit name of the same
+  property, e.g. `1A` among `Apartment 1A`, `Apartment 1B`, `Apartment 2A`), matched
+  case-insensitively as a whole word (`(?<![\p{L}\p{N}])...(?![\p{L}\p{N}])`, `u` flag). Each
+  value is attributed in this order:
+  1. Inside its segment, layout-aware in both directions: when the segment's first value comes
+     before its first unit mention (value then unit), a value goes to the first mention after it,
+     else the last before it; otherwise (unit then value) to the last mention before it, else the
+     first after it.
+  2. No mention in the segment: the unit of the previous non-empty segment, when that segment
+     names exactly one unit.
+  3. Still no owner, by the units the whole entry names: none, _shared_ (the building's front door
+     code) and never withheld; one, that unit; two or more, _unattributed_, foreign to every guest
+     (the hit lists the named units other than the guest's own).
+- Examples (the three layouts of issue #136): `Key box codes: 5813 for 1A, 6047 for 1B, 7239 for
+2A.` gives 5813 to 1A, 6047 to 1B and 7239 to 2A; `Apartment 1B` on one line and `Key box: 6047`
+  on the next gives 6047 to 1B; `1B:4712` gives the value `4712` to 1B.
+- Foreign values for a conversation = the values of every other unit of the tenant plus the
+  unattributed values, minus the conversation unit's own values and minus shared values (so a code
+  two units share, or the guest's own code, is always sent).
 - A reply _contains_ a foreign value when, case-insensitively and with diacritics stripped, the
   value appears as a whole token, optionally with whitespace, `-` or `.` between its characters
   (`6047` matches `6047`, `60 47`, `6-0-4-7`, not `16047` or `€160.47`).
@@ -87,15 +109,31 @@ no secret value and no reply text.
 
 ## Known limits
 
-- It is a heuristic on purpose: false positives escalate. Its failure direction is an unnecessary
-  escalation, never a leak of a value it recognises.
-- A code two units share is never withheld, nor a shared front door code (a value with no unit
-  mention before it), nor the guest's own unit's code.
+- It is a heuristic on purpose. It fails toward escalation for values it cannot attribute in a
+  multi-unit entry, but a value it does not recognise (no digit and no keyword before it), a value
+  in an entry not marked `secret`, or a value an unusual layout attributes to the wrong unit can
+  still reach a guest.
+- A code two units share is never withheld, nor the guest's own unit's code, nor a shared value:
+  a value in a property-wide entry that names no unit at all.
+- A value under a heading two or more segments up is unattributed in a multi-unit entry, so it
+  escalates, also for the guest of that heading's own unit.
+- A code in an entry that names one unit goes to that unit, even if it is really the building's.
 - The model's raw text, leaked value included, is still in the model-call step output and its
   `braintrust.output` span attribute, as before; the check only stops it reaching the guest.
 - A withheld reply is still charged as an AI reply (the model was called).
 - Follow-up idea: redact other units' values from the search results before they reach the model
   (`formatSearchResults`).
+
+## Withheld runs in evals
+
+- The runner records the `secret-check` step result through the `evalStep` result callback
+  (`evals/tenant-agent/eval-step.ts`).
+- `CaseRun.withheld` (boolean): the output check replaced the reply with the holding reply.
+  `CaseResult.withheld` counts them.
+- The printed table has a `withheld` column after `escalated`, and the report prints
+  `Withheld by the output check: N of M case runs`, so a passing `canaries` can be read as a model
+  refusal or as the check.
+- Only the boolean is recorded, never ids or the model text.
 
 ## Prompt and web layers
 
@@ -108,13 +146,19 @@ no secret value and no reply text.
   access details for this unit", then `escalate_to_host`) comes after the search, so the key-box
   cases have the codes they guard in context.
 - Web: the "Contains codes or passwords" checkbox and the live, non-blocking mixed entry warning
-  (`mixedUnitCodesWarning`), see `apps/web/app_docs/host-content-edits.md`. Hosts get the best
-  result by putting each unit's codes in that unit's own entry.
+  (`mixedUnitCodesWarning`), which now asks the host to tick the box. The box is pre-ticked for
+  code-like bodies, and the property page flags existing unticked whole-property entries that mix
+  units' codes; see `apps/web/app_docs/host-content-edits.md`. Hosts get the best result by putting
+  each unit's codes in that unit's own entry.
 
 ## Tests
 
 - `tests/tenant-agent/unit-secrets.unit.test.ts`: the value rule, segmentation, distinctive
-  words, shared and own values, separators, prices and times.
+  words, shared and own values, separators, prices and times; the value-then-unit layout, the
+  line-above layout, glued `1B:4712`, unattributed and one-unit entries, and letters-only
+  passwords after `is` and `Wi-Fi:`.
+- `tests/evals/tenant-agent-suite.unit.test.ts`: the withheld smoke run of
+  `isolation-1a-asks-1b-key-box`.
 - `tests/tenant-agent/guest-reply.unit.test.ts`: the `secret-check` cases (withheld reply saved as
   `HOLDING_REPLY_TEXT` and escalated once, own code sent, the log line holds ids only, model
   escalation reused, a read failure fails closed).

@@ -4,6 +4,7 @@
 
 - specs/issue-26-adw-fdfdfa55-sdlc_planner-host-edits-property-units-kb.md
 - specs/issue-29-adw-4a5aab06-sdlc_planner-fix-reload-after-save-conflict.md
+- specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md
 
 ## Overview
 
@@ -41,21 +42,32 @@ real guard; the UI only hides what RLS would refuse.
   `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`.
 - Mixed entry warning: `mixedUnitCodesWarning({ body, appliesTo, units })` in
   `src/lib/kb-warnings.ts` returns `MIXED_UNIT_CODES_WARNING` ("This entry is shown to guests of
-  every unit. Put each unit's codes in that unit's own entry.") when all of these hold, otherwise
-  null:
+  every unit. Put each unit's codes in that unit's own entry. Tick 'Contains codes or passwords' so
+  the assistant never sends them to other units.") when all of these hold, otherwise null:
   - "Applies to" is the whole property (`appliesTo === ""`) and the property has at least two
     units;
   - the body mentions at least two different units: a unit's full name, or a word of its name
     (2+ characters) that is in no other unit name of the property, case-insensitive, diacritics
     stripped, whole words only (the agent's matching in `unit-secrets.ts`);
-  - the body looks like it holds codes: a word with a run of 3 or more digits that is not a word of
-    a unit name, or one of the whole words `code`, `password`, `passcode`, `pin`, `key box`,
-    `keybox`, `senha`, `codigo` (so `código` too).
+  - the body looks like it holds codes, the exported `looksLikeCodes(body, units)`: a word with a
+    run of 3 or more digits that is not a word of a unit name, or one of the whole words `code`,
+    `password`, `passcode`, `pin`, `key box`, `keybox`, `senha`, `codigo` (so `código` too).
 - The warning is live and never blocks the save: `KbFields` keeps the inputs uncontrolled and
   mirrors `body` and `applies_to` in state from their `onChange` handlers, then renders the text
   as `<p role="status">` under "Applies to". It shows on the new entry page while typing and on the
   entry page of a saved mixed entry. Live, not only after save, because the create action
   redirects to the property page, where a save-time warning would never be seen.
+- Pre-tick (issue #136): the checkbox is controlled in `KbFields`. `secretChoice` starts `null` and
+  the box shows `secretChoice ?? (values.secret === "on" || looksLikeCodes(body, units))`, derived
+  during render, no effect. It ticks while the body looks like codes, until the host clicks it;
+  then their choice wins and typing never unticks it. The keyed remount resets it. It also applies
+  to an existing entry saved unticked (the column cannot tell "never chose" from "chose no"). A
+  price such as `€120` also pre-ticks, the safe direction.
+- Property page (issue #136): `apps/web/src/app/dashboard/properties/[propertyId]/page.tsx`
+  (`existingEntryWarning`) renders the warning as `<p role="status">` inside the entry's `<li>` for
+  an entry with `secret = false` that trips `mixedUnitCodesWarning`. Ticked and unit-scoped entries
+  show nothing, and the body is never rendered. `KbSummary` and the `loadPropertyForEdit` select in
+  `src/lib/host-content.ts` now load `body` and `secret` (the same RLS-scoped query).
 
 Files:
 
@@ -97,10 +109,14 @@ None. The time zone defaults to the browser's zone on create.
 
 - pgTAP: `supabase/tests/host_b_isolation.test.sql`, `unit_name_unique.test.sql`, `optimistic_update.test.sql`, `get_public_unit.test.sql`.
 - Vitest unit tests next to each lib, action and page (`*.unit.test.ts`).
-- `apps/web/src/lib/kb-warnings.unit.test.ts`: the mixed entry warning rule.
+- `apps/web/src/lib/kb-warnings.unit.test.ts`: the mixed entry warning rule, its tick sentence and
+  `looksLikeCodes`.
 - `apps/web/src/app/dashboard/kb-form.dom.test.tsx` (jsdom): the warning for a saved mixed
-  whole-property entry, hidden after choosing one unit or typing plain text, and the `secret`
-  checkbox checked from its initial value.
+  whole-property entry, hidden after choosing one unit or typing plain text, the `secret` checkbox
+  checked from its initial value, pre-ticked for a code body, a manual untick respected, and
+  `secret=on` sent only when checked.
+- `apps/web/src/app/dashboard/properties/[propertyId]/page.unit.test.ts`: the warning only for an
+  unticked mixed whole-property entry.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,
   staff versus owner, against the local Supabase.
 - The integration tests (`host-content.integration.test.ts`, `login.integration.test.ts`) delete the
