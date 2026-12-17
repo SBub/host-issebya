@@ -9,6 +9,7 @@ import {
   MAX_FAQ_TITLE,
   WHOLE_PROPERTY_SCOPE,
 } from "@/lib/inbox-form";
+import { looksLikeCodes, TICKED_SHARED_NOTICE } from "@/lib/kb-warnings";
 import { FormMessage } from "@/app/dashboard/form-message";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
@@ -18,7 +19,11 @@ type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 // field is controlled, so an error keeps the input. The FAQ answer mirrors the answer until the
 // host edits it. onDraftChange reports whether the answer holds text, so the live list keeps the
 // card when a teammate closes the question (issue #66). A closed card keeps every field visible
-// and editable, so the draft can be copied, but can no longer send.
+// and editable, so the draft can be copied, but can no longer send. The FAQ applies to the
+// conversation's unit by default (issue #167), and its "Contains codes or passwords" box is ticked
+// while the FAQ answer looks like codes and the FAQ applies to the unit, so a unit's code never
+// lands unticked in a whole-property FAQ by default; a shared front door code is never pre-ticked
+// on a whole-property FAQ. Once the host clicks the box, their choice wins.
 export function AnswerForm({
   action,
   question,
@@ -38,8 +43,11 @@ export function AnswerForm({
   const [saveToKb, setSaveToKb] = useState(true);
   const [faqTitle, setFaqTitle] = useState(() => faqTitlePrefill(question));
   const [editedFaqBody, setEditedFaqBody] = useState<string | null>(null);
-  const [scope, setScope] = useState(WHOLE_PROPERTY_SCOPE);
+  const [scope, setScope] = useState(() => unit?.id ?? WHOLE_PROPERTY_SCOPE);
+  const [secretChoice, setSecretChoice] = useState<boolean | null>(null);
   const faqBody = editedFaqBody ?? answer;
+  const secret =
+    secretChoice ?? (scope !== WHOLE_PROPERTY_SCOPE && looksLikeCodes(faqBody, unit ? [unit] : []));
 
   return (
     <form action={formAction}>
@@ -110,6 +118,21 @@ export function AnswerForm({
               </select>
             </label>
           </p>
+          <p>
+            <label>
+              <input
+                type="checkbox"
+                name="faq_secret"
+                checked={secret}
+                onChange={(event) => setSecretChoice(event.target.checked)}
+              />{" "}
+              Contains codes or passwords (only this unit&apos;s guests get them; a whole-property
+              entry with this ticked is never sent)
+            </label>
+          </p>
+          {scope === WHOLE_PROPERTY_SCOPE && secret ? (
+            <p role="status">{TICKED_SHARED_NOTICE}</p>
+          ) : null}
         </fieldset>
       ) : null}
       <button type="submit" disabled={pending || closed}>

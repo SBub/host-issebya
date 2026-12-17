@@ -4,11 +4,14 @@ import { useActionState, useState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import {
+  DELETE_ORIGINAL_NOTICE,
   looksLikeCodes,
   mixedUnitCodesWarning,
+  otherUnitsWarning,
   SPLIT_ENTRY_WARNING,
   splitEntryUnits,
   TICKED_SHARED_NOTICE,
+  unitDraftBody,
 } from "@/lib/kb-warnings";
 import { FormMessage } from "@/app/dashboard/form-message";
 
@@ -29,6 +32,7 @@ export function KbForm({
   units,
   submitLabel,
   splitAction,
+  deleteAction,
 }: {
   action: Action;
   initial: RawValues;
@@ -37,9 +41,12 @@ export function KbForm({
   submitLabel: string;
   // Saves one split draft without leaving the page; without it there is no Split button.
   splitAction?: Action;
+  // Deletes the original entry (edit page, owners only); offered after a split draft saves.
+  deleteAction?: () => Promise<void>;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const [split, setSplit] = useState<{ round: number; drafts: SplitDraft[] } | null>(null);
+  const [draftSaved, setDraftSaved] = useState(false);
   const view = formView(state, initial, initialUpdatedAt);
   // The edit page always passes initialUpdatedAt, so this is a new entry not yet submitted.
   const prefillSecret = initialUpdatedAt === undefined && state.values === undefined;
@@ -50,6 +57,21 @@ export function KbForm({
   function startSplit(drafts: SplitDraft[]): void {
     setSplit((current) => ({ round: (current?.round ?? 0) + 1, drafts }));
   }
+
+  async function saveDraft(prev: FormState, formData: FormData): Promise<FormState> {
+    if (!splitAction) {
+      return prev;
+    }
+    const next = await splitAction(prev, formData);
+    if (next.status === "saved") {
+      setDraftSaved(true);
+    }
+    return next;
+  }
+
+  // Only a saved whole-property entry (the edit page) has an original left to delete.
+  const offerDelete =
+    draftSaved && initialUpdatedAt !== undefined && (initial.applies_to ?? "") === "";
 
   return (
     <>
@@ -68,13 +90,23 @@ export function KbForm({
         </button>
         <FormMessage state={view.shown} />
       </form>
+      {offerDelete ? (
+        <>
+          <p role="status">{DELETE_ORIGINAL_NOTICE}</p>
+          {deleteAction ? (
+            <form action={deleteAction}>
+              <button type="submit">Delete original entry</button>
+            </form>
+          ) : null}
+        </>
+      ) : null}
       {split && splitAction ? (
         <section aria-labelledby="split-heading">
           <h2 id="split-heading">New unit entries</h2>
           {split.drafts.map((draft) => (
             <KbForm
               key={`${split.round}:${draft.unit.id}`}
-              action={splitAction}
+              action={saveDraft}
               initial={{
                 title: `${draft.title} (${draft.unit.name})`,
                 body: draft.body,
@@ -92,7 +124,8 @@ export function KbForm({
 }
 
 // The text inputs stay uncontrolled; title, body and applies_to are mirrored only for the live
-// warnings and the split drafts. The secret checkbox is controlled: it shows the stored or
+// warnings and the split drafts. Each split draft starts with only its unit's lines or sentences
+// (unitDraftBody), never another unit's code. The secret checkbox is controlled: it shows the stored or
 // submitted value; only on a new entry not yet submitted (prefillSecret) that applies to a unit is
 // it also ticked while the body looks like it holds codes, so a shared front door code is never
 // hidden from every guest by default. Once the host clicks it, their choice wins. This sits inside
@@ -113,7 +146,11 @@ function KbFields({
   const [appliesTo, setAppliesTo] = useState(values.applies_to ?? "");
   const [secretChoice, setSecretChoice] = useState<boolean | null>(null);
   const splitUnits = splitEntryUnits({ body, appliesTo, units });
-  const warning = splitUnits.length > 0 ? null : mixedUnitCodesWarning({ body, appliesTo, units });
+  const warning =
+    splitUnits.length > 0
+      ? null
+      : (mixedUnitCodesWarning({ body, appliesTo, units }) ??
+        otherUnitsWarning({ body, appliesTo, units }));
   const secret =
     secretChoice ??
     (values.secret === "on" || (prefillSecret && appliesTo !== "" && looksLikeCodes(body, units)));
@@ -168,7 +205,15 @@ function KbFields({
             <p>
               <button
                 type="button"
-                onClick={() => onSplit(splitUnits.map((unit) => ({ unit, title, body })))}
+                onClick={() =>
+                  onSplit(
+                    splitUnits.map((unit) => ({
+                      unit,
+                      title,
+                      body: unitDraftBody(body, unit, units),
+                    })),
+                  )
+                }
               >
                 Split into unit entries
               </button>

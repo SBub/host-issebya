@@ -16,6 +16,8 @@
 // A false positive costs an escalation to the host, a false negative a leaked door code. Nothing
 // here returns or throws with a secret value in it.
 
+import { isWordChar, nameWords, normalize } from "unit-names";
+
 interface SecretUnit {
   id: string;
   propertyId: string;
@@ -73,21 +75,6 @@ const EDGE_PUNCTUATION = /^[.,;:!?()[\]{}"'«»]+|[.,;:!?()[\]{}"'«»]+$/gu;
 const CLOCK_TIME = /^\d{1,2}[:h.]\d{2}$/u;
 
 const MIN_VALUE_LENGTH = 4;
-
-// Lower case without diacritics, so "Código" and "codigo" compare equal.
-function normalize(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
-function isWordChar(char: string | undefined): boolean {
-  return char !== undefined && /[\p{L}\p{N}]/u.test(char);
-}
-
-function nameWords(name: string): string[] {
-  return normalize(name)
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length > 0);
-}
 
 // The values of one normalized text.
 function secretTokens(text: string, unitNameWords: ReadonlySet<string>): string[] {

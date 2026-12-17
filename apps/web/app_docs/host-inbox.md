@@ -10,6 +10,8 @@
 - `specs/issue-66-adw-7a9798cc-sdlc_planner-fix-answer-follow-up-nits.md`
 - `specs/patch/patch-adw-7a9798cc-complete-step-9-docs.md`
 - `specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md`
+- `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
+- `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
 
 ## Overview
 
@@ -86,8 +88,14 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 
 - "Save to knowledge base" is ticked by default.
 - The FAQ question starts as the agent's question (`faqTitlePrefill`, cut to 200 characters); the
-  FAQ answer mirrors the answer until the host edits it; the scope is the whole property or the
-  conversation's unit (the database checks it again).
+  FAQ answer mirrors the answer until the host edits it; the scope defaults to the conversation's
+  unit when the conversation has one, else the whole property (the database checks it again).
+- The `faq_secret` box "Contains codes or passwords" is pre-ticked while the FAQ answer looks like
+  codes (`looksLikeCodes`) and the scope is the unit; once the host clicks it, the host's choice
+  wins. On a whole-property FAQ with the box ticked the form shows `TICKED_SHARED_NOTICE` ("A
+  ticked whole-property entry is never sent to guests. The assistant will ask you instead.").
+  `parseAnswerForm` reads `faq_secret === "on"` and `src/lib/inbox.ts` sends it as the RPC's
+  `faq_secret`.
 - After a saved FAQ the action awaits `notifyKbChanged` with the returned id, content hash and
   `updated_at`. A lost event is repaired by the agent's hourly kb sweeper.
 

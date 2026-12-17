@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.join(__dirname, "..", ".."),
   },
+  transpilePackages: ["unit-names"],
 };
 
 export default nextConfig;

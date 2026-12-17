@@ -10,6 +10,8 @@
 - `specs/patch/patch-adw-527cccb0-document-m2-1-follow-ups.md`
 - `specs/issue-66-adw-7a9798cc-sdlc_planner-fix-answer-follow-up-nits.md`
 - `specs/patch/patch-adw-7a9798cc-complete-step-9-docs.md`
+- `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
+- `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
 
 ## Overview
 
@@ -98,9 +100,11 @@ Security invoker unless stated; execute is revoked from `public, anon` and grant
   `message_id`: a repeat, or a racing second call, returns the first row with its question
   unchanged.
 - `answer_unanswered_question(question_id, answer, client_message_id, save_to_kb, faq_title,
-faq_body, faq_unit_id)`: the host's answer in one transaction. Replaced by migration
-  `20261215193307_unanswered_question_answer_follow_ups.sql` (issue #58), and again by
-  `supabase/migrations/20261216061402_answer_question_client_id_scope.sql` (issue #66). In order:
+faq_body, faq_unit_id, faq_secret boolean default false)`: the host's answer in one transaction.
+  Replaced by migration `20261215193307_unanswered_question_answer_follow_ups.sql` (issue #58),
+  again by `supabase/migrations/20261216061402_answer_question_client_id_scope.sql` (issue #66),
+  and again by `supabase/migrations/20261217202053_answer_question_faq_secret.sql` (issue #167),
+  which drops the seven-argument overload. In order:
   1. Check the answer: 1 to 4000 characters after `btrim`, else 22023 (the form's limit, now
      enforced by the database too).
   2. Read the question. One the caller cannot see is 42501.
@@ -121,7 +125,9 @@ faq_body, faq_unit_id)`: the host's answer in one transaction. Replaced by migra
   7. When `save_to_kb`, insert one FAQ `kb_document` per question
      (`source_unanswered_question_id`). An FAQ unit other than the conversation's unit is 22023.
      When `faq_title` is null the title falls back to `left(btrim(question), 200)`, so a long
-     question never breaks the 200-character title check.
+     question never breaks the 200-character title check. The FAQ `kb_document.secret` is
+     `faq_secret` (`coalesce(..., false)`), so old seven-argument calls still work through the
+     default.
 
   Any error, including a CHECK failure, rolls the whole call back. Returns jsonb with `status`,
   `message_id`, `kb_document_id`, `kb_content_hash` and `kb_updated_at`.

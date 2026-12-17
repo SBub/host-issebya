@@ -12,6 +12,7 @@ const ANSWER_FIELDS = [
   "faq_title",
   "faq_body",
   "faq_scope",
+  "faq_secret",
 ] as const;
 
 export const MAX_ANSWER = 4000;
@@ -28,7 +29,7 @@ export type AnswerValue = {
   answer: string;
   clientMessageId: string;
   saveToKb: boolean;
-  faq: { title: string; body: string; unitId: string | null } | null;
+  faq: { title: string; body: string; unitId: string | null; secret: boolean } | null;
 };
 
 export type ParsedAnswer =
@@ -74,9 +75,10 @@ export function parseAnswerForm(formData: FormData): ParsedAnswer {
     return fail("Pick where the FAQ applies.");
   }
   const unitId = scope === WHOLE_PROPERTY_SCOPE ? null : scope;
+  const secret = values.faq_secret === "on";
   return {
     ok: true,
-    value: { answer, clientMessageId, saveToKb, faq: { title, body, unitId } },
+    value: { answer, clientMessageId, saveToKb, faq: { title, body, unitId, secret } },
     values,
   };
 }

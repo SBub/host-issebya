@@ -7,6 +7,8 @@
 - specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md
 - specs/issue-143-adw-64b8880e-sdlc_planner-fix-other-unit-secret-check.md
 - specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
+- specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md
+- specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md
 
 ## Overview
 
@@ -92,11 +94,28 @@ hosts there; `src/lib/kb-warnings.ts` is web-only.
   each unit's guests get only their code.") as `<p role="status">`, in place of the mixed entry
   warning.
 - **Split into unit entries**: a button under the split warning, shown only when `KbForm` gets a
-  `splitAction`. It opens a "New unit entries" section after the main form with one prefilled new
-  entry form per named unit: title `<title> (<unit name>)`, the whole body, "Applies to" that
-  unit, the box ticked, button `Create entry for <unit name>`. Nothing is split automatically: the
-  host removes the other units' codes from each draft and saves it. Clicking the button again
-  replaces the drafts.
+  `splitAction`. It opens a "New unit entries" section after the main form with one new entry form
+  per named unit: title `<title> (<unit name>)`, the body from `unitDraftBody(body, unit, units)`,
+  "Applies to" that unit, the box ticked, button `Create entry for <unit name>`. Clicking the
+  button again replaces the drafts. The host can still edit each draft before saving.
+- `unitDraftBody(body, unit, units)` in `src/lib/kb-warnings.ts` splits the body on newlines. A
+  line naming exactly one unit and not looking like codes is a heading for the lines under it,
+  until a blank line or another line naming a unit. A line naming no unit is kept when there is no
+  heading or the heading is this unit (shared lines); a line naming only this unit is kept; a line
+  naming only other units is dropped; a line naming this unit and another keeps only its
+  sentences naming exactly this unit. The draft is empty when nothing kept names this unit, so a
+  draft never starts with another unit's code.
+- `otherUnitsWarning({ body, appliesTo, units })`: for a unit entry whose body names another unit,
+  returns "This entry is only for <unit>, but it mentions <others>. Remove other units' codes.".
+  Shown live in `KbFields` and on the property page
+  (`src/app/dashboard/properties/[propertyId]/page.tsx`) for unit entries.
+- `DELETE_ORIGINAL_NOTICE` ("Delete the original whole-property entry so its codes are not kept
+  twice."): shown after a split draft saves, on the edit page only
+  (`src/app/dashboard/kb/[kbId]/page.tsx`, where the original exists; the new-entry page has
+  nothing to delete), with a "Delete original entry" button rendered only for owners
+  (`deleteKbAction`, owner only under RLS).
+- The name helpers (`normalize`, `isWordChar`, `nameWords`) come from `packages/unit-names`,
+  shared with the agent's other-unit secret check.
 - `createKbDraftAction(propertyId, prev, formData)` in `src/app/dashboard/kb/actions.ts` saves a
   draft like `createKbAction` (same parsing, errors and `kb/changed` event) but returns "Saved."
   instead of redirecting, so the other drafts stay on screen; a saved draft's button is disabled

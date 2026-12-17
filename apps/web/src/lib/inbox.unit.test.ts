@@ -19,7 +19,7 @@ const WITH_FAQ: AnswerValue = {
   answer: "Yes, in the closet.",
   clientMessageId: CLIENT_ID,
   saveToKb: true,
-  faq: { title: "Is there a crib?", body: "Yes, in the closet.", unitId: UNIT_ID },
+  faq: { title: "Is there a crib?", body: "Yes, in the closet.", unitId: UNIT_ID, secret: true },
 };
 
 describe("loadInboxQuestions", () => {
@@ -85,6 +85,7 @@ describe("answerQuestion", () => {
         faq_title: "Is there a crib?",
         faq_body: "Yes, in the closet.",
         faq_unit_id: UNIT_ID,
+        faq_secret: true,
       },
     });
   });

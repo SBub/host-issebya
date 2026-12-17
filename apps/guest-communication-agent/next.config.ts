@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.join(__dirname, "..", ".."),
   },
-  transpilePackages: ["pricing"],
+  transpilePackages: ["pricing", "unit-names"],
   // LANDMINE: without this, Turbopack bundles @opentelemetry/api separately
   // into the instrumentation entry and into each route chunk, so the process
   // holds two API instances. A tracer resolved through the route-side copy

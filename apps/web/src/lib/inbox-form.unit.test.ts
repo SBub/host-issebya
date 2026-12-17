@@ -29,7 +29,12 @@ describe("parseAnswerForm", () => {
         answer: "Yes, in the closet.",
         clientMessageId: CLIENT_ID,
         saveToKb: true,
-        faq: { title: "Is there a crib?", body: "Yes, in the closet.", unitId: null },
+        faq: {
+          title: "Is there a crib?",
+          body: "Yes, in the closet.",
+          unitId: null,
+          secret: false,
+        },
       },
     });
   });
@@ -38,6 +43,13 @@ describe("parseAnswerForm", () => {
     const parsed = parseAnswerForm(form({ ...SAVED, faq_scope: UNIT_ID }));
     expect(parsed.ok && parsed.value.faq?.unitId).toBe(UNIT_ID);
     expect(parseAnswerForm(form({ ...SAVED, faq_scope: "somewhere" })).ok).toBe(false);
+  });
+
+  it("reads the secret box: on is true, absent is false", () => {
+    const ticked = parseAnswerForm(form({ ...SAVED, faq_scope: UNIT_ID, faq_secret: "on" }));
+    expect(ticked.ok && ticked.value.faq?.secret).toBe(true);
+    const unticked = parseAnswerForm(form({ ...SAVED, faq_scope: UNIT_ID }));
+    expect(unticked.ok && unticked.value.faq?.secret).toBe(false);
   });
 
   it("accepts an answer without saving and ignores the FAQ fields", () => {

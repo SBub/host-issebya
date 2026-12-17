@@ -3,6 +3,7 @@ import { act, cleanup, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormState } from "@/lib/form-state";
 import {
+  DELETE_ORIGINAL_NOTICE,
   MIXED_UNIT_CODES_WARNING,
   SPLIT_ENTRY_WARNING,
   TICKED_SHARED_NOTICE,
@@ -13,7 +14,9 @@ import {
 // naming a single unit the mixed entry warning (issue #130), a ticked whole-property entry the
 // never-sent notice. The secret checkbox reflects the stored or submitted value, is pre-ticked
 // while the text looks like codes only on a new, unsubmitted unit entry (issues #136, #143, #149)
-// and keeps the host's own click.
+// and keeps the host's own click. Each split draft starts with only its unit's text, a unit entry
+// naming another unit shows the other-unit warning, and after a draft of a saved whole-property
+// entry saves, the form offers to delete the original (issue #167).
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -23,6 +26,7 @@ afterEach(() => {
   cleanup();
   action.mockClear();
   splitAction.mockClear();
+  deleteAction.mockClear();
 });
 
 const UNITS = [
@@ -32,8 +36,14 @@ const UNITS = [
 
 const action = vi.fn(async (prev: FormState, _formData: FormData) => prev);
 const splitAction = vi.fn(async (prev: FormState, _formData: FormData) => prev);
+const deleteAction = vi.fn(async () => {});
 
-function renderForm(initial: Record<string, string>, initialUpdatedAt?: string, withSplit = false) {
+function renderForm(
+  initial: Record<string, string>,
+  initialUpdatedAt?: string,
+  withSplit = false,
+  withDelete = false,
+) {
   render(
     <KbForm
       action={action}
@@ -42,6 +52,7 @@ function renderForm(initial: Record<string, string>, initialUpdatedAt?: string, 
       units={UNITS}
       submitLabel="Save entry"
       splitAction={withSplit ? splitAction : undefined}
+      deleteAction={withDelete ? deleteAction : undefined}
     />,
   );
 }
@@ -74,7 +85,7 @@ describe("KbForm split warning", () => {
     expect(screen.queryByRole("button", { name: "Split into unit entries" })).toBeNull();
   });
 
-  it("opens one prefilled, ticked form per named unit after the main form", () => {
+  it("opens one ticked form per named unit, each holding only its unit's text", () => {
     renderForm(MIXED, undefined, true);
     fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
     const section = screen.getByRole("region", { name: "New unit entries" });
@@ -86,7 +97,9 @@ describe("KbForm split warning", () => {
       expect((form.elements.namedItem("title") as HTMLInputElement).value).toBe(
         `Key boxes (${unit.name})`,
       );
-      expect((form.elements.namedItem("body") as HTMLTextAreaElement).value).toBe(MIXED.body);
+      const body = (form.elements.namedItem("body") as HTMLTextAreaElement).value;
+      expect(body).toBe(`${unit.name}: code ${index === 0 ? "5813" : "6047"}.`);
+      expect(body).not.toContain(index === 0 ? "6047" : "5813");
       expect((form.elements.namedItem("applies_to") as HTMLSelectElement).value).toBe(unit.id);
       expect((form.elements.namedItem("secret") as HTMLInputElement).checked).toBe(true);
       expect(
@@ -131,7 +144,7 @@ describe("KbForm split warning", () => {
   it("hides the split warning when the entry applies to one unit or has no codes", () => {
     renderForm(MIXED, undefined, true);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: UNITS[0]?.id } });
-    expect(statuses()).toEqual([]);
+    expect(statuses()).not.toContain(SPLIT_ENTRY_WARNING);
     cleanup();
     renderForm(MIXED, undefined, true);
     fireEvent.change(screen.getByRole("textbox", { name: /Text/ }), {
@@ -147,6 +160,84 @@ describe("KbForm split warning", () => {
       target: { value: "Apartment 1A: code 5813." },
     });
     expect(statuses()).toEqual([MIXED_UNIT_CODES_WARNING]);
+  });
+});
+
+describe("KbForm other-unit warning", () => {
+  const OTHER_UNIT_WARNING =
+    "This entry is only for Apartment 1A, but it mentions Apartment 1B. Remove other units' codes.";
+
+  it("warns when a unit entry names another unit, without blocking the save", () => {
+    renderForm({
+      title: "Key box",
+      body: "Apartment 1B: code 6047.",
+      applies_to: UNITS[0]?.id ?? "",
+      secret: "on",
+    });
+    expect(statuses()).toContain(OTHER_UNIT_WARNING);
+    expect((screen.getByRole("button", { name: "Save entry" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("does not warn when a unit entry names only its own unit", () => {
+    renderForm({
+      title: "Key box",
+      body: "Apartment 1A: code 5813.",
+      applies_to: UNITS[0]?.id ?? "",
+      secret: "on",
+    });
+    expect(statuses()).toEqual([]);
+  });
+});
+
+describe("KbForm delete the original", () => {
+  const EDITED = "2026-12-17T10:00:00+00:00";
+
+  function savedDraft(): void {
+    splitAction.mockImplementationOnce(async (prev: FormState) => ({
+      status: "saved",
+      message: "Saved.",
+      round: prev.round + 1,
+    }));
+  }
+
+  async function saveFirstDraft(): Promise<void> {
+    fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    await act(async () => {
+      fireEvent.submit(section.querySelectorAll("form")[0] as HTMLFormElement);
+    });
+  }
+
+  it("offers to delete a saved original once a draft saves", async () => {
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+    expect(statuses()).not.toContain(DELETE_ORIGINAL_NOTICE);
+    expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    await act(async () => {
+      fireEvent.submit(section.querySelectorAll("form")[0] as HTMLFormElement);
+    });
+    expect(statuses()).toContain(DELETE_ORIGINAL_NOTICE);
+    expect(screen.getByRole("button", { name: "Delete original entry" })).toBeTruthy();
+  });
+
+  it("shows the notice without a button when there is no delete action", async () => {
+    savedDraft();
+    renderForm(MIXED, EDITED, true);
+    await saveFirstDraft();
+    expect(statuses()).toContain(DELETE_ORIGINAL_NOTICE);
+    expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
+  });
+
+  it("shows no notice on a new entry", async () => {
+    savedDraft();
+    renderForm(MIXED, undefined, true, true);
+    await saveFirstDraft();
+    expect(statuses()).not.toContain(DELETE_ORIGINAL_NOTICE);
+    expect(screen.queryByRole("button", { name: "Delete original entry" })).toBeNull();
   });
 });
 

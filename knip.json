@@ -34,6 +34,10 @@
     "packages/test-utils": {
       "entry": ["src/**/*.unit.test.ts"],
       "project": ["src/**/*.ts"]
+    },
+    "packages/unit-names": {
+      "entry": ["src/**/*.unit.test.ts"],
+      "project": ["src/**/*.ts"]
     }
   },
   "ignoreBinaries": ["ngrok"]
