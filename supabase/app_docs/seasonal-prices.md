@@ -4,6 +4,7 @@
 
 - specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md
 - specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
+- specs/issue-151-adw-92e5ce66-sdlc_planner-enforce-seasonal-currency-foreign-key.md
 
 ## Overview
 
@@ -22,9 +23,32 @@ recreates `public.get_public_unit(unit_id)` with one more column, `has_seasonal_
 true when the unit has a `price_period` that has not ended yet in the property's time zone. Only that
 boolean is exposed, never a period name, date or price; every other column is unchanged.
 
+Migration `supabase/migrations/20261217184603_seasonal_price_currency_fkey.sql` (issue #151) makes
+the database keep every seasonal price in its unit's currency:
+
+- `price_period.currency` (text, not null, backfilled from the unit) is always the unit's currency.
+  The `BEFORE INSERT` trigger `price_period_set_currency` (function
+  `private.price_period_set_currency()`, security definer) reads the unit's currency `FOR KEY SHARE`
+  and sets it; clients never send or update it (it is not in the update grant). A unit that is not
+  the tenant's raises `23503` naming `price_period_unit_fkey`.
+- `property_unit_tenant_id_id_currency_key`: unique `(tenant_id, id, currency)` on `property_unit`.
+  It is the target of the new foreign key and makes `currency` a key column, so a currency change
+  takes `FOR UPDATE` on the unit row (an edit that keeps the currency still takes only
+  `FOR NO KEY UPDATE`).
+- `price_period_unit_currency_fkey`: `price_period (tenant_id, property_unit_id, currency)` to
+  `property_unit (tenant_id, id, currency)`, `ON UPDATE RESTRICT ON DELETE CASCADE`, served by the
+  index `price_period_tenant_id_unit_id_currency_idx`. A unit currency change while any season
+  exists fails with `23503` naming this constraint. `price_period_unit_fkey` is unchanged.
+- The race is closed in both orders. Season first: the currency update waits on the uncommitted
+  season's `KEY SHARE` lock, then the `RESTRICT` check sees the committed season and refuses the
+  change. Currency first: the season insert waits on the uncommitted currency update, then reads the
+  new currency and commits in it. A pre-check or a `BEFORE UPDATE` trigger on `property_unit` could
+  not do this under READ COMMITTED (it cannot see an uncommitted season).
+
 - `price_period`: `tenant_id`, `property_unit_id` (composite foreign key `(tenant_id, property_unit_id)`
   to `property_unit (tenant_id, id)`, on delete cascade), `name` (1 to 100 characters after trim),
-  `start_date`, `end_date` (exclusive), `nightly_price_cents` (>= 0), `created_at`, `updated_at`.
+  `start_date`, `end_date` (exclusive), `nightly_price_cents` (>= 0), `currency` (issue #151),
+  `created_at`, `updated_at`.
   `end_date > start_date` is checked.
 - `price_period_no_overlap`: `EXCLUDE USING gist (property_unit_id WITH =, daterange(start_date,
 end_date, '[)') WITH &&)` (needs `btree_gist`). Back-to-back periods are allowed. An overlap fails
@@ -63,11 +87,13 @@ Consumers:
   scopes to the tenant, not the unit).
 - Name hint: the seasonal price Name field shows "Guests may see this name." (the agent names the
   period in a quote).
-- Currency refusal: `updateUnit` in `apps/web/src/lib/host-content.ts` re-reads the stored currency;
-  if the form changes it while the unit has any `price_period`, it returns
-  `{ status: "currency_locked", currency }` and the unit action shows `seasonalCurrencyText`
-  ("This unit has seasonal prices in <currency>. Delete or change them first."), with no update. It
-  is an app-level check: a period added between the read and the update can still slip through.
+- Currency refusal: `updateUnit` in `apps/web/src/lib/host-content.ts` keeps a pre-check (it
+  re-reads the stored currency and counts the unit's `price_period` rows) as a fast path that skips
+  a write already known to fail. The database refusal (`23503` on `price_period_unit_currency_fkey`,
+  matched by `isSeasonalCurrencyLocked` in `apps/web/src/lib/db-errors.ts`) maps to the same
+  `{ status: "currency_locked", currency }`, so in both cases the unit action shows
+  `seasonalCurrencyText` ("This unit has seasonal prices in <currency>. Delete or change them
+  first."). No race remains: the foreign key refuses a season added after the pre-check.
 - Guest page: `apps/web/src/app/stay/[unitId]/page.tsx` shows "from <base price> per night" when
   `has_seasonal_prices` is true, otherwise "<base price> per night".
 - Agent: the facts label the unit price "Base nightly price" and the prompt sends dated price
@@ -104,6 +130,16 @@ None. `btree_gist` is enabled by the migration.
   past-only), `apps/web/src/app/stay/[unitId]/page.unit.test.ts`, `form-values.unit.test.ts` (price
   cap), `apps/web/src/app/dashboard/units/actions.unit.test.ts` (currency refusal) and
   `optimistic-update.unit.test.ts` (scope).
+- Issue #151: `supabase/tests/price_period_currency.test.sql` (column, not null, foreign key, the
+  trigger sets the currency; a client insert that lists currency is refused with `42501` (no column
+  privilege), currency change refused with `23503` naming the constraint, same-currency edit and
+  change without seasons still work, cascade);
+  `supabase/tests/price_period_currency_concurrent.test.sql` (two dblink sessions: season first is
+  refused, currency first saves the season in the new currency);
+  `apps/web/src/lib/db-errors.unit.test.ts` (`isSeasonalCurrencyLocked` cases);
+  `apps/web/src/app/dashboard/units/actions.unit.test.ts` (database refusal after the pre-check);
+  `apps/web/tests/integration/price-periods.integration.test.ts` (currency change refused while the
+  unit has a season).
 
 Run with `yarn supabase start`, `yarn supabase db reset`, `yarn supabase test db`.
 
@@ -114,4 +150,4 @@ Run with `yarn supabase start`, `yarn supabase db reset`, `yarn supabase test db
   shows a period price.
 - Never edit the applied migration; change the table or `quote_stay` with a new migration.
 - This change also touched `apps/web` (unit page section) and `apps/guest-communication-agent`
-  (quote formatting, evals); `docs/design/multi-tenant.md` lists the exclusion constraint.
+  (quote formatting, evals); `docs/design/multi-tenant.md` lists the exclusion constraint and the currency foreign key.

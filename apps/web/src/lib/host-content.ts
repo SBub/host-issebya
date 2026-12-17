@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DbError } from "@/lib/db-errors";
+import { isSeasonalCurrencyLocked, type DbError } from "@/lib/db-errors";
 import type { KbValue, PropertyValue, UnitValue } from "@/lib/form-values";
 import { updateWithVersion, type VersionedResult } from "@/lib/optimistic-update";
 import type { Membership } from "@/lib/permissions";
@@ -361,8 +361,9 @@ export function seasonalCurrencyText(currency: string): string {
 }
 
 // Seasonal prices are bare cents in the unit currency, so a currency change while any exist would
-// silently re-label them all. Checked in the app, not by the database: a period added between this
-// read and the update can still slip through.
+// silently re-label them all. The database refuses it (price_period_unit_currency_fkey, ON UPDATE
+// RESTRICT), also for a season added in another tab after the pre-check below; the pre-check only
+// avoids a write that is already known to fail. Both map to currency_locked.
 export async function updateUnit(
   supabase: SupabaseClient,
   unitId: string,
@@ -393,7 +394,7 @@ export async function updateUnit(
       return { status: "currency_locked", currency: storedCurrency };
     }
   }
-  return updateWithVersion<UnitRow>(
+  const result = await updateWithVersion<UnitRow>(
     supabase,
     "property_unit",
     unitId,
@@ -401,6 +402,10 @@ export async function updateUnit(
     unitPatch(value),
     UNIT_COLUMNS,
   );
+  if (result.status === "error" && isSeasonalCurrencyLocked(result.error)) {
+    return { status: "currency_locked", currency: storedCurrency };
+  }
+  return result;
 }
 
 export async function updateKbEntry(

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PropertyValue, UnitValue } from "@/lib/form-values";
+import { isSeasonalCurrencyLocked } from "@/lib/db-errors";
 import { createProperty, createUnit } from "@/lib/host-content";
 import {
   addPricePeriod,
@@ -14,8 +15,9 @@ import { localSupabase, loginWithOtp, skipOrFail } from "./local-supabase";
 
 // Seasonal prices (issue #96) through the real API and session: the 23P01 refusal of
 // price_period_no_overlap from PostgREST becomes the named overlap message, back-to-back periods
-// are accepted, and two edits from the same loaded version lose no update. Calls the lib
-// functions directly; the server actions need Next cookies.
+// are accepted, and two edits from the same loaded version lose no update. A unit currency change
+// while the unit has a season is refused by price_period_unit_currency_fkey (issue #151). Calls the
+// lib functions directly; the server actions need Next cookies.
 
 const env = await localSupabase();
 if (!env) {
@@ -139,5 +141,41 @@ describe.skipIf(!env || !service)("seasonal prices against local Supabase", () =
     expect(await pricePeriodErrorText(owner, unitId, moved, onto.error, summer.id)).toBe(
       "These dates overlap September.",
     );
+  });
+
+  it("refuses a unit currency change while the unit has a season (issue #151)", async () => {
+    if (!env) return;
+
+    const email = `season-currency-${randomUUID()}@test.local`;
+    createdEmails.push(email);
+    const owner = await loginWithOtp(env, email);
+    const ownerId = await trackUser(owner);
+    createdUsers.push(ownerId);
+    const tenant = await owner.rpc("create_tenant", { name: "Season Currency Host" });
+    expect(tenant.error).toBeNull();
+    createdTenants.push(tenant.data as string);
+
+    const propertyId = createdId(await createProperty(owner, ownerId, PROPERTY));
+    const unitId = createdId(await createUnit(owner, propertyId, UNIT));
+    expect(
+      (await addPricePeriod(owner, unitId, period("Summer", "2030-07-01", "2030-08-01"))).status,
+    ).toBe("created");
+
+    // A direct update, bypassing the app pre-check as a racing tab would.
+    const changed = await owner
+      .from("property_unit")
+      .update({ currency: "USD" })
+      .eq("id", unitId)
+      .select("id");
+    expect(changed.error?.code).toBe("23503");
+    expect(isSeasonalCurrencyLocked(changed.error)).toBe(true);
+
+    const unit = await owner.from("property_unit").select("currency").eq("id", unitId).single();
+    expect(unit.data?.currency).toBe("EUR");
+    const seasons = await owner
+      .from("price_period")
+      .select("currency")
+      .eq("property_unit_id", unitId);
+    expect(seasons.data).toEqual([{ currency: "EUR" }]);
   });
 });

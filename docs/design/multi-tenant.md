@@ -302,6 +302,11 @@ Other database rules:
   (`btree_gist`). Every night of a unit has at most one seasonal price, also under concurrent saves;
   back-to-back periods are allowed. `quote_stay` prices each night with the period containing it,
   otherwise the unit's nightly price (issue #96).
+- **Seasonal prices keep their unit's currency:** composite foreign key
+  `price_period (tenant_id, property_unit_id, currency)` to
+  `property_unit (tenant_id, id, currency)` `ON UPDATE RESTRICT` (`price_period_unit_currency_fkey`,
+  target unique key `property_unit_tenant_id_id_currency_key`). `currency` is set from the unit on insert; a unit
+  currency change is refused while any season exists, also under concurrent saves (issue #151).
 - **Reviews only after a real stay:** composite foreign key (`booking_id`, `guest_id`,
   `property_unit_id`) to `booking`; "stay is over and confirmed" checked in the insert policy,
   because it depends on today's date.
