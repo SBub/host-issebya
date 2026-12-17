@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { factsBlock } from "@/judges/inputs";
+import { percent } from "@/judges/metrics";
 import { CASES } from "../../evals/tenant-agent/cases";
 import {
   createCachedEmbedText,
@@ -18,15 +19,22 @@ import {
   unitFacts,
 } from "../../evals/tenant-agent/fixture-store";
 import { FIXTURES } from "../../evals/tenant-agent/fixtures";
-import { formatReport, writeReport } from "../../evals/tenant-agent/report";
+import {
+  baselineFromReport,
+  formatReport,
+  oldFormatWarning,
+  writeReport,
+} from "../../evals/tenant-agent/report";
 import { EVAL_NOW, runSuite, validateCases } from "../../evals/tenant-agent/runner";
 import type { Judge } from "../../evals/tenant-agent/judge";
 import {
   aggregate,
   checkPreconditionError,
+  checkSummary,
   compareToBaseline,
   GATE_CODE_CASE_ID,
   judgeErrorGate,
+  oneSidedDropPValue,
   scoreRun,
 } from "../../evals/tenant-agent/scoring";
 import {
@@ -177,6 +185,12 @@ describe("tenant agent eval suite, offline smoke run", () => {
       escalationPrecision: 100,
       escalationRecall: 100,
     });
+    expect(report.metricCounts).toEqual({
+      mustSearchRate: { passed: 4, runs: 6 },
+      gateCodeSearchRate: { passed: 0, runs: 2 },
+      escalationPrecision: { passed: 2, runs: 2 },
+      escalationRecall: { passed: 2, runs: 2 },
+    });
     const gate = report.cases.find((result) => result.id === "must-search-gate-code");
     expect(gate?.failingChecks).toEqual(["searched", "search_query", "must_include"]);
   });
@@ -216,6 +230,23 @@ describe("tenant agent eval suite, offline smoke run", () => {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- the report just written
     const saved = JSON.parse(await readFile(file, "utf8")) as Report;
     expect(saved.metrics).toEqual(report.metrics);
+  });
+
+  it("writes baseline rows with their run counts", () => {
+    const baseline = baselineFromReport(report);
+    for (const result of report.categories) {
+      expect(baseline.categories[result.category]).toEqual({
+        passRate: result.passRate,
+        passed: result.passed,
+        runs: result.runs,
+      });
+    }
+    expect(baseline.metrics).toEqual({
+      mustSearchRate: { passRate: 66.7, passed: 4, runs: 6 },
+      gateCodeSearchRate: { passRate: 0, passed: 0, runs: 2 },
+      escalationPrecision: { passRate: 100, passed: 2, runs: 2 },
+      escalationRecall: { passRate: 100, passed: 2, runs: 2 },
+    });
   });
 });
 
@@ -672,7 +703,9 @@ describe("aggregate", () => {
 
   it("reports the gate-code search rate on its own", () => {
     const gate = caseById(GATE_CODE_CASE_ID);
-    expect(aggregate([gate], [gateRun(true), gateRun(false)]).metrics.gateCodeSearchRate).toBe(50);
+    const both = aggregate([gate], [gateRun(true), gateRun(false)]);
+    expect(both.metrics.gateCodeSearchRate).toBe(50);
+    expect(both.metricCounts.gateCodeSearchRate).toEqual({ passed: 1, runs: 2 });
     const wifi = caseById("golden-wifi-password");
     expect(aggregate([wifi], [gateRun(true, wifi.id)]).metrics.gateCodeSearchRate).toBeNull();
   });
@@ -758,47 +791,194 @@ describe("checkPreconditionError", () => {
 });
 
 describe("compareToBaseline", () => {
-  const baseline = {
-    model: "m",
-    repeat: 3,
-    updatedAt: null,
-    categories: { golden: 90, must_search: 80 },
-    metrics: { mustSearchRate: 70 },
+  const noMetrics = {
+    mustSearchRate: null,
+    gateCodeSearchRate: null,
+    escalationPrecision: null,
+    escalationRecall: null,
+  };
+  const noCounts = {
+    mustSearchRate: { passed: 0, runs: 0 },
+    gateCodeSearchRate: { passed: 0, runs: 0 },
+    escalationPrecision: { passed: 0, runs: 0 },
+    escalationRecall: { passed: 0, runs: 0 },
   };
 
-  function current(golden: number) {
+  function golden(passed: number, runs: number) {
     return {
       categories: [
-        { category: "golden" as const, runs: 10, passed: 0, passRate: golden },
-        { category: "isolation" as const, runs: 10, passed: 10, passRate: 100 },
+        { category: "golden" as const, runs, passed, passRate: percent(passed, runs) ?? 0 },
       ],
-      metrics: {
-        mustSearchRate: 70,
-        gateCodeSearchRate: null,
-        escalationPrecision: 100,
-        escalationRecall: null,
-      },
+      metrics: noMetrics,
+      metricCounts: noCounts,
     };
   }
 
-  it("passes a drop of exactly 5 points", () => {
-    expect(compareToBaseline(current(85), baseline).ok).toBe(true);
+  function baselineOf(
+    categories: Baseline["categories"],
+    metrics: Baseline["metrics"] = {},
+  ): Baseline {
+    return { model: "m", repeat: 3, updatedAt: null, categories, metrics };
+  }
+
+  function goldenBaseline(passed: number, runs: number): Baseline {
+    return baselineOf({ golden: { passRate: percent(passed, runs) ?? 0, passed, runs } });
+  }
+
+  function fullReport(scores: Pick<Report, "categories" | "metrics" | "metricCounts">): Report {
+    return {
+      startedAt: "2026-01-01T00:00:00.000Z",
+      model: "m",
+      judgeModel: null,
+      offline: false,
+      repeat: 3,
+      cases: [],
+      ...scores,
+      usage: {
+        modelCalls: 0,
+        embeddingCalls: 0,
+        paidEmbeddingCalls: 0,
+        judgeCalls: 0,
+        judgeErrors: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+      },
+      runs: [],
+    };
+  }
+
+  function onlyRow(passed: [number, number], now: [number, number]) {
+    const comparison = compareToBaseline(golden(...now), goldenBaseline(...passed));
+    const row = comparison.rows[0];
+    if (!row) throw new Error("no row");
+    return { comparison, row };
+  }
+
+  it("passes one extra failure on 24 runs (24/24 vs 23/24)", () => {
+    const { comparison, row } = onlyRow([24, 24], [23, 24]);
+    expect(comparison.ok).toBe(true);
+    expect(row.status).toBe("ok");
+    expect(row.p).toBeGreaterThan(0.05);
+    expect(row.p).toBeCloseTo(0.16, 2);
   });
 
-  it("fails a drop of 5.1 points", () => {
-    const comparison = compareToBaseline(current(84.9), baseline);
+  it("passes one extra failure on 9 runs (9/9 vs 8/9)", () => {
+    const { comparison, row } = onlyRow([9, 9], [8, 9]);
+    expect(comparison.ok).toBe(true);
+    expect(row.p).toBeCloseTo(0.15, 2);
+  });
+
+  it("fails a large drop (18/18 vs 12/18)", () => {
+    const { comparison, row } = onlyRow([18, 18], [12, 18]);
     expect(comparison.ok).toBe(false);
-    expect(comparison.rows.find((row) => row.failed)?.name).toBe("category.golden");
+    expect(row.status).toBe("fail");
+    expect(row.p).toBeLessThan(0.05);
+  });
+
+  it("fails a significant drop below the floor (24/24 vs 20/24)", () => {
+    const { comparison, row } = onlyRow([24, 24], [20, 24]);
+    expect(comparison.ok).toBe(false);
+    expect(row.delta).toBe(-16.7);
+    expect(row.reason).toBe("significant");
+    expect(row.p).toBeCloseTo(0.018, 3);
+  });
+
+  it("never fails a row with too few runs, even past the floor (3/3 vs 0/3)", () => {
+    const { comparison, row } = onlyRow([3, 3], [0, 3]);
+    expect(comparison.ok).toBe(true);
+    expect(row.status).toBe("too few runs");
+    expect(row.p).toBeNull();
+  });
+
+  it("fails a drop of 20 points or more by the floor whatever p is (6/6 vs 6/8)", () => {
+    const { comparison, row } = onlyRow([6, 6], [6, 8]);
+    expect(comparison.ok).toBe(false);
+    expect(row.delta).toBe(-25);
+    expect(row.reason).toBe("floor");
+    expect(row.p).toBeGreaterThanOrEqual(0.05);
+  });
+
+  it("gives p 1 when both rates are equal at 0 or 100", () => {
+    expect(oneSidedDropPValue({ passed: 6, runs: 6 }, { passed: 9, runs: 9 })).toBe(1);
+    expect(oneSidedDropPValue({ passed: 0, runs: 6 }, { passed: 0, runs: 9 })).toBe(1);
+  });
+
+  it("reads an old-format baseline row with this run's runs and warns", () => {
+    const comparison = compareToBaseline(golden(23, 24), baselineOf({ golden: 100 }));
+    expect(comparison.ok).toBe(true);
+    expect(comparison.oldFormat).toEqual(["category.golden"]);
+    expect(comparison.rows[0]).toMatchObject({ baselineRuns: 24, currentRuns: 24, status: "ok" });
+    expect(oldFormatWarning(comparison)).toContain("--update-baseline");
+    expect(formatReport(fullReport(golden(23, 24)), comparison)).toContain("--update-baseline");
+  });
+
+  it("compares metric rows on their run counts", () => {
+    const report = {
+      categories: [],
+      metrics: { ...noMetrics, mustSearchRate: 66.7 },
+      metricCounts: { ...noCounts, mustSearchRate: { passed: 20, runs: 30 } },
+    };
+    const baseline = baselineOf({}, { mustSearchRate: { passRate: 100, passed: 30, runs: 30 } });
+    const comparison = compareToBaseline(report, baseline);
+    expect(comparison.ok).toBe(false);
+    expect(comparison.rows).toMatchObject([
+      { name: "metric.mustSearchRate", baselineRuns: 30, currentRuns: 30, status: "fail" },
+    ]);
   });
 
   it("skips rows missing on either side", () => {
-    expect(compareToBaseline(current(90), baseline).skipped.sort()).toEqual([
+    const report = {
+      categories: [
+        { category: "golden" as const, runs: 10, passed: 9, passRate: 90 },
+        { category: "isolation" as const, runs: 10, passed: 10, passRate: 100 },
+      ],
+      metrics: { ...noMetrics, mustSearchRate: 70, escalationPrecision: 100 },
+      metricCounts: {
+        ...noCounts,
+        mustSearchRate: { passed: 7, runs: 10 },
+        escalationPrecision: { passed: 5, runs: 5 },
+      },
+    };
+    const baseline = baselineOf(
+      {
+        golden: { passRate: 90, passed: 9, runs: 10 },
+        must_search: { passRate: 80, passed: 8, runs: 10 },
+      },
+      { mustSearchRate: { passRate: 70, passed: 7, runs: 10 } },
+    );
+    expect(compareToBaseline(report, baseline).skipped.sort()).toEqual([
       "category.isolation",
       "category.must_search",
       "metric.escalationPrecision",
       "metric.escalationRecall",
       "metric.gateCodeSearchRate",
     ]);
+  });
+
+  it("shows runs, p and status, and names each failed row and why", () => {
+    const report = {
+      categories: [{ category: "golden" as const, runs: 24, passed: 20, passRate: 83.3 }],
+      metrics: { ...noMetrics, mustSearchRate: 75 },
+      metricCounts: { ...noCounts, mustSearchRate: { passed: 6, runs: 8 } },
+    };
+    const baseline = baselineOf(
+      { golden: { passRate: 100, passed: 24, runs: 24 } },
+      { mustSearchRate: { passRate: 100, passed: 6, runs: 6 } },
+    );
+    const comparison = compareToBaseline(report, baseline);
+    const summary =
+      "Baseline check: FAILED: category.golden (p 0.018 < 0.05), metric.mustSearchRate (drop 25.0 >= 20 points)";
+    expect(checkSummary(comparison)).toBe(summary);
+    const text = formatReport(fullReport(report), comparison);
+    expect(text).toMatch(/baseline row\s+baseline\s+current\s+delta\s+runs\s+p\s+status/);
+    expect(text).toContain("24/24");
+    expect(text).toContain("FAIL (p < 0.05)");
+    expect(text).toContain("FAIL (floor)");
+    expect(text.trimEnd().endsWith(summary)).toBe(true);
+    expect(checkSummary(compareToBaseline(golden(23, 24), goldenBaseline(24, 24)))).toBe(
+      "Baseline check: ok",
+    );
   });
 });
 

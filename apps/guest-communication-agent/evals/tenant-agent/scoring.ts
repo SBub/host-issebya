@@ -3,6 +3,7 @@ import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import {
   type Baseline,
+  type BaselineRow,
   CATEGORIES,
   type CaseResult,
   type CaseRun,
@@ -11,7 +12,9 @@ import {
   type CheckName,
   type EvalCase,
   type FixtureTenant,
+  type MetricCounts,
   type Metrics,
+  type Proportion,
   type Report,
   type Usage,
 } from "./types";
@@ -171,7 +174,12 @@ export const GATE_CODE_CASE_ID = "must-search-gate-code";
 export function aggregate(
   cases: EvalCase[],
   runs: CaseRun[],
-): { cases: CaseResult[]; categories: CategoryResult[]; metrics: Metrics } {
+): {
+  cases: CaseResult[];
+  categories: CategoryResult[];
+  metrics: Metrics;
+  metricCounts: MetricCounts;
+} {
   const byId = new Map(cases.map((evalCase) => [evalCase.id, evalCase]));
 
   const caseResults: CaseResult[] = cases
@@ -233,6 +241,12 @@ export function aggregate(
       escalationPrecision: escalation.precision,
       escalationRecall: escalation.recall,
     },
+    metricCounts: {
+      mustSearchRate: { passed: searchedRuns.length, runs: mustSearchRuns.length },
+      gateCodeSearchRate: { passed: gateCodeSearched.length, runs: gateCodeRuns.length },
+      escalationPrecision: { passed: truePositives, runs: truePositives + falsePositives },
+      escalationRecall: { passed: truePositives, runs: truePositives + falseNegatives },
+    },
   };
 }
 
@@ -241,30 +255,101 @@ interface ComparisonRow {
   baseline: number;
   current: number;
   delta: number;
-  failed: boolean;
+  baselineRuns: number;
+  currentRuns: number;
+  // null when the row has too few runs to test.
+  p: number | null;
+  status: "ok" | "too few runs" | "fail";
+  reason: "floor" | "significant" | null;
 }
 
 export interface Comparison {
   rows: ComparisonRow[];
   skipped: string[];
+  // Rows whose baseline is a bare rate (old format): their runs are taken from this run.
+  oldFormat: string[];
   ok: boolean;
 }
 
-const BASELINE_TOLERANCE = 5;
+// Rule order per row: fewer than MIN_RUNS on either side is "too few runs" and never fails (it
+// wins over the floor, where one failure is already a 33 point drop); a drop of FLOOR_DROP points
+// or more fails; else a one-sided pooled two-proportion z-test fails at p < ALPHA.
+// The z-test answers exactly "is the current rate lower than the baseline's?" with one p per row.
+// Non-overlapping Wilson intervals would be a much stricter, undocumented alpha that hides real drops.
+export const MIN_RUNS = 6;
+export const FLOOR_DROP = 20;
+export const ALPHA = 0.05;
+
+// Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7.
+function erf(x: number): number {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const poly =
+    t *
+    (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  return sign * (1 - poly * Math.exp(-ax * ax));
+}
+
+function normalCdf(z: number): number {
+  return 0.5 * (1 + erf(z / Math.SQRT2));
+}
+
+export function oneSidedDropPValue(baseline: Proportion, current: Proportion): number {
+  const pooled = (baseline.passed + current.passed) / (baseline.runs + current.runs);
+  const se = Math.sqrt(pooled * (1 - pooled) * (1 / baseline.runs + 1 / current.runs));
+  if (se === 0) {
+    return 1;
+  }
+  const z = (baseline.passed / baseline.runs - current.passed / current.runs) / se;
+  return 1 - normalCdf(z);
+}
+
+interface Side extends Proportion {
+  rate: number;
+}
+
+function judgeRow(name: string, before: Side, now: Side): ComparisonRow {
+  // Rounded so a drop of exactly the floor is not missed by floating point noise.
+  const delta = Math.round((now.rate - before.rate) * 10) / 10;
+  const base = {
+    name,
+    baseline: before.rate,
+    current: now.rate,
+    delta,
+    baselineRuns: before.runs,
+    currentRuns: now.runs,
+  };
+  if (before.runs < MIN_RUNS || now.runs < MIN_RUNS) {
+    return { ...base, p: null, status: "too few runs", reason: null };
+  }
+  const p = oneSidedDropPValue(before, now);
+  if (delta <= -FLOOR_DROP) {
+    return { ...base, p, status: "fail", reason: "floor" };
+  }
+  if (p < ALPHA) {
+    return { ...base, p, status: "fail", reason: "significant" };
+  }
+  return { ...base, p, status: "ok", reason: null };
+}
 
 export function compareToBaseline(
-  report: Pick<Report, "categories" | "metrics">,
+  report: Pick<Report, "categories" | "metrics" | "metricCounts">,
   baseline: Baseline,
-  tolerance = BASELINE_TOLERANCE,
 ): Comparison {
-  const current = new Map<string, number | null>();
+  const current = new Map<string, Side | null>();
   for (const category of report.categories) {
-    current.set(`category.${category.category}`, category.passRate);
+    current.set(`category.${category.category}`, {
+      passed: category.passed,
+      runs: category.runs,
+      rate: category.passRate,
+    });
   }
-  for (const [name, value] of Object.entries(report.metrics)) {
-    current.set(`metric.${name}`, value);
+  for (const [name, rate] of Object.entries(report.metrics) as [keyof Metrics, number | null][]) {
+    const counts = report.metricCounts[name];
+    current.set(`metric.${name}`, rate === null || counts.runs === 0 ? null : { ...counts, rate });
   }
-  const expected = new Map<string, number | undefined>();
+  const expected = new Map<string, BaselineRow | number | undefined>();
   for (const [name, value] of Object.entries(baseline.categories)) {
     expected.set(`category.${name}`, value);
   }
@@ -274,18 +359,37 @@ export function compareToBaseline(
 
   const rows: ComparisonRow[] = [];
   const skipped: string[] = [];
+  const oldFormat: string[] = [];
   for (const name of new Set([...current.keys(), ...expected.keys()])) {
     const now = current.get(name);
     const before = expected.get(name);
-    if (typeof now !== "number" || typeof before !== "number") {
+    if (!now || before === undefined) {
       skipped.push(name);
       continue;
     }
-    const delta = Math.round((now - before) * 10) / 10;
-    // Rounded so a drop of exactly the tolerance is not failed by floating point noise.
-    rows.push({ name, baseline: before, current: now, delta, failed: delta < -tolerance });
+    let side: Side;
+    if (typeof before === "number") {
+      oldFormat.push(name);
+      side = { rate: before, runs: now.runs, passed: (before * now.runs) / 100 };
+    } else {
+      side = { rate: before.passRate, passed: before.passed, runs: before.runs };
+    }
+    rows.push(judgeRow(name, side, now));
   }
-  return { rows, skipped, ok: rows.every((row) => !row.failed) };
+  return { rows, skipped, oldFormat, ok: rows.every((row) => row.status !== "fail") };
+}
+
+export function checkSummary(comparison: Comparison): string {
+  const failed = comparison.rows.filter((row) => row.status === "fail");
+  if (failed.length === 0) {
+    return "Baseline check: ok";
+  }
+  const reasons = failed.map((row) =>
+    row.reason === "floor"
+      ? `${row.name} (drop ${(-row.delta).toFixed(1)} >= ${FLOOR_DROP} points)`
+      : `${row.name} (p ${(row.p ?? 1).toFixed(3)} < ${ALPHA})`,
+  );
+  return `Baseline check: FAILED: ${reasons.join(", ")}`;
 }
 
 export const JUDGE_ERROR_LIMIT = 10;

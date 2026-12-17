@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type Comparison, JUDGE_ERROR_LIMIT, judgeErrorGate } from "./scoring";
+import { ALPHA, type Comparison, checkSummary, JUDGE_ERROR_LIMIT, judgeErrorGate } from "./scoring";
 import type { Baseline, Report } from "./types";
 
 const EVALS_DIR = path.join(import.meta.dirname, "..");
@@ -29,6 +29,21 @@ function pct(value: number | null): string {
 
 function usd(value: number): string {
   return `$${value.toFixed(4)}`;
+}
+
+const STATUS_LABELS = {
+  ok: "ok",
+  "too few runs": "too few runs",
+  fail: "FAIL",
+  floor: "FAIL (floor)",
+  significant: `FAIL (p < ${ALPHA})`,
+};
+
+export function oldFormatWarning(comparison: Comparison): string | null {
+  const count = comparison.oldFormat.length;
+  return count === 0
+    ? null
+    : `Warning: the baseline has no run counts for ${count} rows (old format); their runs are taken from this run. Rewrite it with --update-baseline.`;
 }
 
 export function formatReport(report: Report, comparison?: Comparison): string {
@@ -100,13 +115,21 @@ export function formatReport(report: Report, comparison?: Comparison): string {
       row.baseline.toFixed(1),
       row.current.toFixed(1),
       `${row.delta >= 0 ? "+" : ""}${row.delta.toFixed(1)}`,
-      row.failed ? "FAIL" : "ok",
+      `${row.baselineRuns}/${row.currentRuns}`,
+      row.p === null ? "n/a" : row.p.toFixed(3),
+      STATUS_LABELS[row.reason ?? row.status],
     ]);
-    const lines = [table(["baseline row", "baseline", "current", "delta", ""], rows)];
+    const lines = [
+      table(["baseline row", "baseline", "current", "delta", "runs", "p", "status"], rows),
+    ];
     if (comparison.skipped.length > 0) {
       lines.push(`Skipped (missing on one side): ${comparison.skipped.join(", ")}`);
     }
-    lines.push(comparison.ok ? "Baseline check: ok" : "Baseline check: FAILED");
+    const warning = oldFormatWarning(comparison);
+    if (warning) {
+      lines.push(warning);
+    }
+    lines.push(checkSummary(comparison));
     sections.push(lines.join("\n"));
   }
 
@@ -133,16 +156,17 @@ export async function readBaseline(file = BASELINE_PATH): Promise<Baseline> {
 
 export function baselineFromReport(report: Report): Baseline {
   const categories: Baseline["categories"] = {};
-  for (const result of report.categories) {
-    categories[result.category] = result.passRate;
+  for (const { category, passRate, passed, runs } of report.categories) {
+    categories[category] = { passRate, passed, runs };
   }
   const metrics: Baseline["metrics"] = {};
-  for (const [name, value] of Object.entries(report.metrics) as [
+  for (const [name, passRate] of Object.entries(report.metrics) as [
     keyof Report["metrics"],
     number | null,
   ][]) {
-    if (value !== null) {
-      metrics[name] = value;
+    const counts = report.metricCounts[name];
+    if (passRate !== null && counts.runs > 0) {
+      metrics[name] = { passRate, passed: counts.passed, runs: counts.runs };
     }
   }
   return {
