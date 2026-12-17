@@ -13,6 +13,7 @@ export type FakeResult = { data: unknown; error: { message: string } | null };
 
 // A stand-in for the supabase-js query builder: records the table and eq() filters of each query
 // (and the patch of an update() or the row of an insert()) and answers it with resolve(). rpc() calls arrive as table "rpc:<name>" with the args as filters.
+// A not(column, operator, value) filter arrives as filters["not.<column>"] = "<operator>.<value>".
 export function fakeClient(resolve: (query: FakeQuery) => FakeResult): SupabaseClient {
   const client = {
     from(table: string) {
@@ -32,6 +33,10 @@ export function fakeClient(resolve: (query: FakeQuery) => FakeResult): SupabaseC
         limit: () => chain,
         eq: (column: string, value: unknown) => {
           query.filters[column] = value;
+          return chain;
+        },
+        not: (column: string, operator: string, value: unknown) => {
+          query.filters[`not.${column}`] = `${operator}.${String(value)}`;
           return chain;
         },
         maybeSingle: answer,
@@ -78,6 +83,8 @@ export interface FakeState {
   messageExists: boolean;
   escalated?: boolean;
   kbMatches?: { id: string; title: string; body: string; similarity: number }[];
+  // The rows of match_kb_private_shared; none by default.
+  kbPrivateShared?: { id: string; rank: number }[];
   // The answer of reserve_reply; reserved by default.
   reserve?: { status: "reserved" | "limit_reached"; used: number; included: number };
   // Whether release_reply finds a reserved event; true by default.
@@ -172,6 +179,8 @@ export function resolverFor(state: FakeState) {
         return ok(state.chatAvailable);
       case "rpc:match_kb":
         return ok(state.kbMatches ?? []);
+      case "rpc:match_kb_private_shared":
+        return ok(state.kbPrivateShared ?? []);
       case "rpc:check_availability":
         return ok(state.availability ?? FRESH_AVAILABILITY);
       case "rpc:quote_stay":
@@ -195,7 +204,14 @@ export function resolverFor(state: FakeState) {
         state.llmCalls = [...(state.llmCalls ?? []), query.patch ?? {}];
         return ok(null);
       case "kb_document":
-        if (f.secret === true) return ok(state.secretEntries ?? []);
+        if (f.secret === true) {
+          const rows = state.secretEntries ?? [];
+          return ok(
+            f["not.property_unit_id"] === "is.null"
+              ? rows.filter((row) => row.property_unit_id !== null)
+              : rows,
+          );
+        }
         return { data: null, error: { message: "unexpected kb_document read" } };
       case "unanswered_question":
         return ok(state.escalated ? { id: IDS.questionId } : null);

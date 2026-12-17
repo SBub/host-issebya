@@ -8,7 +8,8 @@ interface FixtureKbEntry {
   body: string;
   // null = property-wide, like kb_document.property_unit_id.
   unitKey: string | null;
-  // kb_document.secret: the entry holds codes or passwords (the output check's sources).
+  // kb_document.secret: the entry holds codes or passwords. Unit-scoped, it is a source of the
+  // output check; whole-property, it never reaches the model (match_kb leaves it out).
   secret?: boolean;
 }
 

@@ -428,8 +428,69 @@ describe("createAgentStore availability and quote", () => {
   });
 });
 
+describe("createAgentStore searchKnowledgeBase", () => {
+  function recordingStore(state: Parameters<typeof resolverFor>[0]) {
+    const queries: FakeQuery[] = [];
+    const base = resolverFor(state);
+    const store = createAgentStore(ids, key, () =>
+      fakeClient((query) => {
+        queries.push(query);
+        return base(query);
+      }),
+    );
+    return { store, queries };
+  }
+
+  it("excludes private shared entries explicitly and maps their ids and ranks", async () => {
+    const { store, queries } = recordingStore({
+      ...happyState(),
+      kbMatches: [{ id: "kb-1", title: "Parking", body: "In the yard.", similarity: 0.6 }],
+      kbPrivateShared: [{ id: "kb-private", rank: 1 }],
+    });
+    expect(await store.searchKnowledgeBase([0.1, 0.2])).toEqual({
+      matches: [{ id: "kb-1", title: "Parking", body: "In the yard.", similarity: 0.6 }],
+      privateShared: [{ id: "kb-private", rank: 1 }],
+    });
+    const match = queries.find((query) => query.table === "rpc:match_kb");
+    const privateShared = queries.find((query) => query.table === "rpc:match_kb_private_shared");
+    expect(match?.filters).toEqual({
+      query_embedding: "[0.1,0.2]",
+      property_id: IDS.propertyId,
+      property_unit_id: IDS.unitId,
+      exclude_private_shared: true,
+    });
+    expect(privateShared?.filters).toEqual({
+      query_embedding: "[0.1,0.2]",
+      property_id: IDS.propertyId,
+      property_unit_id: IDS.unitId,
+    });
+  });
+
+  it("returns nothing and calls no rpc without a unit", async () => {
+    const { store, queries } = recordingStore({ ...happyState(), unitId: null });
+    expect(await store.searchKnowledgeBase([0.1])).toEqual({ matches: [], privateShared: [] });
+    expect(queries.some((query) => query.table.startsWith("rpc:"))).toBe(false);
+  });
+
+  it("throws on an error or a bad row from match_kb_private_shared", async () => {
+    const failing = createAgentStore(ids, key, () =>
+      fakeClient((query) =>
+        query.table === "rpc:match_kb_private_shared"
+          ? { data: null, error: { message: "boom" } }
+          : resolverFor(happyState())(query),
+      ),
+    );
+    await expect(failing.searchKnowledgeBase([0.1])).rejects.toThrow(/host-only/);
+    const bad = recordingStore({
+      ...happyState(),
+      kbPrivateShared: [{ id: "kb-private", rank: 1.5 }],
+    });
+    await expect(bad.store.searchKnowledgeBase([0.1])).rejects.toThrow(/bad row/);
+  });
+});
+
 describe("createAgentStore readSecretSources", () => {
-  it("maps the tenant's units and only its secret entries", async () => {
+  it("maps the tenant's units and only its ticked unit-scoped entries", async () => {
     const queries: FakeQuery[] = [];
     const base = resolverFor({
       ...happyState(),
@@ -438,8 +499,14 @@ describe("createAgentStore readSecretSources", () => {
         {
           id: "00000000-0000-0000-0006-0000000000f1",
           property_id: IDS.propertyId,
-          property_unit_id: null,
+          property_unit_id: IDS.unitId,
           body: "Apartment 1A: code 5813.",
+        },
+        {
+          id: "00000000-0000-0000-0006-0000000000f2",
+          property_id: IDS.propertyId,
+          property_unit_id: null,
+          body: "Key boxes: 1A 5813, 1B 6047.",
         },
       ],
     });
@@ -457,13 +524,14 @@ describe("createAgentStore readSecretSources", () => {
         {
           id: "00000000-0000-0000-0006-0000000000f1",
           propertyId: IDS.propertyId,
-          unitId: null,
+          unitId: IDS.unitId,
           body: "Apartment 1A: code 5813.",
         },
       ],
     });
     expect(queries.find((query) => query.table === "kb_document")?.filters).toEqual({
       secret: true,
+      "not.property_unit_id": "is.null",
     });
     expect(queries.find((query) => query.table === "property_unit")?.filters).toEqual({});
   });

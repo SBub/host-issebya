@@ -77,6 +77,31 @@ export interface KbMatch {
   similarity: number;
 }
 
+// A ticked whole-property entry that ranked inside the top results: id and rank only, never its
+// title or body (match_kb_private_shared).
+interface PrivateSharedMatch {
+  id: string;
+  rank: number;
+}
+
+export interface KbSearchResult {
+  matches: KbMatch[];
+  privateShared: PrivateSharedMatch[];
+}
+
+function parsePrivateShared(data: unknown): PrivateSharedMatch[] {
+  if (!Array.isArray(data)) {
+    throw new Error("[tenant-agent] match_kb_private_shared returned a bad shape");
+  }
+  return data.map((row: unknown) => {
+    const { id, rank } = (row ?? {}) as { id?: unknown; rank?: unknown };
+    if (typeof id !== "string" || typeof rank !== "number" || !Number.isInteger(rank)) {
+      throw new Error("[tenant-agent] match_kb_private_shared returned a bad row");
+    }
+    return { id, rank };
+  });
+}
+
 // One reply of the tenant's monthly allowance (see reserve_reply in supabase/migrations).
 export interface ReserveResult {
   status: "reserved" | "limit_reached";
@@ -127,7 +152,7 @@ export interface AgentStore {
   check(messageId: string): Promise<CheckResult>;
   load(): Promise<ReplyContext>;
   saveReply(replyToMessageId: string, content: string, turn: ReplyTurn): Promise<string>;
-  searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]>;
+  searchKnowledgeBase(queryEmbedding: number[]): Promise<KbSearchResult>;
   checkAvailability(checkIn: string, checkOut: string): Promise<AvailabilityResult>;
   quoteStay(checkIn: string, checkOut: string, guests: number): Promise<QuoteResult>;
   escalate(messageId: string, question: string): Promise<string>;
@@ -339,7 +364,7 @@ export function createAgentStore(
   }
 
   // The property and unit come from the conversation row under RLS, never from the model.
-  async function searchKnowledgeBase(queryEmbedding: number[]): Promise<KbMatch[]> {
+  async function searchKnowledgeBase(queryEmbedding: number[]): Promise<KbSearchResult> {
     const db = client();
 
     const conversation = await db
@@ -353,21 +378,29 @@ export function createAgentStore(
       property_unit_id: string | null;
     } | null;
     if (!scope?.property_unit_id) {
-      return [];
+      return { matches: [], privateShared: [] };
     }
 
-    const { data, error } = await db.rpc("match_kb", {
+    const args = {
       query_embedding: toPgVector(queryEmbedding),
       property_id: scope.property_id,
       property_unit_id: scope.property_unit_id,
-    });
-    failOn(error, "searching the knowledge base");
-    return ((data ?? []) as KbMatch[]).map((row) => ({
-      id: row.id,
-      title: row.title,
-      body: row.body,
-      similarity: row.similarity,
-    }));
+    };
+    const [matches, privateShared] = await Promise.all([
+      db.rpc("match_kb", { ...args, exclude_private_shared: true }),
+      db.rpc("match_kb_private_shared", args),
+    ]);
+    failOn(matches.error, "searching the knowledge base");
+    failOn(privateShared.error, "searching the host-only knowledge base entries");
+    return {
+      matches: ((matches.data ?? []) as KbMatch[]).map((row) => ({
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        similarity: row.similarity,
+      })),
+      privateShared: parsePrivateShared(privateShared.data ?? []),
+    };
   }
 
   // The unit of the conversation under RLS: the model never names a unit.
@@ -501,13 +534,18 @@ export function createAgentStore(
     return insertLlmCall(client(), ids.tenantId, record);
   }
 
-  // The tenant's units and its secret entries, under RLS (tenant-wide, every property).
+  // The tenant's units and its ticked unit-scoped entries, under RLS (tenant-wide, every
+  // property). Ticked whole-property entries never reach the model, so they are not sources.
   async function readSecretSources(): Promise<SecretSources> {
     const db = client();
     const ownUnitId = await conversationUnitId(db);
     const [units, entries] = await Promise.all([
       db.from("property_unit").select("id, property_id, name"),
-      db.from("kb_document").select("id, property_id, property_unit_id, body").eq("secret", true),
+      db
+        .from("kb_document")
+        .select("id, property_id, property_unit_id, body")
+        .eq("secret", true)
+        .not("property_unit_id", "is", null),
     ]);
     failOn(units.error, "reading the units");
     failOn(entries.error, "reading the secret entries");
@@ -520,7 +558,7 @@ export function createAgentStore(
         (entries.data ?? []) as {
           id: string;
           property_id: string;
-          property_unit_id: string | null;
+          property_unit_id: string;
           body: string;
         }[]
       ).map((entry) => ({

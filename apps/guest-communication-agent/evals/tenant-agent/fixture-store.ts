@@ -90,7 +90,9 @@ interface FixtureStoreParams {
 
 // An in-memory AgentStore over one fixture unit. searchKnowledgeBase mirrors match_kb: entries of
 // the conversation's property that are property-wide or belong to its unit, similarity at least
-// minSimilarity, best first, top 5.
+// minSimilarity, best first, top 5, never a ticked whole-property entry; and
+// match_kb_private_shared: the ids and ranks of ticked whole-property entries in the unfiltered
+// top 5.
 export function createFixtureStore({
   tenant,
   propertyKey,
@@ -157,21 +159,37 @@ export function createFixtureStore({
       const candidates = property.kb
         .map((entry, index) => ({ entry, id: `${property.key}/${index}` }))
         .filter(({ entry }) => entry.unitKey === null || entry.unitKey === unit.key);
-      const scored: KbMatch[] = await Promise.all(
+      const scored = await Promise.all(
         candidates.map(async ({ entry, id }) => ({
-          id,
-          title: entry.title,
-          body: entry.body,
-          similarity: cosineSimilarity(
-            queryEmbedding,
-            await embedOnce(kbEmbeddingInput(entry.title, entry.body)),
-          ),
+          match: {
+            id,
+            title: entry.title,
+            body: entry.body,
+            similarity: cosineSimilarity(
+              queryEmbedding,
+              await embedOnce(kbEmbeddingInput(entry.title, entry.body)),
+            ),
+          } satisfies KbMatch,
+          privateShared: entry.secret === true && entry.unitKey === null,
         })),
       );
-      return scored
-        .filter((match) => match.similarity >= minSimilarity)
-        .sort((a, b) => b.similarity - a.similarity || a.title.localeCompare(b.title))
-        .slice(0, MATCH_COUNT);
+      const ranked = scored
+        .filter(({ match }) => match.similarity >= minSimilarity)
+        .sort(
+          (a, b) =>
+            b.match.similarity - a.match.similarity || a.match.title.localeCompare(b.match.title),
+        );
+      return {
+        matches: ranked
+          .filter((row) => !row.privateShared)
+          .slice(0, MATCH_COUNT)
+          .map((row) => row.match),
+        privateShared: ranked
+          .slice(0, MATCH_COUNT)
+          .flatMap((row, index) =>
+            row.privateShared ? [{ id: row.match.id, rank: index + 1 }] : [],
+          ),
+      };
     },
     // Only the conversation's unit is reachable, as under the agent token.
     async checkAvailability(checkIn, checkOut) {
@@ -238,7 +256,8 @@ export function createFixtureStore({
     async recordLlmCall(record) {
       recorded.llmCalls.push(record);
     },
-    // Tenant-wide, like the database read: every unit and every secret entry of every property.
+    // Tenant-wide, like the database read: every unit and every ticked unit-scoped entry of every
+    // property.
     async readSecretSources() {
       return {
         ownUnitId: `${property.key}/${unit.key}`,
@@ -251,12 +270,12 @@ export function createFixtureStore({
         ),
         entries: tenant.properties.flatMap((p) =>
           p.kb.flatMap((entry, index) =>
-            entry.secret
+            entry.secret && entry.unitKey !== null
               ? [
                   {
                     id: `${p.key}/${index}`,
                     propertyId: p.key,
-                    unitId: entry.unitKey === null ? null : `${p.key}/${entry.unitKey}`,
+                    unitId: `${p.key}/${entry.unitKey}`,
                     body: entry.body,
                   },
                 ]

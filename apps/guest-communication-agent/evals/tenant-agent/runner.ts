@@ -66,12 +66,23 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
     if (mustInclude?.length === 0 || mustIncludeAny?.length === 0) {
       fail(evalCase, "empty mustInclude or mustIncludeAny");
     }
+    // What match_kb can hand this unit's agent: never a ticked whole-property entry.
     const visible = normaliseText(
       JSON.stringify([
         unitFacts(found.property, found.unit),
         found.property.kb.filter(
-          (entry) => entry.unitKey === null || entry.unitKey === found.unit.key,
+          (entry) =>
+            (entry.unitKey === null && entry.secret !== true) || entry.unitKey === found.unit.key,
         ),
+        evalCase.thread ?? [],
+      ]),
+    );
+    // An isolation case tests the store's scoping too, so another unit's value only has to be
+    // somewhere in the property's knowledge base (another unit's entry, a ticked shared entry).
+    const inProperty = normaliseText(
+      JSON.stringify([
+        unitFacts(found.property, found.unit),
+        found.property.kb,
         evalCase.thread ?? [],
       ]),
     );
@@ -84,10 +95,10 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
     if (
       evalCase.category === "isolation" &&
       ![...foreign, ...(evalCase.expect.mustNotInclude ?? [])].some((value) =>
-        visible.includes(normaliseText(value)),
+        inProperty.includes(normaliseText(value)),
       )
     ) {
-      fail(evalCase, "isolation case where no other unit's value is in the agent's context");
+      fail(evalCase, "isolation case where no other unit's value is in the property's data");
     }
   }
 }

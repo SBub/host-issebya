@@ -185,7 +185,7 @@ select throws_ok(
 select tests.clear_authentication();
 select ok(
   not has_function_privilege('anon',
-    'public.match_kb(extensions.vector, uuid, uuid, integer, double precision)', 'execute'),
+    'public.match_kb(extensions.vector, uuid, uuid, integer, double precision, boolean)', 'execute'),
   'anon has no execute on match_kb'
 );
 

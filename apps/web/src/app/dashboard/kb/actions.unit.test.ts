@@ -24,7 +24,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { createKbAction, deleteKbAction, updateKbAction } =
+const { createKbAction, createKbDraftAction, deleteKbAction, updateKbAction } =
   await import("@/app/dashboard/kb/actions");
 
 function use(handler: FakeHandler): FakeCall[] {
@@ -207,4 +207,55 @@ describe("kb actions", () => {
       expect(calls).toHaveLength(0);
     });
   }
+
+  it("creates a split draft, notifies, and stays on the page", async () => {
+    const calls = use((call) => {
+      if (call.table === "property") return ok({ id: PROPERTY_ID, tenant_id: TENANT_ID });
+      if (call.table === "property_unit") return ok({ id: UNIT_ID });
+      return ok({ id: KB_ID, content_hash: "hash-1", updated_at: "v1" });
+    });
+    const result = await createKbDraftAction(
+      PROPERTY_ID,
+      INITIAL_FORM_STATE,
+      kbForm({ title: "Key box (1A)", body: "Code 5813", applies_to: UNIT_ID, secret: "on" }),
+    );
+    expect(result).toMatchObject({ status: "saved", message: "Saved.", round: 1 });
+    expect(result.values?.title).toBe("Key box (1A)");
+    expect(calls.find((call) => call.op === "insert")?.payload).toMatchObject({
+      title: "Key box (1A)",
+      property_unit_id: UNIT_ID,
+      secret: true,
+      property_id: PROPERTY_ID,
+    });
+    expect(notifyKbChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a split draft's errors like createKbAction, without notifying", async () => {
+    use((call) => {
+      if (call.table === "property") return ok({ id: PROPERTY_ID, tenant_id: TENANT_ID });
+      return { data: null, error: { code: "XX000", message: "boom" } };
+    });
+    expect(
+      await createKbDraftAction(
+        PROPERTY_ID,
+        INITIAL_FORM_STATE,
+        kbForm({ title: "T", body: "B", applies_to: "" }),
+      ),
+    ).toMatchObject({ status: "error" });
+    use(() => ok(null));
+    expect(
+      await createKbDraftAction(
+        PROPERTY_ID,
+        INITIAL_FORM_STATE,
+        kbForm({ title: "T", body: "B", applies_to: "" }),
+      ),
+    ).toMatchObject({ status: "not_found", message: NOT_FOUND_TEXT });
+    expect(
+      await createKbDraftAction(PROPERTY_ID, INITIAL_FORM_STATE, kbForm({ title: "", body: "" })),
+    ).toMatchObject({ status: "error" });
+    expect(notifyKbChanged).not.toHaveBeenCalled();
+    await expect(
+      createKbDraftAction("not-a-uuid", INITIAL_FORM_STATE, kbForm({ title: "T", body: "B" })),
+    ).rejects.toThrow("NOT_FOUND");
+  });
 });

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { BAD_UNIT_TEXT, dbErrorText, type DbError } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
-import { parseKbForm } from "@/lib/form-values";
+import { parseKbForm, type RawValues } from "@/lib/form-values";
 import { createKbEntry, deleteKbEntry, updateKbEntry } from "@/lib/host-content";
 import { notifyKbChanged } from "@/lib/kb-events";
 import {
@@ -25,11 +25,13 @@ function errorText(error: DbError): string {
 
 // Adds a knowledge base entry to the property the user picked (owners and staff). The property
 // id is re-read under RLS; tenant_id comes from that row, never from the form. Every successful
-// save sends kb/changed so the agent re-embeds the entry (before redirect, which throws).
-export async function createKbAction(
+// save sends kb/changed so the agent re-embeds the entry, then calls onCreated (a redirect throws,
+// so it comes last).
+async function createKb(
   propertyId: string,
   prev: FormState,
   formData: FormData,
+  onCreated: (values: RawValues) => FormState,
 ): Promise<FormState> {
   if (!isUuid(propertyId)) {
     notFound();
@@ -49,7 +51,7 @@ export async function createKbAction(
         updatedAt: result.updatedAt,
       });
       revalidatePath(propertyPath(propertyId));
-      redirect(propertyPath(propertyId));
+      return onCreated(parsed.values);
     case "bad_unit":
       return nextFormState(prev, {
         status: "error",
@@ -69,6 +71,26 @@ export async function createKbAction(
         values: parsed.values,
       });
   }
+}
+
+export async function createKbAction(
+  propertyId: string,
+  prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return createKb(propertyId, prev, formData, () => redirect(propertyPath(propertyId)));
+}
+
+// One of the split drafts (Split into unit entries): saves without leaving the page, so the other
+// drafts stay on screen.
+export async function createKbDraftAction(
+  propertyId: string,
+  prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  return createKb(propertyId, prev, formData, (values) =>
+    nextFormState(prev, { status: "saved", message: "Saved.", values }),
+  );
 }
 
 // Saves the entry only while its updated_at still equals the version the form loaded.

@@ -109,9 +109,20 @@ describe.skipIf(skipReason !== null)("knowledge base search against the local st
       query_embedding: toPgVector(VECTOR),
       property_id: scope.propertyId,
       property_unit_id: scope.unitId,
+      exclude_private_shared: true,
     });
     expect(error).toBeNull();
     return ((data ?? []) as { id: string }[]).map((row) => row.id);
+  }
+
+  async function privateShared(tenantId: string, scope: FixtureTenant): Promise<unknown[]> {
+    const { data, error } = await asTenant(tenantId).rpc("match_kb_private_shared", {
+      query_embedding: toPgVector(VECTOR),
+      property_id: scope.propertyId,
+      property_unit_id: scope.unitId,
+    });
+    expect(error).toBeNull();
+    return (data ?? []) as unknown[];
   }
 
   it("saves embeddings with compare-and-set and keeps each tenant's search to its own rows", async () => {
@@ -129,6 +140,8 @@ describe.skipIf(skipReason !== null)("knowledge base search against the local st
     const oneIds = await search(t1, one.scope);
     expect(oneIds).toContain(one.id);
     expect(oneIds).not.toContain(two.id);
+    expect(await privateShared(t1, one.scope)).toEqual([]);
+    expect(await privateShared(t2, one.scope)).toEqual([]);
   });
 
   it("refuses a tenant token edit of the entry text", async () => {
