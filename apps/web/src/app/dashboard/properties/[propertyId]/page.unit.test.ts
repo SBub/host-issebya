@@ -103,6 +103,14 @@ describe("/dashboard/properties/[propertyId]", () => {
     expect(html).not.toContain("5813");
   });
 
+  it("warns next to a unit entry that names another unit", async () => {
+    const html = await render("owner");
+    const other = "This entry is only for Sea View, but it mentions Garden Room.";
+    expect(html.split(other)).toHaveLength(2);
+    expect(html.indexOf(other)).toBeGreaterThan(html.indexOf("Wi-Fi"));
+    expect(html.indexOf(other)).toBeLessThan(html.indexOf("Key boxes"));
+  });
+
   it("is a 404 for an invalid id", async () => {
     await expect(render("owner", "nope")).rejects.toThrow("NOT_FOUND");
   });

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { propertyFormValues } from "@/lib/form-values";
 import { loadMemberships, loadPropertyForEdit, type KbSummary } from "@/lib/host-content";
-import { mixedUnitCodesWarning } from "@/lib/kb-warnings";
+import { mixedUnitCodesWarning, otherUnitsWarning } from "@/lib/kb-warnings";
 import { canCreateKb, canCreateUnit, canDelete, roleFor } from "@/lib/permissions";
 import { kbPath, newKbPath, newUnitPath, propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
@@ -11,16 +11,17 @@ import { deleteKbAction } from "@/app/dashboard/kb/actions";
 import { PropertyForm } from "@/app/dashboard/property-form";
 import { updatePropertyAction } from "@/app/dashboard/properties/actions";
 
-// The mixed entry warning for an existing whole-property entry the host has not marked secret.
+// A unit entry naming another unit (ticked or not: a ticked one's codes count as its unit's own in
+// the agent's output check), or a whole-property entry with unit codes the host has not marked
+// secret.
 function existingEntryWarning(entry: KbSummary, units: { id: string; name: string }[]) {
+  if (entry.property_unit_id) {
+    return otherUnitsWarning({ body: entry.body, appliesTo: entry.property_unit_id, units });
+  }
   if (entry.secret) {
     return null;
   }
-  return mixedUnitCodesWarning({
-    body: entry.body,
-    appliesTo: entry.property_unit_id ?? "",
-    units,
-  });
+  return mixedUnitCodesWarning({ body: entry.body, appliesTo: "", units });
 }
 
 export default async function PropertyPage({

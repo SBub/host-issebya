@@ -46,6 +46,7 @@ export default async function KbPage({ params }: { params: Promise<{ kbId: strin
         units={units}
         submitLabel="Save entry"
         splitAction={createKbDraftAction.bind(null, entry.property_id)}
+        deleteAction={canDelete(role) ? deleteKbAction.bind(null, entry.id) : undefined}
       />
       {canDelete(role) ? (
         <form action={deleteKbAction.bind(null, entry.id)}>

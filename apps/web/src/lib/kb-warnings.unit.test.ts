@@ -4,9 +4,11 @@ import {
   MIXED_UNIT_CODES_WARNING,
   mixedUnitCodesWarning,
   namedUnits,
+  otherUnitsWarning,
   SPLIT_ENTRY_WARNING,
   splitEntryUnits,
   TICKED_SHARED_NOTICE,
+  unitDraftBody,
 } from "@/lib/kb-warnings";
 
 const UNITS = [
@@ -156,5 +158,57 @@ describe("looksLikeCodes", () => {
         { id: "room-102", name: "Room 102" },
       ]),
     ).toBe(false);
+  });
+});
+
+describe("unitDraftBody", () => {
+  const [A, B] = UNITS as [(typeof UNITS)[number], (typeof UNITS)[number]];
+  const TWO = UNITS.slice(0, 2);
+
+  it("keeps only the unit's sentences of a line naming both units", () => {
+    const body = "Apartment 1A: code 5813. Apartment 1B: code 6047.";
+    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A: code 5813.");
+    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B: code 6047.");
+  });
+
+  it("keeps lines naming no unit and drops other units' lines", () => {
+    const body = "Wifi password: sunflower\nApartment 1A key box 5813\nApartment 1B key box 6047";
+    expect(unitDraftBody(body, A, TWO)).toBe("Wifi password: sunflower\nApartment 1A key box 5813");
+    expect(unitDraftBody(body, B, TWO)).toBe("Wifi password: sunflower\nApartment 1B key box 6047");
+  });
+
+  it("follows unit headings until a blank line", () => {
+    const body = "Apartment 1A\nKey box 5813\n\nApartment 1B\nKey box 6047";
+    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A\nKey box 5813");
+    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B\nKey box 6047");
+    expect(unitDraftBody(body, A, TWO)).not.toContain("6047");
+  });
+
+  it("is empty when nothing names only the unit", () => {
+    const body = "Apartment 1A and Apartment 1B share code 6047";
+    expect(unitDraftBody(body, A, TWO)).toBe("");
+    expect(unitDraftBody(body, B, TWO)).toBe("");
+  });
+});
+
+describe("otherUnitsWarning", () => {
+  const TWO = UNITS.slice(0, 2);
+
+  it("warns when a unit entry names another unit", () => {
+    expect(
+      otherUnitsWarning({ body: "Apartment 1B: code 6047.", appliesTo: "unit-1a", units: TWO }),
+    ).toBe(
+      "This entry is only for Apartment 1A, but it mentions Apartment 1B. Remove other units' codes.",
+    );
+  });
+
+  it("is null for a whole-property entry, an entry naming only its unit and one naming none", () => {
+    expect(
+      otherUnitsWarning({ body: "Apartment 1B: 6047.", appliesTo: "", units: TWO }),
+    ).toBeNull();
+    expect(
+      otherUnitsWarning({ body: "Apartment 1A: 5813.", appliesTo: "unit-1a", units: TWO }),
+    ).toBeNull();
+    expect(otherUnitsWarning({ body: "Code 5813.", appliesTo: "unit-1a", units: TWO })).toBeNull();
   });
 });

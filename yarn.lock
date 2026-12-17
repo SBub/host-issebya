@@ -6670,6 +6670,7 @@ __metadata:
     test-utils: "workspace:*"
     tsx: "npm:^4.23.1"
     typescript: "npm:^5.9.3"
+    unit-names: "workspace:*"
     vitest: "npm:^4.1.10"
     zod: "npm:^4.4.3"
   languageName: unknown
@@ -10336,6 +10337,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"unit-names@workspace:*, unit-names@workspace:packages/unit-names":
+  version: 0.0.0-use.local
+  resolution: "unit-names@workspace:packages/unit-names"
+  dependencies:
+    "@types/node": "npm:^26.1.1"
+    typescript: "npm:^5.9.3"
+    vitest: "npm:^4.1.10"
+  languageName: unknown
+  linkType: soft
+
 "unpipe@npm:~1.0.0":
   version: 1.0.0
   resolution: "unpipe@npm:1.0.0"
@@ -10643,6 +10654,7 @@ __metadata:
     test-utils: "workspace:*"
     tsx: "npm:^4.23.1"
     typescript: "npm:^5.9.3"
+    unit-names: "workspace:*"
     vitest: "npm:^4.1.10"
   languageName: unknown
   linkType: soft

@@ -26,6 +26,7 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 | pricing                   | `packages/pricing`               | none (library)                                 | -             | -            | -                      | no             |
 | dev-stack                 | `packages/dev-stack`             | none (it is root `yarn dev`)                   | -             | -            | -                      | never          |
 | test-utils                | `packages/test-utils`            | none (library)                                 | -             | -            | -                      | no             |
+| unit-names                | `packages/unit-names`            | none (library)                                 | -             | -            | -                      | no             |
 | supabase                  | `supabase`                       | `yarn supabase start` (local Docker)           | -             | 54531 (API)  | -                      | yes, see Tests |
 
 - `guest-communication-agent` is the single-tenant code copied from issebya. It is the starting
@@ -38,6 +39,8 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
   one log stream. ADW never runs it. Its services live in `SERVICES` in `packages/dev-stack/src/services.ts`.
 - `test-utils` holds the shared test helpers (`probeFetch`) for the apps' tests. Only test code
   imports it, never app `src/`.
+- `unit-names` holds the unit-name normalisation (`normalize`, `isWordChar`, `nameWords`) shared by
+  the web KB warnings and the agent's other-unit secret check.
 - `supabase` is not a yarn workspace: `supabase/migrations/` holds the schema, `supabase/tests/`
   the pgTAP tests. `supabase/legacy-migrations/` is the old single-tenant schema, kept for
   reference only and never applied.

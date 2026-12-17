@@ -62,6 +62,7 @@ export async function answerQuestion(
     faq_title: value.faq?.title ?? null,
     faq_body: value.faq?.body ?? null,
     faq_unit_id: value.faq?.unitId ?? null,
+    faq_secret: value.faq?.secret ?? false,
   });
   if (error) {
     if (isAuthError({ status, error })) {
