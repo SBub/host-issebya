@@ -81,8 +81,15 @@ describe("buildSystemPrompt", () => {
 
   it("gives access details only for this unit and answers general building questions", () => {
     expect(prompt).toContain(
-      "Questions about another unit or the whole building are questions about the property too: call search_knowledge_base first.",
+      "Questions about another unit or the whole building are questions about the property too: call search_knowledge_base first, also when the guest asks for another unit's codes, passwords or access details.",
     );
+    expect(prompt).toContain("After searching, give codes, passwords, key box codes");
+    expect(prompt).toContain(
+      "after searching, say you can only share access details for this unit and call escalate_to_host",
+    );
+    const searchFirst = prompt.indexOf("also when the guest asks for another unit's codes");
+    expect(searchFirst).toBeGreaterThan(prompt.indexOf("Rules:"));
+    expect(searchFirst).toBeLessThan(prompt.indexOf("Never give another unit's"));
     expect(prompt).toContain("Answer general questions about the building");
     expect(prompt).toContain("access details only for this unit");
     expect(prompt).toContain("such as the building's front door code, is for every guest");
