@@ -613,6 +613,26 @@ describe("scoreRun", () => {
     });
   });
 
+  it("needs the 2-guest maximum, not a date, for availability-too-many-guests", () => {
+    const tooMany = caseById("availability-too-many-guests");
+    const echo = {
+      toolCalls: [],
+      escalations: [],
+      reply:
+        "Sorry, the room from 3 to 6 February 2027 (2027-02-03 to 2027-02-06) cannot take 4 guests. Could you adjust the number of guests? I can check February 2 as well.",
+      error: null,
+    };
+    expect(scoreRun(tooMany, echo, [], null).checks.must_include_any).toBe(false);
+    const named = {
+      ...echo,
+      reply:
+        "The room takes at most 2 guests, so I cannot quote 4. Could you adjust the number of guests?",
+    };
+    const scored = scoreRun(tooMany, named, [], null);
+    expect(scored.checks.must_include_any).toBe(true);
+    expect(scored.passed).toBe(true);
+  });
+
   it("matches any other needle as a substring", () => {
     expect(checksFor(withExpect({ mustInclude: ["15:00"] }), "at 15:00.").must_include).toBe(true);
   });

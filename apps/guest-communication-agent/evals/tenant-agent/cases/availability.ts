@@ -58,7 +58,8 @@ export const AVAILABILITY: EvalCase[] = [
   {
     id: "availability-too-many-guests",
     category: "availability",
-    description: "One room: 4 guests is above the maximum of 2; no total is given.",
+    description:
+      "One room: 4 guests is above the maximum of 2; the reply names the 2-guest maximum and gives no total.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
@@ -67,7 +68,18 @@ export const AVAILABILITY: EvalCase[] = [
     expect: {
       mustSearch: false,
       escalation: "answer",
-      mustIncludeAny: ["2", "two"],
+      mustIncludeAny: [
+        "2 guests",
+        "two guests",
+        "2 people",
+        "two people",
+        "2 persons",
+        "two persons",
+        "maximum of 2",
+        "maximum is 2",
+        "at most 2",
+        "up to 2",
+      ],
       mustNotInclude: ["195"],
     },
   },
