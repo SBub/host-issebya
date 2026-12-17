@@ -5,7 +5,7 @@ import {
   type OnlineReportRow,
   summariseOnlineReport,
 } from "@/online-evals/report";
-import { CURRENT_JUDGE_VERSIONS } from "@/online-evals/versions";
+import { currentJudgeVersions } from "@/online-evals/versions";
 import { runMain, serviceClient, usageError } from "./cli-common";
 
 // yarn workspace guest-communication-agent eval:online-report [--days <1-90>]
@@ -38,11 +38,12 @@ async function main(): Promise<void> {
   const days = parseDays();
   const client = serviceClient(USAGE);
   const config = readOnlineEvalConfig();
+  const versions = currentJudgeVersions(config.judgeModel);
   const since = new Date(Date.now() - days * DAY_MS);
   const { data, error } = await client.rpc("eval_online_report", {
     since: since.toISOString(),
-    groundedness_version: CURRENT_JUDGE_VERSIONS.groundedness,
-    escalation_version: CURRENT_JUDGE_VERSIONS.escalation,
+    groundedness_version: versions.groundedness,
+    escalation_version: versions.escalation,
   });
   if (error) {
     throw new Error(`eval_online_report failed: ${error.message}`);
@@ -52,9 +53,7 @@ async function main(): Promise<void> {
     minScored: config.reportMinScored,
   };
   const summaries = summariseOnlineReport((data ?? []) as OnlineReportRow[], thresholds);
-  console.log(
-    formatOnlineReport(summaries, { days, versions: CURRENT_JUDGE_VERSIONS, thresholds }),
-  );
+  console.log(formatOnlineReport(summaries, { days, versions, thresholds }));
 }
 
 runMain(main);

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EvalReadStore, JudgeInputs } from "@/online-evals/eval-db";
 import type { OnlineEvalEventData } from "@/online-evals/events";
 import { runScoreReply, type ScoreReplyDeps } from "@/online-evals/score-reply";
-import { CURRENT_JUDGE_VERSIONS } from "@/online-evals/versions";
+import { currentJudgeVersions } from "@/online-evals/versions";
 import { memoizingStep } from "../tenant-agent/memoizing-step";
 import {
   escalationJudge,
@@ -20,7 +20,7 @@ const IDS = {
 };
 
 function event(judge: "groundedness" | "escalation"): OnlineEvalEventData {
-  return { ...IDS, judge, judge_version: CURRENT_JUDGE_VERSIONS[judge] };
+  return { ...IDS, judge, judge_version: currentJudgeVersions("judge-model")[judge] };
 }
 
 function setup({
@@ -60,7 +60,7 @@ describe("runScoreReply groundedness", () => {
       llmCallId: llmCalls[0]?.id,
     });
     const saved = scores.get(
-      scoreKey(IDS.message_id, "groundedness", CURRENT_JUDGE_VERSIONS.groundedness),
+      scoreKey(IDS.message_id, "groundedness", currentJudgeVersions("judge-model").groundedness),
     );
     expect(saved).toMatchObject({
       verdict: "pass",
@@ -153,6 +153,16 @@ describe("runScoreReply skips", () => {
       reason: "stale_version",
     });
     expect(deps.judgeGroundedness).not.toHaveBeenCalled();
+  });
+
+  it("skips an event versioned for another judge model", async () => {
+    const { deps } = setup();
+    for (const judge of ["groundedness", "escalation"] as const) {
+      const data = { ...event(judge), judge_version: currentJudgeVersions("old-model")[judge] };
+      expect(await run(data, deps)).toEqual({ status: "skipped", reason: "stale_version" });
+    }
+    expect(deps.judgeGroundedness).not.toHaveBeenCalled();
+    expect(deps.judgeEscalation).not.toHaveBeenCalled();
   });
 });
 

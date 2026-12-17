@@ -3,7 +3,8 @@ import { runMain, serviceClient, UUID, usageError } from "./cli-common";
 
 // yarn workspace guest-communication-agent eval:consent --tenant <uuid> --on|--off
 // Sets tenant.eval_consent: whether the tenant's host answers become anonymised candidate eval
-// cases. Members cannot change it; only this service role script does.
+// cases. Members cannot change it; only this service role script does. Revoking consent
+// (public.set_eval_consent) deletes the tenant's candidates in the same transaction.
 
 const USAGE = "Usage: eval:consent --tenant <uuid> --on|--off";
 
@@ -34,20 +35,24 @@ function parseOptions(): { tenant: string; consent: boolean } {
 async function main(): Promise<void> {
   const { tenant, consent } = parseOptions();
   const client = serviceClient(USAGE);
-  const { data, error } = await client
-    .from("tenant")
-    .update({ eval_consent: consent })
-    .eq("id", tenant)
-    .select("id, name, eval_consent");
+  const { data, error } = await client.rpc("set_eval_consent", {
+    p_tenant_id: tenant,
+    p_consent: consent,
+  });
   if (error) {
-    throw new Error(`updating the tenant failed: ${error.message}`);
+    throw new Error(`setting eval_consent failed: ${error.message}`);
   }
-  const row = (data ?? [])[0] as { name: string; eval_consent: boolean } | undefined;
+  const row = (
+    (data ?? []) as { name: string; eval_consent: boolean; deleted_candidates: number }[]
+  )[0];
   if (!row) {
     console.error(`No tenant ${tenant}.`);
     process.exit(2);
   }
   console.log(`${row.name} (${tenant}): eval_consent = ${row.eval_consent}`);
+  if (!consent) {
+    console.log(`Deleted ${row.deleted_candidates} candidate case(s) of this tenant.`);
+  }
 }
 
 runMain(main);
