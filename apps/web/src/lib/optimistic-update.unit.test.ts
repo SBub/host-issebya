@@ -76,6 +76,28 @@ describe("updateWithVersion", () => {
     });
   });
 
+  it("applies the scope filters to the update and to the re-read", async () => {
+    const { client, calls } = fakeClient({
+      update: { data: [], error: null },
+      reread: { data: null, error: null },
+    });
+    const result = await updateWithVersion(client, "price_period", "p1", VERSION, PATCH, "id", {
+      property_unit_id: "unit-a",
+    });
+    expect(result).toEqual({ status: "not_found" });
+    const scoped = calls.filter(
+      (call) => call.method === "eq" && call.args[0] === "property_unit_id",
+    );
+    expect(scoped).toEqual([
+      { method: "eq", args: ["property_unit_id", "unit-a"] },
+      { method: "eq", args: ["property_unit_id", "unit-a"] },
+    ]);
+    const updateIndex = calls.findIndex((call) => call.method === "update");
+    const rereadIndex = calls.findLastIndex((call) => call.method === "from");
+    expect(calls.indexOf(scoped[0])).toBeGreaterThan(updateIndex);
+    expect(calls.lastIndexOf(scoped[1])).toBeGreaterThan(rereadIndex);
+  });
+
   it("returns a PostgREST error for the caller to map", async () => {
     const error = { code: "23505", message: "duplicate" };
     const { client } = fakeClient({ update: { data: null, error } });

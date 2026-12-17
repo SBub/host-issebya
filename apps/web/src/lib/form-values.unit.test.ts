@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  MAX_PRICE_CENTS,
+  NIGHTLY_PRICE_TEXT,
   kbFormValues,
   parseKbForm,
   parsePropertyForm,
@@ -48,6 +50,10 @@ describe("priceToCents", () => {
     ["", null],
     ["abc", null],
     [" 7 ", 700],
+    ["100000", MAX_PRICE_CENTS],
+    ["100000.01", null],
+    ["99999999", null],
+    ["21474837", null],
   ])("%j is %j cents", (input, cents) => {
     expect(priceToCents(input)).toBe(cents);
   });
@@ -135,6 +141,11 @@ describe("parseUnitForm", () => {
       expect(parsed.error.toLowerCase()).toContain(topic);
       expect(parsed.values).toMatchObject(entries);
     }
+  });
+
+  it("refuses a price above the cap with the nightly price message", () => {
+    const parsed = parseUnitForm(form({ ...UNIT, nightly_price: "99999999" }));
+    expect(parsed).toMatchObject({ ok: false, error: NIGHTLY_PRICE_TEXT });
   });
 
   it("ignores a forged tenant_id and property_id", () => {

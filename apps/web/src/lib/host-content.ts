@@ -356,12 +356,43 @@ export async function updateProperty(
   );
 }
 
+export function seasonalCurrencyText(currency: string): string {
+  return `This unit has seasonal prices in ${currency}. Delete or change them first.`;
+}
+
+// Seasonal prices are bare cents in the unit currency, so a currency change while any exist would
+// silently re-label them all. Checked in the app, not by the database: a period added between this
+// read and the update can still slip through.
 export async function updateUnit(
   supabase: SupabaseClient,
   unitId: string,
   loadedUpdatedAt: string,
   value: UnitValue,
-): Promise<VersionedResult<UnitRow>> {
+): Promise<VersionedResult<UnitRow> | { status: "currency_locked"; currency: string }> {
+  const { data: stored, error: readError } = await supabase
+    .from("property_unit")
+    .select("currency")
+    .eq("id", unitId)
+    .maybeSingle();
+  if (readError) {
+    return { status: "error", error: readError };
+  }
+  if (!stored) {
+    return { status: "not_found" };
+  }
+  const storedCurrency = (stored as { currency: string }).currency;
+  if (storedCurrency !== value.currency) {
+    const { count, error: countError } = await supabase
+      .from("price_period")
+      .select("id", { count: "exact", head: true })
+      .eq("property_unit_id", unitId);
+    if (countError) {
+      return { status: "error", error: countError };
+    }
+    if ((count ?? 0) > 0) {
+      return { status: "currency_locked", currency: storedCurrency };
+    }
+  }
   return updateWithVersion<UnitRow>(
     supabase,
     "property_unit",

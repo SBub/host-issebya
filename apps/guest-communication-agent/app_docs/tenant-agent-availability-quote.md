@@ -6,6 +6,7 @@
 - specs/issue-114-adw-3f36dcfc-sdlc_planner-availability-quote-follow-ups.md
 - specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md
 - specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md
+- specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
 
 ## Overview
 
@@ -36,7 +37,7 @@ Agent side:
   - `mixedRatesLine`: when a stay has more than one nightly price, `formatQuote` adds one line before the total, for example `Mixed rates: 2 nights at €100.00 and 1 night at €140.00. Explain this briefly to the guest.` It lists the nights per price in order of first appearance. A stay with a single price gets no such line.
 - `src/tenant-agent/stay-dates.ts`: `stayDatesSchema` (real ISO dates only, an extra `unitId` is stripped) and `buildDateTable`, the table of today and the next 14 days with weekdays in the property zone, used to resolve "next weekend".
 - `src/tenant-agent/agent-db.ts`: `checkAvailability` and `quoteStay` read the unit from the conversation row under RLS. The model never supplies a unit id. `quoteRowSchema` requires the `period` key on every `nightly` row (`z.string().nullable()`), and `quoteStay` maps it to `period: string | null` on each night of `QuoteResult`.
-- `src/tenant-agent/prompt.ts`: rules to never state availability or a stay price without calling the tools in this turn, and to repeat exact dates. `check_availability` is called as soon as both dates are known, without the number of guests; the number of guests is asked only before `get_quote`. A date without a year means its next occurrence on or after today in the date table. When a quote has mixed rates (seasonal prices), the agent gives the split in one short sentence, then the total.
+- `src/tenant-agent/prompt.ts`: rules to never state availability or a stay price without calling the tools in this turn, and to repeat exact dates. `check_availability` is called as soon as both dates are known, without the number of guests; the number of guests is asked only before `get_quote`. A date without a year means its next occurrence on or after today in the date table. When a quote has mixed rates (seasonal prices), the agent gives the split in one short sentence, then the total. Since issue #127 the unit facts label the price `Base nightly price: <price> (seasonal prices may differ, call get_quote for specific dates)`, and the rule says that any price question about specific dates or a month (the nightly rate in August, the price for a weekend) calls `get_quote`; the base nightly price may be given only for a question with no dates, saying seasonal prices may differ.
 - `src/tenant-agent/guest-reply.ts`, `reply-model.ts`: dispatch both tools. One reply is still one reservation and one `usage_event`.
 - `src/judges/inputs.ts`: results of both tools count as evidence for the groundedness judge, like search results.
 - `src/lib/local-date.ts`: `addDays`, `todayIn`, `isIsoDate`, `weekdayOf`, shared with the iCal sync.
@@ -59,6 +60,7 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 - pgTAP: `supabase/tests/{unit_busy_ranges,check_availability,quote_stay,availability_isolation,public_busy_days}.test.sql` (`yarn supabase test db`). `check_availability.test.sql` covers the unclipped run and the adjacent chain; `get_public_unit.test.sql` covers `timezone` and `has_calendar_feeds` for anon; `quote_stay_seasonal.test.sql` covers seasonal pricing across a period boundary.
 - Vitest unit tests in `tests/tenant-agent/` (`quote-tool.unit.test.ts` covers the availability gate cases of `get_quote`, the period names in the nightly lines and the mixed-rates line; `agent-db.unit.test.ts` covers the `period` field), `tests/lib/local-date.unit.test.ts` and `apps/web` (`busy-calendar.unit.test.ts`, the stay page test).
 - Offline evals: the `availability` category in `evals/tenant-agent/cases/availability.ts`, using an in-memory mirror of the SQL rules in `fixture-store.ts` and the new `tools_called` / `tools_not_called` checks. Only the offline smoke test runs in CI; the real-model eval costs money. How the `availability` cases, the fixture `calendar` / `pricePeriods` and the `tools_called` / `tools_not_called` checks work is in `tenant-agent-offline-evals.md`.
+- Issue #127: `prompt.unit.test.ts` checks the `Base nightly price` label and the `get_quote` rule for dated price questions; the `availability` cases include `availability-season-nightly-rate` (a nightly rate inside the Carnival season must come from `get_quote`: includes 90, never the base 65). It runs only in the paid eval.
 
 ## Notes
 

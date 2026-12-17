@@ -91,10 +91,15 @@ export type UnitValue = {
   chat_enabled: boolean;
 };
 
+export const MAX_PRICE_CENTS = 10_000_000;
+export const NIGHTLY_PRICE_TEXT =
+  "Enter a nightly price from 0 to 100000, like 120 or 120.50 (at most two decimals).";
+
 const WHOLE_PATTERN = /^\d{1,8}$/;
 const FRACTION_PATTERN = /^\d{1,2}$/;
 
-// "120.5" to 12050 by string arithmetic, never a float multiplication. Null when invalid.
+// "120.5" to 12050 by string arithmetic, never a float multiplication. Null when invalid or above
+// MAX_PRICE_CENTS.
 export function priceToCents(input: string): number | null {
   const parts = input.trim().split(".");
   if (parts.length > 2 || !WHOLE_PATTERN.test(parts[0])) {
@@ -104,7 +109,8 @@ export function priceToCents(input: string): number | null {
   if (parts.length === 2 && !FRACTION_PATTERN.test(fraction)) {
     return null;
   }
-  return Number(parts[0]) * 100 + Number(fraction.padEnd(2, "0"));
+  const cents = Number(parts[0]) * 100 + Number(fraction.padEnd(2, "0"));
+  return cents > MAX_PRICE_CENTS ? null : cents;
 }
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
@@ -158,7 +164,7 @@ export function parseUnitForm(formData: FormData): Parsed<UnitValue> {
   }
   const cents = priceToCents(values.nightly_price);
   if (cents === null) {
-    return fail("Enter a nightly price like 120 or 120.50 (at most two decimals).", values);
+    return fail(NIGHTLY_PRICE_TEXT, values);
   }
   const currency = values.currency;
   if (!(CURRENCIES as readonly string[]).includes(currency)) {

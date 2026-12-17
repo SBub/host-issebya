@@ -24,6 +24,7 @@ type Case = {
   calendarError?: Result;
   timezone?: string;
   hasFeeds?: boolean;
+  hasSeasonalPrices?: boolean;
 };
 
 const state = vi.hoisted(() => ({
@@ -36,6 +37,7 @@ const state = vi.hoisted(() => ({
     syncedAt?: string | null;
     timezone?: string;
     hasFeeds?: boolean;
+    hasSeasonalPrices?: boolean;
     calendarError?: {
       data: unknown;
       error: { code?: string; message: string } | null;
@@ -112,6 +114,7 @@ vi.mock("@/lib/supabase/server", () => ({
             house_rules: "No smoking.",
             timezone: state.current.timezone ?? "Europe/Lisbon",
             has_calendar_feeds: state.current.hasFeeds ?? false,
+            has_seasonal_prices: state.current.hasSeasonalPrices ?? false,
           },
         ],
         error: null,
@@ -175,12 +178,18 @@ describe("/stay/[unitId]", () => {
     expect(html).toContain("A bright flat by the sea.");
     expect(html).toContain("Apartment, Up to 4 guests");
     expect(html).toContain("€120.50 per night");
+    expect(html).not.toContain("from €120.50");
     expect(html).toContain("Check-in from 15:00");
     expect(html).toContain("Check-out until 11:00");
     expect(html).toContain("<li>Wi-Fi</li>");
     expect(html).toContain("No smoking.");
     expect(html.toLowerCase()).not.toContain("ical");
     expect(html.toLowerCase()).not.toContain("token");
+  });
+
+  it("says the price is a starting price when the unit has seasonal prices", async () => {
+    const html = await render({ chatAvailable: false, tables: {}, hasSeasonalPrices: true });
+    expect(html).toContain("from €120.50 per night");
   });
 
   it("omits empty times and amenities", async () => {

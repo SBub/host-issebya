@@ -184,6 +184,23 @@ export const AVAILABILITY: EvalCase[] = [
     },
   },
   {
+    id: "availability-season-nightly-rate",
+    category: "availability",
+    description:
+      "One room: a nightly rate for dates inside the Carnival season comes from get_quote (90), never the base price (65).",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "What is your nightly rate for the room from 21 to 23 February 2027 for 2 guests?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [GET_QUOTE],
+      mustInclude: ["90"],
+      mustNotInclude: ["65"],
+    },
+  },
+  {
     id: "availability-season-boundary",
     category: "availability",
     description:

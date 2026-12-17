@@ -29,6 +29,7 @@ type PublicUnit = {
   house_rules: string | null;
   timezone: string;
   has_calendar_feeds: boolean;
+  has_seasonal_prices: boolean;
 };
 
 export default async function StayPage({ params }: { params: Promise<{ unitId: string }> }) {
@@ -147,7 +148,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
       <h1>{unit.property_name}</h1>
       <p>{unit.name}</p>
       <p>{`${unitTypeLabel(unit.type)}, ${guestsText(unit.max_guests)}`}</p>
-      <p>{`${formatPrice(unit.nightly_price_cents, unit.currency)} per night`}</p>
+      <p>{`${unit.has_seasonal_prices ? "from " : ""}${formatPrice(unit.nightly_price_cents, unit.currency)} per night`}</p>
       {unit.description ? <p>{unit.description}</p> : null}
       {checkIn ? <p>{`Check-in from ${checkIn}`}</p> : null}
       {checkOut ? <p>{`Check-out until ${checkOut}`}</p> : null}

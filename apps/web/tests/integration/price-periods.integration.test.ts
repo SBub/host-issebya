@@ -114,6 +114,7 @@ describe.skipIf(!env || !service)("seasonal prices against local Supabase", () =
     // Two edits from the same loaded version: the second is a conflict.
     const first = await updatePricePeriod(
       owner,
+      unitId,
       summer.id,
       summer.updated_at,
       period("Summer", "2030-07-01", "2030-08-01", 15000),
@@ -121,6 +122,7 @@ describe.skipIf(!env || !service)("seasonal prices against local Supabase", () =
     expect(first.status).toBe("saved");
     const second = await updatePricePeriod(
       owner,
+      unitId,
       summer.id,
       summer.updated_at,
       period("Summer", "2030-07-01", "2030-08-01", 16000),
@@ -131,7 +133,7 @@ describe.skipIf(!env || !service)("seasonal prices against local Supabase", () =
     // An edit onto September is refused and names September, never the edited period.
     const fresh = (await loadPricePeriods(owner, unitId))[0];
     const moved = period("Summer", "2030-07-01", "2030-08-05", 15000);
-    const onto = await updatePricePeriod(owner, summer.id, fresh.updated_at, moved);
+    const onto = await updatePricePeriod(owner, unitId, summer.id, fresh.updated_at, moved);
     expect(onto.status).toBe("error");
     if (onto.status !== "error") return;
     expect(await pricePeriodErrorText(owner, unitId, moved, onto.error, summer.id)).toBe(

@@ -6,6 +6,7 @@
 - specs/issue-29-adw-4a5aab06-sdlc_planner-fix-reload-after-save-conflict.md
 - specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md
 - specs/issue-143-adw-64b8880e-sdlc_planner-fix-other-unit-secret-check.md
+- specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
 
 ## Overview
 
@@ -87,13 +88,24 @@ check_out_time, amenities, house_rules`. Never returns `ical_export_token`, `con
 - `supabase/migrations/20261216225247_availability_quote_follow_ups.sql`: recreates `get_public_unit`
   again with two more columns, `timezone` and `has_calendar_feeds` (issue #114); still never returns
   the iCal token, hashes, embeddings or `tenant_id`.
+- `supabase/migrations/20261217134549_seasonal_price_follow_ups.sql`: recreates `get_public_unit`
+  with one more column, `has_seasonal_prices` (a seasonal price not yet ended in the property's time
+  zone, issue #127); the stay page then says "from <price> per night". Still never returns the iCal
+  token, hashes, embeddings or `tenant_id`.
 - `supabase/seed.sql`: richer demo units and a second host (`host-b@test.local`, tenant "Second Host").
 - `apps/web/src/lib/host-content.ts`: data functions shared by the server actions and the integration test.
+  Currency refusal (issue #127): `updateUnit` returns `currency_locked` when the currency changes
+  while the unit has seasonal prices; the unit action shows `seasonalCurrencyText(currency)` and
+  keeps the form values.
 - `apps/web/src/lib/optimistic-update.ts`: `updateWithVersion`. Passes `updated_at` through untouched
-  (no `Date` round trip, which would lose microseconds and make every save a conflict).
+  (no `Date` round trip, which would lose microseconds and make every save a conflict). An optional
+  `scope` adds equality filters to both the update and the re-read, so a row outside it is
+  `not_found`, never a conflict.
 - `apps/web/src/lib/form-values.ts`, `form-state.ts`, `db-errors.ts`, `permissions.ts`, `timezones.ts`,
   `unit-display.ts`: form parsing and validation, action state, error mapping (including the duplicate
-  unit name message), owner versus staff helpers, IANA zone options, public page formatting.
+  unit name message), owner versus staff helpers, IANA zone options, public page formatting. Price
+  cap (issue #127): `MAX_PRICE_CENTS` (100000 per night) and the shared message
+  `NIGHTLY_PRICE_TEXT`, used by the unit form (input `max={100000}`) and the seasonal price form.
 - `apps/web/src/lib/routes.ts`: dashboard content paths (`propertyPath`, `newUnitPath`, `unitPath`,
   `kbPath`, ...).
 - `apps/web/src/app/dashboard/properties/`, `units/`, `kb/`: pages and server actions.

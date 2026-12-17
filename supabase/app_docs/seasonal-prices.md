@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md
+- specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
 
 ## Overview
 
@@ -15,6 +16,11 @@ moment. `quote_stay` (M3.2) prices each night with the period that contains it.
 ## How it works
 
 Migration: `supabase/migrations/20261216232420_seasonal_price_period.sql`.
+
+Migration `supabase/migrations/20261217134549_seasonal_price_follow_ups.sql` (issue #127) drops and
+recreates `public.get_public_unit(unit_id)` with one more column, `has_seasonal_prices` (boolean):
+true when the unit has a `price_period` that has not ended yet in the property's time zone. Only that
+boolean is exposed, never a period name, date or price; every other column is unchanged.
 
 - `price_period`: `tenant_id`, `property_unit_id` (composite foreign key `(tenant_id, property_unit_id)`
   to `property_unit (tenant_id, id)`, on delete cascade), `name` (1 to 100 characters after trim),
@@ -47,6 +53,25 @@ Consumers:
   "These dates overlap <name>." (a fallback text when the lookup finds nothing). Edits use
   `updateWithVersion` on `updated_at`; a stale edit shows the existing conflict message.
   `isPricePeriodOverlap` is in `apps/web/src/lib/db-errors.ts`.
+- Price cap (issue #127): `priceToCents` in `apps/web/src/lib/form-values.ts` returns null above
+  `MAX_PRICE_CENTS` (10 000 000 cents, 100000 per night); the unit form and the seasonal price form
+  share the message `NIGHTLY_PRICE_TEXT` ("Enter a nightly price from 0 to 100000, like 120 or
+  120.50 (at most two decimals)."); `PRICE_PERIOD_PRICE_TEXT` is the same text.
+- Scoped edit: `updatePricePeriod(supabase, unitId, periodId, ...)` passes
+  `{ property_unit_id: unitId }` as the `scope` of `updateWithVersion`, so both the update and the
+  conflict re-read filter on the unit; a period of another unit is "not found", never saved (RLS
+  scopes to the tenant, not the unit).
+- Name hint: the seasonal price Name field shows "Guests may see this name." (the agent names the
+  period in a quote).
+- Currency refusal: `updateUnit` in `apps/web/src/lib/host-content.ts` re-reads the stored currency;
+  if the form changes it while the unit has any `price_period`, it returns
+  `{ status: "currency_locked", currency }` and the unit action shows `seasonalCurrencyText`
+  ("This unit has seasonal prices in <currency>. Delete or change them first."), with no update. It
+  is an app-level check: a period added between the read and the update can still slip through.
+- Guest page: `apps/web/src/app/stay/[unitId]/page.tsx` shows "from <base price> per night" when
+  `has_seasonal_prices` is true, otherwise "<base price> per night".
+- Agent: the facts label the unit price "Base nightly price" and the prompt sends dated price
+  questions to `get_quote` (see `tenant-agent-availability-quote.md`).
 - `apps/guest-communication-agent/src/tenant-agent/quote-tool.ts` and `agent-db.ts`: parse `period`
   and explain a mixed stay; see `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`.
 - `apps/guest-communication-agent/evals/tenant-agent/fixture-store.ts`: mirrors the SQL rule for the
@@ -75,12 +100,18 @@ None. `btree_gist` is enabled by the migration.
   the new table.
 - `apps/web/src/lib/price-periods.unit.test.ts`, `prices/actions.unit.test.ts` and
   `apps/web/tests/integration/price-periods.integration.test.ts`.
+- Issue #127: `supabase/tests/get_public_unit.test.sql` (`has_seasonal_prices` true, false,
+  past-only), `apps/web/src/app/stay/[unitId]/page.unit.test.ts`, `form-values.unit.test.ts` (price
+  cap), `apps/web/src/app/dashboard/units/actions.unit.test.ts` (currency refusal) and
+  `optimistic-update.unit.test.ts` (scope).
 
 Run with `yarn supabase start`, `yarn supabase db reset`, `yarn supabase test db`.
 
 ## Notes
 
-- The public stay page still shows only the base nightly price.
+- The public stay page shows "from <base price> per night" while the unit has a seasonal price that
+  has not ended (`has_seasonal_prices`), even if a season is cheaper than the base price; it never
+  shows a period price.
 - Never edit the applied migration; change the table or `quote_stay` with a new migration.
 - This change also touched `apps/web` (unit page section) and `apps/guest-communication-agent`
   (quote formatting, evals); `docs/design/multi-tenant.md` lists the exclusion constraint.

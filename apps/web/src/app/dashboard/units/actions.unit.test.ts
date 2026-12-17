@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DUPLICATE_UNIT_NAME_TEXT } from "@/lib/db-errors";
 import { INITIAL_FORM_STATE } from "@/lib/form-state";
 import { CONFLICT_TEXT, STALE_FORM_TEXT } from "@/lib/optimistic-update";
-import { fakeSupabase, ok, type FakeCall, type FakeHandler } from "@/testing/fake-supabase";
+import { seasonalCurrencyText } from "@/lib/host-content";
+import {
+  fakeSupabase,
+  ok,
+  type FakeCall,
+  type FakeHandler,
+  type FakeResult,
+} from "@/testing/fake-supabase";
 
 const PROPERTY_ID = "00000000-0000-0000-0001-00000000000a";
 const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
@@ -31,6 +38,23 @@ function use(handler: FakeHandler): FakeCall[] {
   state.client = fake.client;
   return fake.calls;
 }
+
+// The stored currency read that updateUnit makes before the versioned update.
+function isCurrencyRead(call: FakeCall): boolean {
+  return call.table === "property_unit" && call.op === "select" && call.columns === "currency";
+}
+
+// A unit stored in `stored` with `periods` seasonal prices; the update itself returns `update`.
+function storedUnit(stored: string, periods: number, update: FakeResult): FakeHandler {
+  return (call) => {
+    if (isCurrencyRead(call)) return ok({ currency: stored });
+    if (call.table === "price_period") return { data: null, error: null, count: periods };
+    if (call.op === "update") return update;
+    throw new Error(`unexpected ${call.table} ${call.op}`);
+  };
+}
+
+const SAVED_ROW = ok([{ id: UNIT_ID, property_id: PROPERTY_ID, updated_at: "new-version" }]);
 
 function unitForm(extra: Record<string, string> = {}): FormData {
   const data = new FormData();
@@ -100,6 +124,7 @@ describe("unit actions", () => {
 
   it("returns a conflict with the submitted values and the loaded version, writing once", async () => {
     const calls = use((call) => {
+      if (isCurrencyRead(call)) return ok({ currency: "EUR" });
       if (call.op === "update") return ok([]);
       return ok({ id: UNIT_ID });
     });
@@ -121,7 +146,7 @@ describe("unit actions", () => {
   });
 
   it("saves and returns the new version string", async () => {
-    use(() => ok([{ id: UNIT_ID, property_id: PROPERTY_ID, updated_at: "new-version" }]));
+    use(storedUnit("EUR", 0, SAVED_ROW));
     const result = await updateUnitAction(
       UNIT_ID,
       INITIAL_FORM_STATE,
@@ -130,11 +155,58 @@ describe("unit actions", () => {
     expect(result).toMatchObject({ status: "saved", updatedAt: "new-version" });
   });
 
+  it("refuses a currency change while the unit has seasonal prices, without updating", async () => {
+    const calls = use(storedUnit("EUR", 1, SAVED_ROW));
+    const result = await updateUnitAction(
+      UNIT_ID,
+      INITIAL_FORM_STATE,
+      unitForm({ currency: "USD", loaded_updated_at: VERSION }),
+    );
+    expect(result).toMatchObject({
+      status: "error",
+      message: "This unit has seasonal prices in EUR. Delete or change them first.",
+      updatedAt: VERSION,
+      values: { currency: "USD" },
+    });
+    expect(result.message).toBe(seasonalCurrencyText("EUR"));
+    expect(calls.some((call) => call.op === "update")).toBe(false);
+    const count = calls.find((call) => call.table === "price_period");
+    expect(count).toMatchObject({
+      op: "select",
+      selectOptions: { count: "exact", head: true },
+      filters: [["property_unit_id", UNIT_ID]],
+    });
+  });
+
+  it("saves a currency change when the unit has no seasonal prices", async () => {
+    const calls = use(storedUnit("EUR", 0, SAVED_ROW));
+    const result = await updateUnitAction(
+      UNIT_ID,
+      INITIAL_FORM_STATE,
+      unitForm({ currency: "USD", loaded_updated_at: VERSION }),
+    );
+    expect(result).toMatchObject({ status: "saved", message: "Saved." });
+    expect(calls.filter((call) => call.op === "update")).toHaveLength(1);
+  });
+
+  it("does not count seasonal prices when the currency is unchanged", async () => {
+    const calls = use(storedUnit("EUR", 1, SAVED_ROW));
+    const result = await updateUnitAction(
+      UNIT_ID,
+      INITIAL_FORM_STATE,
+      unitForm({ currency: "EUR", loaded_updated_at: VERSION }),
+    );
+    expect(result).toMatchObject({ status: "saved" });
+    expect(calls.some((call) => call.table === "price_period")).toBe(false);
+  });
+
   it("maps a duplicate name on update", async () => {
-    use(() => ({
-      data: null,
-      error: { code: "23505", message: 'violates "property_unit_property_id_name_key"' },
-    }));
+    use(
+      storedUnit("EUR", 0, {
+        data: null,
+        error: { code: "23505", message: 'violates "property_unit_property_id_name_key"' },
+      }),
+    );
     const result = await updateUnitAction(
       UNIT_ID,
       INITIAL_FORM_STATE,
