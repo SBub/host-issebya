@@ -85,6 +85,11 @@ export async function syncIcalFeedNowAction(unitId: string, feedId: string): Pro
   if (result.status === "not_found") {
     notFound();
   }
-  await notifyIcalSync({ feedId, source: result.source, slot: result.slot });
+  await notifyIcalSync({
+    feedId,
+    source: result.source,
+    slot: result.slot,
+    syncVersion: result.syncVersion,
+  });
   revalidatePath(unitPath(unitId));
 }

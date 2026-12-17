@@ -7,6 +7,7 @@
 - specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md
 - specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md
 - specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md
+- specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md
 
 ## Overview
 
@@ -26,7 +27,10 @@ The migration `supabase/migrations/20261216203321_availability_quote.sql` adds t
 The migration `supabase/migrations/20261216225247_availability_quote_follow_ups.sql` (issue #114) corrects three points:
 
 - `check_availability.overlapping` is now the unclipped merged busy run that touches the stay, from `private.unit_busy_runs(unit_id, from, to)`: its `end_date` is the first free day (the check-out day of the run), even past the stay's check-out, and adjacent runs are chained. `private.unit_busy_runs` is revoked from `public`, `anon` and `authenticated`.
-- `private.unit_busy_ranges_raw` filters on the plain columns with `start_date < p_to and end_date > p_from` (the same as the `'[)'` daterange overlap), so `blocked_date_unit_start_idx` serves it. M4's `booking` table must use the same predicate when it is added to the raw ranges.
+- `private.unit_busy_ranges_raw` filters on the plain columns with `start_date < p_to and end_date > p_from` (the same as the `'[)'` daterange overlap), so `blocked_date_unit_start_idx` serves it.
+
+The migration `supabase/migrations/20261217143203_busy_rows_single_source.sql` (issue #128) gives "is this night busy?" one source of truth: `private.unit_busy_rows(unit_id, from, to)` returns the busy rows `(start_date, end_date)` of a unit that overlap `[from, to)` (today only `blocked_date`), with the `start_date < p_to and end_date > p_from` predicate. Both readers go only through it: `private.unit_busy_runs` (behind `check_availability` and the `get_quote` gate) calls it with `to = 'infinity'`, so only `end_date > from` filters and a chain past the stay's end still merges, and `private.unit_busy_ranges_raw` (behind `unit_busy_ranges` and `public_busy_days`) calls it with its real window. It is revoked from `public`, `anon` and `authenticated`.
+
 - `get_public_unit` gains `timezone` (the property's IANA zone) and `has_calendar_feeds` (one boolean, never a feed URL or id).
 
 Agent side:
@@ -57,13 +61,14 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 
 ## Testing
 
-- pgTAP: `supabase/tests/{unit_busy_ranges,check_availability,quote_stay,availability_isolation,public_busy_days}.test.sql` (`yarn supabase test db`). `check_availability.test.sql` covers the unclipped run and the adjacent chain; `get_public_unit.test.sql` covers `timezone` and `has_calendar_feeds` for anon; `quote_stay_seasonal.test.sql` covers seasonal pricing across a period boundary.
+- pgTAP: `supabase/tests/{unit_busy_ranges,unit_busy_rows,check_availability,quote_stay,availability_isolation,public_busy_days}.test.sql` (`yarn supabase test db`). `unit_busy_rows.test.sql` replaces `private.unit_busy_rows` inside the test with one extra row and proves it reaches `check_availability`, `unit_busy_ranges` and `public_busy_days`. `check_availability.test.sql` covers the unclipped run and the adjacent chain; `get_public_unit.test.sql` covers `timezone` and `has_calendar_feeds` for anon; `quote_stay_seasonal.test.sql` covers seasonal pricing across a period boundary.
 - Vitest unit tests in `tests/tenant-agent/` (`quote-tool.unit.test.ts` covers the availability gate cases of `get_quote`, the period names in the nightly lines and the mixed-rates line; `agent-db.unit.test.ts` covers the `period` field), `tests/lib/local-date.unit.test.ts` and `apps/web` (`busy-calendar.unit.test.ts`, the stay page test).
 - Offline evals: the `availability` category in `evals/tenant-agent/cases/availability.ts`, using an in-memory mirror of the SQL rules in `fixture-store.ts` and the new `tools_called` / `tools_not_called` checks. Only the offline smoke test runs in CI; the real-model eval costs money. How the `availability` cases, the fixture `calendar` / `pricePeriods` and the `tools_called` / `tools_not_called` checks work is in `tenant-agent-offline-evals.md`.
 - Issue #127: `prompt.unit.test.ts` checks the `Base nightly price` label and the `get_quote` rule for dated price questions; the `availability` cases include `availability-season-nightly-rate` (a nightly rate inside the Carnival season must come from `get_quote`: includes 90, never the base 65). It runs only in the paid eval.
+- Issue #128: `availability-no-guest-count` no longer has `mustNotInclude: ["how many guests"]` (asking for the guest count after checking is fine); `toolsCalled: [CHECK_AVAILABILITY]` proves the check came first.
 
 ## Notes
 
 - Most of the change is in `apps/guest-communication-agent`; it also touches `supabase/` and `apps/web`.
 - `evals/baseline.json` has an `availability` row (66.7, 24/36) that `--check` compares like every other category.
-- Extension points: M4 adds `booking` rows (hold or confirmed) to `private.unit_busy_ranges_raw` with the `start_date < p_to and end_date > p_from` predicate, and to the merge in `private.unit_busy_runs` (behind `check_availability`). Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.
+- Extension points: `private.unit_busy_rows` is the single place where M4 adds `booking` rows (hold or confirmed), as a `union all` with the `start_date < p_to and end_date > p_from` predicate on the plain columns. Never add busy rows to `private.unit_busy_runs` or `private.unit_busy_ranges_raw` directly. Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.

@@ -202,7 +202,7 @@ export async function removeIcalFeed(
 }
 
 type SyncResult =
-  | { status: "requested"; source: string; slot: string }
+  | { status: "requested"; source: string; slot: string; syncVersion: number }
   | { status: "not_found" }
   | { status: "error"; error: DbError };
 
@@ -215,8 +215,15 @@ export async function requestIcalSync(
   if (error) {
     return { status: "error", error };
   }
-  const row = (data as { source: string; slot: string }[] | null)?.[0];
+  const row = (
+    data as { source: string; slot: string; sync_version: number | string }[] | null
+  )?.[0];
   return row
-    ? { status: "requested", source: row.source, slot: row.slot }
+    ? {
+        status: "requested",
+        source: row.source,
+        slot: row.slot,
+        syncVersion: Number(row.sync_version),
+      }
     : { status: "not_found" };
 }

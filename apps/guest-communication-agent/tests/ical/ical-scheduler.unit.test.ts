@@ -2,22 +2,40 @@ import { describe, expect, it, vi } from "vitest";
 import { fanOutDueFeeds, toSyncEvents } from "@/ical/ical-scheduler";
 
 const rows = [
-  { id: "00000000-0000-0000-0009-00000000000a", source: "airbnb", slot: "20261216T101500000000" },
-  { id: "00000000-0000-0000-0009-00000000000b", source: "booking", slot: "20261216T101612345678" },
+  {
+    id: "00000000-0000-0000-0009-00000000000a",
+    source: "airbnb",
+    slot: "20261216T101500000000",
+    syncVersion: 3,
+  },
+  {
+    id: "00000000-0000-0000-0009-00000000000b",
+    source: "booking",
+    slot: "20261216T101612345678",
+    syncVersion: 0,
+  },
 ];
 
 describe("toSyncEvents", () => {
-  it("builds ical-<feed_id>-<slot> ids with the feed id and source only", () => {
+  it("builds ical-<feed_id>-<slot> ids with the feed id, source and sync_version only", () => {
     expect(toSyncEvents(rows)).toEqual([
       {
         id: "ical-00000000-0000-0000-0009-00000000000a-20261216T101500000000",
         name: "ical/feed.sync",
-        data: { ical_feed_id: "00000000-0000-0000-0009-00000000000a", source: "airbnb" },
+        data: {
+          ical_feed_id: "00000000-0000-0000-0009-00000000000a",
+          source: "airbnb",
+          sync_version: 3,
+        },
       },
       {
         id: "ical-00000000-0000-0000-0009-00000000000b-20261216T101612345678",
         name: "ical/feed.sync",
-        data: { ical_feed_id: "00000000-0000-0000-0009-00000000000b", source: "booking" },
+        data: {
+          ical_feed_id: "00000000-0000-0000-0009-00000000000b",
+          source: "booking",
+          sync_version: 0,
+        },
       },
     ]);
   });
@@ -39,6 +57,7 @@ describe("fanOutDueFeeds", () => {
       id: `feed-${i}`,
       source: "other",
       slot: "20261216T101500000000",
+      syncVersion: 0,
     }));
     const send = vi.fn(async (_chunk: number, _events: unknown[]) => undefined);
     await expect(fanOutDueFeeds({ claim: async () => many, send })).resolves.toBe(1001);

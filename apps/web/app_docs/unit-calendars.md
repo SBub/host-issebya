@@ -6,6 +6,7 @@
 
 - `specs/issue-94-adw-3708e250-sdlc_planner-ical-calendar-import-sync.md`
 - `specs/patch/patch-adw-3708e250-add-ical-import-docs.md`
+- `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
 
 ## Overview
 
@@ -46,8 +47,9 @@ imports server-only code, because the client form needs them too.
 - `removeIcalFeedAction`: deletes by feed id and unit id; no row deleted is a 404. Its blocked
   dates go with it (cascade).
 - `syncIcalFeedNowAction`: calls `request_ical_sync(feed_id)`, which makes the feed due this
-  minute and returns its source and slot, then `notifyIcalSync` (`src/lib/ical-events.ts`) sends
-  `ical/feed.sync` with id `ical-<feed_id>-<slot>`.
+  minute and returns its source, slot and `sync_version`, then `notifyIcalSync`
+  (`src/lib/ical-events.ts`) sends `ical/feed.sync` with id `ical-<feed_id>-<slot>` and data
+  `{ ical_feed_id, source, sync_version }`.
 
 Every action validates its ids as UUIDs and revalidates the unit path.
 
@@ -57,6 +59,8 @@ The slot comes from the database (`private.ical_sync_slot`), never from a JavaSc
 presses in one minute return the same slot and send the same event id, and the agent's scheduler
 sends that same id when it claims the feed, so Inngest syncs it once. `ical-events.ts` and the
 agent's `src/ical/events.ts` are marked LANDMINE: change the name, data shape and id rule together.
+`sync_version` is not part of the id: it is the fence the agent's `onFailure` records a failed run
+with, so a newer successful sync since the press wins (issue #128).
 
 A failed send is logged with the feed id only (never the URL) and swallowed:
 `request_ical_sync` already made the feed due, so the scheduler sends the same event within a

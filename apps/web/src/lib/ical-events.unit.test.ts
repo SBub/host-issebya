@@ -5,6 +5,7 @@ const request = {
   feedId: "00000000-0000-0000-0009-00000000000a",
   source: "airbnb",
   slot: "20261216T101500000000",
+  syncVersion: 3,
 };
 
 afterEach(() => {
@@ -12,13 +13,13 @@ afterEach(() => {
 });
 
 describe("notifyIcalSync", () => {
-  it("sends ical/feed.sync with the ical-<feed_id>-<slot> id and the feed id and source only", async () => {
+  it("sends ical/feed.sync with the ical-<feed_id>-<slot> id and the feed id, source and sync_version only", async () => {
     const send = vi.fn(async (_event: IcalFeedSyncEvent) => undefined);
     await notifyIcalSync(request, send);
     expect(send).toHaveBeenCalledWith({
       id: "ical-00000000-0000-0000-0009-00000000000a-20261216T101500000000",
       name: "ical/feed.sync",
-      data: { ical_feed_id: request.feedId, source: "airbnb" },
+      data: { ical_feed_id: request.feedId, source: "airbnb", sync_version: 3 },
     });
     expect(ICAL_FEED_SYNC_EVENT).toBe("ical/feed.sync");
   });

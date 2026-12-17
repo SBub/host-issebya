@@ -12,10 +12,10 @@ update public.ical_feed set next_sync_at = '2020-01-01 10:00:00+00'
 
 set local role service_role;
 select results_eq(
-  $$select id, source, slot from public.claim_due_ical_feeds(500)$$,
+  $$select id, source, slot, sync_version from public.claim_due_ical_feeds(500)$$,
   $$values ('00000000-0000-0000-0009-00000000000a'::uuid, 'airbnb'::text,
-    '20200101T100000000000'::text)$$,
-  'the due feed A is claimed once, with the slot of its old next_sync_at'
+    '20200101T100000000000'::text, 0::bigint)$$,
+  'the due feed A is claimed once, with the slot of its old next_sync_at and its sync_version'
 );
 select is_empty(
   $$select * from public.claim_due_ical_feeds(500)$$,
@@ -123,8 +123,8 @@ select is(
 select is(
   public.record_ical_fetch_failure(
     '00000000-0000-0000-0009-0000000000ff', 'Gone', 15, 0),
-  false,
-  'a removed feed records nothing'
+  null,
+  'a removed feed records nothing and returns null'
 );
 reset role;
 
@@ -153,9 +153,10 @@ select results_eq(
 update public.ical_feed set etag = '"e"', content_hash = 'h', last_synced_at = null
   where id = '00000000-0000-0000-0009-00000000000a';
 set local role service_role;
-select lives_ok(
-  $$select public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a', 0)$$,
-  'mark_ical_unchanged runs as the service role'
+select is(
+  public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a', 0),
+  true,
+  'mark_ical_unchanged with the current version writes and returns true'
 );
 reset role;
 select results_eq(
@@ -188,17 +189,18 @@ set local role service_role;
 select is(
   public.record_ical_fetch_failure(
     '00000000-0000-0000-0009-00000000000a', 'The calendar could not be reached.', 15, 99),
-  false,
-  'a failure with a moved version records nothing and returns false'
+  null,
+  'a failure with a moved version records nothing and returns null'
 );
 select is(
   public.record_ical_empty_hold('00000000-0000-0000-0009-00000000000a', 99),
   null,
   'an empty hold with a moved version returns null'
 );
-select lives_ok(
-  $$select public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a', 99)$$,
-  'mark_ical_unchanged with a moved version does not raise'
+select is(
+  public.mark_ical_unchanged('00000000-0000-0000-0009-00000000000a', 99),
+  false,
+  'mark_ical_unchanged with a moved version writes nothing and returns false'
 );
 reset role;
 select results_eq(
@@ -251,7 +253,7 @@ select is(
     select count(*)::int
     from unnest(array[
       'public.claim_due_ical_feeds(integer)',
-      'public.sync_blocked_dates(uuid, jsonb, text, text, bigint, text[])',
+      'public.sync_blocked_dates(uuid, jsonb, text, text, bigint, text[], integer)',
       'public.mark_ical_unchanged(uuid, bigint)',
       'public.record_ical_empty_hold(uuid, bigint)',
       'public.record_ical_fetch_failure(uuid, text, integer, bigint)',

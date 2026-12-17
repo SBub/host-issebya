@@ -23,7 +23,8 @@ import { inngest } from "@/lib/inngest";
 // counts (never the raw body or the URL, which would land in Inngest's step state), then one step
 // for the database call the decision names. Fetch and parse errors are never thrown: they become
 // a failure with backoff. Anything else (database down) throws so Inngest retries, and a run that
-// still fails is recorded on the feed by onFailure (runFeedSyncFailure).
+// still fails is recorded on the feed by onFailure (runFeedSyncFailure), fenced by the
+// sync_version the event carries (read at claim or Sync now).
 
 export interface FeedSyncDeps {
   loadFeed: (feedId: string) => Promise<FeedForSync | null>;
@@ -55,7 +56,7 @@ export type FeedSyncResult =
   | { status: "done"; action: SyncDecision["action"] | "stale"; events: number };
 
 export type FeedSyncFailureResult =
-  { status: "skipped"; reason: "feed_gone" } | { status: "recorded" };
+  { status: "skipped"; reason: "feed_gone" | "stale" } | { status: "recorded" };
 
 export const RUN_FAILURE_MESSAGE = "The calendar could not be synced.";
 
@@ -88,8 +89,8 @@ async function checkFeed(feedId: string, deps: FeedSyncDeps): Promise<Checked> {
   };
 }
 
-// Every write carries the sync_version the run read. "stale" when the apply was refused because
-// the feed moved since; a fenced health write is a silent no-op.
+// Every write carries the sync_version the run read. "stale" when the write was refused because
+// the feed moved since (or is gone): the apply, and each health write, which then wrote nothing.
 async function applyDecision(
   feedId: string,
   decision: SyncDecision,
@@ -97,20 +98,23 @@ async function applyDecision(
   deps: FeedSyncDeps,
 ): Promise<"done" | "stale"> {
   switch (decision.action) {
-    case "unchanged":
-      await deps.markIcalUnchanged(feedId, syncVersion);
-      return "done";
-    case "empty_hold":
-      await deps.recordIcalEmptyHold(feedId, syncVersion);
-      return "done";
-    case "failure":
-      await deps.recordIcalFetchFailure(
+    case "unchanged": {
+      const written = await deps.markIcalUnchanged(feedId, syncVersion);
+      return written ? "done" : "stale";
+    }
+    case "empty_hold": {
+      const consecutiveEmpty = await deps.recordIcalEmptyHold(feedId, syncVersion);
+      return consecutiveEmpty === null ? "stale" : "done";
+    }
+    case "failure": {
+      const queued = await deps.recordIcalFetchFailure(
         feedId,
         decision.message,
         decision.retryInMinutes,
         syncVersion,
       );
-      return "done";
+      return queued === null ? "stale" : "done";
+    }
     case "apply": {
       const outcome = await deps.syncBlockedDates(
         feedId,
@@ -119,6 +123,7 @@ async function applyDecision(
         decision.contentHash,
         decision.syncVersion,
         decision.keepUids,
+        decision.unreadableEvents,
       );
       return outcome === "stale" ? "stale" : "done";
     }
@@ -144,27 +149,38 @@ export async function runFeedSync(feedId: string, deps: FeedSyncDeps): Promise<F
 
 // Every retry of a run failed (database error, bad data): record it as a feed failure so the
 // feed backs off, shows the error and reaches the failing-feed email. The run's error is never
-// stored or logged; only the generic sentence is.
+// stored or logged; only the generic sentence is. expectedVersion is the sync_version from the
+// event (read at claim or Sync now): a newer apply or a time zone reset since moved it, so the
+// failure records nothing. null (an event sent without it) falls back to the reloaded version.
 export async function runFeedSyncFailure(
   feedId: string,
+  expectedVersion: number | null,
   deps: FeedSyncDeps,
 ): Promise<FeedSyncFailureResult> {
-  // Returns only a boolean: the feed (and its URL) never lands in Inngest's step state.
-  const recorded = await deps.run("record-run-failure", async () => {
-    const feed = await deps.loadFeed(feedId);
-    if (!feed) {
-      return false;
-    }
-    await deps.recordIcalFetchFailure(
-      feedId,
-      RUN_FAILURE_MESSAGE,
-      failureBackoffMinutes(feed.consecutiveFailures + 1),
-      feed.syncVersion,
-    );
-    deps.log(`[ical] ${describeFeedUrl(feed.url)} run_failed`);
-    return true;
-  });
-  return recorded ? { status: "recorded" } : { status: "skipped", reason: "feed_gone" };
+  // Returns only a short status: the feed (and its URL) never lands in Inngest's step state.
+  const outcome = await deps.run(
+    "record-run-failure",
+    async (): Promise<"recorded" | "stale" | "feed_gone"> => {
+      const feed = await deps.loadFeed(feedId);
+      if (!feed) {
+        return "feed_gone";
+      }
+      const queued = await deps.recordIcalFetchFailure(
+        feedId,
+        RUN_FAILURE_MESSAGE,
+        failureBackoffMinutes(feed.consecutiveFailures + 1),
+        expectedVersion ?? feed.syncVersion,
+      );
+      const label = describeFeedUrl(feed.url);
+      if (queued === null) {
+        deps.log(`[ical] ${label} run_failed_stale`);
+        return "stale";
+      }
+      deps.log(`[ical] ${label} run_failed`);
+      return "recorded";
+    },
+  );
+  return outcome === "recorded" ? { status: "recorded" } : { status: "skipped", reason: outcome };
 }
 
 function liveDeps(run: FeedSyncDeps["run"]): FeedSyncDeps {
@@ -193,12 +209,17 @@ export const icalFeedSyncFunction = inngest.createFunction(
     singleton: { key: "event.data.ical_feed_id", mode: "skip" },
     retries: 2,
     onFailure: async ({ event, step }) => {
-      const feedId = (event.data.event.data as { ical_feed_id?: unknown }).ical_feed_id;
+      const data = event.data.event.data as { ical_feed_id?: unknown; sync_version?: unknown };
+      const feedId = data.ical_feed_id;
       if (typeof feedId !== "string" || feedId.length === 0) {
         return { status: "skipped", reason: "invalid" } as const;
       }
+      const expectedVersion =
+        typeof data.sync_version === "number" && Number.isSafeInteger(data.sync_version)
+          ? data.sync_version
+          : null;
       const run: FeedSyncDeps["run"] = (id, fn) => step.run(id, fn) as Promise<never>;
-      return runFeedSyncFailure(feedId, liveDeps(run));
+      return runFeedSyncFailure(feedId, expectedVersion, liveDeps(run));
     },
   },
   async ({ event, step }) => {
