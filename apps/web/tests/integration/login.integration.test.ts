@@ -147,6 +147,7 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
         house_rules: null,
         timezone: "Europe/Lisbon",
         has_calendar_feeds: false,
+        has_seasonal_prices: false,
       },
     ]);
 

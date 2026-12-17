@@ -87,6 +87,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `price_period`, its `price_period_no_overlap` constraint, RLS or column privileges
     - When changing how `quote_stay` picks a night's price or the `period` key of its nightly rows
     - When handling the 23P01 overlap error or its "These dates overlap" message on the unit page
+    - When changing the guest page price line or `has_seasonal_prices`
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:
     - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
