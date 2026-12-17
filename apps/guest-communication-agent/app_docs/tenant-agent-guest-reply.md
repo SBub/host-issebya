@@ -10,6 +10,7 @@
 - `specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md`
 - `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
 - `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
+- `specs/issue-182-adw-348dc1e8-sdlc_planner-update-guest-reply-guard-doc.md`
 
 ## Overview
 
