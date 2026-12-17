@@ -13,7 +13,13 @@ import {
   type SkipReason,
 } from "@/tenant-agent/agent-db";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
-import { CHECK_AVAILABILITY, runCheckAvailability } from "@/tenant-agent/availability-tool";
+import {
+  AVAILABLE_PREFIX,
+  CHECK_AVAILABILITY,
+  NOT_AVAILABLE_PREFIX,
+  runCheckAvailability,
+} from "@/tenant-agent/availability-tool";
+import { decideAvailabilityGuard, type GuardDecision } from "@/tenant-agent/availability-guard";
 import {
   GUEST_MESSAGE_SENT_EVENT,
   type GuestMessageSentData,
@@ -35,9 +41,10 @@ import {
   toModelMessages,
 } from "@/tenant-agent/prompt";
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
-import { GET_QUOTE, runGetQuote } from "@/tenant-agent/quote-tool";
+import { GET_QUOTE, QUOTE_HEADING, runGetQuote } from "@/tenant-agent/quote-tool";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
+import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 import { findOtherUnitSecrets } from "@/tenant-agent/unit-secrets";
 
 // The tenant agent's reply to one guest message (issue #32, docs/design/multi-tenant.md D3, D4).
@@ -183,6 +190,10 @@ export async function runGuestReply({
   let escalated = false;
   // A ticked whole-property entry ranked first in a search of this turn: the reply is withheld.
   let privateTopMatch = false;
+  // Rebuilt from step results, so a replay records the same stays.
+  const checkedStays: StayDates[] = [];
+  const requestedStays: StayDates[] = [];
+  let quoted = false;
 
   async function runTool(
     call: GeneratedReply["toolCalls"][number],
@@ -203,7 +214,7 @@ export async function runGuestReply({
       return outcome.text;
     }
     if (call.toolName === CHECK_AVAILABILITY) {
-      return runCheckAvailability({
+      const text = await runCheckAvailability({
         input: call.input,
         step,
         stepId,
@@ -212,9 +223,14 @@ export async function runGuestReply({
         now: deps.now(),
         deps: { store: deps.store },
       });
+      const stay = stayDatesSchema.safeParse(call.input);
+      if (stay.success) {
+        checkedStays.push(stay.data);
+      }
+      return text;
     }
     if (call.toolName === GET_QUOTE) {
-      return runGetQuote({
+      const text = await runGetQuote({
         input: call.input,
         step,
         stepId,
@@ -223,6 +239,14 @@ export async function runGuestReply({
         now: deps.now(),
         deps: { store: deps.store },
       });
+      const stay = stayDatesSchema.safeParse(call.input);
+      if (stay.success) {
+        requestedStays.push(stay.data);
+      }
+      if (text.startsWith(QUOTE_HEADING)) {
+        quoted = true;
+      }
+      return text;
     }
     if (call.toolName === ESCALATE_TO_HOST) {
       if (escalated) {
@@ -245,8 +269,7 @@ export async function runGuestReply({
     return `Unknown tool: ${call.toolName}`;
   }
 
-  for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-    const toolChoice = round === MAX_TOOL_ROUNDS ? "none" : "auto";
+  async function modelCall(stepId: string, toolChoice: "auto" | "none"): Promise<GeneratedReply> {
     async function callModel(span: Span): Promise<GeneratedReply> {
       const reply = await withLlmCallRecord(
         {
@@ -268,14 +291,12 @@ export async function runGuestReply({
       span.setAttribute("braintrust.output", reply.text);
       return reply;
     }
-    const reply = await steppedSpan(
-      step,
-      `model-call-${round}`,
-      traceAnchor,
-      "tenant_agent.model_call",
-      attributes,
-      callModel,
-    );
+    return steppedSpan(step, stepId, traceAnchor, "tenant_agent.model_call", attributes, callModel);
+  }
+
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+    const toolChoice = round === MAX_TOOL_ROUNDS ? "none" : "auto";
+    const reply = await modelCall(`model-call-${round}`, toolChoice);
     rounds.push(reply);
     if (reply.toolCalls.length === 0 || round === MAX_TOOL_ROUNDS) {
       break;
@@ -309,10 +330,76 @@ export async function runGuestReply({
   }
 
   const first = rounds[0] as GeneratedReply;
-  const last = rounds.at(-1) as GeneratedReply;
+  let last = rounds.at(-1) as GeneratedReply;
   if (last.text.length === 0) {
     throw new Error("[tenant-agent] the final model call returned no text");
   }
+
+  // Must run before secret-check and save-reply, which act on the reply actually sent. Its
+  // check_availability calls are server-side, not tool calls of the model.
+  const loopReply = last.text;
+  async function decideGuard(span: Span): Promise<GuardDecision> {
+    const decision = decideAvailabilityGuard({
+      checked: checkedStays,
+      requested: requestedStays,
+      quoted,
+      replyText: loopReply,
+    });
+    span.setAttribute("gca.availability_guard", decision.action);
+    return decision;
+  }
+  const guard = await steppedSpan(
+    step,
+    "availability-guard",
+    traceAnchor,
+    "tenant_agent.availability_guard",
+    attributes,
+    decideGuard,
+  );
+  let holdForHost = guard.action === "escalate";
+  if (guard.action === "check") {
+    const callParts: ToolCallPart[] = [];
+    const resultParts: ToolResultPart[] = [];
+    const values: string[] = [];
+    for (const [index, stay] of guard.stays.entries()) {
+      const toolCallId = `availability-guard-${index}`;
+      const value = await runCheckAvailability({
+        input: stay,
+        step,
+        stepId: toolCallId,
+        traceAnchor,
+        attributes,
+        now: deps.now(),
+        deps: { store: deps.store },
+      });
+      values.push(value);
+      callParts.push({ type: "tool-call", toolCallId, toolName: CHECK_AVAILABILITY, input: stay });
+      resultParts.push({
+        type: "tool-result",
+        toolCallId,
+        toolName: CHECK_AVAILABILITY,
+        output: { type: "text", value },
+      });
+    }
+    const guardCall: ModelMessage = { role: "assistant", content: callParts };
+    const guardResult: ModelMessage = { role: "tool", content: resultParts };
+    messages.push(guardCall, guardResult);
+    turnMessages.push(guardCall, guardResult);
+    const definite = values.every(
+      (value) => value.startsWith(AVAILABLE_PREFIX) || value.startsWith(NOT_AVAILABLE_PREFIX),
+    );
+    if (definite) {
+      const regenerated = await modelCall("model-call-guard", "none");
+      rounds.push(regenerated);
+      if (regenerated.text.length === 0) {
+        throw new Error("[tenant-agent] the guard's model call returned no text");
+      }
+      last = regenerated;
+    } else {
+      holdForHost = true;
+    }
+  }
+  const final = last;
 
   function sumTokens(pick: (reply: GeneratedReply) => number | null): number | null {
     const counts = rounds.map(pick);
@@ -326,7 +413,7 @@ export async function runGuestReply({
   // so the run fails closed into the fallback reply.
   async function checkSecrets(span: Span): Promise<SecretCheckResult> {
     const sources = await deps.store.readSecretSources();
-    const hit = findOtherUnitSecrets(last.text, sources);
+    const hit = findOtherUnitSecrets(final.text, sources);
     const withheld = privateTopMatch || hit !== null;
     span.setAttribute("gca.reply_withheld", withheld);
     span.setAttribute("gca.private_entry_matched", privateTopMatch);
@@ -371,19 +458,20 @@ export async function runGuestReply({
   // Both writes are idempotent per guest message, so a retry or an escalation the model already
   // made in this turn is reused.
   async function saveReply(): Promise<string> {
-    if (secretCheck.withheld) {
+    const hold = secretCheck.withheld || holdForHost;
+    if (hold) {
       await deps.store.escalate(data.message_id, guestQuestion);
     }
     const turn: ReplyTurn = {
       messages: turnMessages,
-      model: last.model,
+      model: final.model,
       input_tokens: sumTokens((reply) => reply.inputTokens),
       output_tokens: sumTokens((reply) => reply.outputTokens),
       started_at: first.startedAt,
-      finished_at: last.finishedAt,
+      finished_at: final.finishedAt,
       fallback: false,
     };
-    const text = secretCheck.withheld ? HOLDING_REPLY_TEXT : last.text;
+    const text = hold ? HOLDING_REPLY_TEXT : final.text;
     return deps.store.saveReply(data.message_id, text, turn);
   }
   const replyId = await steppedSpan(

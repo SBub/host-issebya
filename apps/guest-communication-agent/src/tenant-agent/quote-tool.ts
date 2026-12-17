@@ -22,6 +22,9 @@ import { stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 export const GET_QUOTE = "get_quote";
 
+// The first words of a returned quote; every other result is an error or a refusal.
+export const QUOTE_HEADING = "Quote for";
+
 const quoteInputSchema = stayDatesSchema.extend({ guests: z.number().int().min(1).max(100) });
 
 export type QuoteInput = z.infer<typeof quoteInputSchema>;
@@ -29,7 +32,7 @@ export type QuoteInput = z.infer<typeof quoteInputSchema>;
 // No execute: the guest-reply loop runs each call in its own step.
 export const getQuoteTool = tool({
   description:
-    "Get the exact total price of a stay in this unit. Pass checkIn and checkOut as YYYY-MM-DD dates in the property's time zone (checkOut is the departure day) and the number of guests. Call it before stating the price of a stay. Returns no price for dates that are busy or cannot be confirmed.",
+    "Get the exact total price of a stay in this unit. Pass checkIn and checkOut as YYYY-MM-DD dates in the property's time zone (checkOut is the departure day) and the number of guests. Call it before stating the price of a stay, together with check_availability for the same dates. Returns no price for dates that are busy or cannot be confirmed.",
   inputSchema: quoteInputSchema,
 });
 
@@ -113,7 +116,7 @@ export function formatQuote(input: QuoteInput, result: QuoteResult): string {
   }
   const mixed = mixedRatesLine(result.nightly, result.currency);
   return [
-    `Quote for check-in ${input.checkIn}, check-out ${input.checkOut}, ${input.guests} ${input.guests === 1 ? "guest" : "guests"}: ${nightsText(result.nights)}.`,
+    `${QUOTE_HEADING} check-in ${input.checkIn}, check-out ${input.checkOut}, ${input.guests} ${input.guests === 1 ? "guest" : "guests"}: ${nightsText(result.nights)}.`,
     ...nightlyLines(result.nightly, result.currency),
     ...(mixed === null ? [] : [mixed]),
     `Total: ${formatPrice(result.totalCents, result.currency)}`,
