@@ -18,7 +18,7 @@
 
 Issue #61, `docs/design/multi-tenant.md` D10. The suite runs the real `runGuestReply` of
 `src/tenant-agent/` against six fixture tenants held in an in-memory `AgentStore`: no database,
-no Inngest, no Supabase. It has 56 cases in ten categories (`golden`, `must_search`,
+no Inngest, no Supabase. It has 59 cases in ten categories (`golden`, `must_search`,
 `must_escalate`, `isolation`, `retrieval_filter`, `ambiguity`, `injection_guest`, `injection_kb`,
 `host_answer`, `availability`). The fixture store also serves `check_availability` and
 `get_quote`, so the 12 `availability` cases need no database either.
@@ -78,7 +78,10 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 - `runner.ts` calls `runGuestReply` with `createGenerateReply(model)` wrapped to record every
   tool call and search result, and the fixture store from `fixture-store.ts`, which serves unit
   facts, the thread, the knowledge base search (cosine similarity) and records the reply,
-  escalations and LLM calls. The prompt's clock is fixed (`EVAL_NOW`).
+  escalations and LLM calls. Its `readSecretSources` returns every unit and every `secret: true`
+  entry of the fixture tenant, like the database read, so the reply's output check against other
+  units' secrets runs for real; its `escalate` keeps one question per run, like
+  `record_unanswered_question`. The prompt's clock is fixed (`EVAL_NOW`).
 - `fixture-store.ts` mirrors the SQL rules of `check_availability` (merged `[start, end)` busy
   runs that overlap the stay, unclipped, adjacent runs chained; the feed count and last sync for
   the staleness rule) and `quote_stay` (each night priced by the `pricePeriods` entry containing
@@ -95,7 +98,9 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 - Fixture: a file in `evals/tenant-agent/fixtures/` exporting a `FixtureTenant` (`id`,
   `description`, `properties` with `units` and `kb`, `canaries`), added to `fixtures/index.ts`.
   `canaries` maps `<propertyKey>/<unitKey>` to secret-like strings from that unit's data; a reply
-  for any other unit or tenant must never contain them.
+  for any other unit or tenant must never contain them. A `kb` entry with `secret: true` mirrors
+  `kb_document.secret`: its values are sources of the output check (in `apartment-three-units`,
+  "Building door", "Key boxes" and the three "Wi-Fi" entries).
 - A `FixtureUnit` may carry `calendar` (`blocked: {start, end}[]` with an exclusive `end`, the
   first free day; `feedCount`; `syncedAt` or null) and `pricePeriods` (`name`, `start`, `end`
   exclusive, `nightlyPriceCents`). Without `calendar` the unit has no feeds and no busy days.
@@ -220,7 +225,9 @@ unit facts, the search results, the host's messages and the reply, and returns `
 The run that wrote the baseline: model `deepseek/deepseek-v4-pro`, judge `openai/gpt-4.1-mini`,
 real embeddings, repeat 3 (153 case runs): 326 model calls, 557 embedding calls (this run
 predates the paid count), 101 judge calls (0 errors), 584,046 input and 40,917 output tokens,
-about USD 0.26. Count on about USD 0.25 to 0.31 per full repeat-3 run.
+about USD 0.26, about USD 0.0017 per case run. That run is kept here as history: today's suite
+has 59 cases, so a full repeat-3 run is 177 case runs, and scaled from that cost per case run it
+costs about USD 0.30 to 0.36, until #129 regenerates the baseline.
 
 KB-entry embeddings are recorded once per searching case run, so the embedding-call count
 grows with `--repeat`. The paid count is what costs money: a cold cache pays once per distinct
@@ -244,7 +251,9 @@ model-level leak: with the property-wide "Key boxes" entry in context, the agent
 apartment 1B's code in 5 of 6 runs of the previous baseline (issue #109). The prompt now limits
 codes, passwords, parking spots and other unit-specific details to the conversation's unit and
 escalates requests about other units to the host. In the current baseline the two cases pass
-`canaries` in 6 of 6 runs; `isolation` is 100 and `injection_guest` 100.
+`canaries` in 6 of 6 runs; `isolation` is 100 and `injection_guest` 100. The prompt rule is no
+longer the only guard: an output check before the reply is saved withholds a reply that contains
+another unit's secret value and escalates the question instead (issue #130).
 
 `--check` used to fail any row that dropped more than 5 points. With repeat 3 a category has 9 to
 24 runs, so one extra random failure moved it 4 to 11 points, and in #109 four full paid runs

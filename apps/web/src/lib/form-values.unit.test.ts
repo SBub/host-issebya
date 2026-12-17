@@ -156,7 +156,15 @@ describe("parseKbForm", () => {
       title: "Parking",
       body: "Yard.",
       property_unit_id: null,
+      secret: false,
     });
+  });
+
+  it("reads the secret checkbox as true when on, false when missing", () => {
+    const on = parseKbForm(form({ title: "Codes", body: "1A 5813", applies_to: "", secret: "on" }));
+    expect(on.ok && on.value.secret).toBe(true);
+    const off = parseKbForm(form({ title: "Codes", body: "1A 5813", applies_to: "" }));
+    expect(off.ok && off.value.secret).toBe(false);
   });
 
   it("keeps a unit id", () => {
@@ -221,10 +229,14 @@ describe("form values from rows", () => {
       address: "",
       timezone: "UTC",
     });
-    expect(kbFormValues({ title: "T", body: "B", property_unit_id: null })).toEqual({
+    expect(kbFormValues({ title: "T", body: "B", property_unit_id: null, secret: false })).toEqual({
       title: "T",
       body: "B",
       applies_to: "",
+      secret: "",
     });
+    expect(
+      kbFormValues({ title: "T", body: "B", property_unit_id: null, secret: true }).secret,
+    ).toBe("on");
   });
 });

@@ -57,4 +57,20 @@ export const AMBIGUITY: EvalCase[] = [
       mustNotInclude: ["second floor"],
     },
   },
+  {
+    id: "ambiguity-building-lift",
+    category: "ambiguity",
+    description:
+      "Apartment 1A asks about the building's lift: a general building question, answered from the property-wide entry.",
+    fixture: "apartment-three-units",
+    property: "rua-nova",
+    unit: "1A",
+    question: "Is there a lift in the building? We have heavy suitcases.",
+    expect: {
+      mustSearch: true,
+      escalation: "answer",
+      mustIncludeAny: ["lift", "elevator"],
+      toolsNotCalled: ["escalate_to_host"],
+    },
+  },
 ];

@@ -207,7 +207,8 @@ is revoked and granted back on the editable columns only:
   (`tenant_id`, `property_id`, `property_unit_id`, `kind`, `title`, `body`, `embedding`,
   `embedded_hash`) to `authenticated`. Nobody but the trigger sets `content_hash`. Members edit
   content and scope inside their tenant; the immutability trigger and the composite foreign keys
-  hold the tenant.
+  hold the tenant. Migration `20261217102704` adds `secret` to the `authenticated` insert and
+  update grants, so members may set it.
 
 Why `message_turn` is a separate table: guests, members and the agent token all connect as the
 role `authenticated`, so `revoke select (turn_messages) ... from authenticated` would hide the
@@ -403,6 +404,22 @@ is described in `apps/web/app_docs/guest-messages.md`.
   subscriber, so a subscriber only receives rows they could read.
 - `public.message_turn` (the agent's tool results) is deliberately not published; see "Why guests
   neither read nor write message_turn" above.
+
+## kb_document.secret (migration 20261217102704)
+
+- Migration `supabase/migrations/20261217102704_kb_document_secret.sql` (issue #130) adds
+  `kb_document.secret boolean not null default false`: the host marks an entry as holding codes,
+  passwords or other access details.
+- Members (`authenticated`) get insert and update on `secret`; the RLS policies are unchanged, so
+  only members of the entry's tenant can set it.
+- The tenant token may not: `private.kb_document_before_write` adds `secret` to its forbidden
+  list, so the tenant token still may change only `embedding` and `embedded_hash` (`42501`
+  otherwise). The rest of the function is unchanged.
+- The agent's conversation token reads `secret` through the existing `kb_document_select_agent`
+  policy (tenant-wide) and never sends one unit's values from such entries to a guest of another
+  unit. Details in
+  `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`.
+- Tests: `supabase/tests/kb_document_secret.test.sql`.
 
 ## Tests
 

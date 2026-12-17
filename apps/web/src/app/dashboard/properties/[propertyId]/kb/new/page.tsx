@@ -26,7 +26,7 @@ export default async function NewKbPage({ params }: { params: Promise<{ property
       <h1>Add a knowledge base entry to {loaded.property.name}</h1>
       <KbForm
         action={createKbAction.bind(null, propertyId)}
-        initial={{ title: "", body: "", applies_to: "" }}
+        initial={{ title: "", body: "", applies_to: "", secret: "" }}
         units={loaded.units}
         submitLabel="Create entry"
       />

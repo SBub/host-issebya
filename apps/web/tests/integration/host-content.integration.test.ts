@@ -72,7 +72,7 @@ function unitValue(name: string, overrides: Partial<UnitValue> = {}): UnitValue 
 }
 
 function kbValue(title: string, unitId: string | null = null): KbValue {
-  return { title, body: `${title} body`, property_unit_id: unitId };
+  return { title, body: `${title} body`, property_unit_id: unitId, secret: false };
 }
 
 function createdId(result: Awaited<ReturnType<typeof createUnit>>): string {

@@ -91,6 +91,14 @@ export interface FakeState {
   // The raw jsonb of check_availability and quote_stay; defaults below.
   availability?: unknown;
   quote?: unknown;
+  // The rows readSecretSources reads: the tenant's units and its secret entries; empty by default.
+  secretUnits?: { id: string; property_id: string; name: string }[];
+  secretEntries?: {
+    id: string;
+    property_id: string;
+    property_unit_id: string | null;
+    body: string;
+  }[];
 }
 
 export const FRESH_AVAILABILITY = {
@@ -145,6 +153,7 @@ export function resolverFor(state: FakeState) {
           { role: "assistant", content: "Hello!", created_at: "2026-12-14T11:00:00Z" },
         ]);
       case "property_unit":
+        if (!("id" in f)) return ok(state.secretUnits ?? []);
         return ok({
           name: "Unit A",
           type: "apartment",
@@ -185,6 +194,9 @@ export function resolverFor(state: FakeState) {
         }
         state.llmCalls = [...(state.llmCalls ?? []), query.patch ?? {}];
         return ok(null);
+      case "kb_document":
+        if (f.secret === true) return ok(state.secretEntries ?? []);
+        return { data: null, error: { message: "unexpected kb_document read" } };
       case "unanswered_question":
         return ok(state.escalated ? { id: IDS.questionId } : null);
       default:

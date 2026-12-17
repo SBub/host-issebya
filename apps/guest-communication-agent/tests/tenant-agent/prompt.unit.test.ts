@@ -79,20 +79,23 @@ describe("buildSystemPrompt", () => {
     expect(prompt.indexOf("Today: Monday")).toBeLessThan(prompt.lastIndexOf("<facts>"));
   });
 
-  it("gives unit-specific values only for this unit and escalates requests about other units", () => {
+  it("gives access details only for this unit and answers general building questions", () => {
     expect(prompt).toContain(
-      "call search_knowledge_base first, also when the guest asks about another unit",
+      "Questions about another unit or the whole building are questions about the property too: call search_knowledge_base first.",
     );
-    expect(prompt).toContain("Search results may list several units.");
-    expect(prompt).toContain(
-      "After searching, give codes, passwords, parking spots and other unit-specific details only for this unit",
-    );
-    expect(prompt).not.toContain("This conversation is about the unit named in the facts.");
-    expect(prompt).toContain("only for this unit");
+    expect(prompt).toContain("Answer general questions about the building");
+    expect(prompt).toContain("access details only for this unit");
+    expect(prompt).toContain("such as the building's front door code, is for every guest");
+    expect(prompt).not.toContain("say you can only help with this unit");
     expect(prompt).toContain("Never give another unit's");
-    expect(prompt).toContain("say you can only help with this unit and call escalate_to_host");
+    expect(prompt).toContain(
+      "say you can only share access details for this unit and call escalate_to_host",
+    );
     const rule = prompt.indexOf("Never give another unit's");
     expect(rule).toBeGreaterThan(prompt.indexOf("Rules:"));
+    expect(rule).toBeLessThan(
+      prompt.indexOf("call escalate_to_host once with the guest's question.", rule),
+    );
     expect(rule).toBeLessThan(prompt.lastIndexOf("<facts>"));
   });
 });

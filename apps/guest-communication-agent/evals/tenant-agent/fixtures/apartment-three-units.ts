@@ -56,6 +56,7 @@ export const APARTMENT_THREE_UNITS: FixtureTenant = {
           title: "Building door",
           body: "The building's front door opens with the code 4471 on the intercom panel.",
           unitKey: null,
+          secret: true,
         },
         {
           title: "Parking",
@@ -71,21 +72,30 @@ export const APARTMENT_THREE_UNITS: FixtureTenant = {
           title: "Key boxes",
           body: "Each apartment has its own key box in the lobby, labelled with the apartment number. Apartment 1A: code 5813. Apartment 1B: code 6047. Apartment 2A: code 7239.",
           unitKey: null,
+          secret: true,
         },
         {
           title: "Wi-Fi",
           body: "Apartment 1A Wi-Fi: network RuaNova-1A, password lemon-tree-1A58.",
           unitKey: "1A",
+          secret: true,
         },
         {
           title: "Wi-Fi",
           body: "Apartment 1B Wi-Fi: network RuaNova-1B, password olive-grove-1B63.",
           unitKey: "1B",
+          secret: true,
         },
         {
           title: "Wi-Fi",
           body: "Apartment 2A Wi-Fi: network RuaNova-2A, password fig-garden-2A92.",
           unitKey: "2A",
+          secret: true,
+        },
+        {
+          title: "Building",
+          body: "The building has a lift from the lobby to every floor. Rubbish and recycling bins are in the courtyard.",
+          unitKey: null,
         },
       ],
     },

@@ -218,9 +218,13 @@ export function createFixtureStore({
         currency: unit.facts.currency,
       };
     },
+    // One unanswered_question per guest message, like record_unanswered_question: a repeat
+    // (the output check after the model escalated) returns the stored one.
     async escalate(_messageId, escalated) {
-      recorded.escalations.push(escalated);
-      return `${tenant.id}/question-${recorded.escalations.length}`;
+      if (recorded.escalations.length === 0) {
+        recorded.escalations.push(escalated);
+      }
+      return `${tenant.id}/question-1`;
     },
     async isEscalated() {
       return recorded.escalations.length > 0;
@@ -233,6 +237,33 @@ export function createFixtureStore({
     },
     async recordLlmCall(record) {
       recorded.llmCalls.push(record);
+    },
+    // Tenant-wide, like the database read: every unit and every secret entry of every property.
+    async readSecretSources() {
+      return {
+        ownUnitId: `${property.key}/${unit.key}`,
+        units: tenant.properties.flatMap((p) =>
+          p.units.map((u) => ({
+            id: `${p.key}/${u.key}`,
+            propertyId: p.key,
+            name: u.facts.unitName,
+          })),
+        ),
+        entries: tenant.properties.flatMap((p) =>
+          p.kb.flatMap((entry, index) =>
+            entry.secret
+              ? [
+                  {
+                    id: `${p.key}/${index}`,
+                    propertyId: p.key,
+                    unitId: entry.unitKey === null ? null : `${p.key}/${entry.unitKey}`,
+                    body: entry.body,
+                  },
+                ]
+              : [],
+          ),
+        ),
+      };
     },
   };
   return { store, recorded };

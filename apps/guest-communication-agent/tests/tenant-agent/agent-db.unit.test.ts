@@ -427,3 +427,58 @@ describe("createAgentStore availability and quote", () => {
     expect(h.queries.some((query) => query.table.startsWith("rpc:"))).toBe(false);
   });
 });
+
+describe("createAgentStore readSecretSources", () => {
+  it("maps the tenant's units and only its secret entries", async () => {
+    const queries: FakeQuery[] = [];
+    const base = resolverFor({
+      ...happyState(),
+      secretUnits: [{ id: IDS.unitId, property_id: IDS.propertyId, name: "Apartment 1A" }],
+      secretEntries: [
+        {
+          id: "00000000-0000-0000-0006-0000000000f1",
+          property_id: IDS.propertyId,
+          property_unit_id: null,
+          body: "Apartment 1A: code 5813.",
+        },
+      ],
+    });
+    const store = createAgentStore(ids, key, () =>
+      fakeClient((query) => {
+        queries.push(query);
+        return base(query);
+      }),
+    );
+
+    expect(await store.readSecretSources()).toEqual({
+      ownUnitId: IDS.unitId,
+      units: [{ id: IDS.unitId, propertyId: IDS.propertyId, name: "Apartment 1A" }],
+      entries: [
+        {
+          id: "00000000-0000-0000-0006-0000000000f1",
+          propertyId: IDS.propertyId,
+          unitId: null,
+          body: "Apartment 1A: code 5813.",
+        },
+      ],
+    });
+    expect(queries.find((query) => query.table === "kb_document")?.filters).toEqual({
+      secret: true,
+    });
+    expect(queries.find((query) => query.table === "property_unit")?.filters).toEqual({});
+  });
+
+  it("throws on a read error or a conversation without a unit", async () => {
+    const failing = createAgentStore(ids, key, () =>
+      fakeClient((query) =>
+        query.table === "kb_document"
+          ? { data: null, error: { message: "boom" } }
+          : resolverFor(happyState())(query),
+      ),
+    );
+    await expect(failing.readSecretSources()).rejects.toThrow(/reading the secret entries/);
+    await expect(
+      storeFor({ ...happyState(), unitId: null }).store.readSecretSources(),
+    ).rejects.toThrow(/the conversation has no unit/);
+  });
+});
