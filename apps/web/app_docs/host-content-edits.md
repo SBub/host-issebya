@@ -76,6 +76,45 @@ real guard; the UI only hides what RLS would refuse.
   show nothing, and the body is never rendered. `KbSummary` and the `loadPropertyForEdit` select in
   `src/lib/host-content.ts` now load `body` and `secret` (the same RLS-scoped query).
 
+### Unit entries instead of parsing (issue #149)
+
+The agent no longer works out which unit a code in a whole-property entry belongs to. Unit codes
+go in unit entries, and a ticked whole-property entry is never sent to the assistant (see
+`apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`). The form steers
+hosts there; `src/lib/kb-warnings.ts` is web-only.
+
+- `namedUnits(body, units)`: the units a body names (full name or distinctive word, as above),
+  in the order of `units`.
+- Split warning: `splitEntryUnits({ body, appliesTo, units })` returns the named units when the
+  entry applies to the whole property, the property has two or more units, the body names two or
+  more of them and `looksLikeCodes` holds; otherwise `[]`. `KbFields` then shows
+  `SPLIT_ENTRY_WARNING` ("Codes for one unit belong in that unit's own entry. Split this entry so
+  each unit's guests get only their code.") as `<p role="status">`, in place of the mixed entry
+  warning.
+- **Split into unit entries**: a button under the split warning, shown only when `KbForm` gets a
+  `splitAction`. It opens a "New unit entries" section after the main form with one prefilled new
+  entry form per named unit: title `<title> (<unit name>)`, the whole body, "Applies to" that
+  unit, the box ticked, button `Create entry for <unit name>`. Nothing is split automatically: the
+  host removes the other units' codes from each draft and saves it. Clicking the button again
+  replaces the drafts.
+- `createKbDraftAction(propertyId, prev, formData)` in `src/app/dashboard/kb/actions.ts` saves a
+  draft like `createKbAction` (same parsing, errors and `kb/changed` event) but returns "Saved."
+  instead of redirecting, so the other drafts stay on screen; a saved draft's button is disabled
+  so it is not created twice. Both share `createKb`. It is bound with the property id as
+  `splitAction` in `src/app/dashboard/properties/[propertyId]/kb/new/page.tsx` and
+  `src/app/dashboard/kb/[kbId]/page.tsx`.
+- Ticked shared notice: when "Applies to" is the whole property and the box is ticked, `KbFields`
+  shows `TICKED_SHARED_NOTICE` ("A ticked whole-property entry is never sent to guests. The
+  assistant will ask you instead.").
+- Pre-tick: now only for a new entry that applies to a unit
+  (`prefillSecret && appliesTo !== "" && looksLikeCodes(body, units)`), so a shared front door
+  code is never hidden from every guest by default.
+- Checkbox label: "Contains codes or passwords (only this unit's guests get them; a
+  whole-property entry with this ticked is never sent)".
+- `MIXED_UNIT_CODES_WARNING` is now "This entry is shown to guests of every unit. Put each unit's
+  codes in that unit's own entry." (the tick advice is gone, since ticking hides the entry from
+  every guest). The property page shows it as before.
+
 Files:
 
 - `supabase/migrations/20261214124533_property_updated_at_unique_unit_name.sql`: `property.updated_at`
@@ -134,6 +173,13 @@ None. The time zone defaults to the browser's zone on create.
   checked from its initial value, pre-ticked for a code body on a new entry, a manual untick
   respected, a stored untick shown unticked on edit and kept after "Saved.", a new entry's
   submitted untick kept after an error, and `secret=on` sent only when checked.
+- Issue #149: `kb-warnings.unit.test.ts` covers `namedUnits`, `splitEntryUnits` and the new
+  `MIXED_UNIT_CODES_WARNING` copy; `kb-form.dom.test.tsx` covers the split warning and button (and
+  no button without a split action), one prefilled ticked draft per named unit saved through the
+  split action with the others kept on screen, the never-sent notice for a ticked whole-property
+  entry, and the pre-tick only for unit entries; `src/app/dashboard/kb/actions.unit.test.ts`
+  covers `createKbDraftAction` (saves, notifies and stays on the page; errors like
+  `createKbAction`, without notifying).
 - `apps/web/src/app/dashboard/properties/[propertyId]/page.unit.test.ts`: the warning only for an
   unticked mixed whole-property entry.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,
