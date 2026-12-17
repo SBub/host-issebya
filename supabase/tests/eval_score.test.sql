@@ -3,7 +3,7 @@
 -- (reply, judge, judge version) under a repeated insert, only for an assistant reply of the same
 -- tenant, and llm_call takes the eval_judge purpose.
 begin;
-select plan(23);
+select plan(25);
 select tests.seed_two_tenants();
 
 insert into public.eval_score (
@@ -20,6 +20,16 @@ select has_table('public', 'eval_score', 'table eval_score exists');
 select policies_are(
   'public', 'eval_score', array['eval_score_select_member'],
   'eval_score has the member select policy only'
+);
+select has_index(
+  'public', 'eval_score', 'eval_score_judge_judge_version_idx',
+  'eval_score has the index for the per-judge check of the current judge versions'
+);
+select matches(
+  (select indexdef from pg_catalog.pg_indexes
+    where schemaname = 'public' and indexname = 'eval_score_judge_judge_version_idx'),
+  '\(judge, judge_version\)',
+  'the index is on (judge, judge_version)'
 );
 
 -- Reads --------------------------------------------------------------------------------------

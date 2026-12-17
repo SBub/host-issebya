@@ -4,7 +4,7 @@
 -- off by any path, a plain update included, deletes the tenant's candidates through the
 -- tenant_eval_consent_off trigger (issue #126).
 begin;
-select plan(18);
+select plan(20);
 select tests.seed_two_tenants();
 
 -- Index ----------------------------------------------------------------------------------------
@@ -17,6 +17,18 @@ select matches(
     where schemaname = 'public' and indexname = 'llm_call_eval_judge_started_at_idx'),
   '\(started_at\) WHERE \(purpose = ''eval_judge''',
   'the index is on started_at, partial on purpose eval_judge'
+);
+
+-- Lock -----------------------------------------------------------------------------------------
+select ok(
+  pg_catalog.pg_get_functiondef('public.set_eval_consent(uuid, boolean)'::regprocedure)
+    ilike '%for no key update%',
+  'set_eval_consent locks the tenant row FOR NO KEY UPDATE'
+);
+select ok(
+  pg_catalog.pg_get_functiondef('public.set_eval_consent(uuid, boolean)'::regprocedure)
+    not ilike '%for update;%',
+  'set_eval_consent does not lock the tenant row FOR UPDATE'
 );
 
 -- One candidate per tenant -----------------------------------------------------------------------

@@ -6,6 +6,7 @@
 [`specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md`](../../../specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md)
 [`specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md`](../../../specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md)
 [`specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md`](../../../specs/issue-126-adw-55c6425d-sdlc_planner-fix-online-eval-consent-follow-ups.md)
+[`specs/issue-146-adw-e0dc9bdb-sdlc_planner-online-eval-follow-ups.md`](../../../specs/issue-146-adw-e0dc9bdb-sdlc_planner-online-eval-follow-ups.md)
 
 ## Overview
 
@@ -40,11 +41,14 @@ model (`judgeVersion(prompt, model)` in `src/judges/version.ts`, `currentJudgeVe
 version. A new version scores the same replies again (UNIQUE `message_id, judge, judge_version`),
 and the report counts only the current versions, those of the configured model.
 
-A version change (a prompt edit, a judge model change; every version changed with #106) makes the
-next sampler run re-judge every reply of the last 48 hours that is in the sample, within the
-tenant and USD caps, once. The sampler then logs `[online-evals] no eval_score for the current
-judge versions (<judge>=<version>, ...): this run re-judges the last 48 hours of replies, within
-the caps`.
+The sampler checks each judge separately (`judgesWithoutScores` in `src/online-evals/eval-db.ts`).
+A judge with no `eval_score` at its current version (a prompt edit, a judge model change) makes the
+next sampler run re-judge the replies of the last 48 hours that are in the sample, for that judge
+only, within the tenant and USD caps, once. A judge whose version did not change is not re-run. The
+sampler then logs, naming only the changed judges:
+`[online-evals] no eval_score for the current judge versions (<judge>=<version>, ...): this run re-judges the last 48 hours of replies for these judges, within the caps`.
+The check uses the index `eval_score_judge_judge_version_idx` (`eval_score (judge, judge_version)`),
+so it stays cheap as `eval_score` grows.
 
 Event id: `eval-<message_id>-<judge>-<judge_version>`, so a resent event is deduplicated. The
 scorer runs at most 2 judge runs per tenant at a time.
@@ -66,6 +70,10 @@ A reached cap never fails the run. It logs a warning with ids and counts only:
 - `[online-evals] daily USD cap (1) reached, spent <usd>` (sampler)
 - `[online-evals] daily USD cap reached (<spent> of <cap>), not scoring <message_id>` (scorer,
   which checks again before each call)
+
+The sampler's re-judge note and its two cap warnings (tenant daily cap, daily USD cap) are written
+inside memoized Inngest steps (`has-current-scores` and `plan`), so each prints once per run, not
+once per step replay. The scorer's warning is per message.
 
 ## Data flow and isolation
 
@@ -110,7 +118,11 @@ deletes all the tenant's `eval_candidate` rows in one transaction. Turning conse
 `set_eval_consent` or a plain `update public.tenant set eval_consent = false`, deletes them through
 the `tenant_eval_consent_off` trigger. The answer trigger reads the consent with `FOR SHARE`, so a
 host answer that races a revoke serializes with it on the tenant row: no candidate survives a
-committed revoke.
+committed revoke. `public.set_eval_consent` locks the tenant row `FOR NO KEY UPDATE`. That still
+conflicts with the answer trigger's `FOR SHARE`, so a host answer and a revoke serialize, but it
+does not conflict with the `FOR KEY SHARE` lock that foreign key checks take, so inserts that
+reference the tenant (messages, `llm_call`, other tenant rows) are not blocked while consent
+changes.
 
 When a host answers an escalated question on a tenant that has consented, a trigger stores one
 `eval_candidate` per question (UNIQUE `unanswered_question_id`). The question, the guest message
