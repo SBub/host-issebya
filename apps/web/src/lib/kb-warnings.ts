@@ -10,19 +10,19 @@
 //   offers to split into one entry per unit.
 // - mixedUnitCodesWarning: the property page's warning for a whole-property entry naming a unit
 //   with codes.
-// - unitDraftBody: the text one split draft starts with, never a guess (issue #175). Lines split
-//   on newlines. A line naming exactly one unit goes into that unit's draft; a line naming two or
-//   more units is split into sentences, and each sentence naming exactly one unit goes into that
-//   unit's draft. A line naming no unit goes into a draft only when it directly follows, in the same
-//   paragraph, a line kept for that unit and does not look like codes; a code-like line naming no
-//   unit is never copied, and a blank or dropped line ends the run. Empty when nothing kept names
-//   this unit, so a draft never starts with another unit's code.
+// - unitDraftBody: the text one split draft starts with, never a guess (issues #175, #180). Lines
+//   split on newlines; a line containing two or more full unit names is split into sentences. A
+//   code-like line or sentence (looksLikeCodes) is never copied into any draft: the host adds each
+//   code to its unit's entry. A non-code line or sentence goes into a draft only when it contains
+//   that unit's full name and no other unit's full name; a distinctive word alone never counts.
+//   Empty when nothing is copied for this unit.
 // - droppedLines: every line or sentence the split copies into no draft, listed for the host under
-//   DROPPED_LINES_NOTICE and DROPPED_LINES_LIST_LABEL so shared lines stay in the original entry.
+//   DROPPED_LINES_NOTICE so shared lines stay in the original entry.
 // - otherUnitsWarning: a unit entry whose body names another unit, shown live in the form and on
 //   the property page.
-// - DELETE_ORIGINAL_NOTICE: shown once every split draft has saved, so the original whole-property
-//   entry does not keep every code.
+// - DELETE_ORIGINAL_NOTICE: shown once at least one split draft is saved and no unsaved draft is
+//   left (a discarded draft does not count), so the original whole-property entry does not keep
+//   every code.
 // - wholePropertyCodesWarning: the inbox FAQ answer that looks like codes, set to the whole
 //   property and not ticked, is shown to guests of every unit.
 // The name helpers (normalize, isWordChar, nameWords) live in packages/unit-names, shared with the
@@ -40,10 +40,7 @@ export const DELETE_ORIGINAL_NOTICE =
   "Delete the original whole-property entry so its codes are not kept twice.";
 
 export const DROPPED_LINES_NOTICE =
-  "Some lines with codes did not name a unit and were not copied. Add them to the right unit's entry.";
-
-export const DROPPED_LINES_LIST_LABEL =
-  "Not copied into any unit entry. Keep shared lines in the original whole-property entry, unticked:";
+  "These lines were not copied. Codes are never copied automatically: add each code to its unit's entry yourself. Keep shared lines in the original whole-property entry, unticked:";
 
 export function wholePropertyCodesWarning(unitName: string): string {
   return `This answer is shown to guests of every unit. Keep it on ${unitName} if the code is only for that unit.`;
@@ -154,45 +151,45 @@ interface AssignedLine<T> {
   parts: LinePart<T>[];
 }
 
-// Gives every line, or every sentence of a line naming two or more units, its owner unit or null.
+// The units whose full normalized name the text contains as whole words; no distinctive words.
+function fullNameUnits<T extends { id: string; name: string }>(text: string, units: T[]): T[] {
+  const normalized = normalize(text);
+  return units.filter((unit) => {
+    const name = normalize(unit.name).trim();
+    return name.length > 0 && hasWholeWord(normalized, name);
+  });
+}
+
+// A part's owner: the single unit whose full name it contains, and never for code-like text.
+function ownerOf<T extends { id: string; name: string }>(text: string, units: T[]): T | null {
+  if (looksLikeCodes(text, units)) {
+    return null;
+  }
+  const named = fullNameUnits(text, units);
+  return named.length === 1 ? (named[0] ?? null) : null;
+}
+
+// Gives every line, or every sentence of a line containing two or more full unit names, its owner
+// unit or null.
 function assignParts<T extends { id: string; name: string }>(
   body: string,
   units: T[],
 ): AssignedLine<T>[] {
-  const lines: AssignedLine<T>[] = [];
-  let previous: T | null = null;
-  for (const line of body.split(/\r?\n/)) {
+  return body.split(/\r?\n/).map((line) => {
     if (line.trim() === "") {
-      lines.push({ blank: true, parts: [] });
-      previous = null;
-      continue;
+      return { blank: true, parts: [] };
     }
-    const named = namedUnits(line, units);
-    if (named.length === 1) {
-      const owner = named[0] ?? null;
-      lines.push({ blank: false, parts: [{ owner, text: line }] });
-      previous = owner;
-    } else if (named.length >= 2) {
-      const parts = line
-        .trim()
-        .split(/(?<=[.!?;])\s+/u)
-        .map((sentence) => {
-          const inSentence = namedUnits(sentence, units);
-          return {
-            owner: inSentence.length === 1 ? (inSentence[0] ?? null) : null,
-            text: sentence,
-          };
-        });
-      lines.push({ blank: false, parts });
-      previous = null;
-    } else if (previous !== null && !looksLikeCodes(line, units)) {
-      lines.push({ blank: false, parts: [{ owner: previous, text: line }] });
-    } else {
-      lines.push({ blank: false, parts: [{ owner: null, text: line }] });
-      previous = null;
+    if (fullNameUnits(line, units).length >= 2) {
+      return {
+        blank: false,
+        parts: line
+          .trim()
+          .split(/(?<=[.!?;])\s+/u)
+          .map((sentence) => ({ owner: ownerOf(sentence, units), text: sentence })),
+      };
     }
-  }
-  return lines;
+    return { blank: false, parts: [{ owner: ownerOf(line, units), text: line }] };
+  });
 }
 
 export function unitDraftBody<T extends { id: string; name: string }>(
@@ -201,7 +198,7 @@ export function unitDraftBody<T extends { id: string; name: string }>(
   units: T[],
 ): string {
   const kept: string[] = [];
-  let namesUnit = false;
+  let ownsAny = false;
   for (const line of assignParts(body, units)) {
     if (line.blank) {
       kept.push("");
@@ -212,11 +209,9 @@ export function unitDraftBody<T extends { id: string; name: string }>(
       continue;
     }
     kept.push(owned.join(" "));
-    if (owned.some((text) => namedUnits(text, units).some((named) => named.id === unit.id))) {
-      namesUnit = true;
-    }
+    ownsAny = true;
   }
-  if (!namesUnit) {
+  if (!ownsAny) {
     return "";
   }
   return kept

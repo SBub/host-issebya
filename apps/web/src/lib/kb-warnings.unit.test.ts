@@ -168,17 +168,25 @@ describe("unitDraftBody", () => {
   const [A, B] = UNITS as [(typeof UNITS)[number], (typeof UNITS)[number]];
   const TWO = UNITS.slice(0, 2);
 
-  it("keeps only the unit's sentences of a line naming both units", () => {
+  it("copies no code sentence of a line naming both units", () => {
     const body = "Apartment 1A: code 5813. Apartment 1B: code 6047.";
-    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A: code 5813.");
-    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B: code 6047.");
+    expect(unitDraftBody(body, A, TWO)).toBe("");
+    expect(unitDraftBody(body, B, TWO)).toBe("");
+    expect(droppedLines(body, TWO)).toEqual([
+      "Apartment 1A: code 5813.",
+      "Apartment 1B: code 6047.",
+    ]);
   });
 
-  it("drops lines naming no unit and other units' lines", () => {
+  it("copies no code line, even one naming a single unit", () => {
     const body = "Wifi password: sunflower\nApartment 1A key box 5813\nApartment 1B key box 6047";
-    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A key box 5813");
-    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B key box 6047");
-    expect(droppedLines(body, TWO)).toEqual(["Wifi password: sunflower"]);
+    expect(unitDraftBody(body, A, TWO)).toBe("");
+    expect(unitDraftBody(body, B, TWO)).toBe("");
+    expect(droppedLines(body, TWO)).toEqual([
+      "Wifi password: sunflower",
+      "Apartment 1A key box 5813",
+      "Apartment 1B key box 6047",
+    ]);
   });
 
   it("never copies a code line that names no unit, even under a unit heading", () => {
@@ -194,6 +202,54 @@ describe("unitDraftBody", () => {
     expect(unitDraftBody(body, B, TWO)).toBe("");
     expect(droppedLines(body, TWO)).toEqual(["Apartment 1A and Apartment 1B share code 6047"]);
   });
+
+  it("copies a non-code line naming one unit's full name into that unit's draft", () => {
+    const body = "Apartment 1A faces the garden.\nApartment 1B faces the street.";
+    expect(unitDraftBody(body, A, TWO)).toBe("Apartment 1A faces the garden.");
+    expect(unitDraftBody(body, B, TWO)).toBe("Apartment 1B faces the street.");
+    expect(droppedLines(body, TWO)).toEqual([]);
+  });
+});
+
+describe("unitDraftBody and droppedLines, codes never prefilled (issue #180)", () => {
+  const SV = { id: "unit-sv", name: "Sea View Apartment" };
+  const GA = { id: "unit-ga", name: "Garden Apartment" };
+  const SG = [SV, GA];
+
+  function expectNoCodes(body: string): void {
+    for (const unit of SG) {
+      for (const code of ["1234", "6047", "5555"]) {
+        expect(unitDraftBody(body, unit, SG)).not.toContain(code);
+      }
+    }
+  }
+
+  it("does not put a code line into the draft of a unit named by one word", () => {
+    const body =
+      "Sea View Apartment:\nKey box 1234 is behind the garden wall.\nGarden Apartment:\nKey box 6047.";
+    expect(unitDraftBody(body, SV, SG)).toBe("Sea View Apartment:");
+    expect(unitDraftBody(body, GA, SG)).toBe("Garden Apartment:");
+    expectNoCodes(body);
+    expect(droppedLines(body, SG)).toEqual([
+      "Key box 1234 is behind the garden wall.",
+      "Key box 6047.",
+    ]);
+  });
+
+  it("copies no code line naming a unit's full name", () => {
+    const body = "Garden Apartment key box: 6047, on the path to the sea.";
+    expect(unitDraftBody(body, SV, SG)).toBe("");
+    expect(unitDraftBody(body, GA, SG)).toBe("");
+    expectNoCodes(body);
+    expect(droppedLines(body, SG)).toEqual([body]);
+  });
+
+  it("counts only full unit names, not a distinctive word", () => {
+    const body = "Garden Apartment has a terrace, on the path to the sea.";
+    expect(unitDraftBody(body, GA, SG)).toBe(body);
+    expect(unitDraftBody(body, SV, SG)).toBe("");
+    expect(droppedLines(body, SG)).toEqual([]);
+  });
 });
 
 describe("unitDraftBody and droppedLines, no guessing (issue #175)", () => {
@@ -205,15 +261,21 @@ describe("unitDraftBody and droppedLines, no guessing (issue #175)", () => {
     for (const unit of GS) {
       expect(unitDraftBody(body, unit, GS)).not.toContain("6047");
       expect(unitDraftBody(body, unit, GS)).not.toContain("1234");
+      expect(unitDraftBody(body, unit, GS)).not.toContain("5555");
     }
   }
 
-  it("does not copy a code on the line under a unit line into any draft", () => {
+  it("copies no code line, neither the unit line nor the line under it", () => {
     const body = "Garden key box:\n6047\n\nSea View key box:\n1234";
-    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden key box:");
-    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View key box:");
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("");
+    expect(unitDraftBody(body, SEA, GS)).toBe("");
     expectNoCodes(body);
-    expect(droppedLines(body, GS)).toEqual(["6047", "1234"]);
+    expect(droppedLines(body, GS)).toEqual([
+      "Garden key box:",
+      "6047",
+      "Sea View key box:",
+      "1234",
+    ]);
   });
 
   it("does not copy a code after a heading and a blank line", () => {
@@ -224,45 +286,44 @@ describe("unitDraftBody and droppedLines, no guessing (issue #175)", () => {
     expect(droppedLines(body, GS)).toEqual(["Key box: 6047", "Key box: 1234"]);
   });
 
-  it("does not copy a bare code line under a unit code line", () => {
+  it("does not copy a unit code line nor the bare code line under it", () => {
     const body = "Garden code\n6047\nSea View code\n1234";
-    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden code");
-    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View code");
-    expect(droppedLines(body, GS)).toEqual(["6047", "1234"]);
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("");
+    expect(unitDraftBody(body, SEA, GS)).toBe("");
+    expectNoCodes(body);
+    expect(droppedLines(body, GS)).toEqual(["Garden code", "6047", "Sea View code", "1234"]);
   });
 
-  it("lists a line naming two units as dropped", () => {
-    const body =
-      "Sea View and Garden share the gate code 5555.\nGarden code 6047\nSea View code 1234";
-    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden code 6047");
-    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View code 1234");
-    expect(droppedLines(body, GS)).toEqual(["Sea View and Garden share the gate code 5555."]);
-  });
-
-  it("keeps a non-code line directly continuing a unit line", () => {
+  it("does not copy a non-code line continuing a unit line", () => {
     const body = "Garden key box 6047\nLeft of the front door\n\nSea View key box 1234";
-    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden key box 6047\nLeft of the front door");
-    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View key box 1234");
-    expect(droppedLines(body, GS)).toEqual([]);
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("");
+    expect(unitDraftBody(body, SEA, GS)).toBe("");
+    expectNoCodes(body);
+    expect(droppedLines(body, GS)).toEqual([
+      "Garden key box 6047",
+      "Left of the front door",
+      "Sea View key box 1234",
+    ]);
   });
 
-  it("drops a non-code line after a dropped code line", () => {
-    const body = "Garden key box:\n6047\nLeft of the door\nSea View key box 1234";
-    expect(unitDraftBody(body, GARDEN, GS)).toBe("Garden key box:");
-    expect(unitDraftBody(body, SEA, GS)).toBe("Sea View key box 1234");
-    expect(droppedLines(body, GS)).toEqual(["6047", "Left of the door"]);
+  it("lists a sentence naming two units as dropped", () => {
+    const body = "Sea View and Garden share the gate code 5555.";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("");
+    expect(unitDraftBody(body, SEA, GS)).toBe("");
+    expectNoCodes(body);
+    expect(droppedLines(body, GS)).toEqual([body]);
   });
 
-  it("drops a leading line naming no unit instead of sharing it", () => {
-    const body = "Wifi password: sunflower\nGarden code 6047\nSea View code 1234";
-    expect(unitDraftBody(body, GARDEN, GS)).not.toContain("sunflower");
-    expect(unitDraftBody(body, SEA, GS)).not.toContain("sunflower");
-    expect(droppedLines(body, GS)).toEqual(["Wifi password: sunflower"]);
+  it("lists a line naming no unit as dropped", () => {
+    const body = "Checkout is at 11:00.";
+    expect(unitDraftBody(body, GARDEN, GS)).toBe("");
+    expect(unitDraftBody(body, SEA, GS)).toBe("");
+    expect(droppedLines(body, GS)).toEqual([body]);
   });
 
   it("tells the host about the lines not copied", () => {
     expect(DROPPED_LINES_NOTICE).toBe(
-      "Some lines with codes did not name a unit and were not copied. Add them to the right unit's entry.",
+      "These lines were not copied. Codes are never copied automatically: add each code to its unit's entry yourself. Keep shared lines in the original whole-property entry, unticked:",
     );
   });
 });
