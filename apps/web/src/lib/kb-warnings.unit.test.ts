@@ -32,9 +32,27 @@ describe("mixedUnitCodesWarning", () => {
     ).toBeNull();
   });
 
-  it("stays quiet for one unit with a code", () => {
+  it("warns about a whole-property entry that names one unit next to a code", () => {
+    for (const body of ["Apartment 1B\nKey box: 6047", "Apartment 1A: code 5813."]) {
+      expect(mixedUnitCodesWarning({ body, appliesTo: "", units: UNITS })).toBe(
+        MIXED_UNIT_CODES_WARNING,
+      );
+    }
+  });
+
+  it("stays quiet for one unit without code-like text", () => {
     expect(
-      mixedUnitCodesWarning({ body: "Apartment 1A: code 5813.", appliesTo: "", units: UNITS }),
+      mixedUnitCodesWarning({ body: "1A faces the garden.", appliesTo: "", units: UNITS }),
+    ).toBeNull();
+  });
+
+  it("stays quiet when the property has one unit", () => {
+    expect(
+      mixedUnitCodesWarning({
+        body: "Apartment 1A: code 5813.",
+        appliesTo: "",
+        units: [{ id: "unit-1a", name: "Apartment 1A" }],
+      }),
     ).toBeNull();
   });
 

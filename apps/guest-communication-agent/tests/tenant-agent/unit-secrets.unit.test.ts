@@ -217,7 +217,12 @@ describe("findOtherUnitSecrets", () => {
   });
 
   it("takes letters-only passwords after is and after Wi-Fi:", () => {
-    for (const body of ["The Wi-Fi password is sunflower", "Wi-Fi: sunflower"]) {
+    for (const body of [
+      "The Wi-Fi password is sunflower",
+      "Wi-Fi: sunflower",
+      "Wi-Fi : sunflower",
+      "wifi :sunflower",
+    ]) {
       const entry: SecretEntry = { id: "kb-wifi-2a", propertyId: PROPERTY, unitId: UNIT_2A, body };
       expect(findOtherUnitSecrets("It is Sunflower.", sourcesFor([entry]))).toEqual({
         unitIds: [UNIT_2A],
@@ -230,6 +235,96 @@ describe("findOtherUnitSecrets", () => {
     );
     expect(values).not.toContain("network");
     expect(values).toContain("fig-garden-2a92");
+  });
+
+  it("pairs each code with its own unit when an unlabeled code starts the line", () => {
+    const entry: SecretEntry = {
+      id: "kb-front-door-first",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Codes: front door 2580, 1A 5813, 1B 6047, 2A 7239.",
+    };
+    const codes: Record<string, string> = {
+      [UNIT_1A]: "5813",
+      [UNIT_1B]: "6047",
+      [UNIT_2A]: "7239",
+    };
+    for (const own of [UNIT_1A, UNIT_1B, UNIT_2A]) {
+      for (const [unitId, code] of Object.entries(codes)) {
+        expect(findOtherUnitSecrets(code, sourcesFor([entry], own))).toEqual(
+          unitId === own ? null : { unitIds: [unitId], entryIds: [entry.id] },
+        );
+      }
+      expect(findOtherUnitSecrets("2580", sourcesFor([entry], own))).not.toBeNull();
+    }
+  });
+
+  it("pairs backward after for and forward after a colon on the same line", () => {
+    const entry: SecretEntry = {
+      id: "kb-mixed-directions",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "5813 for 1A, then 1B: 6047 and 2A: 7239",
+    };
+    const codes: Record<string, string> = {
+      [UNIT_1A]: "5813",
+      [UNIT_1B]: "6047",
+      [UNIT_2A]: "7239",
+    };
+    for (const own of [UNIT_1A, UNIT_1B, UNIT_2A]) {
+      for (const [unitId, code] of Object.entries(codes)) {
+        expect(findOtherUnitSecrets(code, sourcesFor([entry], own))).toEqual(
+          unitId === own ? null : { unitIds: [unitId], entryIds: [entry.id] },
+        );
+      }
+    }
+  });
+
+  it("does not make ordinary words after a code keyword secrets", () => {
+    expect(extractSecretValues("Codes: front door 2580", new Set())).toEqual(["2580"]);
+    expect(extractSecretValues("Key box codes below.", new Set())).toEqual([]);
+    expect(extractSecretValues("The code is changed weekly.", new Set())).toEqual([]);
+    expect(extractSecretValues("Wi-Fi password: same as above", new Set())).toEqual([]);
+    expect(extractSecretValues("Door code A7B9", new Set())).toEqual(["a7b9"]);
+    for (const unitId of [UNIT_1B, null]) {
+      const entry: SecretEntry = {
+        id: "kb-below",
+        propertyId: PROPERTY,
+        unitId,
+        body: "Key box codes below.\n1A 5813",
+      };
+      expect(findOtherUnitSecrets("See below.", sourcesFor([entry], UNIT_1B))).toBeNull();
+    }
+  });
+
+  it("takes the unit header for every line of its block", () => {
+    const entry: SecretEntry = {
+      id: "kb-blocks",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Apartment 1A\nKey box: 5813\nWi-Fi: Sea1234\nApartment 1B\nKey box: 6047\nWi-Fi: Olive5678",
+    };
+    expect(findOtherUnitSecrets("Sea1234", sourcesFor([entry]))).toBeNull();
+    expect(findOtherUnitSecrets("5813", sourcesFor([entry]))).toBeNull();
+    expect(findOtherUnitSecrets("Olive5678", sourcesFor([entry]))).toEqual({
+      unitIds: [UNIT_1B],
+      entryIds: [entry.id],
+    });
+    expect(findOtherUnitSecrets("Sea1234", sourcesFor([entry], UNIT_1B))).toEqual({
+      unitIds: [UNIT_1A],
+      entryIds: [entry.id],
+    });
+
+    const blank: SecretEntry = {
+      id: "kb-blank-line",
+      propertyId: PROPERTY,
+      unitId: null,
+      body: "Apartment 1A\nKey box: 5813\n\nSafe code: 9911\nApartment 1B: 6047",
+    };
+    expect(findOtherUnitSecrets("9911", sourcesFor([blank]))).toEqual({
+      unitIds: [UNIT_1B],
+      entryIds: [blank.id],
+    });
   });
 
   it("returns null when the tenant has no secret entries", () => {
@@ -247,10 +342,8 @@ describe("extractSecretValues", () => {
     ).toEqual(["8642"]);
   });
 
-  it("takes a letters-only value after a keyword, diacritics stripped", () => {
-    expect(extractSecretValues("Código: girassol. Senha praia", new Set())).toEqual([
-      "girassol",
-      "praia",
-    ]);
+  it("takes a letters-only value only after a password keyword, diacritics stripped", () => {
+    expect(extractSecretValues("Código: girassol. Senha praia", new Set())).toEqual(["praia"]);
+    expect(extractSecretValues("Senha é girassol", new Set())).toEqual(["girassol"]);
   });
 });

@@ -23,13 +23,15 @@ export function KbForm({
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const view = formView(state, initial, initialUpdatedAt);
+  // The edit page always passes initialUpdatedAt, so this is a new entry not yet submitted.
+  const prefillSecret = initialUpdatedAt === undefined && state.values === undefined;
 
   return (
     <form key={view.key} action={formAction}>
       {view.updatedAt !== undefined ? (
         <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
       ) : null}
-      <KbFields values={view.values} units={units} />
+      <KbFields values={view.values} units={units} prefillSecret={prefillSecret} />
       <button type="submit" disabled={pending}>
         {submitLabel}
       </button>
@@ -39,15 +41,25 @@ export function KbForm({
 }
 
 // The text inputs stay uncontrolled; body and applies_to are mirrored only for the live warning.
-// The secret checkbox is controlled: it is ticked while the body looks like it holds codes, until
-// the host clicks it, and then their choice wins. This sits inside the keyed form, so a remount
-// with newer values resets the mirror and the choice too.
-function KbFields({ values, units }: { values: RawValues; units: { id: string; name: string }[] }) {
+// The secret checkbox is controlled: it shows the stored or submitted value; only on a new entry
+// not yet submitted (prefillSecret) is it also ticked while the body looks like it holds codes.
+// Once the host clicks it, their choice wins. This sits inside the keyed form, so a remount with
+// newer values resets the mirror and the choice too.
+function KbFields({
+  values,
+  units,
+  prefillSecret,
+}: {
+  values: RawValues;
+  units: { id: string; name: string }[];
+  prefillSecret: boolean;
+}) {
   const [body, setBody] = useState(values.body ?? "");
   const [appliesTo, setAppliesTo] = useState(values.applies_to ?? "");
   const [secretChoice, setSecretChoice] = useState<boolean | null>(null);
   const warning = mixedUnitCodesWarning({ body, appliesTo, units });
-  const secret = secretChoice ?? (values.secret === "on" || looksLikeCodes(body, units));
+  const secret =
+    secretChoice ?? (values.secret === "on" || (prefillSecret && looksLikeCodes(body, units)));
 
   return (
     <>

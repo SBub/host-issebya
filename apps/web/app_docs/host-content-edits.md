@@ -5,6 +5,7 @@
 - specs/issue-26-adw-fdfdfa55-sdlc_planner-host-edits-property-units-kb.md
 - specs/issue-29-adw-4a5aab06-sdlc_planner-fix-reload-after-save-conflict.md
 - specs/issue-136-adw-2c65dd22-sdlc_planner-other-unit-secret-attribution.md
+- specs/issue-143-adw-64b8880e-sdlc_planner-fix-other-unit-secret-check.md
 
 ## Overview
 
@@ -46,7 +47,8 @@ real guard; the UI only hides what RLS would refuse.
   the assistant never sends them to other units.") when all of these hold, otherwise null:
   - "Applies to" is the whole property (`appliesTo === ""`) and the property has at least two
     units;
-  - the body mentions at least two different units: a unit's full name, or a word of its name
+  - the body mentions at least one unit (issue #143: one is enough, the entry still reaches every
+    unit's guests): a unit's full name, or a word of its name
     (2+ characters) that is in no other unit name of the property, case-insensitive, diacritics
     stripped, whole words only (the agent's matching in `unit-secrets.ts`);
   - the body looks like it holds codes, the exported `looksLikeCodes(body, units)`: a word with a
@@ -57,12 +59,16 @@ real guard; the UI only hides what RLS would refuse.
   as `<p role="status">` under "Applies to". It shows on the new entry page while typing and on the
   entry page of a saved mixed entry. Live, not only after save, because the create action
   redirects to the property page, where a save-time warning would never be seen.
-- Pre-tick (issue #136): the checkbox is controlled in `KbFields`. `secretChoice` starts `null` and
-  the box shows `secretChoice ?? (values.secret === "on" || looksLikeCodes(body, units))`, derived
-  during render, no effect. It ticks while the body looks like codes, until the host clicks it;
-  then their choice wins and typing never unticks it. The keyed remount resets it. It also applies
-  to an existing entry saved unticked (the column cannot tell "never chose" from "chose no"). A
-  price such as `€120` also pre-ticks, the safe direction.
+- Pre-tick (issues #136, #143): the checkbox is controlled in `KbFields`. `secretChoice` starts
+  `null` and the box shows
+  `secretChoice ?? (values.secret === "on" || (prefillSecret && looksLikeCodes(body, units)))`,
+  derived during render, no effect. `KbForm` sets `prefillSecret` only for a new entry not yet
+  submitted (`initialUpdatedAt === undefined && state.values === undefined`; the edit page always
+  passes `initialUpdatedAt`). So a new entry ticks while the body looks like codes, until the host
+  clicks it; then their choice wins and typing never unticks it. On the edit page, and after any
+  submit (saved, error, conflict), the box shows the stored or submitted value, so an entry saved
+  unticked stays unticked. The keyed remount resets the choice. A price such as `€120` also
+  pre-ticks a new entry, the safe direction.
 - Property page (issue #136): `apps/web/src/app/dashboard/properties/[propertyId]/page.tsx`
   (`existingEntryWarning`) renders the warning as `<p role="status">` inside the entry's `<li>` for
   an entry with `secret = false` that trips `mixedUnitCodesWarning`. Ticked and unit-scoped entries
@@ -109,12 +115,13 @@ None. The time zone defaults to the browser's zone on create.
 
 - pgTAP: `supabase/tests/host_b_isolation.test.sql`, `unit_name_unique.test.sql`, `optimistic_update.test.sql`, `get_public_unit.test.sql`.
 - Vitest unit tests next to each lib, action and page (`*.unit.test.ts`).
-- `apps/web/src/lib/kb-warnings.unit.test.ts`: the mixed entry warning rule, its tick sentence and
-  `looksLikeCodes`.
+- `apps/web/src/lib/kb-warnings.unit.test.ts`: the mixed entry warning rule (one named unit next
+  to a code is enough, none for a single-unit property), its tick sentence and `looksLikeCodes`.
 - `apps/web/src/app/dashboard/kb-form.dom.test.tsx` (jsdom): the warning for a saved mixed
   whole-property entry, hidden after choosing one unit or typing plain text, the `secret` checkbox
-  checked from its initial value, pre-ticked for a code body, a manual untick respected, and
-  `secret=on` sent only when checked.
+  checked from its initial value, pre-ticked for a code body on a new entry, a manual untick
+  respected, a stored untick shown unticked on edit and kept after "Saved.", a new entry's
+  submitted untick kept after an error, and `secret=on` sent only when checked.
 - `apps/web/src/app/dashboard/properties/[propertyId]/page.unit.test.ts`: the warning only for an
   unticked mixed whole-property entry.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,
