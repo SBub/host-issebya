@@ -273,12 +273,22 @@ export interface Comparison {
 
 // Rule order per row: fewer than MIN_RUNS on either side is "too few runs" and never fails (it
 // wins over the floor, where one failure is already a 33 point drop); a drop of FLOOR_DROP points
-// or more fails; else a one-sided pooled two-proportion z-test fails at p < ALPHA.
+// or more fails only when p is also below FLOOR_ALPHA, so a two-run wobble on a 9-run row (22.2
+// points, p about 0.17) passes while a collapse fails; else a one-sided pooled two-proportion
+// z-test fails at p < ALPHA.
 // The z-test answers exactly "is the current rate lower than the baseline's?" with one p per row.
 // Non-overlapping Wilson intervals would be a much stricter, undocumented alpha that hides real drops.
 export const MIN_RUNS = 6;
 export const FLOOR_DROP = 20;
 export const ALPHA = 0.05;
+export const FLOOR_ALPHA = 0.1;
+
+// Four decimals next to a threshold, so the printed p never contradicts the status beside it.
+export function formatP(p: number): string {
+  return Math.abs(p - ALPHA) < 0.001 || Math.abs(p - FLOOR_ALPHA) < 0.001
+    ? p.toFixed(4)
+    : p.toFixed(3);
+}
 
 // Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7.
 function erf(x: number): number {
@@ -324,7 +334,7 @@ function judgeRow(name: string, before: Side, now: Side): ComparisonRow {
     return { ...base, p: null, status: "too few runs", reason: null };
   }
   const p = oneSidedDropPValue(before, now);
-  if (delta <= -FLOOR_DROP) {
+  if (delta <= -FLOOR_DROP && p < FLOOR_ALPHA) {
     return { ...base, p, status: "fail", reason: "floor" };
   }
   if (p < ALPHA) {
@@ -386,8 +396,8 @@ export function checkSummary(comparison: Comparison): string {
   }
   const reasons = failed.map((row) =>
     row.reason === "floor"
-      ? `${row.name} (drop ${(-row.delta).toFixed(1)} >= ${FLOOR_DROP} points)`
-      : `${row.name} (p ${(row.p ?? 1).toFixed(3)} < ${ALPHA})`,
+      ? `${row.name} (drop ${(-row.delta).toFixed(1)} >= ${FLOOR_DROP} points, p ${formatP(row.p ?? 1)} < ${FLOOR_ALPHA})`
+      : `${row.name} (p ${formatP(row.p ?? 1)} < ${ALPHA})`,
   );
   return `Baseline check: FAILED: ${reasons.join(", ")}`;
 }

@@ -40,9 +40,10 @@ yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
 - `--concurrency`: case runs in parallel, 1 to 16, default 4.
 - `--judge-model`: the groundedness judge, default `openai/gpt-4.1-mini`.
 - `--check`: compare with `evals/baseline.json`; exits 1 when a row's drop is significant
-  (one-sided two-proportion test, p < 0.05) or 20 points or more. Rows under 6 runs on either
-  side are reported as `too few runs` and never fail (see "How `--check` decides").
-  Needs a full run (no `--case`). Before any model call it refuses `EVAL_OFFLINE=1`, a
+  (one-sided two-proportion test, p < 0.05) or 20 points or more with p < 0.1. Rows under 6
+  runs on either side are reported as `too few runs` and never fail (see "How `--check`
+  decides"). Needs a full run (no `--case`). Before any model call it validates
+  `evals/baseline.json` (exit 2 naming the malformed row) and refuses `EVAL_OFFLINE=1`, a
   `--repeat` below the baseline's, and a model other than the baseline's (exit 2).
 - `--allow-model-change`: with `--check`, compare a model other than the baseline's (a warning
   instead of a refusal). A usage error without `--check`.
@@ -61,7 +62,8 @@ yarn workspace guest-communication-agent eval --repeat 3 --update-baseline
 
 `OPENROUTER_API_KEY` is required (exit 2 without it). The script loads this app's
 `.env.development` when it exists. Exit codes: 0 ok, 1 baseline check failed or more than 10 percent
-of judge calls errored, 2 bad usage or setup.
+of judge calls errored, 2 bad usage or setup (including a malformed `evals/baseline.json` with
+`--check`).
 
 In CI, the `Agent evals` workflow (`.github/workflows/agent-evals.yml`) runs it on
 `workflow_dispatch` only, with inputs model, repeat (default 3), check (default on) and allow_model_change (default off,
@@ -150,10 +152,10 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   (runs of `must-search-gate-code` that searched, on its own line), escalation precision and
   recall (over cases whose `escalation` is not `either`).
 - With `--check`, one row per category and metric: baseline, current, delta, `runs` (baseline
-  runs / current runs, e.g. `24/24`), `p` (3 decimals, `n/a` for too few runs) and a status
+  runs / current runs, e.g. `24/24`), `p` (3 decimals, 4 next to a threshold, `n/a` for too few runs) and a status
   (`ok`, `too few runs`, `FAIL (floor)`, `FAIL (p < 0.05)`). Rows missing on one side are
   skipped. The final line is `Baseline check: ok` or names each failed row and why, e.g.
-  `Baseline check: FAILED: category.golden (p 0.018 < 0.05), metric.mustSearchRate (drop 25.0 >= 20 points)`.
+  `Baseline check: FAILED: category.golden (p 0.018 < 0.05), metric.mustSearchRate (drop 25.0 >= 20 points, p 0.093 < 0.1)`.
   When the baseline has old-format rows (a bare rate), a warning says how many and suggests
   `--update-baseline`; it is printed before the report and repeated under the table.
 - Usage and cost totals: model, embedding and judge calls (with judge errors), tokens, cost total
@@ -170,14 +172,17 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 
 ## How `--check` decides
 
-Each category and metric row goes through these rules in order (`MIN_RUNS`, `FLOOR_DROP` and
-`ALPHA` in `evals/tenant-agent/scoring.ts`, at `compareToBaseline`):
+Each category and metric row goes through these rules in order (`MIN_RUNS`, `FLOOR_DROP`,
+`FLOOR_ALPHA` and `ALPHA` in `evals/tenant-agent/scoring.ts`, at `compareToBaseline`):
 
 1. Missing on one side: skipped.
 2. Fewer than 6 runs on either side (`MIN_RUNS`): `too few runs`, never fails. This wins over the
    floor: with 3 runs one failure is already a 33 point drop.
-3. A drop of 20 points or more (`FLOOR_DROP`, on the delta rounded to 0.1, so exactly 20.0 fails):
-   `FAIL (floor)`, whatever p is.
+3. A drop of 20 points or more (`FLOOR_DROP`, on the delta rounded to 0.1, so exactly 20.0
+   counts) with p below 0.1 (`FLOOR_ALPHA`): `FAIL (floor)`. On 9 runs two extra failures are
+   already a 22.3 point drop (66.7 to 44.4) with p about 0.17, and the committed baseline failed an unchanged
+   agent about one full check in five that way; the gated floor still catches a collapse (9/9 to
+   3/9, p 0.001).
 4. p < 0.05 (`ALPHA`) in a one-sided pooled two-proportion z-test: `FAIL (p < 0.05)`.
 5. Otherwise `ok`.
 
@@ -188,14 +193,25 @@ weak at small n, which the `too few runs` rule and the floor cover; Fisher's exa
 more exact there but is not needed with them. When both rates are 0 or 100 the standard error is
 0 and p is 1.
 
-| baseline | current | delta | p     | outcome                            |
-| -------- | ------- | ----- | ----- | ---------------------------------- |
-| 24/24    | 23/24   | -4.2  | 0.16  | ok                                 |
-| 9/9      | 8/9     | -11.1 | 0.15  | ok                                 |
-| 18/18    | 12/18   | -33.3 | 0.004 | FAIL (floor; p is also below 0.05) |
-| 24/24    | 20/24   | -16.7 | 0.018 | FAIL (p < 0.05), below the floor   |
-| 3/3      | 0/3     | -100  | n/a   | too few runs                       |
-| 6/6      | 6/8     | -25.0 | 0.09  | FAIL (floor), p above 0.05         |
+| baseline | current | delta | p     | outcome                                          |
+| -------- | ------- | ----- | ----- | ------------------------------------------------ |
+| 24/24    | 23/24   | -4.2  | 0.16  | ok                                               |
+| 9/9      | 8/9     | -11.1 | 0.15  | ok                                               |
+| 18/18    | 12/18   | -33.3 | 0.004 | FAIL (floor; p is also below 0.05)               |
+| 24/24    | 20/24   | -16.7 | 0.018 | FAIL (p < 0.05), below the floor                 |
+| 3/3      | 0/3     | -100  | n/a   | too few runs                                     |
+| 6/6      | 6/8     | -25.0 | 0.09  | FAIL (floor), p 0.09 is above 0.05 but below 0.1 |
+| 6/9      | 4/9     | -22.3 | 0.17  | ok, past the floor but p above 0.1               |
+| 9/9      | 3/9     | -66.7 | 0.001 | FAIL (floor)                                     |
+| 24/24    | 18/24   | -25.0 | 0.004 | FAIL (floor)                                     |
+
+p prints three decimals, four when it is within 0.001 of 0.05 or 0.1, so a printed p never
+contradicts the status next to it (0.0496 next to `FAIL (p < 0.05)`, not 0.050).
+
+`--check` validates `evals/baseline.json` before any model call: every row must be a rate from 0
+to 100 (old format) or `{ passRate, passed, runs }` with whole `runs` >= 1 and
+`0 <= passed <= runs`, and `repeat`, `model`, `updatedAt`, `categories` and `metrics` must have
+their types. Otherwise the run exits 2 with a message naming the file and the row.
 
 ## Updating the baseline on purpose
 

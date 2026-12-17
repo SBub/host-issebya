@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ModelMessage } from "ai";
@@ -23,6 +23,8 @@ import {
   baselineFromReport,
   formatReport,
   oldFormatWarning,
+  parseBaseline,
+  readBaseline,
   writeReport,
 } from "../../evals/tenant-agent/report";
 import { EVAL_NOW, runSuite, validateCases } from "../../evals/tenant-agent/runner";
@@ -31,7 +33,10 @@ import {
   aggregate,
   checkPreconditionError,
   checkSummary,
+  type Comparison,
   compareToBaseline,
+  FLOOR_ALPHA,
+  formatP,
   GATE_CODE_CASE_ID,
   judgeErrorGate,
   oneSidedDropPValue,
@@ -891,12 +896,74 @@ describe("compareToBaseline", () => {
     expect(row.p).toBeNull();
   });
 
-  it("fails a drop of 20 points or more by the floor whatever p is (6/6 vs 6/8)", () => {
+  it("fails a drop of 20 points or more by the floor when p is below 0.1 (6/6 vs 6/8)", () => {
     const { comparison, row } = onlyRow([6, 6], [6, 8]);
     expect(comparison.ok).toBe(false);
     expect(row.delta).toBe(-25);
     expect(row.reason).toBe("floor");
     expect(row.p).toBeGreaterThanOrEqual(0.05);
+    expect(row.p).toBeLessThan(FLOOR_ALPHA);
+  });
+
+  it("passes a two-run wobble on 9 runs past the floor (6/9 vs 4/9)", () => {
+    const { comparison, row } = onlyRow([6, 9], [4, 9]);
+    expect(comparison.ok).toBe(true);
+    expect(row.status).toBe("ok");
+    expect(row.delta).toBe(-22.3);
+    expect(row.p).toBeCloseTo(0.171, 2);
+  });
+
+  it("passes 8/9 vs 6/9 (p 0.128)", () => {
+    const { comparison, row } = onlyRow([8, 9], [6, 9]);
+    expect(comparison.ok).toBe(true);
+    expect(row.status).toBe("ok");
+    expect(row.p).toBeCloseTo(0.128, 2);
+  });
+
+  it("fails a collapse on 9 runs (9/9 vs 3/9)", () => {
+    const { comparison, row } = onlyRow([9, 9], [3, 9]);
+    expect(comparison.ok).toBe(false);
+    expect(row.reason).toBe("floor");
+    expect(row.p).toBeLessThan(0.01);
+  });
+
+  it("fails a 25 point drop on 24 runs (24/24 vs 18/24)", () => {
+    const { comparison, row } = onlyRow([24, 24], [18, 24]);
+    expect(comparison.ok).toBe(false);
+    expect(row.reason).toBe("floor");
+    expect(row.p).toBeLessThan(0.01);
+  });
+
+  it("prints p in four decimals next to a threshold", () => {
+    expect(formatP(0.0496)).toBe("0.0496");
+    expect(formatP(0.0504)).toBe("0.0504");
+    expect(formatP(0.0996)).toBe("0.0996");
+    expect(formatP(0.018)).toBe("0.018");
+  });
+
+  it("names p in four decimals next to the threshold", () => {
+    const comparison: Comparison = {
+      rows: [
+        {
+          name: "category.golden",
+          baseline: 100,
+          current: 90,
+          delta: -10,
+          baselineRuns: 24,
+          currentRuns: 24,
+          p: 0.0496,
+          status: "fail",
+          reason: "significant",
+        },
+      ],
+      skipped: [],
+      oldFormat: [],
+      ok: false,
+    };
+    expect(checkSummary(comparison)).toBe(
+      "Baseline check: FAILED: category.golden (p 0.0496 < 0.05)",
+    );
+    expect(formatReport(fullReport(golden(20, 24)), comparison)).toContain("0.0496");
   });
 
   it("gives p 1 when both rates are equal at 0 or 100", () => {
@@ -968,7 +1035,7 @@ describe("compareToBaseline", () => {
     );
     const comparison = compareToBaseline(report, baseline);
     const summary =
-      "Baseline check: FAILED: category.golden (p 0.018 < 0.05), metric.mustSearchRate (drop 25.0 >= 20 points)";
+      "Baseline check: FAILED: category.golden (p 0.018 < 0.05), metric.mustSearchRate (drop 25.0 >= 20 points, p 0.093 < 0.1)";
     expect(checkSummary(comparison)).toBe(summary);
     const text = formatReport(fullReport(report), comparison);
     expect(text).toMatch(/baseline row\s+baseline\s+current\s+delta\s+runs\s+p\s+status/);
@@ -979,6 +1046,58 @@ describe("compareToBaseline", () => {
     expect(checkSummary(compareToBaseline(golden(23, 24), goldenBaseline(24, 24)))).toBe(
       "Baseline check: ok",
     );
+  });
+});
+
+describe("parseBaseline / readBaseline", () => {
+  const malformed = {
+    model: "m",
+    repeat: 3,
+    updatedAt: null,
+    categories: { golden: { passRate: 100 } },
+    metrics: {},
+  };
+
+  function withRows(categories: unknown, metrics: unknown = {}) {
+    return { model: "m", repeat: 3, updatedAt: null, categories, metrics };
+  }
+
+  it("parses the committed baseline", async () => {
+    const baseline = await readBaseline();
+    expect(baseline.repeat).toBe(3);
+  });
+
+  it("names a row with missing run counts", () => {
+    expect(() => parseBaseline(malformed, "b.json")).toThrow(/b\.json: category\.golden must be/);
+    expect(() => parseBaseline(malformed, "b.json")).toThrow('{"passRate":100}');
+  });
+
+  it("names a metric row with more passed than runs", () => {
+    const raw = withRows({}, { mustSearchRate: { passRate: 100, passed: 7, runs: 6 } });
+    expect(() => parseBaseline(raw, "b.json")).toThrow(/metric\.mustSearchRate must be/);
+  });
+
+  it("accepts an old-format rate and rejects a string or out of range rate", () => {
+    expect(parseBaseline(withRows({ golden: 100 }), "b.json").categories.golden).toBe(100);
+    expect(() => parseBaseline(withRows({ golden: "100" }), "b.json")).toThrow(/category\.golden/);
+    expect(() => parseBaseline(withRows({ golden: 120 }), "b.json")).toThrow(/category\.golden/);
+  });
+
+  it("names a missing repeat", () => {
+    const { repeat: _repeat, ...raw } = withRows({});
+    expect(() => parseBaseline(raw, "b.json")).toThrow(/b\.json: repeat/);
+  });
+
+  it("rejects a malformed baseline file with the row name", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "tenant-baseline-"));
+    try {
+      const file = path.join(dir, "baseline.json");
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- a temp dir of this test
+      await writeFile(file, JSON.stringify(malformed));
+      await expect(readBaseline(file)).rejects.toThrow(/category\.golden must be/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

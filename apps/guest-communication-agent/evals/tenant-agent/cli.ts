@@ -20,10 +20,12 @@ import {
   ALPHA,
   checkPreconditionError,
   compareToBaseline,
+  FLOOR_ALPHA,
   FLOOR_DROP,
   judgeErrorGate,
   MIN_RUNS,
 } from "./scoring";
+import type { Baseline } from "./types";
 
 // yarn workspace guest-communication-agent eval [options]. Costs money: real model calls.
 
@@ -31,7 +33,16 @@ const USAGE =
   "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
   "[--judge-model <id>] [--check] [--allow-model-change] [--update-baseline]\n" +
   `--check fails a row whose drop is significant (one-sided two-proportion test, p < ${ALPHA}) ` +
-  `or ${FLOOR_DROP} points or more; rows under ${MIN_RUNS} runs are reported as too few runs`;
+  `or ${FLOOR_DROP} points or more with p < ${FLOOR_ALPHA}; rows under ${MIN_RUNS} runs are reported as too few runs`;
+
+async function readCheckedBaseline(): Promise<Baseline> {
+  try {
+    return await readBaseline();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+}
 
 // Exit 2: bad usage or setup. Exit 1: the baseline check failed or too many judge calls errored.
 function usageError(message: string): never {
@@ -95,7 +106,7 @@ async function main(): Promise<void> {
     console.error("OPENROUTER_API_KEY is not set");
     process.exit(2);
   }
-  const baseline = options.check ? await readBaseline() : null;
+  const baseline = options.check ? await readCheckedBaseline() : null;
   if (baseline) {
     const refused = checkPreconditionError(
       { offline, repeat, model, allowModelChange: options["allow-model-change"] },
