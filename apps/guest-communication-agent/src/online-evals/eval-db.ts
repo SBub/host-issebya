@@ -140,6 +140,8 @@ export interface EvalScoreStore {
   candidates(query: CandidateQuery): Promise<ReplyCandidate[]>;
   budgetToday(asOf?: Date): Promise<EvalBudget>;
   isScored(messageId: string, judge: JudgeName, version: string): Promise<boolean>;
+  // False when no eval_score row exists for any current judge version (a version change).
+  hasScoresFor(versions: JudgeVersions): Promise<boolean>;
   insertScore(row: EvalScoreRow): Promise<void>;
   recordJudgeCall(tenantId: string, record: LlmCallRecord): Promise<string>;
 }
@@ -188,6 +190,16 @@ export function createEvalScoreStore(
     return data !== null;
   }
 
+  async function hasScoresFor(versions: JudgeVersions): Promise<boolean> {
+    const { data, error } = await makeClient()
+      .from("eval_score")
+      .select("id")
+      .in("judge_version", Object.values(versions))
+      .limit(1);
+    failOn(error, "reading the eval scores of the current judge versions");
+    return (data ?? []).length > 0;
+  }
+
   // ON CONFLICT DO NOTHING on the UNIQUE (message_id, judge, judge_version): a repeat keeps the
   // first verdict.
   async function insertScore(row: EvalScoreRow): Promise<void> {
@@ -215,5 +227,5 @@ export function createEvalScoreStore(
     return id;
   }
 
-  return { candidates, budgetToday, isScored, insertScore, recordJudgeCall };
+  return { candidates, budgetToday, isScored, hasScoresFor, insertScore, recordJudgeCall };
 }

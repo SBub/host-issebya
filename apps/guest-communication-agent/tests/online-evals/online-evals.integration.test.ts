@@ -211,6 +211,8 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
     expect(saved.error).toBeNull();
     expect(saved.data).toEqual([{ verdict: "pass" }]);
     expect(await scoreStore.isScored(replyId, "groundedness", VERSIONS.groundedness)).toBe(true);
+    // Global across tenants, so only the "after a score" side is stable on a shared stack.
+    expect(await scoreStore.hasScoresFor(VERSIONS)).toBe(true);
 
     const after = await scoreStore.candidates(query);
     expect(after[0]?.missing_judges).toEqual(["escalation"]);
@@ -260,30 +262,37 @@ describe.skipIf(skipReason !== null)("online evals against the local stack", () 
       .select("id")
       .single();
     expect(question.error).toBeNull();
-    const inserted = await admin
-      .from("eval_candidate")
-      .insert({
-        tenant_id: fixture.tenantId,
-        unanswered_question_id: (question.data as { id: string }).id,
-        question: "Is there parking?",
-        guest_message: "And the parking?",
-        answer: "Yes, in front of the house.",
-      })
-      .select("id")
-      .single();
-    expect(inserted.error).toBeNull();
-    const candidateId = (inserted.data as { id: string }).id;
+    async function insertCandidate(): Promise<string> {
+      const inserted = await admin
+        .from("eval_candidate")
+        .insert({
+          tenant_id: fixture.tenantId,
+          unanswered_question_id: (question.data as { id: string }).id,
+          question: "Is there parking?",
+          guest_message: "And the parking?",
+          answer: "Yes, in front of the house.",
+        })
+        .select("id")
+        .single();
+      expect(inserted.error).toBeNull();
+      return (inserted.data as { id: string }).id;
+    }
+    const candidateId = await insertCandidate();
 
     const exported = await readExportCandidates(admin, { tenant: fixture.tenantId });
     expect(exported.map((row) => row.id)).toEqual([candidateId]);
     expect(exported[0]).not.toHaveProperty("tenant");
 
-    // The export filter alone: the flag off without the function keeps the row but exports nothing.
+    // The flag off without the function still deletes the candidates (tenant_eval_consent_off).
     const off = await admin
       .from("tenant")
       .update({ eval_consent: false })
       .eq("id", fixture.tenantId);
     expect(off.error).toBeNull();
+    expect(await candidateCount()).toBe(0);
+
+    // The export filter alone: a row inserted while consent is off is kept but not exported.
+    await insertCandidate();
     expect(await readExportCandidates(admin, { tenant: fixture.tenantId })).toEqual([]);
     expect(await candidateCount()).toBe(1);
 

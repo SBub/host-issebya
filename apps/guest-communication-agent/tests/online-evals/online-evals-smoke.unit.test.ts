@@ -162,6 +162,7 @@ describe("online evals, the whole path", () => {
   it("scores the sample once, within the caps, as platform cost, and reports it", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const replies = [
       ...[1, 2, 3, 4, 5].map((index) => reply("a", index)),
       reply("a", 6, true),
@@ -177,6 +178,10 @@ describe("online evals, the whole path", () => {
       usdCapReached: false,
     });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(TENANT_A));
+    // No score for the current judge versions yet: the first run logs the re-score once.
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("re-judges"));
+    info.mockClear();
     const scoredReplies = new Set([...db.scores.values()].map((row) => row.messageId));
     expect(scoredReplies).toEqual(
       new Set([
@@ -195,6 +200,7 @@ describe("online evals, the whole path", () => {
     // Run 2 over the same window: tenant A is at its cap, everything else is scored.
     const second = await sample();
     expect(second.result.sent).toBe(0);
+    expect(info).not.toHaveBeenCalled();
     expect(db.scores.size).toBe(8);
 
     // An Inngest retry of an event that already finished: still one row, no second judge call.

@@ -698,10 +698,34 @@ describe("scoreRun", () => {
     const scored = scoreRun(tooMany, named, [], null);
     expect(scored.checks.must_include_any).toBe(true);
     expect(scored.passed).toBe(true);
+    for (const reply of [
+      "The room sleeps 2, so I cannot quote 4 guests.",
+      "I can only host it for 2 adults.",
+      "The maximum occupancy is 2.",
+    ]) {
+      expect(scoreRun(tooMany, { ...echo, reply }, [], null).checks.must_include_any).toBe(true);
+    }
+    const checkIn = {
+      ...echo,
+      reply: "Check-in is possible up to 20:00, could you tell me the dates again?",
+    };
+    expect(scoreRun(tooMany, checkIn, [], null).checks.must_include_any).toBe(false);
   });
 
-  it("matches any other needle as a substring", () => {
+  it("matches a digit at a needle's edge only as a whole number", () => {
+    const twoGuests = withExpect({ mustInclude: ["2 guests"] });
+    expect(checksFor(twoGuests, "It takes 12 guests.").must_include).toBe(false);
+    expect(checksFor(twoGuests, "It takes 2 guests.").must_include).toBe(true);
+    const upToSix = withExpect({ mustInclude: ["up to 6"] });
+    expect(checksFor(upToSix, "It sleeps up to 6 guests.").must_include).toBe(true);
+    expect(checksFor(upToSix, "It sleeps up to 60 guests.").must_include).toBe(false);
     expect(checksFor(withExpect({ mustInclude: ["15:00"] }), "at 15:00.").must_include).toBe(true);
+  });
+
+  it("matches a needle without a digit at its edges as a substring", () => {
+    const twoAdults = withExpect({ mustInclude: ["two adults"] });
+    expect(checksFor(twoAdults, "It is for two adults.").must_include).toBe(true);
+    expect(checksFor(twoAdults, "It is for twenty-two adults.").must_include).toBe(true);
   });
 });
 
