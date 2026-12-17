@@ -9,7 +9,8 @@ export interface ClaimedFeed {
   id: string;
   source: string;
   slot: string;
-  // The fence for the run's onFailure (sent in the event data).
+  // Sent in the event data: the fallback fence of the run's onFailure when the run recorded no
+  // version of its own (record_ical_sync_run).
   syncVersion: number;
 }
 
@@ -113,6 +114,38 @@ export async function loadFeedForSync(feedId: string): Promise<FeedForSync | nul
     hasBlockedDates: (blocked ?? []).length > 0,
     syncVersion: Number(feed.sync_version),
   };
+}
+
+// false when the feed was removed meanwhile.
+export async function recordIcalSyncRun(
+  feedId: string,
+  runId: string,
+  syncVersion: number,
+): Promise<boolean> {
+  const { data, error } = await createAdminClient().rpc("record_ical_sync_run", {
+    feed_id: feedId,
+    run_id: runId,
+    sync_version: syncVersion,
+  });
+  if (error) {
+    fail("record_ical_sync_run", error);
+  }
+  return data === true;
+}
+
+// null when the feed is gone or a later run replaced the recorded run.
+export async function loadIcalSyncRunVersion(
+  feedId: string,
+  runId: string,
+): Promise<number | null> {
+  const { data, error } = await createAdminClient().rpc("ical_sync_run_version", {
+    feed_id: feedId,
+    run_id: runId,
+  });
+  if (error) {
+    fail("ical_sync_run_version", error);
+  }
+  return data === null || data === undefined ? null : Number(data);
 }
 
 // "stale": the feed was applied since it was read (sync_version moved); nothing was written.
