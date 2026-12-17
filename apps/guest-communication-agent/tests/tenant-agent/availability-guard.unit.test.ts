@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decideAvailabilityGuard } from "@/tenant-agent/availability-guard";
+import { stayErrorText } from "@/tenant-agent/availability-tool";
+import { decideAvailabilityGuard, mayRegenerate } from "@/tenant-agent/availability-guard";
 
 const stay = { checkIn: "2027-02-03", checkOut: "2027-02-06" };
 
@@ -11,6 +12,7 @@ function decide(
     checked: [],
     requested: [],
     quoted: false,
+    calendarCalled: false,
     checkedResults: [],
     guestTexts: ["What time is check-in?"],
     today: "2026-12-14",
@@ -67,9 +69,14 @@ describe("decideAvailabilityGuard", () => {
   });
 
   it("sends a claim in words when check_availability ran in this run", () => {
-    expect(decide("Yes, the room is free on 3 February.", { checked: [stay] })).toEqual({
-      action: "send",
-    });
+    expect(
+      decide("Yes, the room is free on 3 February.", {
+        checked: [stay],
+        checkedResults: [
+          "Available: check-in 2027-02-03, check-out 2027-02-06 (3 nights). The host confirms every booking: do not promise the dates.",
+        ],
+      }),
+    ).toEqual({ action: "send" });
   });
 
   it("escalates a claim with no known dates and nothing checked", () => {
@@ -274,5 +281,153 @@ describe("decideAvailabilityGuard", () => {
         action: "escalate",
       });
     });
+  });
+
+  describe("sends replies that are not about a stay (issue #183)", () => {
+    const stayConversation = ["How do we get the keys?", "Is it free 18 to 21 February 2027?"];
+    const replies: [string, string][] = [
+      [
+        "Once you have booked, the host sends you the key box code the day before you arrive.",
+        "How do we get the keys?",
+      ],
+      ["Cancellation is free up to 7 days before arrival.", "What is the cancellation policy?"],
+      ["Yes, the host is available by phone from 9:00 to 20:00.", "Can I call the host?"],
+      ["Two beach umbrellas are available in the hall cupboard.", "Do you have beach umbrellas?"],
+      ["It is often booked out on Fridays, so reserve a table.", "Any restaurant tips?"],
+    ];
+
+    it("sends the replies of the issue in a conversation without a stay", () => {
+      for (const [reply, guest] of replies) {
+        expect(decide(reply, { guestTexts: [guest] })).toEqual({ action: "send" });
+      }
+    });
+
+    it("does not read the guest's booking, a person or a free policy as a claim", () => {
+      for (const [reply] of replies.slice(0, 3)) {
+        expect(decide(reply, { guestTexts: stayConversation })).toEqual({ action: "send" });
+      }
+    });
+
+    it("still holds a stay claim", () => {
+      expect(
+        decide("Yes, the flat is available next weekend!", {
+          guestTexts: ["Can we come next weekend?"],
+        }),
+      ).toEqual({ action: "escalate" });
+      expect(
+        decide("Yes, it is available.", {
+          guestTexts: ["Do you have beach umbrellas?"],
+          calendarCalled: true,
+        }),
+      ).toEqual({ action: "escalate" });
+    });
+
+    it("does not re-check an old stay when a booked guest asks for the keys", () => {
+      expect(
+        decide(
+          "Since you have booked, the host sends you the key box code the day before you arrive.",
+          { guestTexts: stayConversation },
+        ),
+      ).toEqual({ action: "send" });
+    });
+  });
+
+  describe("compares the reply's yes or no with the calendar (issue #183)", () => {
+    const january = { checkIn: "2027-01-06", checkOut: "2027-01-09" };
+    const wide = { checkIn: "2027-01-08", checkOut: "2027-01-14" };
+
+    it("holds a yes after a too far ahead result", () => {
+      const options = {
+        checked: [{ checkIn: "2028-02-18", checkOut: "2028-02-21" }],
+        checkedResults: [stayErrorText("too_far_ahead")],
+        calendarCalled: true,
+      };
+      expect(decide("Yes, 18 to 21 February 2028 is available!", options)).toEqual({
+        action: "escalate",
+      });
+      expect(
+        decide(
+          "I can only check availability up to 365 days ahead; 18 to 21 February 2028 is too far for now.",
+          options,
+        ),
+      ).toEqual({ action: "send" });
+    });
+
+    it("never allows a yes over a busy range", () => {
+      const options = {
+        checked: [{ checkIn: "2027-01-04", checkOut: "2027-01-07" }],
+        checkedResults: [
+          "Not available: check-in 2027-01-04, check-out 2027-01-07 (3 nights). Busy nights: 2027-01-03 to 2027-01-08 (free again from 2027-01-09). Tell the guest these dates are taken and suggest other dates.",
+        ],
+        calendarCalled: true,
+      };
+      expect(decide("5 January is available.", options)).toEqual({ action: "escalate" });
+      expect(decide("Yes, it is available!", options)).toEqual({ action: "escalate" });
+      expect(
+        decide("Sorry, 4 to 7 January is taken; it is free again from 9 January.", options),
+      ).toEqual({ action: "send" });
+      expect(decide("4 to 7 January is not available.", options)).toEqual({ action: "send" });
+    });
+
+    it("holds day-only ordinals that span two months", () => {
+      const options = {
+        checked: [january, { checkIn: "2027-02-12", checkOut: "2027-02-15" }],
+        checkedResults: [
+          "Available: check-in 2027-01-06, check-out 2027-01-09 (3 nights). The host confirms every booking: do not promise the dates.",
+          "Available: check-in 2027-02-12, check-out 2027-02-15 (3 nights). The host confirms every booking: do not promise the dates.",
+        ],
+        calendarCalled: true,
+      };
+      expect(decide("The 8th until the 14th is available.", options)).toEqual({
+        action: "escalate",
+      });
+      expect(decide("The 7th to the 8th is available.", options)).toEqual({ action: "send" });
+      expect(decide("The 12th to the 14th is available.", options)).toEqual({ action: "send" });
+    });
+
+    it("sends a no and a yes that each match their result", () => {
+      expect(
+        decide("6 to 9 January is taken, but 8 to 14 January is available.", {
+          checked: [january, wide],
+          checkedResults: [
+            "Not available: check-in 2027-01-06, check-out 2027-01-09 (3 nights). Busy nights: 2027-01-06 to 2027-01-07 (free again from 2027-01-08). Tell the guest these dates are taken and suggest other dates.",
+            "Available: check-in 2027-01-08, check-out 2027-01-14 (6 nights). The host confirms every booking: do not promise the dates.",
+          ],
+          calendarCalled: true,
+        }),
+      ).toEqual({ action: "send" });
+    });
+  });
+});
+
+describe("mayRegenerate", () => {
+  const february = { checkIn: "2027-02-18", checkOut: "2027-02-21" };
+  const notAvailable =
+    "Not available: check-in 2027-02-18, check-out 2027-02-21 (3 nights). Busy nights: 2027-02-18 to 2027-02-20 (free again from 2027-02-21). Tell the guest these dates are taken and suggest other dates.";
+  const available =
+    "Available: check-in 2027-02-18, check-out 2027-02-21 (3 nights). The host confirms every booking: do not promise the dates.";
+  function may(replyText: string, overrides: Partial<Parameters<typeof mayRegenerate>[0]> = {}) {
+    return mayRegenerate({
+      replyText,
+      today: "2026-12-14",
+      requested: [],
+      stays: [february],
+      results: [notAvailable],
+      ...overrides,
+    });
+  }
+
+  it("refuses a Not available stay the reply never claimed anything about", () => {
+    expect(
+      may("Since you have booked, the host sends you the key box code the day before you arrive."),
+    ).toBe(false);
+    expect(may("8 to 14 January is available.")).toBe(false);
+  });
+
+  it("allows a requested stay, a stay the reply names, a dateless claim and Available results", () => {
+    expect(may("Since you have booked, enjoy.", { requested: [february] })).toBe(true);
+    expect(may("18 to 21 February 2027 is available.")).toBe(true);
+    expect(may("Yes, those dates are available.")).toBe(true);
+    expect(may("Since you have booked, enjoy.", { results: [available] })).toBe(true);
   });
 });

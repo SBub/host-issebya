@@ -814,6 +814,101 @@ describe("availability and quote tools", () => {
     expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
   });
 
+  describe("issue #183", () => {
+    const BOOKED_REPLY =
+      "Since you have booked, the host sends you the key box code the day before you arrive.";
+    const notAvailable = {
+      ...FRESH_AVAILABILITY,
+      available: false,
+      overlapping: [{ start_date: "2027-02-04", end_date: "2027-02-05" }],
+    };
+
+    function bookedGuest() {
+      h = harness({
+        ...happyState(),
+        guestText: "How do we get the keys?",
+        earlierGuestTexts: ["Is it free 3 to 6 February 2027?"],
+        availability: notAvailable,
+      });
+      h.generateReply.mockResolvedValueOnce({ ...modelReply, text: BOOKED_REPLY });
+    }
+
+    it("does not re-check an old stay when a booked guest asks for the keys", async () => {
+      bookedGuest();
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+      expect(memo.has("model-call-guard")).toBe(false);
+      expect(h.checkAvailability).not.toHaveBeenCalled();
+      expect(h.escalate).not.toHaveBeenCalled();
+      expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, BOOKED_REPLY, expect.anything());
+    });
+
+    it("holds instead of regenerating when the guard's re-check is Not available for a stay the reply never claimed", async () => {
+      bookedGuest();
+      const { step, memo } = memoizingStep();
+      memo.set(
+        "availability-guard",
+        JSON.stringify({ decision: { action: "check", stays: [stay] }, today: "2026-12-14" }),
+      );
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(memo.get("availability-guard-0")).toContain("Not available:");
+      expect(memo.has("model-call-guard")).toBe(false);
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
+
+    it("holds a yes after a too far ahead result", async () => {
+      const farStay = { checkIn: "2028-02-03", checkOut: "2028-02-06" };
+      h = harness({ ...happyState(), availability: { error: "too_far_ahead" } });
+      h.generateReply
+        .mockResolvedValueOnce(
+          calendarReply(0, [
+            { toolCallId: "call-a", toolName: "check_availability", input: farStay },
+          ]),
+        )
+        .mockResolvedValueOnce({ ...modelReply, text: "Yes, 3 to 6 February 2028 is available!" });
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(memo.has("availability-guard-0")).toBe(false);
+      expect(h.escalate).toHaveBeenCalled();
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
+
+    it("holds a yes about a busy date after a Not available result", async () => {
+      h = harness({ ...happyState(), availability: notAvailable });
+      h.generateReply
+        .mockResolvedValueOnce(
+          calendarReply(0, [{ toolCallId: "call-a", toolName: "check_availability", input: stay }]),
+        )
+        .mockResolvedValueOnce({ ...modelReply, text: "4 February is available." });
+      const { step } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(h.escalate).toHaveBeenCalled();
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
+  });
+
   it("accepts an availability-guard step stored in the old shape", async () => {
     const { step, memo } = memoizingStep();
     memo.set("availability-guard", JSON.stringify({ action: "send" }));
