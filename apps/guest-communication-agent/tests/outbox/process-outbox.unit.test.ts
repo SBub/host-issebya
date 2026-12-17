@@ -85,6 +85,7 @@ const failingFeed: HostIcalFeedFailingContext = {
   lastError: "The calendar answered with HTTP 500.",
   failingSince: "2026-12-14T10:00:00Z",
   consecutiveFailures: 7,
+  degradedSince: null,
 };
 
 function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
@@ -153,6 +154,22 @@ describe("processOutboxRow", () => {
       expect.objectContaining({ idempotencyKey: icalRow.id, to: ["owner@test.local"] }),
     );
     expect(deps.markSent).toHaveBeenCalledWith(icalRow, "provider-1");
+  });
+
+  it("sends the email for a degraded feed without failures", async () => {
+    const { deps, send } = fakeDeps({
+      icalFailingContext: vi.fn(async () => ({
+        ...failingFeed,
+        consecutiveFailures: 0,
+        degradedSince: "2026-12-14T10:00:00Z",
+      })),
+    });
+    await expect(processOutboxRow(icalRow, deps)).resolves.toBe("sent");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: "Some events in a calendar for Unit A could not be read for 24 hours",
+      }),
+    );
   });
 
   it.each([

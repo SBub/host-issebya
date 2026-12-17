@@ -114,6 +114,7 @@ describe("hostIcalFeedFailingEmail", () => {
     lastError: "The calendar answered with HTTP 500.",
     failingSince: "2026-12-14T10:00:00Z",
     consecutiveFailures: 9,
+    degradedSince: null,
   };
 
   it("goes to the owners, names the source and host and links to the unit", () => {
@@ -134,5 +135,41 @@ describe("hostIcalFeedFailingEmail", () => {
       expect(part).not.toContain("https://www.airbnb.com");
       expect(part).not.toContain("/calendar/");
     }
+  });
+
+  it("says some events could not be read for a degraded feed without failures", () => {
+    const email = hostIcalFeedFailingEmail(
+      {
+        ...feedCtx,
+        consecutiveFailures: 0,
+        lastError: "Some events in this calendar could not be read.",
+        degradedSince: "2026-12-15T08:30:00Z",
+      },
+      "https://app.test",
+    );
+    expect(email.subject).toBe(
+      "Some events in a calendar for Unit <A> could not be read for 24 hours",
+    );
+    expect(email.text).toContain(
+      "Some events in the Airbnb calendar (www.airbnb.com) linked to Unit <A> could not be read since 2026-12-15 08:30 UTC.",
+    );
+    expect(email.text).toContain(
+      "Guests are told the host will confirm dates until this is fixed.",
+    );
+    expect(email.text).toContain("Last error: Some events in this calendar could not be read.");
+    expect(email.text).toContain(`https://app.test/dashboard/units/${feedCtx.unitId}\n`);
+    for (const part of [email.subject, email.text, email.html]) {
+      expect(part).not.toContain("https://www.airbnb.com");
+      expect(part).not.toContain("/calendar/");
+    }
+  });
+
+  it("keeps the failing wording for a failing feed that is also degraded", () => {
+    const email = hostIcalFeedFailingEmail(
+      { ...feedCtx, degradedSince: "2026-12-15T08:30:00Z" },
+      "https://app.test",
+    );
+    expect(email.subject).toBe("A calendar for Unit <A> has not synced for 24 hours");
+    expect(email.text).toContain("since 2026-12-14 10:00 UTC");
   });
 });

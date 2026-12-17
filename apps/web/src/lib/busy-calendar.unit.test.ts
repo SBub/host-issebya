@@ -109,15 +109,32 @@ describe("isCalendarUnconfirmed", () => {
   const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
 
   it("is false without feeds, even without a sync time", () => {
-    expect(isCalendarUnconfirmed({ hasFeeds: false, syncedAt: null, now })).toBe(false);
+    expect(isCalendarUnconfirmed({ hasFeeds: false, syncedAt: null, degraded: false, now })).toBe(
+      false,
+    );
   });
 
   it("is true with feeds that never synced", () => {
-    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: null, now })).toBe(true);
+    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: null, degraded: false, now })).toBe(
+      true,
+    );
   });
 
   it("is true with feeds synced over 6 hours ago and false within 6 hours", () => {
-    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(7), now })).toBe(true);
-    expect(isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(1), now })).toBe(false);
+    expect(
+      isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(7), degraded: false, now }),
+    ).toBe(true);
+    expect(
+      isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(1), degraded: false, now }),
+    ).toBe(false);
+  });
+
+  it("is true with a degraded feed synced an hour ago, false for degraded without feeds", () => {
+    expect(
+      isCalendarUnconfirmed({ hasFeeds: true, syncedAt: hoursAgo(1), degraded: true, now }),
+    ).toBe(true);
+    expect(isCalendarUnconfirmed({ hasFeeds: false, syncedAt: null, degraded: true, now })).toBe(
+      false,
+    );
   });
 });

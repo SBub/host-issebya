@@ -164,6 +164,7 @@ export async function hostIcalFeedFailingEmailContext(
           last_error: string | null;
           failing_since: string;
           consecutive_failures: number;
+          degraded_since: string | null;
         }[]
       | null
   )?.[0];
@@ -180,6 +181,7 @@ export async function hostIcalFeedFailingEmailContext(
     lastError: row.last_error,
     failingSince: row.failing_since,
     consecutiveFailures: row.consecutive_failures,
+    degradedSince: row.degraded_since,
   };
 }
 

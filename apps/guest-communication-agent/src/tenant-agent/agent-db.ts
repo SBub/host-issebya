@@ -134,6 +134,8 @@ export type AvailabilityResult =
       // The oldest feed success; null while a feed never succeeded or without feeds.
       calendarSyncedAt: string | null;
       feedCount: number;
+      // Whether any feed applied with unreadable events, so its busy days are not confirmed.
+      calendarDegraded: boolean;
     }
   | { ok: false; error: StayErrorCode };
 
@@ -174,6 +176,7 @@ const availabilityRowSchema = z.union([
     overlapping: z.array(z.object({ start_date: isoDay, end_date: isoDay })),
     calendar_synced_at: z.string().nullable(),
     feed_count: z.number().int().min(0),
+    calendar_degraded: z.boolean(),
   }),
 ]);
 
@@ -446,6 +449,7 @@ export function createAgentStore(
       })),
       calendarSyncedAt: row.calendar_synced_at,
       feedCount: row.feed_count,
+      calendarDegraded: row.calendar_degraded,
     };
   }
 

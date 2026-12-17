@@ -97,7 +97,8 @@ async function planHostIcalFeedFailing(row: OutboxRow, deps: OutboxDeps): Promis
   if (!ctx) {
     return { skip: "feed_gone" };
   }
-  if (ctx.consecutiveFailures === 0) {
+  // A degraded feed succeeds (no failures) yet still needs the email.
+  if (ctx.consecutiveFailures === 0 && ctx.degradedSince === null) {
     return { skip: "recovered" };
   }
   if (ctx.recipients.length === 0) {

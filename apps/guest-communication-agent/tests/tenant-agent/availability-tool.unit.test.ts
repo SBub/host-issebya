@@ -19,6 +19,7 @@ const FRESH: AvailabilityResult = {
   overlapping: [],
   calendarSyncedAt: "2026-12-16T08:00:00Z",
   feedCount: 1,
+  calendarDegraded: false,
 };
 
 function harness(result: AvailabilityResult = FRESH) {
@@ -67,20 +68,49 @@ describe("isCalendarStale", () => {
   const MINUTE = 60 * 1000;
 
   it("is stale while a feed never succeeded", () => {
-    expect(isCalendarStale({ calendarSyncedAt: null, feedCount: 2 }, NOW)).toBe(true);
+    expect(
+      isCalendarStale({ calendarSyncedAt: null, feedCount: 2, calendarDegraded: false }, NOW),
+    ).toBe(true);
   });
 
   it("is stale 6 hours and 1 minute after the oldest success, fresh at 5 hours 59 minutes", () => {
     expect(
-      isCalendarStale({ calendarSyncedAt: syncedAgo(6 * HOUR + MINUTE), feedCount: 1 }, NOW),
+      isCalendarStale(
+        { calendarSyncedAt: syncedAgo(6 * HOUR + MINUTE), feedCount: 1, calendarDegraded: false },
+        NOW,
+      ),
     ).toBe(true);
     expect(
-      isCalendarStale({ calendarSyncedAt: syncedAgo(5 * HOUR + 59 * MINUTE), feedCount: 1 }, NOW),
+      isCalendarStale(
+        {
+          calendarSyncedAt: syncedAgo(5 * HOUR + 59 * MINUTE),
+          feedCount: 1,
+          calendarDegraded: false,
+        },
+        NOW,
+      ),
+    ).toBe(false);
+  });
+
+  it("is stale when a feed is degraded, even right after a sync", () => {
+    expect(
+      isCalendarStale(
+        { calendarSyncedAt: syncedAgo(MINUTE), feedCount: 1, calendarDegraded: true },
+        NOW,
+      ),
+    ).toBe(true);
+    expect(
+      isCalendarStale(
+        { calendarSyncedAt: syncedAgo(MINUTE), feedCount: 1, calendarDegraded: false },
+        NOW,
+      ),
     ).toBe(false);
   });
 
   it("is never stale for a unit without feeds", () => {
-    expect(isCalendarStale({ calendarSyncedAt: null, feedCount: 0 }, NOW)).toBe(false);
+    expect(
+      isCalendarStale({ calendarSyncedAt: null, feedCount: 0, calendarDegraded: false }, NOW),
+    ).toBe(false);
   });
 });
 
@@ -121,6 +151,12 @@ describe("formatAvailability", () => {
     }
     expect(STALE_CALENDAR_TEXT).toContain("escalate_to_host");
     expect(STALE_CALENDAR_TEXT).not.toMatch(/Available:|Not available/);
+  });
+
+  it("gives the stale text for a recently synced, available but degraded calendar", () => {
+    const text = formatAvailability(STAY, { ...FRESH, calendarDegraded: true }, NOW);
+    expect(text).toBe(STALE_CALENDAR_TEXT);
+    expect(STALE_CALENDAR_TEXT).toContain("could not be read");
   });
 
   it("turns each error code into an instruction", () => {

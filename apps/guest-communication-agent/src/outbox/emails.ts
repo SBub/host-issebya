@@ -35,6 +35,8 @@ export interface HostIcalFeedFailingContext {
   lastError: string | null;
   failingSince: string;
   consecutiveFailures: number;
+  // Since when the feed applies with unreadable events; null when every event was read.
+  degradedSince: string | null;
 }
 
 export interface Email {
@@ -121,6 +123,10 @@ const ICAL_SOURCE_LABELS: Record<string, string> = {
 };
 
 // The feed host, never the feed URL.
+function utcMinute(iso: string): string {
+  return new Date(iso).toISOString().slice(0, 16).replace("T", " ");
+}
+
 export function hostIcalFeedFailingEmail(
   ctx: HostIcalFeedFailingContext,
   webAppUrl: string,
@@ -128,13 +134,18 @@ export function hostIcalFeedFailingEmail(
   const link = `${baseUrl(webAppUrl)}/dashboard/units/${ctx.unitId}`;
   const label = ICAL_SOURCE_LABELS[ctx.source] ?? "an external";
   const host = ctx.feedHost ? ` (${ctx.feedHost})` : "";
-  const since = new Date(ctx.failingSince).toISOString().slice(0, 16).replace("T", " ");
-  const intro = `The ${label} calendar${host} linked to ${ctx.unitName} has not synced since ${since} UTC. Its blocked dates stay as they were at the last successful sync.`;
+  const degraded = ctx.consecutiveFailures === 0 && ctx.degradedSince !== null;
+  const since = utcMinute(degraded && ctx.degradedSince ? ctx.degradedSince : ctx.failingSince);
+  const intro = degraded
+    ? `Some events in the ${label} calendar${host} linked to ${ctx.unitName} could not be read since ${since} UTC. Guests are told the host will confirm dates until this is fixed.`
+    : `The ${label} calendar${host} linked to ${ctx.unitName} has not synced since ${since} UTC. Its blocked dates stay as they were at the last successful sync.`;
   const error = `Last error: ${ctx.lastError ?? "unknown"}`;
   const next = "Check that the calendar link is still valid, or remove it and link it again.";
   return {
     to: ctx.recipients,
-    subject: `A calendar for ${ctx.unitName} has not synced for 24 hours`,
+    subject: degraded
+      ? `Some events in a calendar for ${ctx.unitName} could not be read for 24 hours`
+      : `A calendar for ${ctx.unitName} has not synced for 24 hours`,
     text: `${intro}\n\n${error}\n\n${next}\n\nOpen the unit: ${link}\n`,
     html: htmlPage([intro, error, next], link, "Open the unit"),
   };

@@ -300,6 +300,7 @@ describe("createAgentStore availability and quote", () => {
         overlapping: [{ start_date: "2027-02-04", end_date: "2027-02-06" }],
         calendar_synced_at: null,
         feed_count: 2,
+        calendar_degraded: true,
       },
     });
     expect(await h.store.checkAvailability("2027-02-03", "2027-02-06")).toEqual({
@@ -308,6 +309,7 @@ describe("createAgentStore availability and quote", () => {
       overlapping: [{ start: "2027-02-04", end: "2027-02-06" }],
       calendarSyncedAt: null,
       feedCount: 2,
+      calendarDegraded: true,
     });
     expect(h.queries).toEqual([
       { table: "conversation", filters: { id: IDS.conversationId } },
@@ -404,6 +406,18 @@ describe("createAgentStore availability and quote", () => {
     ).rejects.toThrow(/quote_stay returned an unexpected result/);
     await expect(
       recording({ ...happyState(), availability: { available: "yes" } }).store.checkAvailability(
+        "2027-02-03",
+        "2027-02-06",
+      ),
+    ).rejects.toThrow(/check_availability returned an unexpected result/);
+    const withoutDegraded = {
+      available: true,
+      overlapping: [],
+      calendar_synced_at: null,
+      feed_count: 1,
+    };
+    await expect(
+      recording({ ...happyState(), availability: withoutDegraded }).store.checkAvailability(
         "2027-02-03",
         "2027-02-06",
       ),

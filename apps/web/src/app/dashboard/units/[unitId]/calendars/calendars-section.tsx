@@ -1,4 +1,9 @@
-import { type BlockedRange, type IcalFeedRow, feedHost } from "@/lib/ical-feeds";
+import {
+  type BlockedRange,
+  ICAL_FEED_DEGRADED_TEXT,
+  type IcalFeedRow,
+  feedHost,
+} from "@/lib/ical-feeds";
 import { ICAL_SOURCE_LABELS } from "@/lib/ical-sources";
 import {
   addIcalFeedAction,
@@ -54,6 +59,7 @@ export function CalendarsSection({
               </p>
               <p>Last synced: {formatTime(feed.last_synced_at, timeZone)}</p>
               <p>Last error: {feed.last_error ?? "None"}</p>
+              {feed.degraded_since ? <p>{ICAL_FEED_DEGRADED_TEXT}</p> : null}
               <form action={syncIcalFeedNowAction.bind(null, unitId, feed.id)}>
                 <button type="submit">Sync now</button>
               </form>
