@@ -7,7 +7,7 @@ import { type OnlineReportRow, summariseOnlineReport } from "@/online-evals/repo
 import { inSample, type OnlineEvalEvent, type ReplyCandidate } from "@/online-evals/sample";
 import { runSampler, type SamplerDeps } from "@/online-evals/sampler";
 import { runScoreReply, type ScoreReplyDeps } from "@/online-evals/score-reply";
-import { CURRENT_JUDGE_VERSIONS } from "@/online-evals/versions";
+import { currentJudgeVersions } from "@/online-evals/versions";
 import { memoizingStep } from "../tenant-agent/memoizing-step";
 import { escalationJudge, fakeScoreStore, judgeInputs } from "./fakes";
 
@@ -137,7 +137,7 @@ function harness(replies: FakeReply[]) {
     const deps: SamplerDeps = {
       scoreStore: db.scoreStore.store,
       config: { samplePercent: 100, tenantDailyCap: 3, dailyUsdCap: 1, estCostPerJudgeUsd: 0.001 },
-      versions: CURRENT_JUDGE_VERSIONS,
+      versions: currentJudgeVersions("judge-model"),
       now: () => NOW,
     };
     const result = await runSampler({

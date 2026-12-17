@@ -102,6 +102,15 @@ describe("formatAvailability", () => {
     expect(text).toContain("suggest other dates");
   });
 
+  it("gives the end of an unclipped busy run that continues past the stay as the first free day", () => {
+    const text = formatAvailability(
+      { checkIn: "2027-01-05", checkOut: "2027-01-06" },
+      { ...FRESH, available: false, overlapping: [{ start: "2027-01-04", end: "2027-01-08" }] },
+      NOW,
+    );
+    expect(text).toContain("2027-01-04 to 2027-01-07 (free again from 2027-01-08)");
+  });
+
   it("gives the stale text instead of the answer, naming escalate_to_host", () => {
     for (const result of [
       { ...FRESH, calendarSyncedAt: null },

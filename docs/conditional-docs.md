@@ -80,8 +80,13 @@ procedures, not code documentation) and anything gitignored.
 - `supabase/app_docs/ical-import-schema.md`
   - Conditions:
     - When changing `ical_feed` or `blocked_date`, their RLS or their column privileges
-    - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache` or the `property_timezone_resets_ical_cache` trigger
+    - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache`, the `property_timezone_resets_ical_cache` trigger, `private.reset_unit_ical_feed_cache` or the `property_unit_check_in_resets_ical_cache` trigger
     - When adding a pgTAP test for the iCal tables or functions
+- `supabase/app_docs/seasonal-prices.md`
+  - Conditions:
+    - When changing `price_period`, its `price_period_no_overlap` constraint, RLS or column privileges
+    - When changing how `quote_stay` picks a night's price or the `period` key of its nightly rows
+    - When handling the 23P01 overlap error or its "These dates overlap" message on the unit page
 
 ## apps/web
 
@@ -215,6 +220,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the `check_availability` or `get_quote` tools, the stale calendar rule or the availability rules and date table in the prompt
     - When changing `check_availability`, `quote_stay`, `public_busy_days` or the busy-range merge in SQL, including adding `booking` rows (M4) or seasonal prices (M3.3)
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
+    - When changing `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
 
 ---
 

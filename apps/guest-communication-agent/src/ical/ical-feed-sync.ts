@@ -41,7 +41,14 @@ export interface FeedSyncDeps {
 const NO_SKIPS: SkipCounts = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
 
 type Checked =
-  { gone: true } | { gone: false; feedLabel: string; decision: SyncDecision; skipped: SkipCounts };
+  | { gone: true }
+  | {
+      gone: false;
+      feedLabel: string;
+      decision: SyncDecision;
+      skipped: SkipCounts;
+      syncVersion: number;
+    };
 
 export type FeedSyncResult =
   | { status: "skipped"; reason: "feed_gone" }
@@ -68,6 +75,7 @@ async function checkFeed(feedId: string, deps: FeedSyncDeps): Promise<Checked> {
       : parseFeed(fetched.body, {
           timeZone: feed.timeZone,
           today: todayIn(feed.timeZone, deps.now()),
+          checkInTime: feed.checkInTime,
         });
   }
   const decision = decideSync({ feed, fetched, hash, parsed });
@@ -76,24 +84,32 @@ async function checkFeed(feedId: string, deps: FeedSyncDeps): Promise<Checked> {
     feedLabel: describeFeedUrl(feed.url),
     decision,
     skipped: parsed?.ok ? parsed.skipped : NO_SKIPS,
+    syncVersion: feed.syncVersion,
   };
 }
 
-// "stale" when the apply was refused because the feed was applied since it was read.
+// Every write carries the sync_version the run read. "stale" when the apply was refused because
+// the feed moved since; a fenced health write is a silent no-op.
 async function applyDecision(
   feedId: string,
   decision: SyncDecision,
+  syncVersion: number,
   deps: FeedSyncDeps,
 ): Promise<"done" | "stale"> {
   switch (decision.action) {
     case "unchanged":
-      await deps.markIcalUnchanged(feedId);
+      await deps.markIcalUnchanged(feedId, syncVersion);
       return "done";
     case "empty_hold":
-      await deps.recordIcalEmptyHold(feedId);
+      await deps.recordIcalEmptyHold(feedId, syncVersion);
       return "done";
     case "failure":
-      await deps.recordIcalFetchFailure(feedId, decision.message, decision.retryInMinutes);
+      await deps.recordIcalFetchFailure(
+        feedId,
+        decision.message,
+        decision.retryInMinutes,
+        syncVersion,
+      );
       return "done";
     case "apply": {
       const outcome = await deps.syncBlockedDates(
@@ -102,6 +118,7 @@ async function applyDecision(
         decision.etag,
         decision.contentHash,
         decision.syncVersion,
+        decision.keepUids,
       );
       return outcome === "stale" ? "stale" : "done";
     }
@@ -113,14 +130,14 @@ export async function runFeedSync(feedId: string, deps: FeedSyncDeps): Promise<F
   if (checked.gone) {
     return { status: "skipped", reason: "feed_gone" };
   }
-  const { decision, feedLabel, skipped } = checked;
+  const { decision, feedLabel, skipped, syncVersion } = checked;
   const outcome = await deps.run(`record-${decision.action}`, () =>
-    applyDecision(feedId, decision, deps),
+    applyDecision(feedId, decision, syncVersion, deps),
   );
   const action = outcome === "stale" ? "stale" : decision.action;
   const events = decision.action === "apply" && outcome !== "stale" ? decision.events.length : 0;
   deps.log(
-    `[ical] ${feedLabel} ${action} events=${events} recurring_ignored=${skipped.recurring} old_ignored=${skipped.old}`,
+    `[ical] ${feedLabel} ${action} events=${events} recurring_ignored=${skipped.recurring} old_ignored=${skipped.old} invalid=${skipped.invalid} cancelled=${skipped.cancelled} no_uid=${skipped.noUid}`,
   );
   return { status: "done", action, events };
 }
@@ -142,6 +159,7 @@ export async function runFeedSyncFailure(
       feedId,
       RUN_FAILURE_MESSAGE,
       failureBackoffMinutes(feed.consecutiveFailures + 1),
+      feed.syncVersion,
     );
     deps.log(`[ical] ${describeFeedUrl(feed.url)} run_failed`);
     return true;

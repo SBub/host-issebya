@@ -78,12 +78,13 @@ export type LlmCallUsage = Pick<
   "model" | "inputTokens" | "outputTokens" | "costUsd"
 >;
 
-// A call that got a paid response and still fails (an empty reply): the error row keeps its usage.
+// A call that got a paid response and still fails (an empty reply, an unparseable judge output):
+// the error row keeps its usage.
 export class PaidCallError extends Error {
   readonly usage: LlmCallUsage;
 
-  constructor(message: string, usage: LlmCallUsage) {
-    super(message);
+  constructor(message: string, usage: LlmCallUsage, options?: ErrorOptions) {
+    super(message, options);
     this.name = "PaidCallError";
     this.usage = usage;
   }

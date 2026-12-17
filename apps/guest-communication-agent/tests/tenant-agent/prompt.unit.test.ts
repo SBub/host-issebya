@@ -54,10 +54,20 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain(
       "Never state whether dates are free, or the price of a stay, without calling check_availability or get_quote in this turn.",
     );
-    expect(prompt).toContain("call check_availability and get_quote together");
-    expect(prompt).toContain("If the dates or the number of guests are missing, ask for them");
+    expect(prompt).toContain(
+      "call check_availability as soon as both dates are known, even without the number of guests.",
+    );
+    expect(prompt).toContain("ask for the number of guests only before get_quote");
+    expect(prompt).toContain("If the dates are missing, ask for them and call no tool.");
+    expect(prompt).not.toContain("If the dates or the number of guests are missing");
     expect(prompt).toContain("tell the guest you cannot confirm availability right now");
     expect(prompt).toContain("after a quote say the host will confirm, never promise the dates");
+  });
+
+  it("resolves a date without a year to its next occurrence", () => {
+    expect(prompt).toContain(
+      "A date without a year (3 to 7 August) means its next occurrence on or after today in the date table.",
+    );
   });
 
   it("holds a date table in the property's time zone to resolve relative dates", () => {

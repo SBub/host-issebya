@@ -5,14 +5,20 @@ import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
 import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, QuoteErrorCode, QuoteResult } from "@/tenant-agent/agent-db";
-import { INVALID_DATES_TEXT, stayErrorText } from "@/tenant-agent/availability-tool";
+import {
+  INVALID_DATES_TEXT,
+  isCalendarStale,
+  STALE_CALENDAR_TEXT,
+  stayErrorText,
+} from "@/tenant-agent/availability-tool";
 import { formatPrice } from "@/tenant-agent/prompt";
 import { stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 // The price of a stay in the conversation's unit (issue #95, D5), computed in the database in
 // integer cents. Read only, so one steppedSpan (see AGENTS.md, tool tiers). The model passes only
 // the dates and the guest count: the unit comes from the conversation on the server
-// (AgentStore.quoteStay).
+// (AgentStore.quoteStay). Availability and calendar staleness are checked first (issue #114): busy
+// or unconfirmed dates get no price, so the tool decides, not the prompt.
 
 export const GET_QUOTE = "get_quote";
 
@@ -23,12 +29,15 @@ export type QuoteInput = z.infer<typeof quoteInputSchema>;
 // No execute: the guest-reply loop runs each call in its own step.
 export const getQuoteTool = tool({
   description:
-    "Get the exact total price of a stay in this unit. Pass checkIn and checkOut as YYYY-MM-DD dates in the property's time zone (checkOut is the departure day) and the number of guests. Call it before stating the price of a stay.",
+    "Get the exact total price of a stay in this unit. Pass checkIn and checkOut as YYYY-MM-DD dates in the property's time zone (checkOut is the departure day) and the number of guests. Call it before stating the price of a stay. Returns no price for dates that are busy or cannot be confirmed.",
   inputSchema: quoteInputSchema,
 });
 
 export const INVALID_QUOTE_INPUT_TEXT =
   "Invalid quote request: pass checkIn and checkOut as real dates in the form YYYY-MM-DD and guests as a whole number from 1.";
+
+export const QUOTE_NOT_AVAILABLE_TEXT =
+  "Not available: these dates overlap busy nights, so no price can be given. Do not give a price. Tell the guest these dates are taken and suggest other dates.";
 
 export const NOT_A_BOOKING_TEXT =
   "A quote is not a booking: tell the guest the host will confirm the dates.";
@@ -46,30 +55,67 @@ function quoteErrorText(error: QuoteErrorCode): string {
   }
 }
 
-// Consecutive nights at the same price as one line: "3 nights x €70.00".
-function nightlyLines(nightly: { date: string; priceCents: number }[], currency: string): string[] {
-  const groups: { from: string; count: number; priceCents: number }[] = [];
+type Night = { date: string; priceCents: number; period: string | null };
+
+function nightsText(count: number): string {
+  return `${count} ${count === 1 ? "night" : "nights"}`;
+}
+
+// Consecutive nights at the same price and period as one line, naming the seasonal period:
+// "- 2 nights from 2027-02-20 x €90.00 (Carnival)". The base price stays unnamed.
+function nightlyLines(nightly: Night[], currency: string): string[] {
+  const groups: { from: string; count: number; priceCents: number; period: string | null }[] = [];
   for (const night of nightly) {
     const last = groups.at(-1);
-    if (last && last.priceCents === night.priceCents) {
+    if (last && last.priceCents === night.priceCents && last.period === night.period) {
       last.count += 1;
     } else {
-      groups.push({ from: night.date, count: 1, priceCents: night.priceCents });
+      groups.push({
+        from: night.date,
+        count: 1,
+        priceCents: night.priceCents,
+        period: night.period,
+      });
     }
   }
   return groups.map(
     (group) =>
-      `- ${group.count} ${group.count === 1 ? "night" : "nights"} from ${group.from} x ${formatPrice(group.priceCents, currency)}`,
+      `- ${nightsText(group.count)} from ${group.from} x ${formatPrice(group.priceCents, currency)}${group.period === null ? "" : ` (${group.period})`}`,
   );
+}
+
+// "a", "a and b", "a, b and c".
+function joinAnd(parts: string[]): string {
+  return parts.length <= 1
+    ? (parts[0] ?? "")
+    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+// One line for a stay with more than one nightly price: the nights per price, in order of first
+// appearance. Null for a single price.
+function mixedRatesLine(nightly: Night[], currency: string): string | null {
+  const counts = new Map<number, number>();
+  for (const night of nightly) {
+    counts.set(night.priceCents, (counts.get(night.priceCents) ?? 0) + 1);
+  }
+  if (counts.size < 2) {
+    return null;
+  }
+  const parts = [...counts].map(
+    ([priceCents, count]) => `${nightsText(count)} at ${formatPrice(priceCents, currency)}`,
+  );
+  return `Mixed rates: ${joinAnd(parts)}. Explain this briefly to the guest.`;
 }
 
 export function formatQuote(input: QuoteInput, result: QuoteResult): string {
   if (!result.ok) {
     return quoteErrorText(result.error);
   }
+  const mixed = mixedRatesLine(result.nightly, result.currency);
   return [
-    `Quote for check-in ${input.checkIn}, check-out ${input.checkOut}, ${input.guests} ${input.guests === 1 ? "guest" : "guests"}: ${result.nights} ${result.nights === 1 ? "night" : "nights"}.`,
+    `Quote for check-in ${input.checkIn}, check-out ${input.checkOut}, ${input.guests} ${input.guests === 1 ? "guest" : "guests"}: ${nightsText(result.nights)}.`,
     ...nightlyLines(result.nightly, result.currency),
+    ...(mixed === null ? [] : [mixed]),
     `Total: ${formatPrice(result.totalCents, result.currency)}`,
     NOT_A_BOOKING_TEXT,
   ].join("\n");
@@ -85,6 +131,7 @@ export interface RunGetQuoteParams {
   stepId: string;
   traceAnchor: TraceAnchor;
   attributes: Record<string, string>;
+  now: Date;
   deps: QuoteToolDeps;
 }
 
@@ -94,6 +141,7 @@ export async function runGetQuote({
   stepId,
   traceAnchor,
   attributes,
+  now,
   deps,
 }: RunGetQuoteParams): Promise<string> {
   async function getQuote(span: Span): Promise<string> {
@@ -102,6 +150,20 @@ export async function runGetQuote({
       return INVALID_QUOTE_INPUT_TEXT;
     }
     const { checkIn, checkOut, guests } = parsed.data;
+    const availability = await deps.store.checkAvailability(checkIn, checkOut);
+    if (!availability.ok) {
+      span.setAttribute("gca.stay_error", availability.error);
+      return stayErrorText(availability.error);
+    }
+    const stale = isCalendarStale(availability, now);
+    span.setAttribute("gca.available", availability.available);
+    span.setAttribute("gca.calendar_stale", stale);
+    if (stale) {
+      return STALE_CALENDAR_TEXT;
+    }
+    if (!availability.available) {
+      return QUOTE_NOT_AVAILABLE_TEXT;
+    }
     const result = await deps.store.quoteStay(checkIn, checkOut, guests);
     if (result.ok) {
       span.setAttribute("gca.quote_total_cents", result.totalCents);

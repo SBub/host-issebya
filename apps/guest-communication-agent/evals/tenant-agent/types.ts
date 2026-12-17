@@ -18,10 +18,19 @@ interface FixtureCalendar {
   syncedAt: string | null;
 }
 
+// A seasonal price of a unit, as price_period stores it: [start, end), end is exclusive.
+interface FixturePricePeriod {
+  name: string;
+  start: string;
+  end: string;
+  nightlyPriceCents: number;
+}
+
 export interface FixtureUnit {
   key: string;
   facts: Omit<UnitFacts, "propertyName" | "timezone">;
   calendar?: FixtureCalendar;
+  pricePeriods?: FixturePricePeriod[];
 }
 
 export interface FixtureProperty {
@@ -164,6 +173,7 @@ export interface Metrics {
 export interface Usage {
   modelCalls: number;
   embeddingCalls: number;
+  paidEmbeddingCalls: number;
   judgeCalls: number;
   judgeErrors: number;
   inputTokens: number;

@@ -297,6 +297,11 @@ Other database rules:
 - **No overlapping bookings:** an exclusion constraint on `booking` over (`property_unit_id`, date
   range) for status hold or confirmed. The database refuses a double booking inside our system
   (DDIA ch 7, phantoms).
+- **No overlapping seasonal prices:** `price_period_no_overlap EXCLUDE USING gist
+(property_unit_id WITH =, daterange(start_date, end_date, '[)') WITH &&)` on `price_period`
+  (`btree_gist`). Every night of a unit has at most one seasonal price, also under concurrent saves;
+  back-to-back periods are allowed. `quote_stay` prices each night with the period containing it,
+  otherwise the unit's nightly price (issue #96).
 - **Reviews only after a real stay:** composite foreign key (`booking_id`, `guest_id`,
   `property_unit_id`) to `booking`; "stay is over and confirmed" checked in the insert policy,
   because it depends on today's date.

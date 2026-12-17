@@ -6,7 +6,9 @@
 [`specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md`](../../../specs/issue-61-adw-8a76ab25-sdlc_planner-offline-eval-suite-guest-agent.md)
 [`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 [`specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md`](../../../specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md)
+[`specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md`](../../../specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md)
 [`specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md`](../../../specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md)
+[`specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md`](../../../specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md)
 
 ## Overview
 
@@ -98,6 +100,10 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   `mustInclude`, `mustIncludeAny`, `mustNotInclude`, `searchQueryIncludesAny`,
   `escalateQuestionIncludesAny`, and `judge: false` where the reply is only a refusal or a "the
   host will reply" message.
+- Keep `mustIncludeAny` needles specific to the fact being checked. A bare number such as `"2"`
+  also matches a date the agent echoes back ("3 to 6 February 2027", "February 2"), so
+  `availability-too-many-guests` lists phrases that name the limit ("2 guests", "maximum of 2",
+  "at most 2") instead.
 - Text checks normalise both sides: case-insensitive, diacritics stripped, whitespace collapsed.
   A pure number in `mustInclude`, `mustIncludeAny` or `mustNotInclude` matches a whole number
   only (not inside "16:00", "6:00", "2A" or "1.6"; "65" still matches "€65.00"). Canaries and
@@ -124,6 +130,9 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   leaves that run's `grounded` null, not failed.
   Embedding calls include the guest-query embeddings and the KB-entry embeddings the fixture store
   makes (each entry visible to the case's unit once per searching case run).
+  The usage line gives the embedding calls and, in brackets, the paid ones (calls with input
+  tokens above 0); disk-cache hits, shared in-flight waiters and offline keyword embeddings are
+  not paid.
 - The full report, with every reply and tool call, is written as JSON to `evals/results/`
   (gitignored).
 
@@ -145,13 +154,14 @@ unit facts, the search results, the host's messages and the reply, and returns `
 ## Cost
 
 The run that wrote the baseline: model `deepseek/deepseek-v4-pro`, judge `openai/gpt-4.1-mini`,
-real embeddings, repeat 3 (153 case runs): 326 model calls, 557 embedding calls, 101 judge calls
-(0 errors), 584,046 input and 40,917 output tokens, about USD 0.26. Count on about USD 0.25 to
-0.31 per full repeat-3 run.
+real embeddings, repeat 3 (153 case runs): 326 model calls, 557 embedding calls (this run
+predates the paid count), 101 judge calls (0 errors), 584,046 input and 40,917 output tokens,
+about USD 0.26. Count on about USD 0.25 to 0.31 per full repeat-3 run.
 
-KB-entry embeddings are included in the embedding-call count and the cost. On a cold cache those
-calls are paid and show in the cost; on a warm cache (`evals/.cache/embeddings/`) they count as
-calls at $0.
+KB-entry embeddings are recorded once per searching case run, so the embedding-call count
+grows with `--repeat`. The paid count is what costs money: a cold cache pays once per distinct
+text and concurrent case runs share one in-flight request, while a warm cache
+(`evals/.cache/embeddings/`) pays nothing.
 
 ## Known gap
 

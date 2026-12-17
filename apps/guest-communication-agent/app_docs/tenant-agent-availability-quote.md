@@ -3,6 +3,8 @@
 **Specifications:**
 
 - specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md
+- specs/issue-114-adw-3f36dcfc-sdlc_planner-availability-quote-follow-ups.md
+- specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md
 
 ## Overview
 
@@ -13,30 +15,38 @@ The tenant guest agent answers "is it free?" and "how much?" from the database i
 The migration `supabase/migrations/20261216203321_availability_quote.sql` adds the functions. Availability is the merged set of `daterange(start, end, '[)')` ranges of `blocked_date`, so a check-out day and the next check-in day never overlap. Dates are the property's local dates (`property.timezone`).
 
 - `public.check_availability(unit_id, check_in, check_out)`: returns `{available, overlapping, calendar_synced_at, feed_count}` as jsonb, or `{"error": code}`.
-- `public.quote_stay(unit_id, check_in, check_out, guests)`: returns nights, per-night rows, `total_cents` (bigint) and `currency`, or `{"error": code}`.
+- `public.quote_stay(unit_id, check_in, check_out, guests)`: returns nights, per-night rows, `total_cents` (bigint) and `currency`, or `{"error": code}`. Since issue #96 it prices each night by the `price_period` that contains it (migration `supabase/migrations/20261216232420_seasonal_price_period.sql`); the unit's base price applies when no period contains the night. Each `nightly` row is `{date, price_cents, period}`, where `period` is the name of the `price_period` that applied, or null for the base price.
 - `public.unit_busy_ranges`: merged busy ranges of a unit, window at most 366 days.
 - `public.public_busy_days` and `public.public_calendar_synced_at`: anonymous, dates only (no ids, no feed source), window at most 186 days.
 - Error codes: `invalid_dates`, `check_out_not_after_check_in`, `in_the_past`, `too_far_ahead`, and for quotes `invalid_guests`, `too_many_guests`. A caller without access (or a unit that does not exist) gets SQL error `42501`.
 - Access: a member of the unit's tenant, or an agent token whose conversation is on that unit. A tenant token (no conversation id) has no access.
 
+The migration `supabase/migrations/20261216225247_availability_quote_follow_ups.sql` (issue #114) corrects three points:
+
+- `check_availability.overlapping` is now the unclipped merged busy run that touches the stay, from `private.unit_busy_runs(unit_id, from, to)`: its `end_date` is the first free day (the check-out day of the run), even past the stay's check-out, and adjacent runs are chained. `private.unit_busy_runs` is revoked from `public`, `anon` and `authenticated`.
+- `private.unit_busy_ranges_raw` filters on the plain columns with `start_date < p_to and end_date > p_from` (the same as the `'[)'` daterange overlap), so `blocked_date_unit_start_idx` serves it. M4's `booking` table must use the same predicate when it is added to the raw ranges.
+- `get_public_unit` gains `timezone` (the property's IANA zone) and `has_calendar_feeds` (one boolean, never a feed URL or id).
+
 Agent side:
 
 - `src/tenant-agent/availability-tool.ts`: `check_availability` tool, `isCalendarStale` (a feed that never succeeded, or the oldest success older than 6 hours, when the unit has feeds) and the text sent back to the model. A stale calendar tells the model to call `escalate_to_host` and not to say whether dates are free.
-- `src/tenant-agent/quote-tool.ts`: `get_quote` tool and its formatter. A quote ends with "the host will confirm"; booking is not possible in the chat yet.
+- `src/tenant-agent/quote-tool.ts`: `get_quote` tool and its formatter. A quote ends with "the host will confirm"; booking is not possible in the chat yet. `get_quote` first runs the availability check and the staleness rule: for busy dates, a stale calendar, a never-synced feed or a stay error it returns no price and never calls `quoteStay` (the tool decides, not the prompt).
+  - `nightlyLines` groups consecutive nights with the same price and the same period into one line and puts the period name in brackets, for example `- 2 nights from 2027-02-20 x €90.00 (Carnival)`. Base-price nights carry no name.
+  - `mixedRatesLine`: when a stay has more than one nightly price, `formatQuote` adds one line before the total, for example `Mixed rates: 2 nights at €100.00 and 1 night at €140.00. Explain this briefly to the guest.` It lists the nights per price in order of first appearance. A stay with a single price gets no such line.
 - `src/tenant-agent/stay-dates.ts`: `stayDatesSchema` (real ISO dates only, an extra `unitId` is stripped) and `buildDateTable`, the table of today and the next 14 days with weekdays in the property zone, used to resolve "next weekend".
-- `src/tenant-agent/agent-db.ts`: `checkAvailability` and `quoteStay` read the unit from the conversation row under RLS. The model never supplies a unit id.
-- `src/tenant-agent/prompt.ts`: rules to never state availability or a stay price without calling the tools in this turn, to ask when dates or guests are missing, and to repeat exact dates.
+- `src/tenant-agent/agent-db.ts`: `checkAvailability` and `quoteStay` read the unit from the conversation row under RLS. The model never supplies a unit id. `quoteRowSchema` requires the `period` key on every `nightly` row (`z.string().nullable()`), and `quoteStay` maps it to `period: string | null` on each night of `QuoteResult`.
+- `src/tenant-agent/prompt.ts`: rules to never state availability or a stay price without calling the tools in this turn, and to repeat exact dates. `check_availability` is called as soon as both dates are known, without the number of guests; the number of guests is asked only before `get_quote`. A date without a year means its next occurrence on or after today in the date table. When a quote has mixed rates (seasonal prices), the agent gives the split in one short sentence, then the total.
 - `src/tenant-agent/guest-reply.ts`, `reply-model.ts`: dispatch both tools. One reply is still one reservation and one `usage_event`.
 - `src/judges/inputs.ts`: results of both tools count as evidence for the groundedness judge, like search results.
 - `src/lib/local-date.ts`: `addDays`, `todayIn`, `isIsoDate`, `weekdayOf`, shared with the iCal sync.
 
-Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/web/src/app/stay/[unitId]/busy-calendar.tsx` renders them under the chat on `/stay/[unitId]`, with "Calendar last updated <time>" when known.
+Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/web/src/app/stay/[unitId]/busy-calendar.tsx` renders them under the chat on `/stay/[unitId]`, with "Calendar last updated <time>" when known. The stay page computes "today" and past days in the property zone (`get_public_unit.timezone`), and shows the unconfirmed calendar notice (`CALENDAR_UNCONFIRMED_TEXT`, `isCalendarUnconfirmed` in `apps/web/src/lib/busy-calendar.ts`, the same 6 hour rule as the agent) when `has_calendar_feeds` is true and the calendar never synced or is stale.
 
 ## How to Use
 
 1. A guest asks about dates in the unit chat, giving the dates and number of guests.
 2. The agent calls both tools and replies with the exact dates, availability and total, and says the host will confirm.
-3. If dates or guests are missing, the agent asks for them and calls no tool.
+3. If dates are missing the agent asks for them; it asks for the number of guests only before a quote.
 4. If the calendar is stale, the agent says it cannot confirm and escalates to the host.
 
 ## Configuration
@@ -45,13 +55,12 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 
 ## Testing
 
-- pgTAP: `supabase/tests/{unit_busy_ranges,check_availability,quote_stay,availability_isolation,public_busy_days}.test.sql` (`yarn supabase test db`).
-- Vitest unit tests in `tests/tenant-agent/`, `tests/lib/local-date.unit.test.ts` and `apps/web` (`busy-calendar.unit.test.ts`, the stay page test).
+- pgTAP: `supabase/tests/{unit_busy_ranges,check_availability,quote_stay,availability_isolation,public_busy_days}.test.sql` (`yarn supabase test db`). `check_availability.test.sql` covers the unclipped run and the adjacent chain; `get_public_unit.test.sql` covers `timezone` and `has_calendar_feeds` for anon; `quote_stay_seasonal.test.sql` covers seasonal pricing across a period boundary.
+- Vitest unit tests in `tests/tenant-agent/` (`quote-tool.unit.test.ts` covers the availability gate cases of `get_quote`, the period names in the nightly lines and the mixed-rates line; `agent-db.unit.test.ts` covers the `period` field), `tests/lib/local-date.unit.test.ts` and `apps/web` (`busy-calendar.unit.test.ts`, the stay page test).
 - Offline evals: the `availability` category in `evals/tenant-agent/cases/availability.ts`, using an in-memory mirror of the SQL rules in `fixture-store.ts` and the new `tools_called` / `tools_not_called` checks. Only the offline smoke test runs in CI; the real-model eval costs money.
 
 ## Notes
 
 - Most of the change is in `apps/guest-communication-agent`; it also touches `supabase/` and `apps/web`.
 - `evals/baseline.json` has no `availability` row until the owner runs the eval with `--update-baseline`; `--check` skips rows missing on one side.
-- The stay page computes "today" in UTC because `get_public_unit` does not return the time zone, so "past" days may be off by one around midnight. The functions themselves use the property zone.
-- Extension points: M4 adds `booking` rows (hold or confirmed) to `private.unit_busy_ranges_raw`; M3.3 adds seasonal prices inside `quote_stay`. Public signatures stay.
+- Extension points: M4 adds `booking` rows (hold or confirmed) to `private.unit_busy_ranges_raw` with the `start_date < p_to and end_date > p_from` predicate. Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.

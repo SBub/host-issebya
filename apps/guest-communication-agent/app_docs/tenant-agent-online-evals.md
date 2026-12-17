@@ -4,6 +4,7 @@
 **Date:** 2026-12-16
 **Specification:**
 [`specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md`](../../../specs/issue-93-adw-8e75e326-sdlc_planner-online-evals-sample-replies.md)
+[`specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md`](../../../specs/issue-106-adw-f903a321-sdlc_planner-online-eval-cost-consent-index-fixes.md)
 
 ## Overview
 
@@ -32,10 +33,11 @@ The judges live in `src/judges/`:
   (`tenant-agent-offline-evals.md`).
 - escalation (`escalation.ts`): whether the reply should have answered or escalated.
 
-Each judge version is the first 12 hex characters of a sha256 of its prompt text
-(`src/judges/version.ts`, `CURRENT_JUDGE_VERSIONS` in `src/online-evals/versions.ts`). Editing a
-prompt makes a new version. A new version scores the same replies again (UNIQUE
-`message_id, judge, judge_version`), and the report counts only the current versions.
+Each judge version is the first 12 hex characters of a sha256 of its prompt text and the judge
+model (`judgeVersion(prompt, model)` in `src/judges/version.ts`, `currentJudgeVersions(model)` in
+`src/online-evals/versions.ts`). Editing a prompt or changing `ONLINE_EVAL_JUDGE_MODEL` makes a new
+version. A new version scores the same replies again (UNIQUE `message_id, judge, judge_version`),
+and the report counts only the current versions, those of the configured model.
 
 Event id: `eval-<message_id>-<judge>-<judge_version>`, so a resent event is deduplicated. The
 scorer runs at most 2 judge runs per tenant at a time.
@@ -45,6 +47,11 @@ scorer runs at most 2 judge runs per tenant at a time.
 - Per-tenant daily cap: `ONLINE_EVAL_TENANT_DAILY_CAP`, default 30 replies per UTC day.
 - Global daily USD cap: `ONLINE_EVAL_DAILY_USD_CAP`, default 1.00, the sum of the `eval_judge`
   `llm_call` cost of the UTC day.
+
+A paid judge response that fails to parse still records its tokens and cost on the error
+`llm_call` row, so retries count toward the USD cap. The budget query `eval_budget_today` uses the
+partial index `llm_call_eval_judge_started_at_idx` (`llm_call (started_at)` where purpose is
+`eval_judge`).
 
 A reached cap never fails the run. It logs a warning with ids and counts only:
 
@@ -91,6 +98,9 @@ truth.
 yarn workspace guest-communication-agent eval:consent --tenant <uuid> --on|--off
 ```
 
+`eval:consent` calls `public.set_eval_consent` (service role only). `--off` turns consent off and
+deletes all the tenant's `eval_candidate` rows in one transaction.
+
 When a host answers an escalated question on a tenant that has consented, a trigger stores one
 `eval_candidate` per question (UNIQUE `unanswered_question_id`). The question, the guest message
 and the answer pass through `private.redact_contact_details`, which replaces email addresses with
@@ -102,7 +112,8 @@ yarn workspace guest-communication-agent eval:export-candidates [--tenant <uuid>
 ```
 
 It writes the candidates as fixture JSON for a human to review. Nothing is added to the suite
-automatically.
+automatically. The export only returns candidates of tenants whose consent is on now; a tenant
+that revoked consent exports nothing.
 
 ## Configuration
 
@@ -132,7 +143,10 @@ per-tenant cap. After that, the cap stops scoring for the rest of the UTC day.
 
 - `tests/online-evals/*.unit.test.ts`: sample stability, caps, fallback skips, a second run scores
   nothing new.
+- `tests/online-evals/judge-call.unit.test.ts`: a paid response that fails to parse still records
+  tokens and cost on the error `llm_call` row.
 - `tests/online-evals/online-evals-smoke.unit.test.ts`: the whole path with no network.
 - `tests/online-evals/online-evals.integration.test.ts`: against the local stack.
-- pgTAP: `supabase/tests/eval_score.test.sql`, `eval_candidate.test.sql` and
-  `eval_reply_candidates.test.sql`.
+- pgTAP: `supabase/tests/eval_score.test.sql`, `eval_candidate.test.sql`,
+  `eval_reply_candidates.test.sql` and `set_eval_consent.test.sql` (revoking consent deletes the
+  candidates, only the service role may call it).

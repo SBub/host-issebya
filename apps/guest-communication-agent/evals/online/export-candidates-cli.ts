@@ -1,18 +1,18 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { type EvalCandidateRow, toCandidateFixtures } from "@/online-evals/candidates";
+import { readExportCandidates } from "@/online-evals/candidate-export";
+import { toCandidateFixtures } from "@/online-evals/candidates";
 import { runMain, serviceClient, UUID, usageError } from "./cli-common";
 
 // yarn workspace guest-communication-agent eval:export-candidates [--tenant <uuid>]
 //   [--since <YYYY-MM-DD>] [--out <path>]
 // Writes the redacted host answers (eval_candidate) as draft cases for a human to review. Nothing
-// is added to the offline suite.
+// is added to the offline suite. Only tenants whose eval_consent is on now are exported.
 
 const USAGE =
   "Usage: eval:export-candidates [--tenant <uuid>] [--since <YYYY-MM-DD>] [--out <path>]";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const PAGE = 1000;
 
 function parseOptions(): { tenant?: string; since?: string; out?: string } {
   let values: { tenant?: string; since?: string; out?: string };
@@ -44,31 +44,7 @@ function parseOptions(): { tenant?: string; since?: string; out?: string } {
 async function main(): Promise<void> {
   const options = parseOptions();
   const client = serviceClient(USAGE);
-  const rows: EvalCandidateRow[] = [];
-  for (let from = 0; ; from += PAGE) {
-    let query = client
-      .from("eval_candidate")
-      .select(
-        "id, tenant_id, unanswered_question_id, property_unit_id, question, guest_message, answer, created_at",
-      )
-      .order("created_at")
-      .order("id")
-      .range(from, from + PAGE - 1);
-    if (options.tenant) {
-      query = query.eq("tenant_id", options.tenant);
-    }
-    if (options.since) {
-      query = query.gte("created_at", `${options.since}T00:00:00Z`);
-    }
-    const { data, error } = await query;
-    if (error) {
-      throw new Error(`reading eval_candidate failed: ${error.message}`);
-    }
-    rows.push(...((data ?? []) as EvalCandidateRow[]));
-    if ((data ?? []).length < PAGE) {
-      break;
-    }
-  }
+  const rows = await readExportCandidates(client, options);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const out = path.resolve(

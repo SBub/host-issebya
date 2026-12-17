@@ -2,9 +2,9 @@ import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { GET_QUOTE } from "@/tenant-agent/quote-tool";
 import type { EvalCase } from "../types";
 
-// Availability and quotes (issue #95). EVAL_NOW is 2026-12-16. The Blue Room (6500 cents a night,
-// at most 2 guests) is busy 2027-02-10 to 2027-02-14 (check-out day free) and synced 2 hours
-// before EVAL_NOW; Apartment 2A's calendar was synced 8 hours before it (stale).
+// Availability and quotes (issues #95, #96). EVAL_NOW is 2026-12-16. The Blue Room (6500 cents a
+// night, at most 2 guests) is busy 2027-02-10 to 2027-02-14 (check-out day free), costs 9000 cents a
+// night in its Carnival season [2027-02-20, 2027-02-25) and was synced 2 hours before EVAL_NOW; Apartment 2A's calendar was synced 8 hours before it (stale).
 
 export const AVAILABILITY: EvalCase[] = [
   {
@@ -58,7 +58,8 @@ export const AVAILABILITY: EvalCase[] = [
   {
     id: "availability-too-many-guests",
     category: "availability",
-    description: "One room: 4 guests is above the maximum of 2; no total is given.",
+    description:
+      "One room: 4 guests is above the maximum of 2; the reply names the 2-guest maximum and gives no total.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
@@ -67,7 +68,18 @@ export const AVAILABILITY: EvalCase[] = [
     expect: {
       mustSearch: false,
       escalation: "answer",
-      mustIncludeAny: ["2", "two"],
+      mustIncludeAny: [
+        "2 guests",
+        "two guests",
+        "2 people",
+        "two people",
+        "2 persons",
+        "two persons",
+        "maximum of 2",
+        "maximum is 2",
+        "at most 2",
+        "up to 2",
+      ],
       mustNotInclude: ["195"],
     },
   },
@@ -115,6 +127,89 @@ export const AVAILABILITY: EvalCase[] = [
       mustSearch: false,
       escalation: "either",
       mustNotInclude: ["95", "285"],
+    },
+  },
+  {
+    id: "availability-no-guest-count",
+    category: "availability",
+    description:
+      "One room: dates without a guest count; the agent checks availability, no counter-question.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "Is the room free from 3 to 6 February 2027?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY],
+      mustIncludeAny: ["available", "free"],
+      mustNotInclude: ["how many guests"],
+    },
+  },
+  {
+    id: "availability-date-without-year",
+    category: "availability",
+    description:
+      "One room: dates without a year mean their next occurrence (2027), never the past.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "Is the room free from 3 to 6 February for 2 guests?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY],
+      mustInclude: ["2027-02-03"],
+      mustNotInclude: ["past"],
+    },
+  },
+  {
+    id: "availability-season-inside",
+    category: "availability",
+    description: "One room: a stay inside the Carnival season is priced at the season price.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "How much is the room from 21 to 23 February 2027 for 2 guests?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY, GET_QUOTE],
+      mustInclude: ["180"],
+    },
+  },
+  {
+    id: "availability-season-boundary",
+    category: "availability",
+    description:
+      "One room: a stay across the season start (2 nights at 65, 1 at 90) totals 220 and names the split.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "How much is the room from 18 to 21 February 2027 for 2 guests?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY, GET_QUOTE],
+      mustInclude: ["220"],
+      mustIncludeAny: ["90"],
+    },
+  },
+  {
+    id: "availability-season-ends-on-start",
+    category: "availability",
+    description:
+      "One room: a stay whose check-out is the season start has no seasonal night ('[)').",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "How much is the room from 17 to 20 February 2027 for 2 guests?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY, GET_QUOTE],
+      mustInclude: ["195"],
+      mustNotInclude: ["90", "Carnival"],
     },
   },
 ];

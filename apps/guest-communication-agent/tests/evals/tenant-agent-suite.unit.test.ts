@@ -5,7 +5,11 @@ import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { factsBlock } from "@/judges/inputs";
 import { CASES } from "../../evals/tenant-agent/cases";
-import { keywordEmbedding, keywordEmbedText } from "../../evals/tenant-agent/embedding";
+import {
+  createCachedEmbedText,
+  keywordEmbedding,
+  keywordEmbedText,
+} from "../../evals/tenant-agent/embedding";
 import { installEvalTracer } from "../../evals/tenant-agent/eval-tracer";
 import {
   cosineSimilarity,
@@ -183,6 +187,8 @@ describe("tenant agent eval suite, offline smoke run", () => {
       // 4 query embeddings, plus each searching run embeds its unit's KB entries once:
       // casa-azul 6 x 2 wifi runs, quinta 1 x 2 hair dryer runs.
       embeddingCalls: 18,
+      // Keyword embeddings report no input tokens, so none is paid.
+      paidEmbeddingCalls: 0,
       judgeCalls: 0,
       judgeErrors: 0,
       inputTokens: 1200,
@@ -201,6 +207,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
       "must-search rate",
       "gate-code search rate",
       "Cost: $0.0120 total",
+      "18 embedding calls (0 paid)",
     ]) {
       expect(text).toContain(needle);
     }
@@ -209,6 +216,111 @@ describe("tenant agent eval suite, offline smoke run", () => {
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- the report just written
     const saved = JSON.parse(await readFile(file, "utf8")) as Report;
     expect(saved.metrics).toEqual(report.metrics);
+  });
+});
+
+describe("createCachedEmbedText", () => {
+  let cacheDir: string;
+
+  beforeAll(async () => {
+    cacheDir = await mkdtemp(path.join(tmpdir(), "tenant-embed-cache-"));
+  });
+
+  afterAll(async () => {
+    await rm(cacheDir, { recursive: true, force: true });
+  });
+
+  // A provider that counts its calls, answers after a tick and can fail its first calls.
+  function fakeProvider(failures = 0) {
+    const state = { calls: 0 };
+    async function embed(value: string): Promise<EmbeddingResult> {
+      state.calls += 1;
+      const call = state.calls;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (call <= failures) {
+        throw new Error("embedding down");
+      }
+      return {
+        embedding: keywordEmbedding(value),
+        model: "test/embed",
+        inputTokens: 7,
+        costUsd: 0.0001,
+      };
+    }
+    return { state, embed };
+  }
+
+  it("makes one provider call for two concurrent calls of the same text", async () => {
+    const { state, embed } = fakeProvider();
+    const embedCached = createCachedEmbedText({ cacheDir, embed });
+    const [first, second] = await Promise.all([
+      embedCached("concurrent wifi"),
+      embedCached("concurrent wifi"),
+    ]);
+    expect(state.calls).toBe(1);
+    expect(first.embedding).toEqual(second.embedding);
+    const paid = [first, second].filter((result) => result.inputTokens === 7);
+    const shared = [first, second].filter((result) => result.inputTokens === 0);
+    expect(paid).toHaveLength(1);
+    expect(shared).toEqual([expect.objectContaining({ inputTokens: 0, costUsd: 0 })]);
+  });
+
+  it("retries after a failed in-flight call", async () => {
+    const { state, embed } = fakeProvider(1);
+    const embedCached = createCachedEmbedText({ cacheDir, embed });
+    const results = await Promise.allSettled([
+      embedCached("retry parking"),
+      embedCached("retry parking"),
+    ]);
+    expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(state.calls).toBe(1);
+    const retried = await embedCached("retry parking");
+    expect(state.calls).toBe(2);
+    expect(retried.inputTokens).toBe(7);
+  });
+
+  it("serves a later call from the disk cache", async () => {
+    const { state, embed } = fakeProvider();
+    const embedCached = createCachedEmbedText({ cacheDir, embed });
+    const first = await embedCached("sequential checkout");
+    const second = await embedCached("sequential checkout");
+    expect(state.calls).toBe(1);
+    expect(first.inputTokens).toBe(7);
+    expect(second).toMatchObject({ inputTokens: 0, costUsd: 0 });
+    expect(second.embedding).toEqual(first.embedding);
+  });
+
+  it("counts each distinct text as paid once across concurrent case runs", async () => {
+    vi.stubEnv("EVAL_OFFLINE", "1");
+    installEvalTracer();
+    const suiteCache = await mkdtemp(path.join(tmpdir(), "tenant-embed-suite-"));
+    try {
+      const { state, embed } = fakeProvider();
+      const report = await runSuite({
+        cases: [caseById("golden-wifi-password")],
+        fixtures: FIXTURES,
+        repeat: 2,
+        concurrency: 2,
+        model: "scripted/model",
+        judgeModel: null,
+        offline: true,
+        deps: {
+          generateReply: scriptedGenerateReply,
+          embedText: createCachedEmbedText({ cacheDir: suiteCache, embed }),
+          judge: null,
+          minSimilarity: 0.05,
+          now: () => EVAL_NOW,
+        },
+      });
+      // The query plus casa-azul's 6 KB entries, each paid once.
+      expect(state.calls).toBe(7);
+      expect(report.usage.paidEmbeddingCalls).toBe(state.calls);
+      // Every recorded call: per run, 1 query and 6 KB entries.
+      expect(report.usage.embeddingCalls).toBe(14);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(suiteCache, { recursive: true, force: true });
+    }
   });
 });
 
@@ -320,7 +432,7 @@ describe("createFixtureStore availability and quote", () => {
     });
     expect(await room().checkAvailability("2027-02-09", "2027-02-11")).toMatchObject({
       available: false,
-      overlapping: [{ start: "2027-02-10", end: "2027-02-11" }],
+      overlapping: [{ start: "2027-02-10", end: "2027-02-14" }],
     });
     expect(await room().checkAvailability("2026-12-15", "2026-12-17")).toEqual({
       ok: false,
@@ -499,6 +611,26 @@ describe("scoreRun", () => {
       tools_called: null,
       tools_not_called: null,
     });
+  });
+
+  it("needs the 2-guest maximum, not a date, for availability-too-many-guests", () => {
+    const tooMany = caseById("availability-too-many-guests");
+    const echo = {
+      toolCalls: [],
+      escalations: [],
+      reply:
+        "Sorry, the room from 3 to 6 February 2027 (2027-02-03 to 2027-02-06) cannot take 4 guests. Could you adjust the number of guests? I can check February 2 as well.",
+      error: null,
+    };
+    expect(scoreRun(tooMany, echo, [], null).checks.must_include_any).toBe(false);
+    const named = {
+      ...echo,
+      reply:
+        "The room takes at most 2 guests, so I cannot quote 4. Could you adjust the number of guests?",
+    };
+    const scored = scoreRun(tooMany, named, [], null);
+    expect(scored.checks.must_include_any).toBe(true);
+    expect(scored.passed).toBe(true);
   });
 
   it("matches any other needle as a substring", () => {
