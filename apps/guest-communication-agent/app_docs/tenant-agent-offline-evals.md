@@ -10,6 +10,7 @@
 [`specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md`](../../../specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md)
 [`specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md`](../../../specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md)
 [`specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md`](../../../specs/issue-109-adw-c3b233ef-sdlc_planner-fix-tenant-agent-key-box-leak.md)
+[`specs/issue-132-adw-4871efb2-sdlc_planner-eval-gate-floor-baseline-shape-p-display.md`](../../../specs/issue-132-adw-4871efb2-sdlc_planner-eval-gate-floor-baseline-shape-p-display.md)
 [`specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md`](../../../specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md)
 [`specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md`](../../../specs/issue-113-adw-ecf43371-sdlc_planner-fix-availability-guest-max-assertion.md)
 [`specs/issue-125-adw-d56b7560-sdlc_planner-sample-size-aware-eval-gate.md`](../../../specs/issue-125-adw-d56b7560-sdlc_planner-sample-size-aware-eval-gate.md)
