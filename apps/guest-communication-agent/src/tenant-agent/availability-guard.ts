@@ -1,10 +1,11 @@
 import type { StayDates } from "@/tenant-agent/stay-dates";
-import { mentionsDate, normalizeText, parseStays } from "@/tenant-agent/stay-text";
+import { addDays } from "@/lib/local-date";
+import { findDates, normalizeText, parseStays } from "@/tenant-agent/stay-text";
 
-// A reply with an availability word, or a quote, is sent only when every stay it, the guest's
-// latest message or get_quote names had a definite check_availability result in this run. With no
-// stay to check and nothing confirmed, a reply to an availability question is held for the host;
-// a reply without a stay claim ("check-in is available from 15:00", "tell me your dates") is sent.
+// A stay claim is an availability word in a clause without an amenity word. Its stays come from the
+// reply, get_quote and the newest of the last 10 guest messages that names one; each must have a
+// definite check_availability result in this run. A stay claim is held when nothing was checked, or
+// when it names a date outside every checked window.
 
 export type GuardDecision =
   { action: "send" } | { action: "check"; stays: StayDates[] } | { action: "escalate" };
@@ -15,9 +16,10 @@ interface GuardInput {
   // get_quote inputs.
   requested: StayDates[];
   quoted: boolean;
-  // check_availability or get_quote was called in this run.
-  calendarToolRan: boolean;
-  guestText: string;
+  // The texts of the definite check_availability results of this run.
+  checkedResults: string[];
+  // Guest messages, newest first.
+  guestTexts: string[];
   // YYYY-MM-DD at the property.
   today: string;
   replyText: string;
@@ -29,8 +31,54 @@ const CLAIM_PATTERN =
 const ASK_DATES_PATTERN =
   /\b(?:tell|send|share|give|let me know)\b[^.!?]*\bdates?\b|\b(?:which|what)\s+dates\b|\b(?:diga|envie|indique|informe|partilhe)\b[^.!?]*\bdatas?\b|\bquais\s+as\s+datas\b|\bquais\s+datas\b|\bque\s+datas\b/;
 
-function hasAvailabilityWord(text: string): boolean {
-  return CLAIM_PATTERN.test(normalizeText(text));
+// A heuristic list: extend it when a false hold shows up.
+const AMENITY_PATTERN =
+  /\b(?:parking|garage|check-?in|check in|check-?out|pool|piscina|sofa|cot|crib|berco|cuna|wi-?fi|internet|breakfast|pequeno-almoco|desayuno|towels|toalhas|toallas|linen|kitchen|cozinha|cocina|washing machine|dryer|bikes?|bicycles?|bbq|barbecue|terrace|balcony|garden|sauna|jacuzzi|gym|elevator|lift|luggage|transfers?|shuttle|taxi|estacionamento|estacionamiento)\b/;
+
+const CLAUSE_SPLIT = /[.!?;\n]|\b(?:and|but|e|mas|y|pero|et|mais|und|aber)\b/;
+
+const GUEST_HISTORY = 10;
+
+function hasStayClaim(replyText: string): boolean {
+  return normalizeText(replyText)
+    .split(CLAUSE_SPLIT)
+    .some((clause) => CLAIM_PATTERN.test(clause) && !AMENITY_PATTERN.test(clause));
+}
+
+function guestStays(guestTexts: string[], today: string): StayDates[] {
+  for (const text of guestTexts.slice(0, GUEST_HISTORY)) {
+    const stays = parseStays(text, today);
+    if (stays.length > 0) return stays;
+  }
+  return [];
+}
+
+const ISO_DATE = /\d{4}-\d{2}-\d{2}/g;
+
+// Inclusive [from, to] spans: each checked stay, and the span of the dates of each result text
+// ("free again from" dates of a Not available result count as checked).
+function checkedWindows(checked: StayDates[], results: string[]): [string, string][] {
+  const windows: [string, string][] = checked.map((stay) => [stay.checkIn, stay.checkOut]);
+  for (const text of results) {
+    const dates = [...text.matchAll(ISO_DATE)].map((match) => match[0]).sort();
+    const first = dates[0];
+    const lastDate = dates.at(-1);
+    if (first !== undefined && lastDate !== undefined) windows.push([first, lastDate]);
+  }
+  return windows;
+}
+
+function outsideWindows(replyText: string, today: string, windows: [string, string][]): boolean {
+  const { dates, days } = findDates(replyText, today);
+  const inside = (date: string) => windows.some(([from, to]) => date >= from && date <= to);
+  if (dates.some((date) => !inside(date))) return true;
+  const windowDays = new Set<number>();
+  for (const [from, to] of windows) {
+    for (let date = from; date <= to; date = addDays(date, 1)) {
+      windowDays.add(Number(date.slice(8, 10)));
+    }
+  }
+  return days.some((day) => !windowDays.has(day));
 }
 
 function stayKey(stay: StayDates): string {
@@ -38,12 +86,12 @@ function stayKey(stay: StayDates): string {
 }
 
 export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
-  const word = hasAvailabilityWord(input.replyText);
-  if (!input.quoted && !word) {
+  const claim = hasStayClaim(input.replyText);
+  if (!input.quoted && !claim) {
     return { action: "send" };
   }
-  const named = word
-    ? [...parseStays(input.replyText, input.today), ...parseStays(input.guestText, input.today)]
+  const named = claim
+    ? [...parseStays(input.replyText, input.today), ...guestStays(input.guestTexts, input.today)]
     : [];
   const known = new Map<string, StayDates>();
   for (const stay of [...input.requested, ...named]) {
@@ -56,12 +104,16 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
   if (missing.length > 0) {
     return { action: "check", stays: missing };
   }
-  if (known.size > 0 || input.checked.length > 0) {
+  if (!claim) {
     return { action: "send" };
   }
-  const asksForDates = ASK_DATES_PATTERN.test(normalizeText(input.replyText));
-  const guestAsked = hasAvailabilityWord(input.guestText) || mentionsDate(input.guestText);
-  if (word && !asksForDates && (input.calendarToolRan || guestAsked)) {
+  if (input.checked.length === 0) {
+    return ASK_DATES_PATTERN.test(normalizeText(input.replyText))
+      ? { action: "send" }
+      : { action: "escalate" };
+  }
+  const windows = checkedWindows(input.checked, input.checkedResults);
+  if (outsideWindows(input.replyText, input.today, windows)) {
     return { action: "escalate" };
   }
   return { action: "send" };

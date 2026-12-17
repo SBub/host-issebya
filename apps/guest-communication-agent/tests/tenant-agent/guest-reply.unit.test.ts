@@ -751,6 +751,91 @@ describe("availability and quote tools", () => {
     expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_REPLY_TEXT, expect.anything());
   });
 
+  it("checks the stay of an earlier guest message behind a dateless claim", async () => {
+    h = harness({
+      ...happyState(),
+      guestText: "Great, can we book it then?",
+      earlierGuestTexts: ["Is it free 3 to 6 February 2027?"],
+    });
+    h.generateReply
+      .mockResolvedValueOnce({
+        ...modelReply,
+        text: "Yes, those dates are available, please book on the website.",
+      })
+      .mockResolvedValueOnce({ ...modelReply, text: "Yes, 3 to 6 February is free." });
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(memo.has("availability-guard-0")).toBe(true);
+    expect(memo.has("model-call-guard")).toBe(true);
+    expect(h.checkAvailability).toHaveBeenCalledWith(stay.checkIn, stay.checkOut);
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(
+      IDS.messageId,
+      "Yes, 3 to 6 February is free.",
+      expect.anything(),
+    );
+  });
+
+  it("holds a next-weekend claim with nothing checked", async () => {
+    h = harness({ ...happyState(), guestText: "Can we come next weekend?" });
+    h.generateReply.mockResolvedValueOnce({
+      ...modelReply,
+      text: "Yes, the flat is available next weekend!",
+    });
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+    expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Can we come next weekend?");
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_REPLY_TEXT, expect.anything());
+  });
+
+  it("sends an answer to a stay the calendar refuses as too far ahead", async () => {
+    const farStay = { checkIn: "2028-02-03", checkOut: "2028-02-06" };
+    const text =
+      "I can only check availability up to 365 days ahead; 3 to 6 February 2028 is too far for now.";
+    h = harness({ ...happyState(), availability: { error: "too_far_ahead" } });
+    h.generateReply
+      .mockResolvedValueOnce(
+        calendarReply(0, [
+          { toolCallId: "call-a", toolName: "check_availability", input: farStay },
+        ]),
+      )
+      .mockResolvedValueOnce({ ...modelReply, text });
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(memo.has("availability-guard-0")).toBe(false);
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
+  });
+
+  it("accepts an availability-guard step stored in the old shape", async () => {
+    const { step, memo } = memoizingStep();
+    memo.set("availability-guard", JSON.stringify({ action: "send" }));
+
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
+      status: "replied",
+      replyId: IDS.replyId,
+    });
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, modelReply.text, expect.anything());
+  });
+
+  it("runs the guard check of an old-shape availability-guard step", async () => {
+    quoteOnlyRounds();
+    const { step, memo } = memoizingStep();
+    memo.set("availability-guard", JSON.stringify({ action: "check", stays: [stay] }));
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(memo.has("availability-guard-0")).toBe(true);
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, CHECKED_REPLY, expect.anything());
+  });
+
   it("does not count a degraded calendar check as a check", async () => {
     h = harness({
       ...happyState(),

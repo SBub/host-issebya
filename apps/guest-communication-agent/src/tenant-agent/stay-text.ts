@@ -1,9 +1,9 @@
-import { isIsoDate } from "@/lib/local-date";
+import { addDays, isIsoDate } from "@/lib/local-date";
 import type { StayDates } from "@/tenant-agent/stay-dates";
 
 // The stays (check-in before check-out) a guest or a reply writes in plain text: ISO pairs, ranges
-// in words (English, Portuguese, Spanish, French, German) and day-first numeric ranges. A date
-// without a year is its next occurrence on or after today, as the prompt tells the model. A single
+// in words (English, Portuguese, Spanish, French, German), day-first numeric ranges and a date
+// "for N nights". A date without a year is its next occurrence on or after today, as the prompt tells the model. A single
 // date or a time is never a stay. The text is split into tokens and the forms are matched on
 // tokens, so no regex is built at run time.
 
@@ -88,6 +88,20 @@ const SEPARATORS = new Set(["to", "until", "till", "through", "a", "ate", "al", 
 const BETWEEN_WORDS = new Set(["between", "entre", "zwischen"]);
 const BETWEEN_SEPARATORS = new Set(["and", "e", "y", "et", "und"]);
 const OF_WORDS = new Set(["of", "de"]);
+const ARTICLES = new Set(["the"]);
+const FOR_WORDS = new Set(["for", "por", "pour", "fur"]);
+const NIGHT_WORDS = new Set([
+  "night",
+  "nights",
+  "noite",
+  "noites",
+  "noche",
+  "noches",
+  "nuit",
+  "nuits",
+  "nacht",
+  "nachte",
+]);
 
 type TokenKind = "iso" | "numeric" | "number" | "word" | "other";
 
@@ -219,8 +233,9 @@ function dayFirstAt(cursor: Cursor, index: number, between: boolean): RangeMatch
       at = year1.next;
     }
   }
-  const afterSep = separatorAt(cursor, at, between);
+  let afterSep = separatorAt(cursor, at, between);
   if (afterSep === null) return null;
+  if (ARTICLES.has(wordAt(cursor, afterSep) ?? "")) afterSep += 1;
   const day2 = dayAt(cursor, afterSep);
   if (day2 === null) return null;
   const month2 = ofMonthAt(cursor, afterSep + 1);
@@ -282,12 +297,72 @@ function numericRangeAt(cursor: Cursor, index: number, between: boolean): RangeM
   return { from, to, next: afterSep + 1 };
 }
 
+// D [of] MONTH [YEAR] or MONTH [.] D [YEAR]. English "may" is never read as a month here.
+function singleDateAt(cursor: Cursor, index: number): { date: PartialDate; next: number } | null {
+  const day = dayAt(cursor, index);
+  if (day !== null) {
+    const month = ofMonthAt(cursor, index + 1);
+    if (!month || wordAt(cursor, month.next - 1) === "may") return null;
+    const year = yearAt(cursor, month.next);
+    return {
+      date: { day, month: month.month, year: year?.year },
+      next: year ? year.next : month.next,
+    };
+  }
+  const month = monthAt(cursor, index);
+  if (month === null || wordAt(cursor, index) === "may") return null;
+  const at = isPunct(cursor, index + 1, ".") ? index + 2 : index + 1;
+  const dayAfter = dayAt(cursor, at);
+  if (dayAfter === null) return null;
+  const year = yearAt(cursor, at + 1);
+  return { date: { day: dayAfter, month, year: year?.year }, next: year ? year.next : at + 1 };
+}
+
+// DATE [,] for N nights
+function nightsAt(
+  cursor: Cursor,
+  index: number,
+  today: string,
+): { stay: StayDates; next: number } | null {
+  const single = singleDateAt(cursor, index);
+  if (!single) return null;
+  let at = single.next;
+  if (isPunct(cursor, at, ",")) at += 1;
+  if (!FOR_WORDS.has(wordAt(cursor, at) ?? "")) return null;
+  const token = cursor.tokens[at + 1];
+  if (
+    token?.kind !== "number" ||
+    !/^\d+$/.test(token.text) ||
+    !standsAlone(cursor.normalized, token)
+  ) {
+    return null;
+  }
+  const nights = Number(token.text);
+  if (nights < 1 || nights > 365) return null;
+  if (!NIGHT_WORDS.has(wordAt(cursor, at + 2) ?? "")) return null;
+  const checkIn = resolveDate(single.date, today);
+  if (checkIn === null) return null;
+  return { stay: { checkIn, checkOut: addDays(checkIn, nights) }, next: at + 3 };
+}
+
 function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
 function isoOf(year: number, month: number, day: number): string {
   return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+// The year given, or the next occurrence on or after today.
+function resolveDate(date: PartialDate, today: string): string | null {
+  if (date.month === undefined) return null;
+  let year = date.year;
+  if (year === undefined) {
+    const thisYear = Number(today.slice(0, 4));
+    year = isoOf(thisYear, date.month, date.day) < today ? thisYear + 1 : thisYear;
+  }
+  const iso = isoOf(year, date.month, date.day);
+  return isIsoDate(iso) ? iso : null;
 }
 
 function resolveStay(from: PartialDate, to: PartialDate, today: string): StayDates | null {
@@ -341,9 +416,13 @@ export function parseStays(text: string, today: string): StayDates[] {
       monthFirstAt(cursor, index, between) ??
       numericRangeAt(cursor, index, between);
     const stay = match ? resolveStay(match.from, match.to, today) : null;
+    const nights = match && stay ? null : nightsAt(cursor, index, today);
     if (match && stay) {
       found.push({ position: (tokens[index] as Token).start, stay });
       index = match.next;
+    } else if (nights) {
+      found.push({ position: (tokens[index] as Token).start, stay: nights.stay });
+      index = nights.next;
     } else {
       index += 1;
     }
@@ -361,26 +440,50 @@ export function parseStays(text: string, today: string): StayDates[] {
   return stays;
 }
 
-// Whether a text names any single date. English "may" is not read as a month here.
-export function mentionsDate(text: string): boolean {
+function isRangeWord(word: string | null): boolean {
+  return word !== null && (SEPARATORS.has(word) || BETWEEN_SEPARATORS.has(word));
+}
+
+// The single dates a text names (resolved), and its day-only ordinals ("the 8th until the 14th"):
+// an ordinal at the end, before punctuation, or next to a range word ("the 1st floor" is none).
+// Day numbers of a range without their own month are neither. English "may" is not a month here.
+export function findDates(text: string, today: string): { dates: string[]; days: number[] } {
   const normalized = normalizeText(text);
   const tokens = tokenize(normalized);
   const cursor: Cursor = { tokens, normalized };
-  const isMonth = (index: number) => {
-    const month = monthAt(cursor, index);
-    return month !== null && wordAt(cursor, index) !== "may";
+  const dates: string[] = [];
+  const days: number[] = [];
+  const push = (date: PartialDate | null) => {
+    const iso = date ? resolveDate(date, today) : null;
+    if (iso !== null) dates.push(iso);
   };
-  return tokens.some((token, index) => {
-    if (token.kind === "iso") return isIsoDate(token.text);
-    if (numericAt(cursor, index) !== null) return true;
-    if (dayAt(cursor, index) !== null) {
-      const at = OF_WORDS.has(wordAt(cursor, index + 1) ?? "") ? index + 2 : index + 1;
-      return isMonth(at);
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind === "iso") {
+      if (isIsoDate(token.text)) dates.push(token.text);
+      continue;
     }
-    if (isMonth(index)) {
-      const at = isPunct(cursor, index + 1, ".") ? index + 2 : index + 1;
-      return dayAt(cursor, at) !== null;
+    if (token.kind === "numeric") {
+      push(numericAt(cursor, index));
+      continue;
     }
-    return false;
-  });
+    const single = singleDateAt(cursor, index);
+    if (single) {
+      push(single.date);
+      continue;
+    }
+    const day = dayAt(cursor, index);
+    if (day === null || !/^\d+(?:st|nd|rd|th)\.?$/.test(token.text)) continue;
+    if (ofMonthAt(cursor, index + 1)) continue;
+    const next = tokens[index + 1];
+    const before = ARTICLES.has(wordAt(cursor, index - 1) ?? "") ? index - 2 : index - 1;
+    if (
+      next === undefined ||
+      next.kind !== "word" ||
+      isRangeWord(wordAt(cursor, index + 1)) ||
+      isRangeWord(wordAt(cursor, before))
+    ) {
+      days.push(day);
+    }
+  }
+  return { dates, days };
 }

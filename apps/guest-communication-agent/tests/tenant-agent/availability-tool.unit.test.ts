@@ -4,8 +4,10 @@ import {
   formatAvailability,
   INVALID_DATES_TEXT,
   isCalendarStale,
+  isDefiniteAvailability,
   runCheckAvailability,
   STALE_CALENDAR_TEXT,
+  stayErrorText,
 } from "@/tenant-agent/availability-tool";
 import { memoizingStep } from "./memoizing-step";
 
@@ -168,5 +170,25 @@ describe("formatAvailability", () => {
       "Ask the guest for a check-out date after the check-in date.",
     );
     expect(format("invalid_dates")).toBe(INVALID_DATES_TEXT);
+  });
+});
+
+describe("isDefiniteAvailability", () => {
+  it("accepts the calendar's own answers for a stay", () => {
+    const busy: AvailabilityResult = {
+      ...FRESH,
+      available: false,
+      overlapping: [{ start: "2027-02-01", end: "2027-02-10" }],
+    };
+    expect(isDefiniteAvailability(formatAvailability(STAY, FRESH, NOW))).toBe(true);
+    expect(isDefiniteAvailability(formatAvailability(STAY, busy, NOW))).toBe(true);
+    expect(isDefiniteAvailability(stayErrorText("in_the_past"))).toBe(true);
+    expect(isDefiniteAvailability(stayErrorText("too_far_ahead"))).toBe(true);
+  });
+
+  it("rejects results that confirm nothing", () => {
+    expect(isDefiniteAvailability(STALE_CALENDAR_TEXT)).toBe(false);
+    expect(isDefiniteAvailability(INVALID_DATES_TEXT)).toBe(false);
+    expect(isDefiniteAvailability(stayErrorText("check_out_not_after_check_in"))).toBe(false);
   });
 });

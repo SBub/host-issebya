@@ -97,6 +97,8 @@ export interface FakeState {
   calls?: string[];
   // The content of the latest guest message; "What time is check-in?" by default.
   guestText?: string;
+  // Guest messages before the latest one, oldest first.
+  earlierGuestTexts?: string[];
   // The raw jsonb of check_availability and quote_stay; defaults below.
   availability?: unknown;
   quote?: unknown;
@@ -165,6 +167,13 @@ export function resolverFor(state: FakeState) {
             created_at: "2026-12-14T12:00:00Z",
           },
           { role: "assistant", content: "Hello!", created_at: "2026-12-14T11:00:00Z" },
+          ...(state.earlierGuestTexts ?? [])
+            .map((content, index) => ({
+              role: "guest",
+              content,
+              created_at: `2026-12-14T10:${String(index).padStart(2, "0")}:00Z`,
+            }))
+            .reverse(),
         ]);
       case "property_unit":
         if (!("id" in f)) return ok(state.secretUnits ?? []);
