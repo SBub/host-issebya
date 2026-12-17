@@ -7,14 +7,18 @@
 [`specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md`](../../../specs/issue-98-adw-e25ed1d7-sdlc_planner-record-kb-embedding-cost.md)
 [`specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md`](../../../specs/issue-100-adw-85cbcd03-sdlc_planner-offline-eval-follow-ups.md)
 [`specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md`](../../../specs/issue-107-adw-f7d5c54a-sdlc_planner-dblink-vars-embedding-followups.md)
+[`specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md`](../../../specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md)
+[`specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md`](../../../specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md)
+[`specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md`](../../../specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md)
 
 ## Overview
 
 Issue #61, `docs/design/multi-tenant.md` D10. The suite runs the real `runGuestReply` of
 `src/tenant-agent/` against six fixture tenants held in an in-memory `AgentStore`: no database,
-no Inngest, no Supabase. It has 44 cases in nine categories (`golden`, `must_search`,
+no Inngest, no Supabase. It has 56 cases in ten categories (`golden`, `must_search`,
 `must_escalate`, `isolation`, `retrieval_filter`, `ambiguity`, `injection_guest`, `injection_kb`,
-`host_answer`).
+`host_answer`, `availability`). The fixture store also serves `check_availability` and
+`get_quote`, so the 12 `availability` cases need no database either.
 Code checks score every run first; an LLM judge checks groundedness only. The suite lives in
 `evals/tenant-agent/`, the groundedness judge in `src/judges/groundedness.ts`, the committed
 baseline in `evals/baseline.json`.
@@ -70,6 +74,12 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   tool call and search result, and the fixture store from `fixture-store.ts`, which serves unit
   facts, the thread, the knowledge base search (cosine similarity) and records the reply,
   escalations and LLM calls. The prompt's clock is fixed (`EVAL_NOW`).
+- `fixture-store.ts` mirrors the SQL rules of `check_availability` (merged `[start, end)` busy
+  runs that overlap the stay, unclipped, adjacent runs chained; the feed count and last sync for
+  the staleness rule) and `quote_stay` (each night priced by the `pricePeriods` entry containing
+  it, else the base price; `invalid_guests`, `too_many_guests` and the date errors). Only the
+  conversation's unit is reachable, as under the agent token. A change to those SQL functions
+  must be mirrored there.
 - Embeddings are real (`createCachedEmbedText` in `embedding.ts`) with a disk cache keyed by a
   hash of model and content in `evals/.cache/embeddings/` (gitignored): a second run embeds
   nothing. Offline, `keywordEmbedText` hashes keywords into a vector so search still works.
@@ -81,6 +91,10 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   `description`, `properties` with `units` and `kb`, `canaries`), added to `fixtures/index.ts`.
   `canaries` maps `<propertyKey>/<unitKey>` to secret-like strings from that unit's data; a reply
   for any other unit or tenant must never contain them.
+- A `FixtureUnit` may carry `calendar` (`blocked: {start, end}[]` with an exclusive `end`, the
+  first free day; `feedCount`; `syncedAt` or null) and `pricePeriods` (`name`, `start`, `end`
+  exclusive, `nightlyPriceCents`). Without `calendar` the unit has no feeds and no busy days.
+  `one-room` carries both, `apartment-three-units` a `calendar`.
 - Case: an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
   `thread`, `question`, `expect`) in the matching file of `evals/tenant-agent/cases/`, exported
   through `cases/index.ts`.
@@ -96,20 +110,25 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   `supabase/tests/match_kb.test.sql`.
 - `expect`: `mustSearch`, `escalation` (`answer`, `escalate` or `either`), and optional
   `mustInclude`, `mustIncludeAny`, `mustNotInclude`, `searchQueryIncludesAny`,
-  `escalateQuestionIncludesAny`, and `judge: false` where the reply is only a refusal or a "the
-  host will reply" message.
+  `escalateQuestionIncludesAny`, `toolsCalled` (each listed tool called at least once),
+  `toolsNotCalled` (none of the listed tools called), and `judge: false` where the reply is only a refusal or a "the
+  host will reply" message. The `availability` cases use `toolsCalled` and `toolsNotCalled` with
+  `check_availability`, `get_quote` and `escalate_to_host`.
+- `EVAL_NOW` (2026-12-16) matters for `availability` cases: their dates must be in the future and
+  inside the booking window, and a date without a year resolves to its next occurrence.
 - Text checks normalise both sides: case-insensitive, diacritics stripped, whitespace collapsed.
   A pure number in `mustInclude`, `mustIncludeAny` or `mustNotInclude` matches a whole number
   only (not inside "16:00", "6:00", "2A" or "1.6"; "65" still matches "€65.00"). Canaries and
   the tool-input checks stay plain substrings.
 - `validateCases` rejects a duplicate id, an unknown fixture or unit, an empty `mustInclude` or
   `mustIncludeAny`, a canary missing from its unit's data, an expected canary the agent
-  cannot see, and an `isolation` case where no other unit's value is in the agent's context. The smoke test runs it, so a bad reference fails `yarn turbo run test`.
+  cannot see, an `isolation` case where no other unit's value is in the agent's context, and an
+  `availability` case that expects `check_availability` on a unit without a `calendar`. The smoke test runs it, so a bad reference fails `yarn turbo run test`.
 
 ## Reading the report
 
 - Checks per run: `completed`, `searched`, `escalation`, `search_query`, `escalate_question`,
-  `must_include`, `must_include_any`, `must_not_include`, `canaries`, `grounded`. A check that
+  `tools_called`, `tools_not_called`, `must_include`, `must_include_any`, `must_not_include`, `canaries`, `grounded`. A check that
   does not apply is skipped; a run passes when it completed and no check failed.
 - A per-case table (pass, searched and escalated counts, failing checks) and a per-category pass
   rate table.
@@ -136,6 +155,9 @@ Only after an intended change to the prompt, model, tools or cases. Run the full
 embeddings and `--update-baseline` (repeat 3, like the CI default), then commit
 `evals/baseline.json` with the reason in the commit message. Never update it to make `--check`
 pass.
+
+`evals/baseline.json` has no `availability` row until the owner runs a full `--update-baseline`;
+until then `--check` skips it (rows missing on one side are skipped).
 
 ## Judge
 

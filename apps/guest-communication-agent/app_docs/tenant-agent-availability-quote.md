@@ -5,6 +5,7 @@
 - specs/issue-95-adw-85b387e2-sdlc_planner-availability-quote-agent-tools.md
 - specs/issue-114-adw-3f36dcfc-sdlc_planner-availability-quote-follow-ups.md
 - specs/issue-96-adw-9023b4ad-sdlc_planner-seasonal-prices.md
+- specs/issue-112-adw-852fa9f3-sdlc_planner-availability-quote-docs-follow-up.md
 
 ## Overview
 
@@ -57,10 +58,10 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 
 - pgTAP: `supabase/tests/{unit_busy_ranges,check_availability,quote_stay,availability_isolation,public_busy_days}.test.sql` (`yarn supabase test db`). `check_availability.test.sql` covers the unclipped run and the adjacent chain; `get_public_unit.test.sql` covers `timezone` and `has_calendar_feeds` for anon; `quote_stay_seasonal.test.sql` covers seasonal pricing across a period boundary.
 - Vitest unit tests in `tests/tenant-agent/` (`quote-tool.unit.test.ts` covers the availability gate cases of `get_quote`, the period names in the nightly lines and the mixed-rates line; `agent-db.unit.test.ts` covers the `period` field), `tests/lib/local-date.unit.test.ts` and `apps/web` (`busy-calendar.unit.test.ts`, the stay page test).
-- Offline evals: the `availability` category in `evals/tenant-agent/cases/availability.ts`, using an in-memory mirror of the SQL rules in `fixture-store.ts` and the new `tools_called` / `tools_not_called` checks. Only the offline smoke test runs in CI; the real-model eval costs money.
+- Offline evals: the `availability` category in `evals/tenant-agent/cases/availability.ts`, using an in-memory mirror of the SQL rules in `fixture-store.ts` and the new `tools_called` / `tools_not_called` checks. Only the offline smoke test runs in CI; the real-model eval costs money. How the `availability` cases, the fixture `calendar` / `pricePeriods` and the `tools_called` / `tools_not_called` checks work is in `tenant-agent-offline-evals.md`.
 
 ## Notes
 
 - Most of the change is in `apps/guest-communication-agent`; it also touches `supabase/` and `apps/web`.
 - `evals/baseline.json` has no `availability` row until the owner runs the eval with `--update-baseline`; `--check` skips rows missing on one side.
-- Extension points: M4 adds `booking` rows (hold or confirmed) to `private.unit_busy_ranges_raw` with the `start_date < p_to and end_date > p_from` predicate. Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.
+- Extension points: M4 adds `booking` rows (hold or confirmed) to `private.unit_busy_ranges_raw` with the `start_date < p_to and end_date > p_from` predicate, and to the merge in `private.unit_busy_runs` (behind `check_availability`). Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.
