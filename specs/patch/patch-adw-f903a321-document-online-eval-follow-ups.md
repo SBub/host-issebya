@@ -65,7 +65,7 @@ Execute every command to validate the patch is complete with zero regressions.
 
 1. `yarn prettier --check .` (if it fails, `yarn prettier --write apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md` and check again)
 2. `grep -n "CURRENT_JUDGE_VERSIONS" apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md` returns nothing
-3. `grep -n "—" apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md` returns nothing
+3. `grep -n $'\xe2\x80\x94' apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md` returns nothing
 4. `grep -nE "currentJudgeVersions|llm_call_eval_judge_started_at_idx|set_eval_consent|judge-call.unit.test.ts" apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md` shows each term
 
 ## Patch Scope
