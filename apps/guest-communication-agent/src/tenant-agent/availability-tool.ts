@@ -15,8 +15,8 @@ import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 export const CHECK_AVAILABILITY = "check_availability";
 
 // The two answers for a stay the calendar can check (see isDefiniteAvailability).
-const AVAILABLE_PREFIX = "Available:";
-const NOT_AVAILABLE_PREFIX = "Not available:";
+export const AVAILABLE_PREFIX = "Available:";
+export const NOT_AVAILABLE_PREFIX = "Not available:";
 
 // No execute: the guest-reply loop runs each call in its own step.
 export const checkAvailabilityTool = tool({

@@ -19,7 +19,11 @@ import {
   isDefiniteAvailability,
   runCheckAvailability,
 } from "@/tenant-agent/availability-tool";
-import { decideAvailabilityGuard, type GuardDecision } from "@/tenant-agent/availability-guard";
+import {
+  decideAvailabilityGuard,
+  type GuardDecision,
+  mayRegenerate,
+} from "@/tenant-agent/availability-guard";
 import {
   GUEST_MESSAGE_SENT_EVENT,
   type GuestMessageSentData,
@@ -201,6 +205,7 @@ export async function runGuestReply({
   const requestedStays: StayDates[] = [];
   const checkedResults: string[] = [];
   let quoted = false;
+  let calendarCalled = false;
 
   async function runTool(
     call: GeneratedReply["toolCalls"][number],
@@ -221,6 +226,7 @@ export async function runGuestReply({
       return outcome.text;
     }
     if (call.toolName === CHECK_AVAILABILITY) {
+      calendarCalled = true;
       const text = await runCheckAvailability({
         input: call.input,
         step,
@@ -238,6 +244,7 @@ export async function runGuestReply({
       return text;
     }
     if (call.toolName === GET_QUOTE) {
+      calendarCalled = true;
       const text = await runGetQuote({
         input: call.input,
         step,
@@ -358,6 +365,7 @@ export async function runGuestReply({
       checkedResults,
       requested: requestedStays,
       quoted,
+      calendarCalled,
       guestTexts,
       today,
       replyText: loopReply,
@@ -411,7 +419,16 @@ export async function runGuestReply({
     const guardResult: ModelMessage = { role: "tool", content: resultParts };
     messages.push(guardCall, guardResult);
     turnMessages.push(guardCall, guardResult);
-    if (values.every(isDefiniteAvailability)) {
+    if (
+      values.every(isDefiniteAvailability) &&
+      mayRegenerate({
+        replyText: loopReply,
+        today: guard.today,
+        requested: requestedStays,
+        stays: guard.decision.stays,
+        results: values,
+      })
+    ) {
       const regenerated = await modelCall("model-call-guard", "none");
       rounds.push(regenerated);
       if (regenerated.text.length === 0) {
@@ -426,6 +443,7 @@ export async function runGuestReply({
         checkedResults,
         requested: requestedStays,
         quoted,
+        calendarCalled: true,
         guestTexts,
         today: guard.today,
         replyText: regenerated.text,
