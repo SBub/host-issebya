@@ -312,7 +312,7 @@ Execute every command to validate the bug is fixed with zero regressions.
 - `yarn supabase start` - local stack (idempotent).
 - `yarn supabase db reset` - applies the new migration on the local database only.
 - `yarn supabase test db` - pgTAP, including `get_public_unit.test.sql` with `has_seasonal_prices`.
-- `grep -rn $'—' specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md supabase/migrations apps/web/src apps/guest-communication-agent/src || true` - no em-dashes introduced (must print nothing for changed files).
+- `grep -rnP "\x{2014}" specs/issue-127-adw-dab44f1b-sdlc_planner-fix-seasonal-price-follow-ups.md supabase/migrations apps/web/src apps/guest-communication-agent/src || true` - no em-dashes introduced (must print nothing for changed files).
 
 ## Notes
 
