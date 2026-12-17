@@ -197,6 +197,36 @@ describe("parseFeed", () => {
     expect(result.skipped).toEqual({ ...NONE, noUid: 1, invalid: 1 });
   });
 
+  it("counts a blank or overlong UID as noUid, never as an event or an invalid UID", () => {
+    const calendar = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      `UID:${"x".repeat(1001)}`,
+      "DTSTART;VALUE=DATE:20270102",
+      "DTEND;VALUE=DATE:20270105",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:   ",
+      "DTSTART;VALUE=DATE:20270110",
+      "DTEND;VALUE=DATE:20270112",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:readable",
+      "DTSTART;VALUE=DATE:20270120",
+      "DTEND;VALUE=DATE:20270122",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const result = parseFeed(calendar, LISBON);
+    if (!result.ok) {
+      throw new Error("expected the calendar to parse");
+    }
+    expect(result.events.map((e) => e.uid)).toEqual(["readable"]);
+    expect(result.invalidUids).toEqual([]);
+    expect(result.skipped).toEqual({ ...NONE, noUid: 2 });
+  });
+
   it("keeps the last of duplicate UIDs", () => {
     expect(parseOk("duplicate-uid.ics").events).toEqual([
       { uid: "other", start: "2027-06-05", end: "2027-06-06" },

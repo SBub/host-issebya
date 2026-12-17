@@ -96,6 +96,7 @@ describe("decideSync", () => {
       etag: '"e2"',
       contentHash: "h",
       keepUids: [],
+      unreadableEvents: 0,
       syncVersion: 7,
     });
   });
@@ -125,6 +126,7 @@ describe("decideSync", () => {
       etag: '"e2"',
       contentHash: "h",
       keepUids: [],
+      unreadableEvents: 0,
       syncVersion: 7,
     });
   });
@@ -143,8 +145,20 @@ describe("decideSync", () => {
       etag: '"e2"',
       contentHash: "h",
       keepUids: ["bad"],
+      unreadableEvents: 0,
       syncVersion: 7,
     });
+  });
+
+  it("carries the count of events without a readable UID", () => {
+    expect(
+      decideSync({
+        feed,
+        fetched: ok,
+        hash: "h",
+        parsed: { ...parsedEvents, skipped: { ...NONE, noUid: 2 } },
+      }),
+    ).toMatchObject({ action: "apply", events: [event], keepUids: [], unreadableEvents: 2 });
   });
 
   it("applies an all-invalid fetch of a feed with dates instead of holding it as empty", () => {

@@ -136,12 +136,15 @@ describe("loadUpcomingBlockedDates", () => {
 });
 
 describe("requestIcalSync", () => {
-  it("returns the source and slot of the RPC row, or not found", async () => {
-    const row = fakeSupabase(() => ok([{ source: "airbnb", slot: "20261216T101500000000" }]));
+  it("returns the source, slot and sync_version of the RPC row, or not found", async () => {
+    const row = fakeSupabase(() =>
+      ok([{ source: "airbnb", slot: "20261216T101500000000", sync_version: 3 }]),
+    );
     await expect(requestIcalSync(row.client, FEED_ID)).resolves.toEqual({
       status: "requested",
       source: "airbnb",
       slot: "20261216T101500000000",
+      syncVersion: 3,
     });
     expect(row.calls[0]).toMatchObject({
       table: "rpc:request_ical_sync",

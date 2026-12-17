@@ -90,7 +90,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the guest page price line or `has_seasonal_prices`
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:
-    - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
+    - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `private.unit_busy_rows`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
     - When adding M4 `booking` rows to the busy ranges, or anything else that makes a date busy
     - When writing pgTAP tests for availability or quotes (`check_availability`, `quote_stay`, `availability_isolation`, `public_busy_days`)
 
@@ -234,7 +234,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the `check_availability` or `get_quote` tools, the stale calendar rule or the availability rules and date table in the prompt
     - When changing `check_availability`, `quote_stay`, `public_busy_days` or the busy-range merge in SQL, including adding `booking` rows (M4) or seasonal prices (M3.3)
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
-    - When changing `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
+    - When changing `private.unit_busy_rows`, `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`
   - Conditions:

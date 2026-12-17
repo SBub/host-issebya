@@ -38,6 +38,8 @@ export type SyncDecision =
       contentHash: string;
       // Events that could not be read: their previous rows are kept.
       keepUids: string[];
+      // Events without a readable UID: their previous rows cannot be kept, the host is warned.
+      unreadableEvents: number;
       // The fencing token: the apply is refused when the feed was applied since this read.
       syncVersion: number;
     };
@@ -91,6 +93,7 @@ export function decideSync({
     etag: fetched.etag,
     contentHash: bodyHash,
     keepUids: parsed.invalidUids,
+    unreadableEvents: parsed.skipped.noUid,
     syncVersion: feed.syncVersion,
   };
 }

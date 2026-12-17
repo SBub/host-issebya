@@ -9,6 +9,7 @@
 - `specs/issue-110-adw-02e1a07e-sdlc_planner-ical-sync-follow-up-fixes.md`
 - `specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`
 - `specs/patch/patch-adw-9e46f998-document-ical-sync-fail-closed.md`
+- `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
 
 ## Overview
 
@@ -51,12 +52,13 @@ Both functions are registered in `src/app/api/inngest/route.ts`.
 4. Step `record-<action>` makes the one database call the decision names: `sync_blocked_dates`,
    `mark_ical_unchanged`, `record_ical_empty_hold` or `record_ical_fetch_failure`. Every one of the
    four gets that version as `expected_version`; `sync_blocked_dates` also gets `keep_uids` (the
-   decision's `keepUids`). When the feed was applied or reset since it was read, the database
-   writes nothing: a stale apply ends the run with the action `stale` (logged as
-   `stale events=0`), and a stale `mark_ical_unchanged`, `record_ical_empty_hold` or
-   `record_ical_fetch_failure` changes no counter, `last_error` or `next_sync_at` and queues no
-   email. The next scheduled sync fetches again. `runFeedSyncFailure` passes the `sync_version` of
-   the feed it just loaded.
+   decision's `keepUids`) and `unreadable_events` (the decision's `unreadableEvents`). When the
+   feed was applied or reset since it was read, the database writes nothing: a stale apply ends
+   the run with the action `stale` (logged as `stale events=0`), and a stale
+   `mark_ical_unchanged` (returns false), `record_ical_empty_hold` (returns null) or
+   `record_ical_fetch_failure` (returns null; false means written without the email) changes no
+   counter, `last_error` or `next_sync_at`, queues no email and is also logged as `stale`, never
+   as the decision's action (issue #128). The next scheduled sync fetches again.
 5. One log line (never the URL):
    `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n> invalid=<n> cancelled=<n> no_uid=<n>`.
 
@@ -66,7 +68,12 @@ recorded by `onFailure` (`runFeedSyncFailure`): it calls `record_ical_fetch_fail
 calendar could not be synced." (`RUN_FAILURE_MESSAGE`) and the backoff
 `failureBackoffMinutes(consecutive_failures + 1)`, so the feed backs off, shows the error and can
 reach the failing-feed email. The run's own error is never stored or logged; a feed gone meanwhile
-is skipped.
+is skipped. Inngest's `onFailure` cannot read the failed run's step output, so the fence is the
+`sync_version` in the event data (`data.sync_version`, read by `claim_due_ical_feeds` or
+`request_ical_sync`, issue #128): when a newer apply or a time zone reset moved the version since,
+the failure records nothing, is logged `run_failed_stale` and ends `skipped: stale`. An event
+without a numeric `sync_version` (sent before this change) falls back to the version of the feed
+just reloaded.
 
 Sync now from the dashboard sends the same event with an id built from the same database slot, so
 a press and the scheduler never sync a feed twice for one due time (`events.ts` and
@@ -87,6 +94,11 @@ a press and the scheduler never sync a feed twice for one due time (`events.ts` 
   `keep_uids`). The feed then shows the warning "Some events in this calendar could not be read; their previous dates are kept." and its `etag` and `content_hash` are
   cleared, so the next fetch re-parses. A valid duplicate of the same UID wins over the unreadable
   one.
+- Events whose UID is empty or longer than 1000 characters (`noUid`) cannot keep their rows (there
+  is no UID to match), so their old rows are deleted like any UID missing from the fetch. The
+  apply carries their count (`unreadableEvents`); when it is greater than 0 the feed gets a
+  warning and its `etag` and `content_hash` are cleared (issue #128). The sentence is "Some events
+  in this calendar could not be read." unless UIDs are also kept, which keeps the sentence above.
 - A suspicious empty feed (no events while the feed has blocked dates) is held back
   (`empty_hold`). It is applied only on the 3rd empty fetch in a row (`EMPTY_APPLY_AFTER = 3`). An
   empty feed that never had dates is applied at once. A feed is "empty" only when it has no valid
@@ -163,6 +175,12 @@ never the URL itself. The failing email and `last_error` never contain it either
   `sync-decision.unit.test.ts` (`keepUids`, an all-invalid feed applies instead of `empty_hold`)
   and `ical-feed-sync.unit.test.ts` (`keepUids` and the version reach every write,
   `runFeedSyncFailure` passes the version, the log shows `invalid`, `cancelled` and `no_uid`).
+- Issue #128 is covered by `ical-feed-sync.unit.test.ts` (a fenced `unchanged`, `empty_hold` or
+  `failure` is logged `stale`, a failure written without the email is still `failure`,
+  `unreadableEvents` reaches `syncBlockedDates`, `runFeedSyncFailure` uses the event's version,
+  falls back to the reloaded one and ends `stale`), `sync-decision.unit.test.ts`
+  (`unreadableEvents`), `ical-scheduler.unit.test.ts` (`sync_version` in the event data) and
+  `parse-feed.unit.test.ts` (blank and overlong UIDs are `noUid`).
 - By hand, with root `yarn dev`: on a unit page link
   `http://localhost:3011/dev/ical/airbnb-sample.ics` (served by
   `apps/web/src/app/dev/ical/[file]/route.ts` in development only), press Sync now, then edit the

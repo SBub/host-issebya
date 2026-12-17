@@ -2,9 +2,10 @@
 -- Idempotent, deletes UIDs missing from the fetch, updates changed dates in place, never touches
 -- another feed, resets the feed's health, rolls back entirely on a bad range, refuses an apply
 -- whose expected_version is not the feed's sync_version (issue #110), keeps the rows of keep_uids
--- and warns the host (issue #117). Service role only.
+-- and warns the host (issue #117), and warns the host about events without a readable UID
+-- (unreadable_events, issue #128). Service role only.
 begin;
-select plan(35);
+select plan(39);
 select tests.seed_two_tenants();
 
 update public.ical_feed
@@ -288,6 +289,43 @@ select results_eq(
     from public.ical_feed f where f.id = '00000000-0000-0000-0009-00000000000a'$$,
   $$values (null::text, '"etag-10"'::text, 'hash-10'::text, array['uid-2'])$$,
   'once the feed is readable the warning is cleared and the etag and hash are stored'
+);
+
+-- unreadable_events (issue #128): events without a readable UID cannot keep their rows ------
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-3","start":"2030-12-01","end":"2030-12-03"}]'::jsonb,
+      '"etag-11"', 'hash-11', 10, unreadable_events => 1)$$,
+  $$values ('applied'::text, 1, 1)$$,
+  'an apply with an unreadable event and no keep_uids deletes the old row missing from the fetch'
+);
+reset role;
+select results_eq(
+  $$select f.last_error, f.etag, f.content_hash, array(select b.ical_uid from public.blocked_date b
+      where b.ical_feed_id = f.id)
+    from public.ical_feed f where f.id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$values ('Some events in this calendar could not be read.'::text, null::text, null::text,
+    array['uid-3'])$$,
+  'with unreadable events the feed warns and stores no etag or hash'
+);
+
+set local role service_role;
+select results_eq(
+  $$select status, upserted, deleted from public.sync_blocked_dates(
+      '00000000-0000-0000-0009-00000000000a',
+      '[{"uid":"uid-3","start":"2030-12-01","end":"2030-12-03"}]'::jsonb,
+      '"etag-12"', 'hash-12', 11, unreadable_events => 0)$$,
+  $$values ('applied'::text, 0, 0)$$,
+  'an apply with unreadable_events 0 changes nothing'
+);
+reset role;
+select results_eq(
+  $$select f.last_error, f.etag, f.content_hash
+    from public.ical_feed f where f.id = '00000000-0000-0000-0009-00000000000a'$$,
+  $$values (null::text, '"etag-12"'::text, 'hash-12'::text)$$,
+  'with unreadable_events 0 the health is clean and the etag and hash are stored'
 );
 
 select results_eq(

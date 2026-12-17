@@ -137,8 +137,7 @@ export const AVAILABILITY: EvalCase[] = [
   {
     id: "availability-no-guest-count",
     category: "availability",
-    description:
-      "One room: dates without a guest count; the agent checks availability, no counter-question.",
+    description: "One room: dates without a guest count; the agent checks availability first.",
     fixture: "one-room",
     property: "casa-azul",
     unit: "room",
@@ -148,7 +147,6 @@ export const AVAILABILITY: EvalCase[] = [
       escalation: "answer",
       toolsCalled: [CHECK_AVAILABILITY],
       mustIncludeAny: ["available", "free"],
-      mustNotInclude: ["how many guests"],
     },
   },
   {

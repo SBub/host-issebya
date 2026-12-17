@@ -159,9 +159,9 @@ create temporary table first_sync on commit drop as
   select * from public.request_ical_sync('00000000-0000-0000-0009-00000000000a');
 grant select on first_sync to authenticated;
 select results_eq(
-  $$select source from first_sync$$,
-  array['airbnb'],
-  'staff A asks for a sync of feed A and gets one row with its source'
+  $$select source, sync_version from first_sync$$,
+  $$values ('airbnb'::text, 0::bigint)$$,
+  'staff A asks for a sync of feed A and gets one row with its source and sync_version'
 );
 select results_eq(
   $$select slot from public.request_ical_sync('00000000-0000-0000-0009-00000000000a')$$,

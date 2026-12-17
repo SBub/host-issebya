@@ -9,6 +9,8 @@ export interface ClaimedFeed {
   id: string;
   source: string;
   slot: string;
+  // The fence for the run's onFailure (sent in the event data).
+  syncVersion: number;
 }
 
 export interface FeedForSync {
@@ -37,10 +39,12 @@ export async function claimDueIcalFeeds(batchSize: number): Promise<ClaimedFeed[
   if (error) {
     fail("claim_due_ical_feeds", error);
   }
-  return ((data ?? []) as ClaimedFeed[]).map((row) => ({
+  type Row = { id: string; source: string; slot: string; sync_version: number | string };
+  return ((data ?? []) as Row[]).map((row) => ({
     id: row.id,
     source: row.source,
     slot: row.slot,
+    syncVersion: Number(row.sync_version),
   }));
 }
 
@@ -119,6 +123,7 @@ export async function syncBlockedDates(
   contentHash: string,
   expectedVersion: number,
   keepUids: string[],
+  unreadableEvents: number,
 ): Promise<"applied" | "stale" | "gone"> {
   const { data, error } = await createAdminClient().rpc("sync_blocked_dates", {
     feed_id: feedId,
@@ -127,6 +132,7 @@ export async function syncBlockedDates(
     content_hash: contentHash,
     expected_version: expectedVersion,
     keep_uids: keepUids,
+    unreadable_events: unreadableEvents,
   });
   if (error) {
     fail("sync_blocked_dates", error);
@@ -138,34 +144,45 @@ export async function syncBlockedDates(
   return row.status === "stale" ? "stale" : "applied";
 }
 
-// The three health writes below write nothing when sync_version moved since expectedVersion.
-export async function markIcalUnchanged(feedId: string, expectedVersion: number): Promise<void> {
-  const { error } = await createAdminClient().rpc("mark_ical_unchanged", {
+// The three health writes below write nothing when sync_version moved since expectedVersion (or
+// the feed is gone), and their result tells whether they wrote.
+
+// true when written, false when nothing was written.
+export async function markIcalUnchanged(feedId: string, expectedVersion: number): Promise<boolean> {
+  const { data, error } = await createAdminClient().rpc("mark_ical_unchanged", {
     feed_id: feedId,
     expected_version: expectedVersion,
   });
   if (error) {
     fail("mark_ical_unchanged", error);
   }
+  return data === true;
 }
 
-export async function recordIcalEmptyHold(feedId: string, expectedVersion: number): Promise<void> {
-  const { error } = await createAdminClient().rpc("record_ical_empty_hold", {
+// The new consecutive_empty, null when nothing was written.
+export async function recordIcalEmptyHold(
+  feedId: string,
+  expectedVersion: number,
+): Promise<number | null> {
+  const { data, error } = await createAdminClient().rpc("record_ical_empty_hold", {
     feed_id: feedId,
     expected_version: expectedVersion,
   });
   if (error) {
     fail("record_ical_empty_hold", error);
   }
+  return typeof data === "number" ? data : null;
 }
+
+// true or false: written, the failing-feed email queued or not; null when nothing was written.
 
 export async function recordIcalFetchFailure(
   feedId: string,
   message: string,
   retryInMinutes: number,
   expectedVersion: number,
-): Promise<void> {
-  const { error } = await createAdminClient().rpc("record_ical_fetch_failure", {
+): Promise<boolean | null> {
+  const { data, error } = await createAdminClient().rpc("record_ical_fetch_failure", {
     feed_id: feedId,
     error: message,
     retry_in_minutes: retryInMinutes,
@@ -174,4 +191,5 @@ export async function recordIcalFetchFailure(
   if (error) {
     fail("record_ical_fetch_failure", error);
   }
+  return typeof data === "boolean" ? data : null;
 }

@@ -109,7 +109,9 @@ describe("calendar actions", () => {
   });
 
   it("sends one sync event with the slot from the RPC, the same id on a second press", async () => {
-    const calls = use(() => ok([{ source: "airbnb", slot: "20261216T101500000000" }]));
+    const calls = use(() =>
+      ok([{ source: "airbnb", slot: "20261216T101500000000", sync_version: 3 }]),
+    );
     await syncIcalFeedNowAction(UNIT_ID, FEED_ID);
     await syncIcalFeedNowAction(UNIT_ID, FEED_ID);
     expect(calls.map((call) => call.table)).toEqual([
@@ -117,8 +119,8 @@ describe("calendar actions", () => {
       "rpc:request_ical_sync",
     ]);
     expect(state.sent).toEqual([
-      { feedId: FEED_ID, source: "airbnb", slot: "20261216T101500000000" },
-      { feedId: FEED_ID, source: "airbnb", slot: "20261216T101500000000" },
+      { feedId: FEED_ID, source: "airbnb", slot: "20261216T101500000000", syncVersion: 3 },
+      { feedId: FEED_ID, source: "airbnb", slot: "20261216T101500000000", syncVersion: 3 },
     ]);
   });
 

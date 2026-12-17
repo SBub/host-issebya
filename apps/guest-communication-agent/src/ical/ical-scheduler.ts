@@ -19,7 +19,7 @@ export function toSyncEvents(rows: ClaimedFeed[]): IcalFeedSyncEvent[] {
   return rows.map((row) => ({
     id: icalSyncEventId(row.id, row.slot),
     name: ICAL_FEED_SYNC_EVENT,
-    data: { ical_feed_id: row.id, source: row.source },
+    data: { ical_feed_id: row.id, source: row.source, sync_version: row.syncVersion },
   }));
 }
 

@@ -3,7 +3,7 @@
 -- so end_date is the first free day, issue #114), calendar_synced_at and
 -- feed_count, the error codes of a requested stay, and "today" in the property's time zone.
 begin;
-select plan(24);
+select plan(25);
 select tests.seed_two_tenants();
 
 -- A day relative to today in Europe/Lisbon, the seeded properties' time zone.
@@ -29,6 +29,12 @@ insert into public.blocked_date (
   '00000000-0000-0000-0009-00000000000a', 'chain-1', tests.local_day(20), tests.local_day(24)),
   ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0002-00000000000a',
   '00000000-0000-0000-0009-00000000000a', 'chain-2', tests.local_day(24), tests.local_day(27));
+
+-- Unit A is also busy [2, 4), a row that ends long before the stays below.
+insert into public.blocked_date (
+  tenant_id, property_unit_id, ical_feed_id, ical_uid, start_date, end_date
+) values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0002-00000000000a',
+  '00000000-0000-0000-0009-00000000000a', 'early', tests.local_day(2), tests.local_day(4));
 
 -- Unit A3 of tenant A has no feed.
 insert into public.property_unit (
@@ -65,6 +71,17 @@ select is(
   pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
     'start_date', tests.local_day(20), 'end_date', tests.local_day(27))),
   'adjacent blocks past the stay merge into one run ending on the first free day'
+);
+select is(
+  public.check_availability('00000000-0000-0000-0002-00000000000a',
+    tests.local_day(22), tests.local_day(23)),
+  pg_catalog.jsonb_build_object(
+    'available', false,
+    'overlapping', pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+      'start_date', tests.local_day(20), 'end_date', tests.local_day(27))),
+    'calendar_synced_at', null,
+    'feed_count', 1),
+  'a row of the unit that ended long before the stay does not change the result'
 );
 select is(
   public.check_availability('00000000-0000-0000-0002-00000000000a',
