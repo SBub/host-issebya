@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormState } from "@/lib/form-state";
 import {
   DELETE_ORIGINAL_NOTICE,
-  DROPPED_LINES_LIST_LABEL,
   DROPPED_LINES_NOTICE,
   MIXED_UNIT_CODES_WARNING,
   SPLIT_ENTRY_WARNING,
@@ -20,7 +19,11 @@ import {
 // naming another unit shows the other-unit warning, and after a draft of a saved whole-property
 // entry saves, the form offers to delete the original (issue #167). Since issue #175 a code-like
 // line naming no unit is copied into no draft, the drafts open under a notice listing every line
-// not copied, and the delete offer waits until every draft has saved.
+// not copied, and the delete offer waits until every draft has saved. Since issue #180 no code-like
+// line or sentence is copied into any draft (a non-code line only when it holds its unit's full
+// name), each unsaved draft has a Discard this draft button, the delete offer shows once at least
+// one draft is saved and none is unsaved, and the edit page's Delete entry button is rendered by
+// the form and hidden while a split has unsaved drafts.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
@@ -89,7 +92,7 @@ describe("KbForm split warning", () => {
     expect(screen.queryByRole("button", { name: "Split into unit entries" })).toBeNull();
   });
 
-  it("opens one ticked form per named unit, each holding only its unit's text", () => {
+  it("opens one ticked form per named unit, copying no code into any of them", () => {
     renderForm(MIXED, undefined, true);
     fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
     const section = screen.getByRole("region", { name: "New unit entries" });
@@ -102,8 +105,9 @@ describe("KbForm split warning", () => {
         `Key boxes (${unit.name})`,
       );
       const body = (form.elements.namedItem("body") as HTMLTextAreaElement).value;
-      expect(body).toBe(`${unit.name}: code ${index === 0 ? "5813" : "6047"}.`);
-      expect(body).not.toContain(index === 0 ? "6047" : "5813");
+      expect(body).toBe("");
+      expect(body).not.toContain("5813");
+      expect(body).not.toContain("6047");
       expect((form.elements.namedItem("applies_to") as HTMLSelectElement).value).toBe(unit.id);
       expect((form.elements.namedItem("secret") as HTMLInputElement).checked).toBe(true);
       expect(
@@ -213,24 +217,45 @@ describe("KbForm dropped lines (issue #175)", () => {
     expect(
       notice.compareDocumentPosition(firstForm) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(within(section).getByText(DROPPED_LINES_LIST_LABEL)).toBeTruthy();
     expect(
       within(section)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["5813", "6047", "Apartment 1A and Apartment 1B share the gate code 5555."]);
-    const body = (firstForm.elements.namedItem("body") as HTMLTextAreaElement).value;
-    expect(body).toBe("Apartment 1A key box:");
-    expect(body).not.toContain("5813");
-    expect(body).not.toContain("6047");
+    ).toEqual([
+      "Apartment 1A key box:",
+      "5813",
+      "Apartment 1B key box:",
+      "6047",
+      "Apartment 1A and Apartment 1B share the gate code 5555.",
+    ]);
+    for (const form of section.querySelectorAll("form")) {
+      expect((form.elements.namedItem("body") as HTMLTextAreaElement).value).toBe("");
+    }
   });
 
-  it("shows no notice and no list when every line is copied", () => {
-    renderForm(MIXED, undefined, true);
+  it("copies each unit's non-code line into its draft and lists only the code line", () => {
+    renderForm(
+      {
+        title: "Units",
+        body: "Apartment 1A faces the garden.\nApartment 1B faces the street.\nKey boxes: 5813 and 6047.",
+        applies_to: "",
+        secret: "",
+      },
+      undefined,
+      true,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
     const section = screen.getByRole("region", { name: "New unit entries" });
-    expect(within(section).queryByText(DROPPED_LINES_NOTICE)).toBeNull();
-    expect(within(section).queryByRole("list")).toBeNull();
+    expect(
+      [...section.querySelectorAll("form")].map(
+        (form) => (form.elements.namedItem("body") as HTMLTextAreaElement).value,
+      ),
+    ).toEqual(["Apartment 1A faces the garden.", "Apartment 1B faces the street."]);
+    expect(
+      within(section)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Key boxes: 5813 and 6047."]);
   });
 });
 
@@ -311,6 +336,71 @@ describe("KbForm delete the original", () => {
     renderForm(MIXED, EDITED, true, true);
     await saveBothDrafts();
     expectNoOffer();
+  });
+
+  function deleteEntryButton(): HTMLElement | null {
+    return screen.queryByRole("button", { name: "Delete entry" });
+  }
+
+  function discardButtons(): HTMLElement[] {
+    return screen.queryAllByRole("button", { name: "Discard this draft" });
+  }
+
+  it("hides Delete entry while a split has unsaved drafts", async () => {
+    savedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    expect(deleteEntryButton()).toBeTruthy();
+    clickSplit();
+    expect(deleteEntryButton()).toBeNull();
+    await saveDraftAt(0);
+    expect(deleteEntryButton()).toBeNull();
+    await saveDraftAt(1);
+    expect(screen.getByRole("button", { name: "Delete original entry" })).toBeTruthy();
+    expect(deleteEntryButton()).toBeNull();
+  });
+
+  it("shows a Discard this draft button per unsaved draft", async () => {
+    savedDraft();
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    expect(discardButtons()).toHaveLength(2);
+    await saveDraftAt(0);
+    expect(discardButtons()).toHaveLength(1);
+    await saveDraftAt(1);
+    expect(discardButtons()).toHaveLength(0);
+  });
+
+  it("offers to delete once the remaining drafts are saved and an empty one is discarded", async () => {
+    savedDraft();
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    await saveDraftAt(0);
+    expectNoOffer();
+    fireEvent.click(discardButtons()[0] as HTMLElement);
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    expect(section.querySelectorAll("form")).toHaveLength(1);
+    expect(statuses()).toContain(DELETE_ORIGINAL_NOTICE);
+    expect(screen.getByRole("button", { name: "Delete original entry" })).toBeTruthy();
+  });
+
+  it("does not offer to delete when every draft is discarded", () => {
+    renderForm(MIXED, EDITED, true, true);
+    clickSplit();
+    fireEvent.click(discardButtons()[0] as HTMLElement);
+    fireEvent.click(discardButtons()[0] as HTMLElement);
+    expect(discardButtons()).toHaveLength(0);
+    expectNoOffer();
+    expect(deleteEntryButton()).toBeTruthy();
+  });
+
+  it("shows no Delete entry without a delete action or on a new entry", () => {
+    renderForm(MIXED, EDITED, true);
+    expect(deleteEntryButton()).toBeNull();
+    cleanup();
+    renderForm(MIXED, undefined, true, true);
+    expect(deleteEntryButton()).toBeNull();
   });
 
   it("starts the count again on a new split", async () => {
