@@ -5,6 +5,7 @@ import {
   claimExpiredHoldsRpc,
   confirmBookingFromSweeperRpc,
   pendingBookingRefundRpc,
+  recordBookingRefundDisputedRpc,
   recordBookingRefundRpc,
   recordSweeperFailureRpc,
   releaseBookingHoldSystemRpc,
@@ -348,6 +349,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
           amount: 19000,
           currency: "eur",
         })),
+      charge: async () => ({ amount: 19000, amountRefunded: 0, disputed: false }),
       create: async () => {
         const id = `re_it_exp_${run}`;
         created.push(id);
@@ -360,6 +362,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
         findPending: (bookingId) => pendingBookingRefundRpc(admin, bookingId),
         refund: (target) => createOrReuseRefund(stripe, laneC, target),
         record: (paymentId, refunded) => recordBookingRefundRpc(admin, paymentId, refunded),
+        recordDisputed: (id) => recordBookingRefundDisputedRpc(admin, id),
         log: () => undefined,
       });
     await expect(refund()).resolves.toEqual({ status: "refunded", refund_id: `re_it_exp_${run}` });

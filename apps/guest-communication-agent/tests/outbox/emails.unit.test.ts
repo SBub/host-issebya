@@ -11,6 +11,7 @@ import {
   hostNewQuestionEmail,
   hostPayoutBlockedEmail,
   hostQuotaWarningEmail,
+  hostRefundDisputedEmail,
 } from "@/outbox/emails";
 
 const hostCtx = {
@@ -603,5 +604,31 @@ describe("hostBookingConflictEmail", () => {
   it("never carries a Stripe id, a feed URL or a UID", () => {
     const email = hostBookingConflictEmail(ical, "https://app.test");
     expect(`${email.text}${email.html}`).not.toMatch(/pi_|re_|ch_|\.ics|@/);
+  });
+});
+
+describe("hostRefundDisputedEmail", () => {
+  const ctx = {
+    bookingId: "00000000-0000-0000-000b-0000000000b1",
+    recipients: ["owner@test.local"],
+    tenantName: "Tenant A",
+    unitName: "Sea <View>",
+    startDate: "2027-01-05",
+    endDate: "2027-01-08",
+  };
+
+  it("tells the owners to handle the dispute in Stripe and links the booking", () => {
+    const email = hostRefundDisputedEmail(ctx, "https://app.test/");
+    expect(email.to).toEqual(["owner@test.local"]);
+    expect(email.subject).toBe("A booking's payment is disputed");
+    expect(email.text).toContain(
+      "This booking's payment is disputed in Stripe. Handle it in the Stripe dashboard.",
+    );
+    expect(email.text).toContain("Sea <View>");
+    expect(email.text).toContain(
+      "https://app.test/dashboard/bookings/00000000-0000-0000-000b-0000000000b1",
+    );
+    expect(email.html).toContain("Sea &lt;View&gt;");
+    expect(`${email.text}${email.html}`).not.toMatch(/\b(cs|pi|ch|re|acct)_/);
   });
 });

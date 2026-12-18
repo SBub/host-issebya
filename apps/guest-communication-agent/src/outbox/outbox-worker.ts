@@ -14,6 +14,7 @@ import {
   markSkipped,
   paymentCheckStuckEmailContext,
   payoutBlockedEmailContext,
+  refundDisputedEmailContext,
 } from "@/outbox/outbox-db";
 import { type OutboxDeps, processOutboxBatch, processOutboxRow } from "@/outbox/process-outbox";
 import { emailProviderFromEnv, webAppUrlFromEnv } from "@/outbox/providers";
@@ -31,6 +32,7 @@ function liveOutboxDeps(): OutboxDeps {
     bookingRefundContext,
     payoutBlockedContext: payoutBlockedEmailContext,
     paymentCheckStuckContext: paymentCheckStuckEmailContext,
+    refundDisputedContext: refundDisputedEmailContext,
     bookingConflictContext: bookingConflictEmailContext,
     provider: emailProviderFromEnv(),
     webAppUrl: webAppUrlFromEnv(),

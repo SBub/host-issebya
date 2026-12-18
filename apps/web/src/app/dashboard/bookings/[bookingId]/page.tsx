@@ -13,6 +13,7 @@ import {
   loadHostBooking,
   paymentConflictText,
   REFUNDED_OUTSIDE_APP_TEXT,
+  refundProblemText,
   sourceLabel,
 } from "@/lib/booking-detail";
 import { bookingStatusText, payoutText } from "@/lib/booking-lists";
@@ -94,7 +95,7 @@ export default async function BookingPage({ params }: { params: Promise<{ bookin
         <dt>Status</dt>
         <dd>
           {booking.status === "cancelled" && booking.payment_status === "refund_pending"
-            ? "Cancelled. The refund is being processed."
+            ? (refundProblemText(events) ?? "Cancelled. The refund is being processed.")
             : bookingStatusText(booking.status, booking.hold_expires_at, now)}
         </dd>
         <dt>Payout</dt>

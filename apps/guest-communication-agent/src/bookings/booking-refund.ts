@@ -4,6 +4,7 @@ import {
   type RecordedRefund,
   type RefundRecordOutcome,
   pendingBookingRefundRpc,
+  recordBookingRefundDisputedRpc,
   recordBookingRefundFailureRpc,
   recordBookingRefundRpc,
 } from "@/bookings/booking-db";
@@ -28,17 +29,31 @@ export interface RefundSummary {
 // The refund Stripe created: its id, amount and currency.
 type CreatedRefund = Pick<RefundSummary, "id" | "amount" | "currency">;
 
+// The payment intent's latest charge, in integer cents as Stripe returns them.
+export interface ChargeState {
+  amount: number;
+  amountRefunded: number;
+  disputed: boolean;
+}
+
 export interface RefundStripe {
   list: (paymentIntentId: string) => Promise<RefundSummary[]>;
+  charge: (paymentIntentId: string) => Promise<ChargeState | null>;
   create: (args: {
     paymentIntentId: string;
     bookingId: string;
     idempotencyKey: string;
+    // Only for a charge already partly refunded; without it Stripe refunds the full charge.
+    amount?: number;
   }) => Promise<CreatedRefund>;
 }
 
+export type RefundAttempt = { kind: "refund"; refund: RecordedRefund } | { kind: "disputed" };
+
 export type RefundBookingResult =
-  { status: "nothing_to_refund" } | { status: RefundRecordOutcome; refund_id: string };
+  | { status: "nothing_to_refund" }
+  | { status: "disputed" }
+  | { status: RefundRecordOutcome; refund_id: string };
 
 type Log = (message: string, fields: Record<string, unknown>) => void;
 
@@ -46,25 +61,51 @@ const defaultLog: Log = (message, fields) => console.info(message, fields);
 
 const DEAD_REFUND_STATUSES: readonly string[] = ["failed", "canceled"];
 
+function recorded(refund: CreatedRefund, amountCents = refund.amount): RefundAttempt {
+  return {
+    kind: "refund",
+    refund: { id: refund.id, amountCents, currency: refund.currency.toUpperCase() },
+  };
+}
+
 // LANDMINE: Stripe keeps an idempotency key for 24 hours only; a retry after that would create a
 // second refund, so an existing live refund of this booking is reused first.
+// A refund made in the Stripe dashboard (no booking_id metadata) or a dispute is only visible on
+// the charge; Stripe refuses a full refund of such a charge, so it is read before any create.
 export async function createOrReuseRefund(
   stripe: RefundStripe,
   bookingId: string,
   target: PendingRefund,
-): Promise<RecordedRefund> {
-  const existing = (await stripe.list(target.paymentIntentId)).find(
-    (refund) =>
-      refund.bookingId === bookingId && !DEAD_REFUND_STATUSES.includes(refund.status ?? ""),
+): Promise<RefundAttempt> {
+  const live = (await stripe.list(target.paymentIntentId)).filter(
+    (refund) => !DEAD_REFUND_STATUSES.includes(refund.status ?? ""),
   );
-  const refund =
-    existing ??
-    (await stripe.create({
-      paymentIntentId: target.paymentIntentId,
-      bookingId,
-      idempotencyKey: `booking-refund-${target.paymentId}`,
-    }));
-  return { id: refund.id, amountCents: refund.amount, currency: refund.currency.toUpperCase() };
+  const own = live.find((refund) => refund.bookingId === bookingId);
+  if (own) {
+    return recorded(own);
+  }
+  const charge = await stripe.charge(target.paymentIntentId);
+  if (!charge) {
+    throw new Error("[bookings] refund: the payment intent has no charge");
+  }
+  if (charge.amountRefunded >= charge.amount) {
+    const newest = live[0];
+    if (!newest) {
+      throw new Error("[bookings] refund: the charge is refunded but no live refund is listed");
+    }
+    return recorded(newest, charge.amountRefunded);
+  }
+  if (charge.disputed) {
+    return { kind: "disputed" };
+  }
+  const partial = charge.amountRefunded > 0;
+  const created = await stripe.create({
+    paymentIntentId: target.paymentIntentId,
+    bookingId,
+    idempotencyKey: `booking-refund-${target.paymentId}`,
+    ...(partial ? { amount: charge.amount - charge.amountRefunded } : {}),
+  });
+  return partial ? recorded(created, charge.amount) : recorded(created);
 }
 
 function liveRefundStripe(): RefundStripe {
@@ -82,12 +123,27 @@ function liveRefundStripe(): RefundStripe {
         currency: refund.currency,
       }));
     },
-    create: async ({ paymentIntentId, bookingId, idempotencyKey }) => {
+    charge: async (paymentIntentId) => {
+      const intent = await agentStripe().paymentIntents.retrieve(paymentIntentId, {
+        expand: ["latest_charge"],
+      });
+      const charge = intent.latest_charge;
+      if (!charge || typeof charge === "string") {
+        return null;
+      }
+      return {
+        amount: charge.amount,
+        amountRefunded: charge.amount_refunded,
+        disputed: charge.disputed,
+      };
+    },
+    create: async ({ paymentIntentId, bookingId, idempotencyKey, amount }) => {
       const refund = await agentStripe().refunds.create(
         {
           payment_intent: paymentIntentId,
           reason: "requested_by_customer",
           metadata: { booking_id: bookingId },
+          ...(amount === undefined ? {} : { amount }),
         },
         { idempotencyKey },
       );
@@ -101,12 +157,14 @@ export async function refundBooking({
   findPending,
   refund,
   record,
+  recordDisputed,
   log = defaultLog,
 }: {
   bookingId: string;
   findPending: (bookingId: string) => Promise<PendingRefund | null>;
-  refund: (target: PendingRefund) => Promise<RecordedRefund>;
+  refund: (target: PendingRefund) => Promise<RefundAttempt>;
   record: (paymentId: string, refund: RecordedRefund) => Promise<RefundRecordOutcome>;
+  recordDisputed: (bookingId: string) => Promise<boolean>;
   log?: Log;
 }): Promise<RefundBookingResult> {
   const target = await findPending(bookingId);
@@ -114,7 +172,13 @@ export async function refundBooking({
     log("[bookings] refund nothing_to_refund", { booking_id: bookingId });
     return { status: "nothing_to_refund" };
   }
-  const refunded = await refund(target);
+  const attempt = await refund(target);
+  if (attempt.kind === "disputed") {
+    await recordDisputed(bookingId);
+    log("[bookings] refund disputed", { booking_id: bookingId, payment_id: target.paymentId });
+    return { status: "disputed" };
+  }
+  const refunded = attempt.refund;
   const status = await record(target.paymentId, refunded);
   log(`[bookings] refund ${status}`, { booking_id: bookingId, payment_id: target.paymentId });
   return { status, refund_id: refunded.id };
@@ -171,6 +235,10 @@ export const bookingRefundFunction = inngest.createFunction(
       record: (paymentId, refunded) =>
         step.run("record-refund", () =>
           recordBookingRefundRpc(createAdminClient(), paymentId, refunded),
+        ),
+      recordDisputed: (bookingId) =>
+        step.run("record-refund-disputed", () =>
+          recordBookingRefundDisputedRpc(createAdminClient(), bookingId),
         ),
     });
   },

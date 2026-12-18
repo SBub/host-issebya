@@ -111,6 +111,16 @@ export interface HostPaymentCheckStuckContext {
   stillStuck: boolean;
 }
 
+// What the host_refund_disputed email needs: the booking's unit and stay, never a Stripe id.
+export interface HostRefundDisputedContext {
+  bookingId: string;
+  recipients: string[];
+  tenantName: string;
+  unitName: string;
+  startDate: string;
+  endDate: string;
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -374,6 +384,21 @@ export function hostPaymentCheckStuckEmail(
   return {
     to: ctx.recipients,
     subject: "A payment could not be checked",
+    text: `${lines.join("\n\n")}\n\nOpen the booking: ${link}\n`,
+    html: htmlPage(lines, link, "Open the booking"),
+  };
+}
+
+// No Stripe id: the payment is named by the unit and the stay only.
+export function hostRefundDisputedEmail(ctx: HostRefundDisputedContext, webAppUrl: string): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/bookings/${ctx.bookingId}`;
+  const stay = `${ctx.unitName}, ${stayDate(ctx.startDate)} to ${stayDate(ctx.endDate)}`;
+  const lines = [
+    `${stay}: This booking's payment is disputed in Stripe. Handle it in the Stripe dashboard.`,
+  ];
+  return {
+    to: ctx.recipients,
+    subject: "A booking's payment is disputed",
     text: `${lines.join("\n\n")}\n\nOpen the booking: ${link}\n`,
     html: htmlPage(lines, link, "Open the booking"),
   };
