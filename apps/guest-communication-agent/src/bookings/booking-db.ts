@@ -236,6 +236,18 @@ export async function recordBookingRefundFailureRpc(
   return data;
 }
 
+// True when the refund_pending payment was marked disputed (one event, one host email queued).
+export async function recordBookingRefundDisputedRpc(
+  client: SupabaseClient,
+  bookingId: string,
+): Promise<boolean> {
+  const data = await rpc(client, "record_booking_refund_disputed", { booking_id: bookingId });
+  if (typeof data !== "boolean") {
+    throw new Error(`[bookings] record_booking_refund_disputed returned ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
 // The M4.6 transfer functions (issue #165), service role only like the ones above.
 
 export type TransferRecordOutcome = "recorded" | "already_recorded";

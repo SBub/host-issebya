@@ -15,6 +15,7 @@ import {
   parseBookingEvents,
   paymentConflictText,
   REFUNDED_OUTSIDE_APP_TEXT,
+  refundProblemText,
   sourceLabel,
 } from "@/lib/booking-detail";
 import type { HostBookingRow } from "@/lib/booking-lists";
@@ -57,6 +58,22 @@ describe("booking detail texts", () => {
     expect(sourceLabel(null)).toBe("Other calendar");
   });
 
+  it("names a refund that will not go through by itself", () => {
+    expect(
+      refundProblemText([
+        event("cancelled", { by: "host" }),
+        event("payment_failed", { reason: "refund_failed", cause: "disputed" }),
+      ]),
+    ).toBe(
+      "Cancelled. This booking's payment is disputed in Stripe. Handle it in the Stripe dashboard.",
+    );
+    expect(refundProblemText([event("payment_failed", { reason: "refund_failed" })])).toBe(
+      "Cancelled. The refund failed. A manual refund is needed.",
+    );
+    expect(refundProblemText([event("payment_failed", { reason: "mismatch" })])).toBeNull();
+    expect(refundProblemText([event("refund_requested")])).toBeNull();
+  });
+
   it("writes one line per event type", () => {
     expect(eventText(event("hold_created"))).toBe("Hold created");
     expect(eventText(event("paid"))).toBe("Paid");
@@ -75,6 +92,9 @@ describe("booking detail texts", () => {
     expect(eventText(event("expired"))).toBe("Hold expired");
     expect(eventText(event("payment_failed", { reason: "refund_failed" }))).toBe(
       "The refund failed. A manual refund is needed.",
+    );
+    expect(eventText(event("payment_failed", { reason: "refund_failed", cause: "disputed" }))).toBe(
+      "The payment is disputed in Stripe. No refund was made.",
     );
     expect(eventText(event("conflict", { source: "airbnb" }))).toBe(
       "Possible double booking: Airbnb blocks some of these nights",

@@ -196,7 +196,8 @@ export async function transferBooking(
 
 // Before a failure is counted: a live transfer of the right account and amount in the group is
 // recorded; if recording fails again, the booking must stay pending, never move to failed. A
-// mismatch still throws (NonRetriableError), which the caller treats as nothing found.
+// mismatch throws a NonRetriableError, the only reconcile error the caller treats as nothing
+// found; any other error leaves the booking pending, uncounted.
 export async function reconcileTransfer(
   row: DueTransfer,
   deps: TransferDeps,
@@ -213,6 +214,11 @@ export async function reconcileTransfer(
   } catch {
     return "sent_not_recorded";
   }
+}
+
+// By name, not instanceof: see the LANDMINE on bookingTransfersFunction.
+function isGroupMismatch(error: unknown): boolean {
+  return error instanceof Error && error.name === "NonRetriableError";
 }
 
 function errorText(error: unknown): string {
@@ -244,12 +250,19 @@ export async function runBookingTransfers({
       const message = errorText(error);
       log("[transfers] booking failed", { booking_id: row.booking_id, error: message });
       let found: ReconcileOutcome = null;
+      let reconcileFailure: { error: unknown } | null = null;
       try {
         found = await reconcile(row);
-      } catch {
-        found = null;
+      } catch (caught) {
+        reconcileFailure = isGroupMismatch(caught) ? null : { error: caught };
       }
-      if (found === "sent_not_recorded") {
+      if (reconcileFailure) {
+        // Stays pending (claimed again once its claim is 1 hour old), never counted toward failed.
+        logError("[transfers] reconcile failed, left pending", {
+          booking_id: row.booking_id,
+          error: errorText(reconcileFailure.error),
+        });
+      } else if (found === "sent_not_recorded") {
         // Stays pending (claimed again once its claim is 1 hour old), never counted toward failed.
         logError("[transfers] transfer sent but not recorded", { booking_id: row.booking_id });
       } else if (found !== null) {
@@ -334,7 +347,9 @@ function liveTransferDeps(): TransferDeps {
 }
 
 // LANDMINE: a step.run that still fails after its retries throws a StepError into this handler
-// (Inngest v4), so runBookingTransfers' catch notes the error and keeps the batch going. The
+// (Inngest v4), so runBookingTransfers' catch notes the error and keeps the batch going. A
+// StepError keeps the original error's name, not its class: a NonRetriableError thrown inside the
+// reconcile step arrives as an Error named "NonRetriableError", never instanceof it. The
 // booking stays pending and is claimed again once its claim is 1 hour old, until its 3rd failure
 // moves it to failed; before each note the reconcile step looks up the transfer group, so a
 // transfer that exists at Stripe is recorded (or left pending) and never ends as failed.

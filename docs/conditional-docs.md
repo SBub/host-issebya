@@ -111,6 +111,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `platform_setting`, `private.bookings_enabled`, the per-guest hold cap or `booking_checkout_snapshot`
     - When changing `transfer_failures`, the `failed` transfer status, the `skip_transfer` reasons or `note_transfer_error` outcomes
     - When changing `receive_stripe_connect_event`, `fail_stripe_connect_event` or the `host_payment_check_stuck` outbox kind
+    - When changing `record_booking_refund_disputed`, `outbox_refund_disputed_email` or the `outbox_kind_check` list
 - `supabase/app_docs/booking-conflict.md`
   - Conditions:
     - When changing `booking_conflict`, its RLS, column privileges, partial unique index `booking_conflict_open_or_kept_key` or reopening after `block_removed`, or its resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)
@@ -200,6 +201,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `/dashboard/bookings`, `/trips` or the My trips menu item
     - When changing the host booking page `/dashboard/bookings/[bookingId]`, its cancel with full refund or keep actions, or `booking-refund-events.ts`
     - When changing how a hold past its time reads on `/trips` or `/dashboard/bookings`
+    - When changing the host booking page status for a failed or disputed refund (`refundProblemText`, the disputed `eventText`)
 
 ## apps/guest-communication-agent
 
@@ -261,6 +263,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the booking confirmation emails (`guest_booking_confirmed`, `host_new_booking`)
     - When changing the `host_payout_blocked` email or `outbox_payout_blocked_email`
     - When changing the `host_booking_conflict` or `guest_booking_cancelled` emails
+    - When changing the `host_refund_disputed` email or `outbox_refund_disputed_email`
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
@@ -309,6 +312,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the refund re-send of the sweeper (`claim_stale_refunds`, `refund_resent`) or a host cancel's refund was not sent
     - When one failing booking blocks the sweep, or when changing `checkBooking`, the sweeper failure backoff or when the refund event is sent
     - When changing the `host_payment_check_stuck` alert or the sweeper's `rawType`/`code` logging
+    - When a refund meets a charge already refunded (fully or partly) or disputed in Stripe, or when changing `createOrReuseRefund`, `RefundStripe.charge` or `recordDisputed`
 
 - `apps/guest-communication-agent/app_docs/booking-transfers.md`
   - Conditions:
@@ -316,6 +320,7 @@ procedures, not code documentation) and anything gitignored.
     - When a host was not paid after check-out, was paid twice, or got a `host_payout_blocked` email
     - When touching `claim_due_transfers`, `record_transfer` or the transfer idempotency and group-mismatch guards
     - When changing the charge check before a transfer, the group lookup order or the `failed` state after 3 attempts
+    - When changing which reconcile errors count toward `failed` (`NonRetriableError` name check) or a booking stays `pending` after a Stripe outage
 
 ---
 

@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { pendingBookingRefundRpc, recordBookingRefundRpc } from "@/bookings/booking-db";
+import {
+  pendingBookingRefundRpc,
+  recordBookingRefundDisputedRpc,
+  recordBookingRefundRpc,
+} from "@/bookings/booking-db";
 import { createOrReuseRefund, type RefundStripe, refundBooking } from "@/bookings/booking-refund";
 import { parseFeed } from "@/ical/parse-feed";
 import { todayIn } from "@/lib/local-date";
@@ -71,6 +75,8 @@ class MockStripe implements RefundStripe {
         amount: 20000,
         currency: "eur",
       }));
+
+  charge = async () => ({ amount: 20000, amountRefunded: 0, disputed: false });
 
   create = async (args: { paymentIntentId: string; bookingId: string }) => {
     const id = `re_it_${randomUUID().slice(0, 8)}`;
@@ -285,6 +291,7 @@ describe.skipIf(skipReason !== null)(
           findPending: (id) => pendingBookingRefundRpc(admin, id),
           refund: (target) => createOrReuseRefund(stripe, bookingId, target),
           record: (paymentId, refunded) => recordBookingRefundRpc(admin, paymentId, refunded),
+          recordDisputed: (id) => recordBookingRefundDisputedRpc(admin, id),
           log: () => undefined,
         });
       await expect(refund()).resolves.toEqual({

@@ -14,6 +14,8 @@
 - `specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md`
 - `specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md`
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
+- `specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md`
+- `specs/patch/patch-adw-111dcee8-refund-disputed-docs.md`
 
 ## Overview
 
@@ -59,6 +61,7 @@ test scope).
 | `host_booking_conflict`   | trigger `booking_event_conflict_alert` (payment conflict event with a `reason`) | `booking-conflict-event-<booking_event_id>` | `{booking_id, booking_event_id}`            | now             |
 | `guest_booking_cancelled` | `public.record_booking_refund` (refund recorded, booking cancelled by the host) | `booking-cancelled-<booking_id>`            | `{booking_id}`                              | now             |
 | `guest_booking_refunded`  | `public.record_booking_refund` (refund recorded, any other refund)              | `booking-refunded-<booking_id>`             | `{booking_id}`                              | now             |
+| `host_refund_disputed`    | `public.record_booking_refund_disputed` (refund job found a disputed charge)    | `refund-disputed-<booking_id>`              | `{tenant_id, booking_id}`                   | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -163,6 +166,19 @@ The conflict and cancellation kinds (issue #166, see `supabase/app_docs/booking-
   payment is `refunded`: otherwise skipped as `not_refunded`; `booking_gone` and `no_recipients`
   as for the refund email.
 
+The disputed refund kind (issue #225, see `booking-hold-expiry-refund.md`):
+
+- `host_refund_disputed` (`planHostRefundDisputed` in `src/outbox/process-outbox.ts`,
+  `hostRefundDisputedEmail` in `src/outbox/emails.ts`): queued once per booking by
+  `record_booking_refund_disputed` when the refund job finds the charge disputed in Stripe. Its
+  context reader is `outbox_refund_disputed_email(booking_id)` (service role), read by
+  `refundDisputedEmailContext` (`src/outbox/outbox-db.ts`). To the tenant's owners, subject
+  `A booking's payment is disputed`, body "<unit>, <start> to <end>: This booking's payment is
+  disputed in Stripe. Handle it in the Stripe dashboard." and a link to
+  `<WEB_APP_URL>/dashboard/bookings/<booking_id>` ("Open the booking"). Never a Stripe id. A
+  payload without `booking_id` fails; an unknown booking is skipped as `booking_gone`, no owner
+  email as `no_recipients`.
+
 ## Table and statuses
 
 `public.outbox` columns: `id`, `tenant_id`, `kind`, `payload`, `dedupe_key` (UNIQUE), `status`,
@@ -225,6 +241,8 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
   `guest_booking_cancelled`).
 - `account_ready`: the tenant's Stripe account can take transfers by the time the row is sent
   (`host_payout_blocked`); the next hourly run pays the bookings out.
+- `booking_gone` and `no_recipients` also apply to `host_refund_disputed`: an unknown booking, or a
+  tenant without an owner email.
 
 ## Attempts guard
 
@@ -357,6 +375,11 @@ Then:
   a gone booking, a database error); pgTAP
   `supabase/tests/booking_conflict.test.sql` (the rows, dedupe keys and
   `outbox_booking_conflict_email`).
+- `host_refund_disputed` (issue #225): `tests/outbox/emails.unit.test.ts` (subject, the unit and
+  stay, the booking link, never a Stripe id) and `tests/outbox/process-outbox.unit.test.ts` (send to
+  the owners, `booking_gone`, `no_recipients`, a payload without `booking_id`); pgTAP
+  `supabase/tests/booking_refund_disputed.test.sql` (the row, its dedupe key and
+  `outbox_refund_disputed_email`).
 
 ## Future
 

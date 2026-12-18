@@ -166,4 +166,41 @@ describe("/dashboard/bookings/[bookingId]", () => {
     expect(html).toContain("Cancelled. The refund is being processed.");
     expect(html).not.toContain("Cancel and refund");
   });
+
+  it("says a cancelled booking's payment is disputed once the refund was not made", async () => {
+    use({
+      booking: bookingRow({ status: "cancelled", payment: { status: "refund_pending" } }),
+      events: [
+        {
+          id: 1,
+          type: "payment_failed",
+          data: { reason: "refund_failed", cause: "disputed" },
+          created_at: "2027-01-02T10:00:00Z",
+        },
+      ],
+    });
+    const html = await render();
+    expect(html).toContain(
+      "Cancelled. This booking&#x27;s payment is disputed in Stripe. Handle it in the Stripe dashboard.",
+    );
+    expect(html).toContain("The payment is disputed in Stripe. No refund was made.");
+    expect(html).not.toContain("being processed");
+  });
+
+  it("says a cancelled booking's refund failed after every retry", async () => {
+    use({
+      booking: bookingRow({ status: "cancelled", payment: { status: "refund_pending" } }),
+      events: [
+        {
+          id: 1,
+          type: "payment_failed",
+          data: { reason: "refund_failed" },
+          created_at: "2027-01-02T10:00:00Z",
+        },
+      ],
+    });
+    const html = await render();
+    expect(html).toContain("Cancelled. The refund failed. A manual refund is needed.");
+    expect(html).not.toContain("being processed");
+  });
 });

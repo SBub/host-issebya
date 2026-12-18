@@ -19,6 +19,8 @@
 - `specs/issue-217-adw-2159bb3e-sdlc_planner-booking-switch-follow-ups.md`
 - `specs/issue-215-adw-d0df52a4-sdlc_planner-availability-guard-follow-ups.md`
 - `specs/issue-224-adw-829fe7c0-sdlc_planner-guest-hold-cap-serialization-test.md`
+- `specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md`
+- `specs/patch/patch-adw-111dcee8-refund-disputed-docs.md`
 
 ## Overview
 
@@ -110,6 +112,23 @@ column grants (see `supabase/app_docs/tenant-core-schema.md`), so a member can n
 (`20261218105855_booking_switch_follow_ups.sql`) does the same for `insert`: a column grant with
 the same list as `update`, so a member cannot insert a unit with either column set (`id`,
 `created_at` and `updated_at` take their defaults too).
+
+Issue #225 (`20261218124645_booking_refund_disputed.sql`), D5 and D6, for a refund the
+`booking-refund` job cannot make because the charge is disputed in Stripe:
+
+1. `outbox_kind_check` re-created with every earlier kind plus `host_refund_disputed`.
+2. `public.record_booking_refund_disputed(booking_id uuid) returns boolean`, security invoker,
+   service role only. 22004 without `booking_id`. It locks the booking's `refund_pending` payment
+   row (only that row, then the `booking_event` and `outbox` inserts, so it fits the issue #164
+   lock order); with none it returns false. Otherwise it inserts one
+   `payment_failed {reason: refund_failed, cause: disputed}` event unless a `payment_failed`
+   `refund_failed` event exists, and one `host_refund_disputed` outbox row (payload
+   `{tenant_id, booking_id}`, dedupe key `refund-disputed-<booking_id>`, a conflict ignored), and
+   returns true. The payment stays `refund_pending`; since the event's reason is `refund_failed`,
+   `claim_stale_refunds` no longer claims it.
+3. `public.outbox_refund_disputed_email(booking_id uuid)`: security definer (it reads
+   `auth.users`), service role only. Returns `recipients` (the owners' emails), `tenant_name`,
+   `unit_name`, `start_date` and `end_date`; never a Stripe id; no row for an unknown booking.
 
 ## `booking`
 
@@ -808,6 +827,11 @@ All of them are service role only. pgTAP: `supabase/tests/booking_money_fixes.te
 Details in `supabase/app_docs/booking-conflict.md`. pgTAP:
 `supabase/tests/booking_conflict_follow_ups.test.sql`.
 
+### `public.record_booking_refund_disputed(booking_id)` and `public.outbox_refund_disputed_email(booking_id)` (issue #225)
+
+The disputed refund record and its email context, both service role only. Details in the issue #225
+list near the top of this doc. pgTAP: `supabase/tests/booking_refund_disputed.test.sql`.
+
 ## The hold transaction
 
 `create_booking_hold` runs in one transaction, in this order:
@@ -870,6 +894,9 @@ row, then insert into `booking_event`; `record_sweeper_failure` locks its `booki
 row (key-sharing the booking row through the foreign key), then inserts into `outbox`;
 `receive_stripe_connect_event` and `fail_stripe_connect_event` lock one `stripe_event` row, and
 `apply_stripe_account_state` locks it, then the tenant row, as before.
+
+Issue #225 adds no new cycle: `record_booking_refund_disputed` locks one `payment` row, then
+inserts into `booking_event` and `outbox`; it locks no unit or booking row.
 
 The unit `for update` also briefly blocks inserts of rows that reference the unit by foreign key
 (`blocked_date`, `booking`, and the like) until the transaction ends.
@@ -978,3 +1005,10 @@ shows the has-bookings message.
 - `supabase/tests/unanswered_guest_messages.test.sql` (isolation fix, issue #200): turns chat off on
   every unit outside tenant A inside its transaction, so rows other suites left on other tenants
   never reach this cross-tenant function's output.
+- `supabase/tests/booking_refund_disputed.test.sql` (issue #225): `record_booking_refund_disputed`
+  logs one `payment_failed {reason: refund_failed, cause: disputed}` event and queues exactly one
+  `host_refund_disputed` row (dedupe key `refund-disputed-<booking_id>`), a second call adding
+  neither, keeps the payment `refund_pending`, stops `claim_stale_refunds` from re-sending the
+  refund, returns false for a paid payment or an unknown booking and leaves them alone, 22004
+  without `booking_id`; `outbox_refund_disputed_email` (owners, unit and stay; no row for an
+  unknown booking); the grants.

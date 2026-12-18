@@ -130,6 +130,19 @@ export function paymentConflictText(event: BookingEventRow): string | null {
   }
 }
 
+// The status line of a cancelled booking whose refund will not go through by itself.
+export function refundProblemText(events: BookingEventRow[]): string | null {
+  const failed = events.find(
+    (event) => event.type === "payment_failed" && event.data.reason === "refund_failed",
+  );
+  if (!failed) {
+    return null;
+  }
+  return failed.data.cause === "disputed"
+    ? "Cancelled. This booking's payment is disputed in Stripe. Handle it in the Stripe dashboard."
+    : "Cancelled. The refund failed. A manual refund is needed.";
+}
+
 // One line of the booking's history.
 export function eventText(event: BookingEventRow): string {
   switch (event.type) {
@@ -142,9 +155,12 @@ export function eventText(event: BookingEventRow): string {
     case "payment_after_expiry":
       return "Paid after the hold ended";
     case "payment_failed":
-      return event.data.reason === "refund_failed"
-        ? "The refund failed. A manual refund is needed."
-        : "A payment did not match the booking";
+      if (event.data.reason !== "refund_failed") {
+        return "A payment did not match the booking";
+      }
+      return event.data.cause === "disputed"
+        ? "The payment is disputed in Stripe. No refund was made."
+        : "The refund failed. A manual refund is needed.";
     case "expired":
       return "Hold expired";
     case "cancelled":

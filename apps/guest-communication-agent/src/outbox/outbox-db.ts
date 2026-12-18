@@ -9,6 +9,7 @@ import type {
   HostPayoutBlockedContext,
   HostQuestionContext,
   HostQuotaContext,
+  HostRefundDisputedContext,
 } from "@/outbox/emails";
 
 // Service role (docs/design/multi-tenant.md D4): the outbox is a cross-tenant system job. Every
@@ -26,7 +27,8 @@ type OutboxKind =
   | "host_payout_blocked"
   | "host_booking_conflict"
   | "guest_booking_cancelled"
-  | "host_payment_check_stuck";
+  | "host_payment_check_stuck"
+  | "host_refund_disputed";
 
 export interface OutboxRow {
   id: string;
@@ -466,4 +468,37 @@ export function markFailed(row: OutboxRow, error: string) {
     { status: "failed", locked_until: null, last_error: truncateError(error) },
     "markFailed",
   );
+}
+
+export async function refundDisputedEmailContext(
+  bookingId: string,
+): Promise<HostRefundDisputedContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_refund_disputed_email", {
+    booking_id: bookingId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_refund_disputed_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          recipients: string[] | null;
+          tenant_name: string;
+          unit_name: string;
+          start_date: string;
+          end_date: string;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    bookingId,
+    recipients: row.recipients ?? [],
+    tenantName: row.tenant_name,
+    unitName: row.unit_name,
+    startDate: row.start_date,
+    endDate: row.end_date,
+  };
 }

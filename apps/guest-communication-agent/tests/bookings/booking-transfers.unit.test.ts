@@ -484,9 +484,17 @@ describe("a transfer sent at Stripe never ends as failed", () => {
   it.each([
     ["finds nothing", async () => null],
     [
-      "throws",
+      "throws a group mismatch",
       async () => {
-        throw new Error("Stripe error (api_error)");
+        throw new NonRetriableError("[transfers] transfer group mismatch");
+      },
+    ],
+    [
+      "fails as a step with a group mismatch (StepError keeps the name only)",
+      async () => {
+        const stepError = new Error("[transfers] transfer group mismatch");
+        stepError.name = "NonRetriableError";
+        throw stepError;
       },
     ],
   ])("still notes the error when the reconcile %s", async (_, reconcile) => {
@@ -504,6 +512,30 @@ describe("a transfer sent at Stripe never ends as failed", () => {
     ).resolves.toEqual({ failed: 1 });
     expect(noteError).toHaveBeenCalledTimes(1);
     expect(noteError).toHaveBeenCalledWith(BOOKING, "boom");
+  });
+
+  it("leaves the booking pending, uncounted, when the reconcile fails for another reason", async () => {
+    const noteError = vi.fn(async () => "noted" as const);
+    const error = vi.fn();
+    await expect(
+      runBookingTransfers({
+        claim: async () => [due()],
+        runOne: async () => {
+          throw new Error("boom");
+        },
+        reconcile: async () => {
+          throw new Error("Stripe error (api_error) for ch_test_1");
+        },
+        noteError,
+        log: vi.fn(),
+        error,
+      }),
+    ).resolves.toEqual({ failed: 1 });
+    expect(noteError).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith("[transfers] reconcile failed, left pending", {
+      booking_id: BOOKING,
+      error: "Stripe error (api_error) for ch_***",
+    });
   });
 
   it("reconcileTransfer finds nothing for a zero amount or an empty group", async () => {
