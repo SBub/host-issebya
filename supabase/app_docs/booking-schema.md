@@ -17,6 +17,7 @@
 - `specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md`
 - `specs/patch/patch-adw-9e0fc7ce-document-m4-follow-up-hardening.md`
 - `specs/issue-217-adw-2159bb3e-sdlc_planner-booking-switch-follow-ups.md`
+- `specs/issue-224-adw-829fe7c0-sdlc_planner-guest-hold-cap-serialization-test.md`
 
 ## Overview
 
@@ -918,7 +919,11 @@ shows the has-bookings message.
   overlapping nights at once (the second waits on the unit lock, then gets 23P01); a stale hold
   expired by one session while another holds overlapping nights (no deadlock, one live booking per
   night, exactly one `expired` event); a hold and a `sync_blocked_dates` import of one unit
-  serialise on the unit row in both orders.
+  serialise on the unit row in both orders; a hold never waits on a key share lock of its guest,
+  the lock a first chat message's conversation insert takes, so it cannot deadlock with
+  `ensure_conversation` (issue #217); two holds of one guest on different units serialize on the
+  guest row lock (`for no key update`), so the second waits, then counts the first and is refused
+  with `too_many_holds`, leaving exactly 2 live holds (issue #224).
 - `supabase/tests/booking_payment.test.sql` (issue #163): `apply_booking_payment_event`'s
   outcomes (confirmed, duplicate, already confirmed, payment after expiry, unknown and mismatched
   bookings), the payment, event log and outbox rows each writes, `booking_guest_names`,
