@@ -9,7 +9,8 @@ vi.mock("ai", async (importOriginal) => ({
 }));
 vi.mock("@/agent/run-model", () => ({ MODEL: "test/reply-model" }));
 vi.mock("@/lib/openrouter", () => ({
-  openrouter: { chat: vi.fn((model: string) => ({ model })) },
+  openrouter: { chat: vi.fn((model: string) => ({ model, client: "plain" })) },
+  openrouterToolChoice: { chat: vi.fn((model: string) => ({ model, client: "tool-choice" })) },
   openRouterCostUsd: vi.fn(() => 0.0042),
 }));
 
@@ -53,6 +54,17 @@ describe("generateReply", () => {
     expect(warn).toHaveBeenCalledWith("[tenant-agent] empty model reply (finishReason stop)");
     warn.mockRestore();
   });
+
+  it.each(["any", "reply"] as const)(
+    "calls the tool-choice client for tool choice %s (issue #228)",
+    async (toolChoice) => {
+      generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
+      await generateReply("system", [], { toolChoice });
+      expect(generateTextMock).toHaveBeenCalledWith(
+        expect.objectContaining({ model: { model: REPLY_MODEL, client: "tool-choice" } }),
+      );
+    },
+  );
 
   it("calls the model without SDK retries", async () => {
     generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
@@ -105,7 +117,7 @@ describe("generateReply", () => {
     generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
     const reply = await createGenerateReply("some/model")("system", [], { toolChoice: "any" });
     expect(generateTextMock).toHaveBeenCalledWith(
-      expect.objectContaining({ model: { model: "some/model" } }),
+      expect.objectContaining({ model: { model: "some/model", client: "tool-choice" } }),
     );
     expect(reply.model).toBe("some/model");
   });

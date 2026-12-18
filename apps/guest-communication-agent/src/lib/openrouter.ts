@@ -15,12 +15,13 @@ import { createOpenAI } from "@ai-sdk/openai";
 // closed zod schema with no passthrough for unknown keys, so OpenRouter's
 // own provider fields (https://openrouter.ai/docs/features/provider-routing)
 // can only be injected via a fetch override, not providerOptions. This
-// override injects provider.ignore and provider.require_parameters: with the
-// latter OpenRouter routes only to providers that honour every request
-// parameter, tool_choice included (the tenant agent's forced send_reply).
+// override injects provider.ignore.
 const EXCLUDED_OPENROUTER_PROVIDERS = ["streamlake"];
 
-export function injectProviderExclusions(init: RequestInit | undefined): RequestInit | undefined {
+export function injectProviderExclusions(
+  init: RequestInit | undefined,
+  requireParameters: boolean,
+): RequestInit | undefined {
   if (typeof init?.body !== "string") return init;
   let body: Record<string, unknown>;
   try {
@@ -32,7 +33,7 @@ export function injectProviderExclusions(init: RequestInit | undefined): Request
   body.provider = {
     ...(body.provider as Record<string, unknown> | undefined),
     ignore: [...new Set([...existingIgnore, ...EXCLUDED_OPENROUTER_PROVIDERS])],
-    require_parameters: true,
+    ...(requireParameters ? { require_parameters: true } : {}),
   };
   // OpenRouter usage accounting: the response's usage.cost is the call's cost in USD, recorded
   // in llm_call (issue #59). Same closed-schema reason as provider.ignore above.
@@ -49,15 +50,24 @@ export function openRouterCostUsd(body: unknown): number | null {
   return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
 }
 
-export const openrouter = createOpenAI({
-  apiKey: process.env.OPENROUTER_API_KEY,
-  baseURL: "https://openrouter.ai/api/v1",
-  // Opt-in header that surfaces which backend provider served each request
-  // under response.body.openrouter_metadata.endpoints
-  // (https://openrouter.ai/docs/api-reference/chat-completion), without it
-  // there's no way to tell AtlasCloud from StreamLake short of manually
-  // cross-referencing OpenRouter's own dashboard by timestamp, which is how
-  // the StreamLake issue above was originally diagnosed.
-  headers: { "X-OpenRouter-Metadata": "enabled" },
-  fetch: (input, init) => fetch(input, injectProviderExclusions(init)),
-});
+// LANDMINE: only the guest reply calls force a tool call (send_reply), so only
+// openrouterToolChoice sends provider.require_parameters: OpenRouter then
+// routes only to providers that honour every request parameter, tool_choice
+// included. Embeddings, the M1 agent, judges and evals use the plain client.
+function openRouterClient(requireParameters: boolean) {
+  return createOpenAI({
+    apiKey: process.env.OPENROUTER_API_KEY,
+    baseURL: "https://openrouter.ai/api/v1",
+    // Opt-in header that surfaces which backend provider served each request
+    // under response.body.openrouter_metadata.endpoints
+    // (https://openrouter.ai/docs/api-reference/chat-completion), without it
+    // there's no way to tell AtlasCloud from StreamLake short of manually
+    // cross-referencing OpenRouter's own dashboard by timestamp, which is how
+    // the StreamLake issue above was originally diagnosed.
+    headers: { "X-OpenRouter-Metadata": "enabled" },
+    fetch: (input, init) => fetch(input, injectProviderExclusions(init, requireParameters)),
+  });
+}
+
+export const openrouter = openRouterClient(false);
+export const openrouterToolChoice = openRouterClient(true);

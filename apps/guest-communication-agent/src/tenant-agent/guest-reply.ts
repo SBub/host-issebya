@@ -302,7 +302,8 @@ export async function runGuestReply({
   }
 
   // warnUnstructured: the guard's regeneration, which no later step inspects, logs a reply without
-  // structured data inside its own step, so an Inngest replay does not log it again.
+  // structured data and sets its span's gca.availability_guard inside its own step, so an Inngest
+  // replay does not log it again.
   async function modelStep(
     stepId: string,
     toolChoice: "any" | "reply",
@@ -334,6 +335,7 @@ export async function runGuestReply({
         (lastAttempt || !reply.truncated)
       ) {
         console.warn(UNSTRUCTURED_REPLY_LOG, { runId, model: reply.model });
+        span.setAttribute("gca.availability_guard", "invalid_structured");
       }
       return reply;
     }
@@ -484,6 +486,7 @@ export async function runGuestReply({
         today: guard.today,
         replyText: regenerated.text,
         ownStays: guard.ownStays,
+        guardChecked: guard.decision.stays,
       });
       if (recheck.action !== "send") {
         holdForHost = true;

@@ -282,23 +282,23 @@ describe("decideAvailabilityGuard", () => {
       ).toEqual({ action: "check", stays: [{ checkIn: "2027-01-11", checkOut: "2027-01-14" }] });
     });
 
-    it("sends a refusal whose claim was left out after a Not available result", () => {
+    it("checks a refusal whose claim was left out after a Not available result (issue #228)", () => {
       expect(
         decide("Sorry, it is taken from 3 to 6 February.", {
           checked: [stay],
           checkedResults: [NOT_AVAILABLE],
         }),
-      ).toEqual({ action: "send" });
+      ).toEqual({ action: "check", stays: [stay] });
     });
 
-    it("sends the too far ahead answer when the run has the too far result", () => {
+    it("checks the unclaimed too far ahead answer even when the run has the too far result (issue #228)", () => {
       const far = { checkIn: "2028-02-18", checkOut: "2028-02-21" };
       expect(
         decide(
           "I can only check availability up to 365 days ahead; 18 to 21 February 2028 is too far for now.",
           { checked: [far], checkedResults: [stayErrorText("too_far_ahead")] },
         ),
-      ).toEqual({ action: "send" });
+      ).toEqual({ action: "check", stays: [far] });
     });
 
     it("sends a booked guest's own stay and checks it for anyone else", () => {
@@ -306,16 +306,24 @@ describe("decideAvailabilityGuard", () => {
       expect(decide(cancellation)).toEqual({ action: "check", stays: [own] });
     });
 
-    it("sends a claimed range next to a range with a matching result", () => {
+    it("checks an unclaimed refusal next to a claimed range with a matching result (issue #228)", () => {
       const wide = { checkIn: "2027-01-11", checkOut: "2027-01-14" };
+      const options = {
+        checked: [january, wide],
+        checkedResults: [
+          januaryTaken,
+          "Available: check-in 2027-01-11, check-out 2027-01-14 (3 nights). The host confirms every booking: do not promise the dates.",
+        ],
+      };
+      const text = "Sorry, 6 to 9 January 2027 is taken, but 11 to 14 January 2027 is available.";
+      expect(decide(text, { ...options, claims: [claimOf(wide, "available")] })).toEqual({
+        action: "check",
+        stays: [january],
+      });
       expect(
-        decide("Sorry, 6 to 9 January 2027 is taken, but 11 to 14 January 2027 is available.", {
-          claims: [claimOf(wide, "available")],
-          checked: [january, wide],
-          checkedResults: [
-            januaryTaken,
-            "Available: check-in 2027-01-11, check-out 2027-01-14 (3 nights). The host confirms every booking: do not promise the dates.",
-          ],
+        decide(text, {
+          ...options,
+          claims: [claimOf(january, "not_available"), claimOf(wide, "available")],
         }),
       ).toEqual({ action: "send" });
     });
@@ -353,6 +361,158 @@ describe("decideAvailabilityGuard", () => {
 
     it("sends a range-less sentence about parking", () => {
       expect(decide("Parking is available on 18 February.")).toEqual({ action: "send" });
+    });
+  });
+
+  describe("a range the server checked must be claimed with a matching value (issue #228)", () => {
+    const january = { checkIn: "2027-01-06", checkOut: "2027-01-09" };
+    const suggested = { checkIn: "2027-01-11", checkOut: "2027-01-14" };
+    const januaryTaken =
+      "Not available: check-in 2027-01-06, check-out 2027-01-09 (3 nights). Busy nights: 2027-01-06 to 2027-01-08 (free again from 2027-01-09). Tell the guest these dates are taken and suggest other dates.";
+    const suggestedTaken =
+      "Not available: check-in 2027-01-11, check-out 2027-01-14 (3 nights). Busy nights: 2027-01-11 to 2027-01-13 (free again from 2027-01-14). Tell the guest these dates are taken and suggest other dates.";
+    const suggestedFree =
+      "Available: check-in 2027-01-11, check-out 2027-01-14 (3 nights). The host confirms every booking: do not promise the dates.";
+    const suggestionText =
+      "Sorry, 6 to 9 January 2027 is taken, but 11 to 14 January 2027 is available.";
+
+    it("checks an unclaimed yes over a Not available result (scenario B)", () => {
+      expect(
+        decide("Yes, 3 to 6 February 2027 is available.", {
+          checked: [stay],
+          checkedResults: [NOT_AVAILABLE],
+        }),
+      ).toEqual({ action: "check", stays: [stay] });
+    });
+
+    it("does not send a recheck that repeats the unclaimed suggestion after a Not available check (scenario A)", () => {
+      const decision = decide(suggestionText, {
+        claims: [claimOf(january, "not_available")],
+        checked: [january, suggested],
+        checkedResults: [januaryTaken, suggestedTaken],
+        guardChecked: [suggested],
+      });
+      expect(decision.action).not.toBe("send");
+      expect(decision).toEqual({ action: "check", stays: [suggested] });
+    });
+
+    it("holds a recheck that leaves a guard-checked range unclaimed even when it is Available", () => {
+      expect(
+        decide(suggestionText, {
+          claims: [claimOf(january, "not_available")],
+          checked: [january, suggested],
+          checkedResults: [januaryTaken, suggestedFree],
+          guardChecked: [suggested],
+        }),
+      ).toEqual({ action: "escalate" });
+    });
+
+    it("needs a guard-checked claim to match its result", () => {
+      const options = {
+        checked: [january, suggested],
+        checkedResults: [januaryTaken, suggestedTaken],
+        guardChecked: [suggested],
+      };
+      expect(
+        decide(suggestionText, {
+          ...options,
+          claims: [claimOf(january, "not_available"), claimOf(suggested, "available")],
+        }),
+      ).toEqual({ action: "escalate" });
+      expect(
+        decide("Sorry, 6 to 9 January 2027 and 11 to 14 January 2027 are both taken.", {
+          ...options,
+          claims: [claimOf(january, "not_available"), claimOf(suggested, "not_available")],
+        }),
+      ).toEqual({ action: "send" });
+    });
+
+    it("sends a correct refusal that is claimed", () => {
+      expect(
+        decide("Sorry, 6 to 9 January 2027 is taken.", {
+          claims: [claimOf(january, "not_available")],
+          checked: [january],
+          checkedResults: [januaryTaken],
+        }),
+      ).toEqual({ action: "send" });
+    });
+
+    it("lets a range with an Available result stay unclaimed", () => {
+      expect(
+        decide("Yes, 3 to 6 February 2027 is available!", {
+          checked: [stay],
+          checkedResults: [AVAILABLE],
+          guardChecked: [],
+        }),
+      ).toEqual({ action: "send" });
+    });
+
+    it.each(["in_the_past", "too_far_ahead"] as const)(
+      "checks an unclaimed range with an %s result and holds a claim over it",
+      (reason) => {
+        const options = { checked: [stay], checkedResults: [stayErrorText(reason)] };
+        const text = "Sorry, 3 to 6 February 2027 is not available.";
+        expect(decide(text, options)).toEqual({ action: "check", stays: [stay] });
+        expect(decide(text, { ...options, claims: [claimOf(stay, "not_available")] })).toEqual({
+          action: "escalate",
+        });
+        expect(decide(text, { ...options, claims: [claimOf(stay, "available")] })).toEqual({
+          action: "escalate",
+        });
+      },
+    );
+
+    it("sends when the regenerated text no longer names a guard-checked range", () => {
+      expect(
+        decide("Sorry, 6 to 9 January 2027 is taken.", {
+          claims: [claimOf(january, "not_available")],
+          checked: [january, suggested],
+          checkedResults: [januaryTaken, suggestedTaken],
+          guardChecked: [suggested],
+        }),
+      ).toEqual({ action: "send" });
+    });
+
+    describe("a reply naming 11 ranges whose first 10 claims are kept", () => {
+      const ranges = Array.from({ length: 11 }, (_, index) => ({
+        checkIn: `2027-03-${String(index * 2 + 1).padStart(2, "0")}`,
+        checkOut: `2027-03-${String(index * 2 + 2).padStart(2, "0")}`,
+      }));
+      const day = (iso: string) => Number(iso.slice(8));
+      const text = `Sorry, ${ranges
+        .map((range) => `${day(range.checkIn)} to ${day(range.checkOut)} March 2027`)
+        .join(", ")} are all taken.`;
+      const claims = ranges.slice(0, 10).map((range) => claimOf(range, "not_available"));
+      const taken = ranges
+        .slice(0, 10)
+        .map(
+          (range) =>
+            `Not available: check-in ${range.checkIn}, check-out ${range.checkOut} (1 nights).`,
+        );
+      const eleventh = ranges[10] as StayDates;
+
+      it("sends when the 11th range has an Available result", () => {
+        expect(
+          decide(text, {
+            claims,
+            checked: ranges,
+            checkedResults: [...taken, `Available: check-in ${eleventh.checkIn}.`],
+          }),
+        ).toEqual({ action: "send" });
+      });
+
+      it("checks the 11th range when it has a Not available result or none", () => {
+        expect(
+          decide(text, {
+            claims,
+            checked: ranges,
+            checkedResults: [...taken, `Not available: check-in ${eleventh.checkIn}.`],
+          }),
+        ).toEqual({ action: "check", stays: [eleventh] });
+        expect(
+          decide(text, { claims, checked: ranges.slice(0, 10), checkedResults: taken }),
+        ).toEqual({ action: "check", stays: [eleventh] });
+      });
     });
   });
 });

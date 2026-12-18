@@ -1,6 +1,6 @@
 import { generateText, type ModelMessage } from "ai";
 import { MODEL } from "@/agent/run-model";
-import { openRouterCostUsd, openrouter } from "@/lib/openrouter";
+import { openRouterCostUsd, openrouterToolChoice } from "@/lib/openrouter";
 import { PaidCallError } from "@/tenant-agent/llm-calls";
 import { CHECK_AVAILABILITY, checkAvailabilityTool } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST, escalateToHostTool } from "@/tenant-agent/escalate-tool";
@@ -47,8 +47,8 @@ export interface GenerateReplyOptions {
 }
 
 // LANDMINE: a forced tool call, not JSON schema output. OpenRouter lists tool_choice for every
-// provider of the reply model but structured_outputs for only some. openrouter.ts sends
-// provider.require_parameters, so OpenRouter routes only to providers that honour tool_choice.
+// provider of the reply model but structured_outputs for only some. The reply calls use
+// openrouterToolChoice (openrouter.ts), which routes only to providers that honour tool_choice.
 function sdkToolChoice(toolChoice: GenerateReplyOptions["toolChoice"]) {
   return toolChoice === "reply"
     ? ({ type: "tool", toolName: SEND_REPLY } as const)
@@ -113,7 +113,7 @@ export function createGenerateReply(
   return async function generateReplyWith(system, messages, { toolChoice }) {
     const startedAt = new Date().toISOString();
     const result = await generateText({
-      model: openrouter.chat(model),
+      model: openrouterToolChoice.chat(model),
       system,
       messages,
       tools: {
