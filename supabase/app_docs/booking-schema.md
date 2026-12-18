@@ -16,6 +16,7 @@
 - `specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md`
 - `specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md`
 - `specs/patch/patch-adw-9e0fc7ce-document-m4-follow-up-hardening.md`
+- `specs/issue-217-adw-2159bb3e-sdlc_planner-booking-switch-follow-ups.md`
 
 ## Overview
 

@@ -4,6 +4,7 @@
 
 - specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md
 - specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
+- specs/issue-217-adw-2159bb3e-sdlc_planner-booking-switch-follow-ups.md
 
 ## Overview
 
