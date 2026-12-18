@@ -208,6 +208,7 @@ function reply(partial: Partial<GeneratedReply>): GeneratedReply {
   return {
     text: "",
     toolCalls: [],
+    availabilityClaims: (partial.toolCalls?.length ?? 0) > 0 ? null : [],
     model: "test-model",
     inputTokens: 1,
     outputTokens: 1,
