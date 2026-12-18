@@ -170,6 +170,7 @@ describe("sweepHolds", () => {
     holds: ClaimedBooking[],
     unsettled: ClaimedBooking[],
     outcomes: Record<string, SettleOutcome>,
+    stale: string[] = [],
   ) {
     const check = vi.fn(async (booking: ClaimedBooking) => outcomes[booking.bookingId]!);
     const requestRefunds = vi.fn(async (events: BookingRefundEvent[]) => {
@@ -180,6 +181,7 @@ describe("sweepHolds", () => {
     const result = sweepHolds({
       claimHolds: async () => holds,
       claimUnsettled: async () => unsettled,
+      claimStaleRefunds: async () => stale,
       check,
       requestRefunds,
       log,
@@ -196,6 +198,39 @@ describe("sweepHolds", () => {
     await expect(result).resolves.toEqual({ confirmed: 1, released: 1 });
     expect(check).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledWith("[bookings] hold sweeper", { confirmed: 1, released: 1 });
+  });
+
+  it("sends the refund event again for stale refunds, once per booking", async () => {
+    const BOOKING_3 = "00000000-0000-0000-000b-0000000000b3";
+    const { result, requestRefunds, log } = run(
+      [hold],
+      [{ bookingId: BOOKING_2, checkoutSessionId: "cs_2" }],
+      { [BOOKING]: "confirmed", [BOOKING_2]: "refund_required" },
+      [BOOKING_2, BOOKING_3, BOOKING_3],
+    );
+    await expect(result).resolves.toEqual({
+      confirmed: 1,
+      refund_required: 1,
+      refund_resent: 1,
+    });
+    expect(requestRefunds).toHaveBeenCalledTimes(1);
+    expect(requestRefunds).toHaveBeenCalledWith([
+      {
+        id: `booking-refund-${BOOKING_2}`,
+        name: "booking/refund.requested",
+        data: { booking_id: BOOKING_2 },
+      },
+      {
+        id: `booking-refund-${BOOKING_3}`,
+        name: "booking/refund.requested",
+        data: { booking_id: BOOKING_3 },
+      },
+    ]);
+    expect(log).toHaveBeenCalledWith("[bookings] hold sweeper", {
+      confirmed: 1,
+      refund_required: 1,
+      refund_resent: 1,
+    });
   });
 
   it("requests a refund only for refund_required bookings", async () => {
@@ -233,6 +268,7 @@ describe("sweepHolds", () => {
       sweepHolds({
         claimHolds: async () => [hold],
         claimUnsettled: async () => [],
+        claimStaleRefunds: async () => [],
         check,
         requestRefunds,
         log: vi.fn(),

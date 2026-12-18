@@ -149,6 +149,14 @@ export async function loadIcalSyncRunVersion(
 }
 
 // "stale": the feed was applied since it was read (sync_version moved); nothing was written.
+// conflicts: new booking_conflict rows of this apply; echoes: blocks of the feed that echo our
+// export (no alert).
+export interface SyncBlockedDatesResult {
+  status: "applied" | "stale" | "gone";
+  conflicts: number;
+  echoes: number;
+}
+
 export async function syncBlockedDates(
   feedId: string,
   events: ParsedEvent[],
@@ -157,7 +165,7 @@ export async function syncBlockedDates(
   expectedVersion: number,
   keepUids: string[],
   unreadableEvents: number,
-): Promise<"applied" | "stale" | "gone"> {
+): Promise<SyncBlockedDatesResult> {
   const { data, error } = await createAdminClient().rpc("sync_blocked_dates", {
     feed_id: feedId,
     events,
@@ -170,11 +178,17 @@ export async function syncBlockedDates(
   if (error) {
     fail("sync_blocked_dates", error);
   }
-  const row = ((data ?? []) as { status: string }[])[0];
+  const row = (
+    (data ?? []) as { status: string; conflicts: number | null; echoes: number | null }[]
+  )[0];
   if (!row) {
-    return "gone";
+    return { status: "gone", conflicts: 0, echoes: 0 };
   }
-  return row.status === "stale" ? "stale" : "applied";
+  return {
+    status: row.status === "stale" ? "stale" : "applied",
+    conflicts: row.conflicts ?? 0,
+    echoes: row.echoes ?? 0,
+  };
 }
 
 // The three health writes below write nothing when sync_version moved since expectedVersion (or

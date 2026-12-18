@@ -36,6 +36,8 @@ export type HostBookingRow = {
   transferred_at: string | null;
   transfer_last_error: string | null;
   payment_status: string | null;
+  // An open iCal conflict or a payment conflict event (issue #166): the list shows a badge.
+  has_conflict: boolean;
 };
 
 export type GuestTripRow = {
@@ -103,6 +105,12 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+// The embedded booking_conflict rows: open while resolved_at is null.
+function hasOpenConflict(value: unknown): boolean {
+  const rows = Array.isArray(value) ? value : value ? [value] : [];
+  return rows.some((row) => isRecord(row) && row.resolved_at === null);
+}
+
 // The embedded payment (one per booking) comes back as an object or a one-element array.
 function embeddedPaymentStatus(value: unknown): string | null {
   const payment = Array.isArray(value) ? value[0] : value;
@@ -143,6 +151,7 @@ export function parseHostBookings(data: unknown): HostBookingRow[] {
       transferred_at: stringOrNull(row.transferred_at),
       transfer_last_error: stringOrNull(row.transfer_last_error),
       payment_status: embeddedPaymentStatus(row.payment),
+      has_conflict: hasOpenConflict(row.booking_conflict),
     });
   }
   return rows;
@@ -160,6 +169,25 @@ export function guestNamesById(data: unknown): Map<string, string> {
     }
   }
   return names;
+}
+
+// The booking ids with a payment conflict event (a conflict event with a reason, issue #166).
+function paymentConflictIds(data: unknown): Set<string> {
+  const ids = new Set<string>();
+  if (!Array.isArray(data)) {
+    return ids;
+  }
+  for (const row of data) {
+    if (
+      isRecord(row) &&
+      typeof row.booking_id === "string" &&
+      isRecord(row.data) &&
+      typeof row.data.reason === "string"
+    ) {
+      ids.add(row.booking_id);
+    }
+  }
+  return ids;
 }
 
 export function withGuestNames(
@@ -215,7 +243,7 @@ export async function loadHostBookings(
   const bookings = await supabase
     .from("booking")
     .select(
-      "id, status, start_date, end_date, guests_count, total_cents, currency, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status)",
+      "id, status, start_date, end_date, guests_count, total_cents, currency, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status), booking_conflict!booking_conflict_booking_fkey(resolved_at)",
     )
     .order("start_date", { ascending: false })
     .limit(100);
@@ -232,7 +260,23 @@ export async function loadHostBookings(
   if (names.error) {
     return { failed: { status: names.status, error: names.error } };
   }
-  return { rows: withGuestNames(rows, guestNamesById(names.data)) };
+  const conflicts = await supabase
+    .from("booking_event")
+    .select("booking_id, data")
+    .eq("type", "conflict")
+    .in(
+      "booking_id",
+      rows.map((row) => row.id),
+    );
+  if (conflicts.error) {
+    return { failed: { status: conflicts.status, error: conflicts.error } };
+  }
+  const flagged = paymentConflictIds(conflicts.data);
+  return {
+    rows: withGuestNames(rows, guestNamesById(names.data)).map((row) =>
+      flagged.has(row.id) ? { ...row, has_conflict: true } : row,
+    ),
+  };
 }
 
 // The caller's own bookings; a caller without a guest row gets none.

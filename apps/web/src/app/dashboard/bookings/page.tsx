@@ -3,7 +3,7 @@ import { bookingStatusText, loadHostBookings, payoutText } from "@/lib/booking-l
 import { formatStayDate } from "@/lib/bookings";
 import { bookingsEnabled } from "@/lib/env";
 import { loadMemberTenants } from "@/lib/profiles";
-import { bookingsPath, hostHomePath } from "@/lib/routes";
+import { bookingPath, bookingsPath, hostHomePath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice } from "@/lib/unit-display";
@@ -54,7 +54,10 @@ export default async function BookingsPage() {
           <tbody>
             {bookings.map((booking) => (
               <tr key={booking.id}>
-                <td>{booking.unit_name}</td>
+                <td>
+                  <a href={bookingPath(booking.id)}>{booking.unit_name}</a>
+                  {booking.has_conflict ? <strong> Conflict</strong> : null}
+                </td>
                 <td>{formatStayDate(booking.start_date)}</td>
                 <td>{formatStayDate(booking.end_date)}</td>
                 <td>{booking.guests_count}</td>

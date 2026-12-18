@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  bookingConflictEmailContext,
   markFailed,
   markSent,
   type OutboxRow,
@@ -132,5 +133,93 @@ describe("payout blocked email context", () => {
     await expect(payoutBlockedEmailContext("tenant-a")).rejects.toThrow(
       "[outbox] outbox_payout_blocked_email failed: boom",
     );
+  });
+});
+
+describe("booking conflict email context", () => {
+  const bookingRow = {
+    booking_status: "confirmed",
+    guest_email: "guest@test.local",
+    guest_name: "Guest X",
+    host_recipients: ["owner@test.local"],
+    tenant_name: "Tenant A",
+    unit_name: "Unit A",
+    property_address: null,
+    start_date: "2027-01-05",
+    end_date: "2027-01-07",
+    check_in_time: null,
+    check_out_time: null,
+    guests_count: 2,
+    total_cents: 20000,
+    currency: "EUR",
+    booking_path: "/trips/b1",
+  };
+
+  beforeEach(() => {
+    fake.rpc.mockClear();
+  });
+
+  afterEach(() => {
+    fake.rpc.mockReset();
+    fake.rpc.mockImplementation(async () => fake.rpcResult);
+  });
+
+  it("combines outbox_booking_conflict_email with the booking email context", async () => {
+    fake.rpc
+      .mockResolvedValueOnce({
+        data: [
+          {
+            booking_status: "confirmed",
+            conflict_open: true,
+            source: "airbnb",
+            block_start: "2027-01-06",
+            block_end: "2027-01-09",
+            reason: null,
+            late_hold: false,
+          },
+        ],
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: [bookingRow], error: null });
+    const ctx = await bookingConflictEmailContext({
+      bookingId: "b1",
+      bookingConflictId: "c1",
+      bookingEventId: null,
+    });
+    expect(fake.rpc).toHaveBeenNthCalledWith(1, "outbox_booking_conflict_email", {
+      booking_id: "b1",
+      booking_conflict_id: "c1",
+      booking_event_id: null,
+    });
+    expect(fake.rpc).toHaveBeenNthCalledWith(2, "outbox_booking_email", { booking_id: "b1" });
+    expect(ctx).toMatchObject({
+      bookingId: "b1",
+      conflictOpen: true,
+      source: "airbnb",
+      blockStart: "2027-01-06",
+      blockEnd: "2027-01-09",
+      reason: null,
+      lateHold: false,
+      booking: { unitName: "Unit A", guestName: "Guest X", hostRecipients: ["owner@test.local"] },
+    });
+  });
+
+  it("returns null when the booking is gone", async () => {
+    fake.rpc.mockResolvedValueOnce({ data: [], error: null });
+    await expect(
+      bookingConflictEmailContext({ bookingId: "bx", bookingConflictId: null, bookingEventId: 7 }),
+    ).resolves.toBeNull();
+    expect(fake.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("throws on a database error", async () => {
+    fake.rpc.mockResolvedValueOnce({ data: null, error: { message: "boom" } });
+    await expect(
+      bookingConflictEmailContext({
+        bookingId: "b1",
+        bookingConflictId: "c1",
+        bookingEventId: null,
+      }),
+    ).rejects.toThrow("[outbox] outbox_booking_conflict_email failed: boom");
   });
 });

@@ -2,7 +2,7 @@
 -- table with a tenant_id column has its tenant_id immutability trigger. Catches any future table
 -- created without them.
 begin;
-select plan(29);
+select plan(30);
 
 select has_table('public', 'tenant', 'table tenant exists');
 select has_table('public', 'tenant_member', 'table tenant_member exists');
@@ -30,6 +30,7 @@ select has_table('public', 'price_period', 'table price_period exists');
 select has_table('public', 'booking', 'table booking exists');
 select has_table('public', 'booking_event', 'table booking_event exists');
 select has_table('public', 'payment', 'table payment exists');
+select has_table('public', 'booking_conflict', 'table booking_conflict exists');
 
 select is_empty(
   $$

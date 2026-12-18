@@ -281,8 +281,9 @@ select is(
 );
 select is(
   (select count(*)::integer from public.outbox
-    where payload->>'booking_id' = '00000000-0000-0000-000b-0000000000b2'),
-  0, 'mismatch: no outbox row'
+    where payload->>'booking_id' = '00000000-0000-0000-000b-0000000000b2'
+      and kind <> 'host_booking_conflict'),
+  0, 'mismatch: no guest outbox row (host alerts: booking_conflict.test.sql)'
 );
 select is(
   (select count(*)::integer from public.booking_event
@@ -346,6 +347,7 @@ select results_eq(
   $$select kind from public.outbox
     where payload->>'booking_id' in ('00000000-0000-0000-000b-0000000000b4',
       '00000000-0000-0000-000b-0000000000b5')
+      and kind <> 'host_booking_conflict'
     order by kind$$,
   $$values ('guest_booking_confirmed'::text), ('host_new_booking')$$,
   'the reconfirmed booking gets the two confirmation outbox rows, the refund none yet'

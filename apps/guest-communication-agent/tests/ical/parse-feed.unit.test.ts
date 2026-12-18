@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import ICAL from "ical.js";
 import { describe, expect, it, vi } from "vitest";
-import { parseFeed } from "@/ical/parse-feed";
+import { OWN_EXPORT_UID_SUFFIX, parseFeed } from "@/ical/parse-feed";
 import { addDays } from "@/lib/local-date";
 
 function fixture(name: string): string {
@@ -11,7 +11,7 @@ function fixture(name: string): string {
 }
 
 const LISBON = { timeZone: "Europe/Lisbon", today: "2026-12-16", checkInTime: null };
-const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
+const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0, own: 0 };
 
 function parseOk(name: string, options = LISBON) {
   const result = parseFeed(fixture(name), options);
@@ -184,6 +184,16 @@ describe("parseFeed", () => {
     const result = parseOk("old-and-new.ics");
     expect(result.events.map((e) => e.uid)).toEqual(["recent-past", "future"]);
     expect(result.skipped).toEqual({ ...NONE, old: 1 });
+  });
+
+  it("skips and counts our own export's events, never as invalid, and keeps a foreign echo", () => {
+    const result = parseOk("own-export.ics");
+    expect(result.events).toEqual([
+      { uid: "echo-a@airbnb.com", start: "2027-07-02", end: "2027-07-06" },
+    ]);
+    expect(result.skipped).toEqual({ ...NONE, own: 2 });
+    expect(result.invalidUids).toEqual([]);
+    expect(OWN_EXPORT_UID_SUFFIX).toBe("@host-issebya");
   });
 
   it("skips cancelled events", () => {

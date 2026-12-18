@@ -74,6 +74,20 @@ export interface BookingRefundEmailContext {
   stayPath: string;
 }
 
+// What the host_booking_conflict email needs: the booking email context plus the conflict. An iCal
+// conflict has source and block dates; a payment conflict (a booking_event) has a reason.
+export interface BookingConflictEmailContext {
+  bookingId: string;
+  booking: BookingEmailContext;
+  // false once the conflict was resolved (or a late hold's booking was cancelled since).
+  conflictOpen: boolean;
+  source: string | null;
+  blockStart: string | null;
+  blockEnd: string | null;
+  reason: string | null;
+  lateHold: boolean;
+}
+
 export interface HostPayoutBlockedContext {
   recipients: string[];
   tenantName: string;
@@ -302,5 +316,96 @@ export function hostPayoutBlockedEmail(ctx: HostPayoutBlockedContext, webAppUrl:
     subject: "Finish your Stripe setup to receive payouts",
     text: `${lines.join("\n\n")}\n\nOpen payouts: ${link}\n`,
     html: htmlPage(lines, link, "Open payouts"),
+  };
+}
+
+const CONFLICT_SOURCE_LABELS: Record<string, string> = {
+  airbnb: "Airbnb",
+  booking: "Booking.com",
+  vrbo: "VRBO",
+  other: "Another calendar",
+};
+
+// One line per conflict kind; never a feed URL, a UID or a Stripe id.
+function conflictIntro(ctx: BookingConflictEmailContext): string {
+  const { booking } = ctx;
+  const guest = booking.guestName ?? "a guest";
+  const guestPossessive = booking.guestName ? `${booking.guestName}'s` : "a guest's";
+  const stay = `${stayDate(booking.startDate)} to ${stayDate(booking.endDate)}`;
+  if (ctx.blockStart && ctx.blockEnd) {
+    const source = CONFLICT_SOURCE_LABELS[ctx.source ?? "other"] ?? "Another calendar";
+    const block = `${stayDate(ctx.blockStart)} to ${stayDate(ctx.blockEnd)}`;
+    return (
+      `Possible double booking: ${source} now shows ${block} on ${booking.unitName}, which ` +
+      `overlaps a booking made here by ${guest} for ${stay}. Open the booking to resolve it.`
+    );
+  }
+  switch (ctx.reason) {
+    case "payment_mismatch":
+      return (
+        `A payment for ${guestPossessive} booking at ${booking.unitName}, ${stay} did not match ` +
+        "the booking. It is being refunded in full."
+      );
+    case "booking_cancelled":
+      return (
+        `${booking.guestName ?? "A guest"} paid for ${booking.unitName}, ${stay} after the ` +
+        "booking was cancelled. The payment is being refunded in full."
+      );
+    case "blocked_date_overlap":
+      if (ctx.lateHold) {
+        return (
+          `Possible double booking: ${guest} paid for ${stay} on ${booking.unitName} after the ` +
+          "hold ran out, and another calendar now blocks some of these nights. Open the booking " +
+          "to resolve it."
+        );
+      }
+      return (
+        `${booking.guestName ?? "A guest"} paid for ${booking.unitName}, ${stay} after the hold ` +
+        "ended and the nights were no longer free. The payment is being refunded in full."
+      );
+    case "nights_taken":
+      return (
+        `${booking.guestName ?? "A guest"} paid for ${booking.unitName}, ${stay} after the hold ` +
+        "ended and the nights were no longer free. The payment is being refunded in full."
+      );
+    default:
+      return `There is a problem with ${guestPossessive} booking at ${booking.unitName}, ${stay}.`;
+  }
+}
+
+export function hostBookingConflictEmail(
+  ctx: BookingConflictEmailContext,
+  webAppUrl: string,
+): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/bookings/${ctx.bookingId}`;
+  const intro = conflictIntro(ctx);
+  const possibleDouble = Boolean(ctx.blockStart) || ctx.lateHold;
+  return {
+    to: ctx.booking.hostRecipients,
+    subject: possibleDouble
+      ? `Possible double booking at ${ctx.booking.unitName}`
+      : `A payment for ${ctx.booking.unitName} is being refunded`,
+    text: `${intro}\n\nOpen the booking: ${link}\n`,
+    html: htmlPage([intro], link, "Open the booking"),
+  };
+}
+
+// The host cancelled a paid booking (cancel_booking_by_host); sent once the refund is recorded.
+export function guestBookingCancelledEmail(
+  ctx: BookingRefundEmailContext & { guestEmail: string },
+  webAppUrl: string,
+): Email {
+  const link = `${baseUrl(webAppUrl)}${ctx.stayPath}`;
+  const intro =
+    `Your host had to cancel your stay at ${ctx.unitName}, ${stayDate(ctx.startDate)} to ` +
+    `${stayDate(ctx.endDate)}. Your payment of ${formatPrice(ctx.amountCents, ctx.currency)} ` +
+    "has been refunded in full.";
+  const timing = "It can take 5 to 10 days to show on your statement.";
+  const lines = [intro, timing];
+  return {
+    to: [ctx.guestEmail],
+    subject: `Your stay at ${ctx.unitName} was cancelled`,
+    text: `${lines.join("\n\n")}\n\nPick other dates: ${link}\n`,
+    html: htmlPage(lines, link, "Pick other dates"),
   };
 }

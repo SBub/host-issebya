@@ -31,7 +31,9 @@ export const bookingStripeEventDataSchema = z.discriminatedUnion("type", [
   checkoutExpiredSchema,
 ]);
 
-// Sent by the webhook job and the hold sweeper when a payment became refund_pending.
+// Sent by the webhook job and the hold sweeper when a payment became refund_pending, and by
+// apps/web/src/lib/booking-refund-events.ts after a host cancel (LANDMINE: same name, id rule and
+// data shape there; change both together).
 export const BOOKING_REFUND_EVENT = "booking/refund.requested";
 
 export const bookingRefundEventDataSchema = z.object({ booking_id: z.guid() });

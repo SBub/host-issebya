@@ -10,6 +10,7 @@
 - `specs/patch/patch-adw-37037e26-add-booking-hold-docs.md`
 - `specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md`
 - `specs/patch/patch-adw-c209992a-transfer-docs.md`
+- `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
 
 ## Overview
 
@@ -528,6 +529,29 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
 - Same signature, result and behaviour as before (issues #94 to #155), plus one line: right after
   it locks the feed row it locks the unit row (`for update`), so an iCal import and a hold of one
   unit run one after the other. Service role only.
+- Since issue #166 it also skips our own export's UIDs, runs the conflict step and returns
+  `conflicts` and `echoes`; see `supabase/app_docs/booking-conflict.md`.
+
+### `public.cancel_booking_by_host(booking_id, reason default null)` (issue #166)
+
+- Security definer, executable by `authenticated`. A member (owner or staff) of the booking's
+  tenant cancels a confirmed booking whose payout was not claimed or sent (`transfer_status`
+  `none` or `skipped`) with a full refund, in one transaction: booking `cancelled` with
+  `cancelled_at`, one `cancelled {by: host, user_id, reason}` event, a `paid` payment moved to
+  `refund_pending` with one `refund_requested {payment_intent_id, amount_cents, currency, by: host}`
+  event, and every open `booking_conflict` of the booking resolved as `cancelled_and_refunded`.
+  Returns `(cancelled_booking_id, payment_id)`; the caller sends `booking/refund.requested`.
+  Idempotent on a cancelled booking. `22004` without `booking_id`, `42501` for an unknown or
+  foreign booking, `P0001 booking_not_confirmed`, `P0001 booking_transferred`. Lock order: unit
+  row, booking row, payment row, then `booking_conflict` rows. Details in
+  `supabase/app_docs/booking-conflict.md`.
+
+### `public.record_booking_refund(payment_id, refund_id)` (replaced, issue #166)
+
+- Same signature and outcomes (`refunded`, `already_refunded`). Once it records the refund it
+  queues one guest email: `guest_booking_cancelled` (dedupe key `booking-cancelled-<booking_id>`)
+  when the booking has a `cancelled {by: host}` event, otherwise `guest_booking_refunded`
+  (`booking-refunded-<booking_id>`) as before. Service role only.
 
 ## The hold transaction
 

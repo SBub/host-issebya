@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FetchResult } from "@/ical/fetch-feed";
-import type { FeedForSync } from "@/ical/ical-db";
+import type { FeedForSync, SyncBlockedDatesResult } from "@/ical/ical-db";
 import {
   type FeedSyncDeps,
   RUN_FAILURE_MESSAGE,
@@ -70,7 +70,11 @@ function fakeDeps(fetched: FetchResult, overrides: Partial<FeedSyncDeps> = {}) {
     loadFeed: vi.fn(async (): Promise<FeedForSync | null> => feed),
     fetch: vi.fn(async () => fetched),
     now: () => new Date("2026-12-16T12:00:00Z"),
-    syncBlockedDates: vi.fn(async (): Promise<"applied" | "stale" | "gone"> => "applied"),
+    syncBlockedDates: vi.fn(async (): Promise<SyncBlockedDatesResult> => ({
+      status: "applied",
+      conflicts: 0,
+      echoes: 0,
+    })),
     markIcalUnchanged: vi.fn(async (): Promise<boolean> => true),
     recordIcalEmptyHold: vi.fn(async (): Promise<number | null> => 1),
     recordIcalFetchFailure: vi.fn(async (): Promise<boolean | null> => false),
@@ -148,7 +152,7 @@ describe("runFeedSync", () => {
     expect(steps).toEqual(["fetch-and-parse", "record-apply"]);
     expect(lines).toEqual([
       expect.stringMatching(
-        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0 invalid=0 cancelled=0 no_uid=0$/,
+        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0 invalid=0 cancelled=0 no_uid=0 own_ignored=0 conflicts=0 echo=0$/,
       ),
     ]);
   });
@@ -167,7 +171,7 @@ describe("runFeedSync", () => {
     );
     expect(lines).toEqual([
       expect.stringMatching(
-        / apply events=1 recurring_ignored=0 old_ignored=0 invalid=1 cancelled=1 no_uid=1$/,
+        / apply events=1 recurring_ignored=0 old_ignored=0 invalid=1 cancelled=1 no_uid=1 own_ignored=0 conflicts=0 echo=0$/,
       ),
     ]);
     for (const line of lines) {
@@ -176,10 +180,45 @@ describe("runFeedSync", () => {
     }
   });
 
+  it("logs own-export events and the conflict and echo counts of the apply", async () => {
+    const own = CALENDAR.replace(
+      "END:VCALENDAR",
+      [
+        "BEGIN:VEVENT",
+        "UID:booking-00000000-0000-0000-000c-000000000001@host-issebya",
+        "DTSTART;VALUE=DATE:20270102",
+        "DTEND;VALUE=DATE:20270105",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n"),
+    );
+    const { deps, lines } = fakeDeps(
+      { kind: "ok", body: own, etag: '"e2"' },
+      {
+        syncBlockedDates: vi.fn(async (): Promise<SyncBlockedDatesResult> => ({
+          status: "applied",
+          conflicts: 1,
+          echoes: 2,
+        })),
+      },
+    );
+    await runFeedSync(FEED_ID, RUN_ID, deps);
+    expect(vi.mocked(deps.syncBlockedDates).mock.calls[0]?.[1]).toEqual([
+      { uid: "u1@airbnb.com", start: "2027-01-02", end: "2027-01-05" },
+    ]);
+    expect(lines).toEqual([expect.stringMatching(/ no_uid=0 own_ignored=1 conflicts=1 echo=2$/)]);
+  });
+
   it("reports a stale apply without failing", async () => {
     const { deps, lines } = fakeDeps(
       { kind: "ok", body: CALENDAR, etag: '"e2"' },
-      { syncBlockedDates: vi.fn(async (): Promise<"applied" | "stale" | "gone"> => "stale") },
+      {
+        syncBlockedDates: vi.fn(async (): Promise<SyncBlockedDatesResult> => ({
+          status: "stale",
+          conflicts: 0,
+          echoes: 0,
+        })),
+      },
     );
     await expect(runFeedSync(FEED_ID, RUN_ID, deps)).resolves.toEqual({
       status: "done",

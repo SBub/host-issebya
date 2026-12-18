@@ -12,6 +12,7 @@
 - `specs/issue-154-adw-fcfab212-sdlc_planner-ical-review-follow-ups.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/patch/patch-adw-71292d50-document-ical-feed-degraded.md`
+- `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
 
 ## Overview
 
@@ -211,6 +212,20 @@ set; `check_availability` now also returns it as `calendar_degraded` (issue #155
 - `outbox_ical_feed_failing_email`: the tenant owners' emails, tenant and unit names, unit id,
   source, the feed host only (never the URL), last error, failing since, the failure count and
   `degraded_since` (issue #155).
+
+Conflict step and own-UID skip (issue #166, migration
+`supabase/migrations/20261218054936_booking_conflict_host_cancel.sql`):
+
+- `sync_blocked_dates` keeps its arguments but returns two more columns,
+  `(status, upserted, deleted, conflicts, echoes)`; a stale apply returns zeros. Because the return
+  type changed, the function was dropped and created (not `create or replace`).
+- Events whose UID ends in `@host-issebya` (our own export linked back) are never imported, and a
+  row of one stored before is deleted by the next apply.
+- After the apply (rows, health, failing-feed email) it runs `private.record_booking_conflicts`:
+  open conflicts of the feed whose block is gone become `block_removed`, new overlaps with a
+  confirmed booking get a `booking_conflict`, a `booking_event` `conflict` and one
+  `host_booking_conflict` outbox row; blocks that echo our export are only counted. `conflicts` is
+  the number of new conflicts, `echoes` the echo count. See `supabase/app_docs/booking-conflict.md`.
 
 ## Timezone and check-in changes
 

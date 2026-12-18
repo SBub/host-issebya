@@ -45,7 +45,21 @@ export interface FeedSyncDeps {
   log: (line: string) => void;
 }
 
-const NO_SKIPS: SkipCounts = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
+const NO_SKIPS: SkipCounts = {
+  recurring: 0,
+  old: 0,
+  cancelled: 0,
+  noUid: 0,
+  invalid: 0,
+  own: 0,
+};
+
+// Numbers only: this is a step's output.
+interface Applied {
+  outcome: "done" | "stale";
+  conflicts: number;
+  echoes: number;
+}
 
 type Checked =
   | { gone: true }
@@ -103,15 +117,16 @@ async function applyDecision(
   decision: SyncDecision,
   syncVersion: number,
   deps: FeedSyncDeps,
-): Promise<"done" | "stale"> {
+): Promise<Applied> {
+  const only = (outcome: Applied["outcome"]): Applied => ({ outcome, conflicts: 0, echoes: 0 });
   switch (decision.action) {
     case "unchanged": {
       const written = await deps.markIcalUnchanged(feedId, syncVersion);
-      return written ? "done" : "stale";
+      return only(written ? "done" : "stale");
     }
     case "empty_hold": {
       const consecutiveEmpty = await deps.recordIcalEmptyHold(feedId, syncVersion);
-      return consecutiveEmpty === null ? "stale" : "done";
+      return only(consecutiveEmpty === null ? "stale" : "done");
     }
     case "failure": {
       const queued = await deps.recordIcalFetchFailure(
@@ -120,10 +135,10 @@ async function applyDecision(
         decision.retryInMinutes,
         syncVersion,
       );
-      return queued === null ? "stale" : "done";
+      return only(queued === null ? "stale" : "done");
     }
     case "apply": {
-      const outcome = await deps.syncBlockedDates(
+      const applied = await deps.syncBlockedDates(
         feedId,
         decision.events,
         decision.etag,
@@ -132,7 +147,11 @@ async function applyDecision(
         decision.keepUids,
         decision.unreadableEvents,
       );
-      return outcome === "stale" ? "stale" : "done";
+      return {
+        outcome: applied.status === "stale" ? "stale" : "done",
+        conflicts: applied.conflicts,
+        echoes: applied.echoes,
+      };
     }
   }
 }
@@ -147,13 +166,13 @@ export async function runFeedSync(
     return { status: "skipped", reason: "feed_gone" };
   }
   const { decision, feedLabel, skipped, syncVersion } = checked;
-  const outcome = await deps.run(`record-${decision.action}`, () =>
+  const { outcome, conflicts, echoes } = await deps.run(`record-${decision.action}`, () =>
     applyDecision(feedId, decision, syncVersion, deps),
   );
   const action = outcome === "stale" ? "stale" : decision.action;
   const events = decision.action === "apply" && outcome !== "stale" ? decision.events.length : 0;
   deps.log(
-    `[ical] ${feedLabel} ${action} events=${events} recurring_ignored=${skipped.recurring} old_ignored=${skipped.old} invalid=${skipped.invalid} cancelled=${skipped.cancelled} no_uid=${skipped.noUid}`,
+    `[ical] ${feedLabel} ${action} events=${events} recurring_ignored=${skipped.recurring} old_ignored=${skipped.old} invalid=${skipped.invalid} cancelled=${skipped.cancelled} no_uid=${skipped.noUid} own_ignored=${skipped.own} conflicts=${conflicts} echo=${echoes}`,
   );
   return { status: "done", action, events };
 }

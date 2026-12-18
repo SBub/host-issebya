@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bookingsPath } from "@/lib/routes";
+import { bookingPath, bookingsPath } from "@/lib/routes";
 import { fakeSupabase, ok, type FakeCall } from "@/testing/fake-supabase";
 
 const HOLD_ID = "00000000-0000-0000-000b-0000000000a1";
@@ -58,6 +58,7 @@ function use({
         { booking_id: HOLD_ID, guest_name: null },
       ]);
     }
+    if (call.table === "booking_event") return ok([]);
     throw new Error(`unexpected ${call.table}`);
   }, user);
   state.client = fake.client;
@@ -130,5 +131,20 @@ describe("/dashboard/bookings", () => {
   it("says when there are no bookings", async () => {
     use({ bookings: [] });
     expect(await render()).toContain("No bookings yet.");
+  });
+
+  it("links each booking to its page and marks an open conflict", async () => {
+    use({
+      bookings: [
+        booking(CONFIRMED_ID, "confirmed", "2027-02-05", {
+          booking_conflict: [{ resolved_at: null }],
+        }),
+        booking(HOLD_ID, "hold", "2027-01-05"),
+      ],
+    });
+    const html = await render();
+    expect(html).toContain(`href="${bookingPath(CONFIRMED_ID)}"`);
+    expect(html).toContain(`href="${bookingPath(HOLD_ID)}"`);
+    expect(html.match(/Conflict/g)).toHaveLength(1);
   });
 });

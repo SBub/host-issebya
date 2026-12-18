@@ -123,6 +123,17 @@ export function claimUnsettledBookingsRpc(
   return claim(client, "claim_unsettled_bookings", batchSize);
 }
 
+// Bookings whose refund has waited in refund_pending for more than 10 minutes (the refund event was
+// lost); the sweeper sends booking/refund.requested for them again.
+export async function claimStaleRefundsRpc(
+  client: SupabaseClient,
+  batchSize: number,
+): Promise<string[]> {
+  const data = (await rpc(client, "claim_stale_refunds", { batch_size: batchSize })) as
+    { booking_id: string }[] | null;
+  return (data ?? []).map((row) => row.booking_id);
+}
+
 export async function pendingBookingRefundRpc(
   client: SupabaseClient,
   bookingId: string,

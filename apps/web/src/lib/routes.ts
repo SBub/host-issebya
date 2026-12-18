@@ -109,6 +109,11 @@ export function bookPath(
 export const bookingsPath = "/dashboard/bookings";
 export const tripsPath = "/trips";
 
+// The host's page of one booking: its history, conflicts, cancel and keep (issue #166).
+export function bookingPath(bookingId: string): string {
+  return `${bookingsPath}/${bookingId}`;
+}
+
 // The guest's trip page of one booking, and the page Stripe Checkout returns to.
 export function tripPath(bookingId: string): string {
   return `/trips/${bookingId}`;

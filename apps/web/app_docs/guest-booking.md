@@ -6,6 +6,7 @@
 - specs/patch/patch-adw-37037e26-add-booking-hold-docs.md
 - specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md
 - specs/patch/patch-adw-0cc7c2cc-booking-payment-docs.md
+- specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md
 
 Issues #162 (M4.3) and #163 (M4.4). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
 `supabase/app_docs/booking-schema.md`.
@@ -183,6 +184,49 @@ The agent job `stripe-booking-event`
 - The account menu shows "My trips" (`/trips`) to a user with a guest row, and the dashboard
   header shows a "Bookings" link (`bookingsPath`). Both paths come from `src/lib/routes.ts`.
 - While `BOOKINGS_ENABLED` is off both pages are 404 and both links are hidden.
+- Since issue #166 the unit cell of each row links to the booking page (`bookingPath(id)` in
+  `src/lib/routes.ts`) and shows a **Conflict** badge when the booking has an open
+  `booking_conflict` (embedded through `booking_conflict_booking_fkey`) or a payment conflict
+  event (a `booking_event` `conflict` with a `reason`), field `has_conflict` of `HostBookingRow`.
+
+## The host booking page `/dashboard/bookings/[bookingId]`
+
+Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
+`booking-actions.tsx`), loader and texts in `src/lib/booking-detail.ts`. Database side:
+`supabase/app_docs/booking-conflict.md`.
+
+- 404 while `BOOKINGS_ENABLED` is off, for a non-UUID id, and when RLS returns no booking (a guest,
+  a stranger or another tenant's member). A logged-out visitor goes to `/login?next=...`; a login
+  without a membership to `/host/start`.
+- `loadHostBooking` reads, under RLS and with no tenant filter: the booking (as in the list), its
+  `booking_event` history (oldest first), its `booking_conflict` rows with the feed's source
+  (`booking_conflict_ical_feed_fkey`) and the guest name (`booking_guest_names`). Never a feed URL,
+  a UID or a Stripe id.
+- Shows the unit and dates, guest, guests, total, status ("Cancelled. The refund is being
+  processed." while the payment is `refund_pending`) and payout; "Open conflicts" (one line per
+  open conflict: "<platform> shows <start> to <end>"); "Payment notices" (`paymentConflictText`,
+  one per payment conflict event); and the "History" of events with their UTC time (`eventText`).
+- Each open conflict offers **Cancel and refund <guest>** (only when `canCancel`: confirmed and
+  `transfer_status` `none` or `skipped`) and **Keep this booking (I will cancel on <platform>)**.
+  Without an open conflict the cancel button is shown alone when `canCancel`. A booking already
+  paid out says "This booking was already paid out to you. To cancel it, contact support."
+- `BookingActionForm` (`booking-actions.tsx`): one button per action with `useActionState`; the
+  button stays disabled after a saved outcome.
+- `cancelBookingAction(bookingId, guestName)` calls `cancel_booking_by_host` with reason
+  `host_cancelled`. On success: "Cancelled. <guest> will get a full refund.", and, when a payment
+  waits for its refund, sends `booking/refund.requested` with id `booking-refund-<booking_id>`
+  (`src/lib/booking-refund-events.ts`, a LANDMINE pair with the agent's `src/bookings/events.ts`).
+  When the send fails the cancel stands and the message is "Cancelled. The refund is being
+  retried." (the hold sweeper re-sends a refund waiting for more than 10 minutes). Errors
+  (`cancelErrorText`): `booking_transferred` "This booking was already paid out to you, so it
+  cannot be cancelled here. Contact support."; `booking_not_confirmed` "Only a confirmed booking
+  can be cancelled."; `42501` "You cannot cancel this booking."; a bad id "This booking could not
+  be found."; an auth error goes through `failOnDbError`.
+- `keepBookingAction(bookingId, conflictId, source)` calls `keep_booking_despite_conflict`: "Kept.
+  Cancel the other booking on <platform>." Both actions revalidate the booking page and the list.
+- `src/lib/booking-refund-events.ts` builds the event at call time with
+  `new Inngest({ id: "host-issebya-web" })`, so env is read per call and `next build` passes
+  without it.
 
 ## Timing
 
@@ -244,6 +288,11 @@ The agent job `stripe-booking-event`
   `src/app/trips/[bookingId]/hold-refresh.dom.test.tsx`.
 - Web integration: `tests/integration/booking.integration.test.ts` (local stack): holds a stay,
   records one payment and refuses a second guest on the same nights.
+- Web unit (issue #166): `src/lib/booking-detail.unit.test.ts`,
+  `src/lib/booking-refund-events.unit.test.ts`, `src/lib/booking-lists.unit.test.ts` (the
+  conflict badge), `src/app/dashboard/bookings/page.unit.test.ts` (the link and badge),
+  `src/app/dashboard/bookings/[bookingId]/page.unit.test.ts` and
+  `src/app/dashboard/bookings/[bookingId]/actions.unit.test.ts`.
 - pgTAP: `supabase/tests/booking_hold.test.sql`, `supabase/tests/booking_hold_concurrent.test.sql`,
   `supabase/tests/booking_payment.test.sql` and `supabase/tests/booking_payment_concurrent.test.sql`
   (see `supabase/app_docs/booking-schema.md`).

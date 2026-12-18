@@ -270,30 +270,31 @@ Tables:
 
 **UNIQUE constraints and what each one prevents:**
 
-| UNIQUE on                                       | Prevents                                                                            |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `message (conversation_id, client_message_id)`  | a retried send creating two guest messages                                          |
-| `conversation (guest_id, property_unit_id)`     | more than one thread per guest per unit                                             |
-| `message.reply_to_message_id` (assistant rows)  | two AI replies to one guest message after a retry                                   |
-| `usage_event.message_id`                        | charging a tenant twice for one reply                                               |
-| `payment.stripe_checkout_session_id`            | recording one payment twice                                                         |
-| `stripe_event.event_id`                         | processing a redelivered Stripe webhook twice                                       |
-| `tenant.stripe_customer_id`                     | two tenants billed to one Stripe customer                                           |
-| `tenant_subscription.stripe_subscription_id`    | one subscription granting a plan to two tenants                                     |
-| `review (property_unit_id, guest_id)`           | more than one review per guest per unit                                             |
-| `tenant_member (tenant_id, user_id)`            | duplicate memberships                                                               |
-| `tenant_member (user_id) where role = 'owner'`  | a login owning more than one tenant                                                 |
-| `guest.user_id`                                 | two guest profiles for one login                                                    |
-| `ical_feed (property_unit_id, url)`             | importing the same calendar twice                                                   |
-| `blocked_date (ical_feed_id, ical_uid)`         | duplicate blocks; a re-sync upserts by the iCal UID                                 |
-| `unanswered_question.message_id`                | two open questions for one guest message                                            |
-| `property_unit.ical_export_token`               | two units sharing one export URL                                                    |
-| `kb_document.source_unanswered_question_id`     | one knowledge base entry per answered question                                      |
-| `eval_score (message_id, judge, judge_version)` | scoring one reply twice with the same judge version                                 |
-| `eval_candidate.unanswered_question_id`         | two candidate cases for one answered question                                       |
-| `booking (id, guest_id, property_unit_id)`      | needed so `review` can reference all three together                                 |
-| `booking (guest_id, client_request_id)`         | a double-pressed Pay creating two bookings                                          |
-| `booking (tenant_id, id)`                       | target of `payment` and `booking_event`, so their rows stay in the booking's tenant |
+| UNIQUE on                                               | Prevents                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `message (conversation_id, client_message_id)`          | a retried send creating two guest messages                                                 |
+| `conversation (guest_id, property_unit_id)`             | more than one thread per guest per unit                                                    |
+| `message.reply_to_message_id` (assistant rows)          | two AI replies to one guest message after a retry                                          |
+| `usage_event.message_id`                                | charging a tenant twice for one reply                                                      |
+| `payment.stripe_checkout_session_id`                    | recording one payment twice                                                                |
+| `stripe_event.event_id`                                 | processing a redelivered Stripe webhook twice                                              |
+| `tenant.stripe_customer_id`                             | two tenants billed to one Stripe customer                                                  |
+| `tenant_subscription.stripe_subscription_id`            | one subscription granting a plan to two tenants                                            |
+| `review (property_unit_id, guest_id)`                   | more than one review per guest per unit                                                    |
+| `tenant_member (tenant_id, user_id)`                    | duplicate memberships                                                                      |
+| `tenant_member (user_id) where role = 'owner'`          | a login owning more than one tenant                                                        |
+| `guest.user_id`                                         | two guest profiles for one login                                                           |
+| `ical_feed (property_unit_id, url)`                     | importing the same calendar twice                                                          |
+| `blocked_date (ical_feed_id, ical_uid)`                 | duplicate blocks; a re-sync upserts by the iCal UID                                        |
+| `unanswered_question.message_id`                        | two open questions for one guest message                                                   |
+| `property_unit.ical_export_token`                       | two units sharing one export URL                                                           |
+| `kb_document.source_unanswered_question_id`             | one knowledge base entry per answered question                                             |
+| `eval_score (message_id, judge, judge_version)`         | scoring one reply twice with the same judge version                                        |
+| `eval_candidate.unanswered_question_id`                 | two candidate cases for one answered question                                              |
+| `booking (id, guest_id, property_unit_id)`              | needed so `review` can reference all three together                                        |
+| `booking (guest_id, client_request_id)`                 | a double-pressed Pay creating two bookings                                                 |
+| `booking (tenant_id, id)`                               | target of `payment` and `booking_event`, so their rows stay in the booking's tenant        |
+| `booking_conflict (booking_id, ical_feed_id, ical_uid)` | two alerts for one imported block over one booking; a resolved conflict is never re-opened |
 
 Other database rules:
 
@@ -581,6 +582,14 @@ Rules:
   - A fifth function, `note_transfer_error`, stores a Stripe error on a `pending` booking.
   - `pending -> none` is allowed only with a non-null `transfer_last_error`.
   - Follow-up: refunding a confirmed booking after its transfer needs `transfers.createReversal`.
+- Host cancel (M4.7, issue #166): a member cancels a confirmed booking with a full refund through
+  `public.cancel_booking_by_host` (booking cancelled, payment `refund_pending`, refund event sent;
+  the guest gets `guest_booking_cancelled` once the refund is recorded). Allowed only before the
+  transfer (`transfer_status` `none` or `skipped`, else `booking_transferred`); a refund after a
+  transfer still needs `transfers.createReversal` and is out of scope, as are guest-initiated
+  cancellation and partial refunds by `cancellation_policy_type`. A refund event that was lost is
+  sent again by the hold sweeper (`claim_stale_refunds`). See
+  `supabase/app_docs/booking-conflict.md`.
   - See `supabase/app_docs/booking-schema.md` and `apps/web/app_docs/host-payouts-connect.md`.
 
 Additions after review:
@@ -653,6 +662,15 @@ Job:
   `booking_conflict` row and a `booking_event`, and alerts the tenant (dashboard plus email via the
   outbox). The tenant decides: cancel and refund our guest (compensation) or cancel the other
   platform's booking.
+  - Built in M4.7 (issue #166): `private.record_booking_conflicts` runs inside
+    `sync_blocked_dates`, one conflict and one `host_booking_conflict` email per booking and
+    imported event (UNIQUE `booking_id, ical_feed_id, ical_uid`). Echo rule: a block with exactly
+    the dates of one of our bookings, first seen after it was created, is our own export coming
+    back through another platform; it is counted, never alerted. Own-UID skip: UIDs ending in
+    `@host-issebya` (our export linked back into the unit) are never imported. Resolutions:
+    `cancelled_and_refunded` (`cancel_booking_by_host`), `kept`
+    (`keep_booking_despite_conflict`) and `block_removed` (the block is gone or moved at a later
+    sync). See `supabase/app_docs/booking-conflict.md`.
 - `blocked_date.first_seen_at` vs `booking.created_at` measures the conflict window.
 
 Sync example for one feed (other feeds are never touched, because every statement is limited to
