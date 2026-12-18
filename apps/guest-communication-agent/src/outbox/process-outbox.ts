@@ -1,12 +1,14 @@
 import { failureOutcome } from "@/outbox/backoff";
 import {
   type BookingEmailContext,
+  type BookingRefundEmailContext,
   type Email,
   type GuestAnswerContext,
   type HostIcalFeedFailingContext,
   type HostQuestionContext,
   type HostQuotaContext,
   guestBookingConfirmedEmail,
+  guestBookingRefundedEmail,
   guestHostAnswerEmail,
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
@@ -24,6 +26,7 @@ export interface OutboxDeps {
   quotaContext: (tenantId: string, periodStart: string) => Promise<HostQuotaContext | null>;
   icalFailingContext: (feedId: string) => Promise<HostIcalFeedFailingContext | null>;
   bookingContext: (bookingId: string) => Promise<BookingEmailContext | null>;
+  bookingRefundContext: (bookingId: string) => Promise<BookingRefundEmailContext | null>;
   provider: EmailProvider;
   webAppUrl: string;
   markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
@@ -155,6 +158,26 @@ async function planHostNewBooking(row: OutboxRow, deps: OutboxDeps): Promise<Pla
   return { email: hostNewBookingEmail(booking.ctx, deps.webAppUrl) };
 }
 
+async function planGuestBookingRefunded(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const bookingId = payloadId(row, "booking_id");
+  if (!bookingId) {
+    return { fail: "payload has no booking_id" };
+  }
+  const ctx = await deps.bookingRefundContext(bookingId);
+  if (!ctx) {
+    return { skip: "booking_gone" };
+  }
+  if (ctx.paymentStatus !== "refunded") {
+    return { skip: "not_refunded" };
+  }
+  if (!ctx.guestEmail) {
+    return { skip: "no_recipients" };
+  }
+  return {
+    email: guestBookingRefundedEmail({ ...ctx, guestEmail: ctx.guestEmail }, deps.webAppUrl),
+  };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -169,6 +192,8 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planGuestBookingConfirmed(row, deps);
     case "host_new_booking":
       return planHostNewBooking(row, deps);
+    case "guest_booking_refunded":
+      return planGuestBookingRefunded(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

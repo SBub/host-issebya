@@ -1,7 +1,8 @@
 import { Inngest } from "inngest";
 
 // LANDMINE: apps/guest-communication-agent/src/bookings/events.ts receives this event (name, id
-// rule and data shape) and applies it with apply_booking_payment_event. Change both together.
+// rule and data shape) and applies it with apply_booking_payment_event (completed) or
+// release_booking_hold_system (expired). Change both together.
 export const BOOKING_STRIPE_EVENT = "booking/stripe-event.received";
 
 export function bookingStripeEventId(eventId: string): string {
@@ -9,7 +10,9 @@ export function bookingStripeEventId(eventId: string): string {
 }
 
 // Ids and amounts only: never the raw payload, the session URL or card data.
-export type BookingStripeEventData = {
+export type BookingStripeEventData = BookingPaymentCompletedData | BookingCheckoutExpiredData;
+
+type BookingPaymentCompletedData = {
   event_id: string;
   type: "checkout.session.completed";
   // ISO 8601, from Stripe's event.created (one second resolution).
@@ -21,6 +24,15 @@ export type BookingStripeEventData = {
   amount_total: number;
   // Uppercase ISO 4217, as payment.currency stores it.
   currency: string;
+};
+
+type BookingCheckoutExpiredData = {
+  event_id: string;
+  type: "checkout.session.expired";
+  // ISO 8601, from Stripe's event.created.
+  created: string;
+  checkout_session_id: string;
+  booking_id: string;
 };
 
 export type BookingStripeEvent = {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type BookingEmailContext,
   guestBookingConfirmedEmail,
+  guestBookingRefundedEmail,
   guestHostAnswerEmail,
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
@@ -327,5 +328,58 @@ describe("hostNewBookingEmail", () => {
 
   it("never contains a Stripe id", () => {
     expect(allText(hostNewBookingEmail(bookingCtx, "https://app.test"))).not.toMatch(STRIPE_ID);
+  });
+});
+
+describe("guestBookingRefundedEmail", () => {
+  const refundCtx = {
+    paymentStatus: "refunded",
+    guestEmail: "guest@test.local",
+    guestName: "Guest X",
+    unitName: "Unit <A> & 'B'",
+    startDate: "2027-01-05",
+    endDate: "2027-01-07",
+    amountCents: 20000,
+    currency: "EUR",
+    stayPath: "/stay/00000000-0000-0000-0002-00000000000a",
+  };
+
+  it("tells the guest the booking could not be kept and the payment was refunded", () => {
+    const email = guestBookingRefundedEmail(refundCtx, "https://app.test/");
+    expect(email.to).toEqual(["guest@test.local"]);
+    expect(email.subject).toBe("Your booking for Unit <A> & 'B' could not be kept");
+    expect(email.text).toContain(
+      "We could not keep your booking for Unit <A> & 'B', Tue, 5 Jan 2027 to Thu, 7 Jan 2027",
+    );
+    expect(email.text).toContain("Your payment of €200.00 has been refunded in full.");
+    expect(email.text).toContain("5 to 10 days");
+    expect(email.text).toContain(
+      "Pick other dates: https://app.test/stay/00000000-0000-0000-0002-00000000000a",
+    );
+    expect(email.html).toContain(
+      'href="https://app.test/stay/00000000-0000-0000-0002-00000000000a"',
+    );
+    expect(email.html).toContain("Pick other dates");
+  });
+
+  it("formats other currencies from integer cents", () => {
+    expect(
+      guestBookingRefundedEmail({ ...refundCtx, amountCents: 12345, currency: "USD" }, "x").text,
+    ).toContain("$123.45");
+  });
+
+  it("escapes the unit name in the HTML", () => {
+    const email = guestBookingRefundedEmail(refundCtx, "https://app.test");
+    expect(email.html).toContain("Unit &lt;A&gt; &amp; &#39;B&#39;");
+    expect(email.html).not.toContain("<A>");
+  });
+
+  it("never contains a Stripe id", () => {
+    expect(allText(guestBookingRefundedEmail(refundCtx, "https://app.test"))).not.toMatch(
+      /\b(pi|ch|re|cs)_/,
+    );
+    expect(allText(guestBookingRefundedEmail(refundCtx, "https://app.test"))).not.toMatch(
+      STRIPE_ID,
+    );
   });
 });

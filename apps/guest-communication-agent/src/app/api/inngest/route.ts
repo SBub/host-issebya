@@ -2,6 +2,8 @@ import { serve } from "inngest/next";
 import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
+import { bookingRefundFunction } from "@/bookings/booking-refund";
+import { bookingHoldSweeperFunction } from "@/bookings/hold-sweeper";
 import { stripeBookingEventFunction } from "@/bookings/stripe-booking-event";
 import {
   stripeConnectAccountFunction,
@@ -42,6 +44,8 @@ const {
     stripeConnectAccountFunction,
     stripeConnectEventFunction,
     stripeBookingEventFunction,
+    bookingHoldSweeperFunction,
+    bookingRefundFunction,
     onlineEvalSamplerFunction,
     onlineEvalScoreFunction,
     icalSchedulerFunction,
