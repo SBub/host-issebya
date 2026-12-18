@@ -1,9 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { loadMemberships } from "@/lib/host-content";
-import { canManageBilling } from "@/lib/permissions";
+import { canManageBilling, canManagePayouts } from "@/lib/permissions";
 import { loadMemberTenants } from "@/lib/profiles";
-import { inboxPath, planPath } from "@/lib/routes";
+import { inboxPath, payoutsPath, planPath } from "@/lib/routes";
 import { countOpenQuestions } from "@/lib/open-questions-subscription";
 import { createClient } from "@/lib/supabase/server";
 import { InboxBadge } from "@/app/dashboard/inbox-badge";
@@ -25,6 +25,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   const openCount = await countOpenQuestions(supabase);
   const memberships = await loadMemberships(supabase, user.id);
   const isOwner = memberships.some((membership) => canManageBilling(membership.role));
+  const managesPayouts = memberships.some((membership) => canManagePayouts(membership.role));
 
   return (
     <>
@@ -35,6 +36,12 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           <>
             {" "}
             <Link href={planPath}>Plan</Link>
+          </>
+        ) : null}
+        {managesPayouts ? (
+          <>
+            {" "}
+            <Link href={payoutsPath}>Payouts</Link>
           </>
         ) : null}
       </nav>

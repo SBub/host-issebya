@@ -2,6 +2,10 @@ import { serve } from "inngest/next";
 import { after } from "next/server";
 import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
+import {
+  stripeConnectAccountFunction,
+  stripeConnectEventFunction,
+} from "@/connect/stripe-connect-account";
 import { icalFeedSyncFunction } from "@/ical/ical-feed-sync";
 import { icalSchedulerFunction } from "@/ical/ical-scheduler";
 import { flushTracing } from "@/instrumentation";
@@ -34,6 +38,8 @@ const {
     kbEmbeddingSweeperFunction,
     outboxWorkerFunction,
     stripeBillingEventFunction,
+    stripeConnectAccountFunction,
+    stripeConnectEventFunction,
     onlineEvalSamplerFunction,
     onlineEvalScoreFunction,
     icalSchedulerFunction,

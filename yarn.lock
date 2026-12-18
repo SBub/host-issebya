@@ -6667,6 +6667,7 @@ __metadata:
     pricing: "workspace:*"
     react: "npm:^19.2.3"
     react-dom: "npm:^19.2.3"
+    stripe: "npm:^23.3.0"
     test-utils: "workspace:*"
     tsx: "npm:^4.23.1"
     typescript: "npm:^5.9.3"

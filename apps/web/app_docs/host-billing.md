@@ -56,8 +56,10 @@ keeps a stored `trialing` status (see below).
   `current_period_end`, `cancel_at_period_end`, `stripe_event_created`, `updated_at`. RLS: members
   read their own tenant's row; only the service role writes. Immutable `tenant_id` trigger.
 - `stripe_event`: `event_id` primary key (the D2 UNIQUE), `type`, `stripe_object_id`,
-  `received_at`, `processed_at`, `outcome` (`applied`, `stale`, `unknown_customer`, `ignored`).
-  Service role only (RLS on, no grants to `anon` or `authenticated`).
+  `received_at`, `processed_at`, `outcome` (`applied`, `stale`, `unknown_customer`, `ignored`,
+  `unknown_account`). Service role only (RLS on, no grants to `anon` or `authenticated`). It also
+  records the Connect `account.updated` events applied by `apply_stripe_account_state` (issue
+  #161); `unknown_account` comes only from those. See `apps/web/app_docs/host-payouts-connect.md`.
 
 ## apply_stripe_event
 

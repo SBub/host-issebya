@@ -1,0 +1,68 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PayoutsState } from "@/lib/connect";
+import { INITIAL_FORM_STATE } from "@/lib/form-state";
+import { PayoutsStatus, type PayoutsActions } from "@/app/dashboard/payouts/payouts-forms";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
+const ACTIONS: PayoutsActions = {
+  startOnboarding: async () => INITIAL_FORM_STATE,
+  refreshStatus: async () => INITIAL_FORM_STATE,
+  openStripeDashboard: async () => INITIAL_FORM_STATE,
+};
+
+const NOT_LINKED: PayoutsState = {
+  linked: false,
+  transfersActive: false,
+  payoutsEnabled: false,
+  detailsSubmitted: false,
+  disabledReason: null,
+  bookingsReady: false,
+};
+
+function show(state: PayoutsState, linkExpired = false) {
+  return render(<PayoutsStatus state={state} linkExpired={linkExpired} actions={ACTIONS} />);
+}
+
+describe("PayoutsStatus", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("offers a country and Set up payouts when nothing is set up", () => {
+    show(NOT_LINKED);
+    expect(screen.getByRole("status").textContent).toBe("Not set up");
+    const select = screen.getByLabelText(/Country of your bank account/) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toContain("DE");
+    expect(screen.getByRole("button", { name: "Set up payouts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Refresh status" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Stripe dashboard" })).toBeNull();
+  });
+
+  it("explains a not ready account and offers Continue setup and Refresh status", () => {
+    show({ ...NOT_LINKED, linked: true, disabledReason: "requirements.past_due" }, true);
+    expect(screen.getByRole("status").textContent).toMatch(/^Stripe needs more information: /);
+    expect(screen.getByText(/setup link expired/)).toBeTruthy();
+    expect(screen.queryByLabelText(/Country/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue setup" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Stripe dashboard" })).toBeNull();
+  });
+
+  it("says ready and offers the Stripe dashboard", () => {
+    const { container } = show({
+      linked: true,
+      transfersActive: true,
+      payoutsEnabled: true,
+      detailsSubmitted: true,
+      disabledReason: null,
+      bookingsReady: true,
+    });
+    expect(screen.getByRole("status").textContent).toBe("Ready to receive payouts");
+    expect(screen.queryByRole("button", { name: /Set up payouts|Continue setup/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open Stripe dashboard" })).toBeTruthy();
+    expect(container.innerHTML).not.toMatch(/acct_|sk_|https?:/);
+  });
+});
