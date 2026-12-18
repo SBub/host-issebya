@@ -173,11 +173,22 @@ export function conflictText(conflict: BookingConflictRow): string {
   return `${sourceLabel(conflict.source)} shows ${stay(conflict.start_date, conflict.end_date)}`;
 }
 
+// The payout was skipped because the charge was refunded or disputed in Stripe (skip_transfer):
+// the money already went back, so a cancel would ask Stripe for a second refund.
+export function isRefundedOutsideApp(row: HostBookingRow): boolean {
+  return (
+    row.status === "confirmed" &&
+    row.transfer_status === "skipped" &&
+    (row.transfer_last_error === "refunded_outside_app" || row.transfer_last_error === "disputed")
+  );
+}
+
 // Confirmed and not paid out to the host (claimed or sent payouts need a transfer reversal).
 export function canCancel(row: HostBookingRow): boolean {
   return (
     row.status === "confirmed" &&
-    (row.transfer_status === "none" || row.transfer_status === "skipped")
+    (row.transfer_status === "none" || row.transfer_status === "skipped") &&
+    !isRefundedOutsideApp(row)
   );
 }
 
@@ -195,12 +206,18 @@ export const BOOKING_TRANSFERRED_TEXT =
   "This booking was already paid out to you, so it cannot be cancelled here. Contact support.";
 export const BOOKING_NOT_CONFIRMED_TEXT = "Only a confirmed booking can be cancelled.";
 export const CANCEL_FORBIDDEN_TEXT = "You cannot cancel this booking.";
+export const REFUNDED_OUTSIDE_APP_TEXT =
+  "This booking was refunded or disputed in Stripe. Handle it in the Stripe dashboard.";
 
-// cancel_booking_by_host raises P0001 booking_transferred or booking_not_confirmed, 42501 for a
-// booking of another tenant. supabase/tests/booking_conflict.test.sql pins them.
+// cancel_booking_by_host raises P0001 booking_transferred, refunded_outside_app or
+// booking_not_confirmed, 42501 for a booking of another tenant. supabase/tests/booking_conflict.test.sql
+// and supabase/tests/booking_switch_follow_ups.test.sql pin them.
 export function cancelErrorText(error: DbError): string {
   if (error.code === "P0001" && error.message.includes("booking_transferred")) {
     return BOOKING_TRANSFERRED_TEXT;
+  }
+  if (error.code === "P0001" && error.message.includes("refunded_outside_app")) {
+    return REFUNDED_OUTSIDE_APP_TEXT;
   }
   if (error.code === "P0001" && error.message.includes("booking_not_confirmed")) {
     return BOOKING_NOT_CONFIRMED_TEXT;

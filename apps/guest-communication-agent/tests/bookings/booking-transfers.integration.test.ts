@@ -13,6 +13,7 @@ import {
   type CreateTransferArgs,
   type TransferDeps,
   type TransferSummary,
+  reconcileTransfer,
   runBookingTransfers,
   transferBooking,
 } from "@/bookings/booking-transfers";
@@ -172,6 +173,7 @@ describe.skipIf(skipReason !== null)("booking transfers against the local stack"
     return runBookingTransfers({
       claim: () => claimDueTransfersRpc(admin, 50, fixture.tenantId),
       runOne: (row: DueTransfer) => transferBooking(row, deps(stripe, overrides)),
+      reconcile: (row: DueTransfer) => reconcileTransfer(row, deps(stripe, overrides)),
       noteError: (bookingId, error) => noteTransferErrorRpc(admin, bookingId, error),
       log: () => undefined,
       error: () => undefined,
@@ -276,10 +278,10 @@ describe.skipIf(skipReason !== null)("booking transfers against the local stack"
     });
     expect(crash).toEqual({ failed: 1 });
     expect(stripe.transfers).toHaveLength(1);
-    expect(await transferState(paid)).toMatchObject({
-      transfer_status: "pending",
-      transfer_last_error: "database went away",
-    });
+    // The reconcile found the sent transfer, so the failure is never noted (issue #217).
+    const crashed = await transferState(paid);
+    expect(crashed).toMatchObject({ transfer_status: "pending" });
+    expect(crashed.transfer_last_error).not.toBe("database went away");
 
     // Not claimed again within the hour.
     await expect(runJob(stripe)).resolves.toEqual({});

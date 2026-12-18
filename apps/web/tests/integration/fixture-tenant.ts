@@ -147,8 +147,7 @@ async function populate(
     "creating the owner membership",
   );
 
-  // The property and the unit by the owner's own session (the service role may not run the
-  // timezone check).
+  // The property by the owner's own session (the service role may not run the timezone check).
   const owner = await signedInClient(stack, host);
   check(
     (
@@ -162,9 +161,10 @@ async function populate(
     ).error,
     "creating the property",
   );
+  // The unit by the service role: a fixed id is not in the member INSERT grant (issue #217).
   check(
     (
-      await owner.from("property_unit").insert({
+      await service.from("property_unit").insert({
         id: unitId,
         tenant_id: tenantId,
         property_id: propertyId,

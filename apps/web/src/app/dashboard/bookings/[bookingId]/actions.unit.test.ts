@@ -4,6 +4,7 @@ import {
   BOOKING_TRANSFERRED_TEXT,
   CANCEL_FORBIDDEN_TEXT,
   REFUND_RETRY_TEXT,
+  REFUNDED_OUTSIDE_APP_TEXT,
 } from "@/lib/booking-detail";
 import { INITIAL_FORM_STATE } from "@/lib/form-state";
 import { fakeSupabase, ok, type FakeCall, type FakeHandler } from "@/testing/fake-supabase";
@@ -101,6 +102,10 @@ describe("cancelBookingAction", () => {
     await expect(
       cancelBookingAction(BOOKING_ID, "Ana", INITIAL_FORM_STATE, new FormData()),
     ).resolves.toMatchObject({ status: "error", message: BOOKING_TRANSFERRED_TEXT });
+    use(() => ({ data: null, error: { code: "P0001", message: "refunded_outside_app" } }));
+    await expect(
+      cancelBookingAction(BOOKING_ID, "Ana", INITIAL_FORM_STATE, new FormData()),
+    ).resolves.toMatchObject({ status: "error", message: REFUNDED_OUTSIDE_APP_TEXT });
     use(() => ({ data: null, error: { code: "42501", message: "not allowed" } }));
     await expect(
       cancelBookingAction(BOOKING_ID, "Ana", INITIAL_FORM_STATE, new FormData()),

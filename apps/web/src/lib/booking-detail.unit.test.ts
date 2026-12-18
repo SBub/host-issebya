@@ -9,10 +9,12 @@ import {
   conflictText,
   eventText,
   isPaidOut,
+  isRefundedOutsideApp,
   loadHostBooking,
   parseBookingConflicts,
   parseBookingEvents,
   paymentConflictText,
+  REFUNDED_OUTSIDE_APP_TEXT,
   sourceLabel,
 } from "@/lib/booking-detail";
 import type { HostBookingRow } from "@/lib/booking-lists";
@@ -116,9 +118,34 @@ describe("booking detail texts", () => {
     expect(isPaidOut(row())).toBe(false);
   });
 
+  it("never offers a cancel for a booking refunded or disputed in Stripe", () => {
+    for (const reason of ["refunded_outside_app", "disputed"]) {
+      const skipped = row({ transfer_status: "skipped", transfer_last_error: reason });
+      expect(canCancel(skipped)).toBe(false);
+      expect(isRefundedOutsideApp(skipped)).toBe(true);
+    }
+    for (const reason of [null, "Nothing to pay out."]) {
+      const skipped = row({ transfer_status: "skipped", transfer_last_error: reason });
+      expect(canCancel(skipped)).toBe(true);
+      expect(isRefundedOutsideApp(skipped)).toBe(false);
+    }
+    expect(
+      isRefundedOutsideApp(
+        row({
+          status: "cancelled",
+          transfer_status: "skipped",
+          transfer_last_error: "refunded_outside_app",
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it("maps cancel errors", () => {
     expect(cancelErrorText({ code: "P0001", message: "booking_transferred" })).toBe(
       BOOKING_TRANSFERRED_TEXT,
+    );
+    expect(cancelErrorText({ code: "P0001", message: "refunded_outside_app" })).toBe(
+      REFUNDED_OUTSIDE_APP_TEXT,
     );
     expect(cancelErrorText({ code: "P0001", message: "booking_not_confirmed" })).toBe(
       BOOKING_NOT_CONFIRMED_TEXT,

@@ -20,10 +20,14 @@ select throws_ok(
   'a second "Unit A" in property A is refused by property_unit_property_id_name_key'
 );
 
+-- A fixed id is not in the member INSERT grant (issue #217), so the fixture unit is inserted as
+-- postgres.
+select tests.clear_authentication();
 insert into public.property_unit
   (id, tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency)
 values ('00000000-0000-0000-0002-0000000000a3', '00000000-0000-0000-0000-00000000000a',
   '00000000-0000-0000-0001-00000000000a', 'room', 'Other A', 2, 100, 'EUR');
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(
   $$update public.property_unit set name = 'Unit A'
     where id = '00000000-0000-0000-0002-0000000000a3'$$,

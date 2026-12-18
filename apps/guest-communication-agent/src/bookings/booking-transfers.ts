@@ -20,8 +20,9 @@ import { agentStripe } from "@/stripe/client";
 // (total_cents - platform_fee_cents, computed by the database); no money arithmetic here. Stripe,
 // not our payment row, knows about a refund made in the Stripe dashboard or a dispute: the charge
 // is read before every transfer and such a booking is skipped, never paid out. The database moves
-// a booking to the final transfer status failed after 3 failed attempts. Logs carry counts and
-// booking ids only, never an account or charge id.
+// a booking to the final transfer status failed after 3 failed attempts; a transfer that exists at
+// Stripe is recorded instead and never counted toward failed. Logs carry counts and booking ids
+// only, never an account or charge id.
 
 const CLAIM_BATCH_SIZE = 50;
 
@@ -39,6 +40,10 @@ export type TransferOutcome =
   | "skipped_refunded"
   | "skipped_disputed"
   | "failed";
+
+// What a reconcile before noting a failure found: the recorded outcome of a live transfer,
+// sent_not_recorded when recording it failed again, or null when the group holds none.
+export type ReconcileOutcome = TransferOutcome | "sent_not_recorded" | null;
 
 export interface TransferSummary {
   id: string;
@@ -127,9 +132,11 @@ async function recordedOutcome(
 }
 
 // One claimed booking. Throws on any Stripe or database error so the step retries; the booking
-// stays pending meanwhile. LANDMINE: the group lookup comes before the not-ready release, so a
-// transfer already sent (whose record failed) is recorded and never released back to none, where
-// a host cancel could refund the guest after the host was paid.
+// stays pending meanwhile. LANDMINE: the order is group lookup, then charge check, then not-ready
+// release. The group lookup comes first, so a transfer already sent (whose record failed) is
+// recorded and never released back to none, where a host cancel could refund the guest after the
+// host was paid. The charge check comes before the release, so a stay refunded or disputed in
+// Stripe is skipped at once instead of being released and claimed again every hour.
 export async function transferBooking(
   row: DueTransfer,
   deps: TransferDeps,
@@ -144,16 +151,17 @@ export async function transferBooking(
     return recordedOutcome(deps, row.booking_id, existing, true);
   }
   const account = row.stripe_account_id;
-  if (!row.transfers_active || !account) {
-    await deps.release(row.booking_id, ACCOUNT_NOT_READY_ERROR);
-    return "account_not_ready";
-  }
+  const ready = row.transfers_active && account !== null;
   let chargeId = row.stripe_charge_id;
   if (!chargeId) {
     chargeId = row.stripe_payment_intent_id
       ? await deps.latestChargeId(row.stripe_payment_intent_id)
       : null;
     if (!chargeId) {
+      if (!ready) {
+        await deps.release(row.booking_id, ACCOUNT_NOT_READY_ERROR);
+        return "account_not_ready";
+      }
       throw new Error(`[transfers] no charge yet for booking ${row.booking_id}`);
     }
   }
@@ -167,6 +175,10 @@ export async function transferBooking(
       reason: skipReason,
     });
     return skipReason === REFUNDED_OUTSIDE_APP ? "skipped_refunded" : "skipped_disputed";
+  }
+  if (!ready || !account) {
+    await deps.release(row.booking_id, ACCOUNT_NOT_READY_ERROR);
+    return "account_not_ready";
   }
   const created = await deps.stripe.create(
     {
@@ -182,6 +194,27 @@ export async function transferBooking(
   return recordedOutcome(deps, row.booking_id, created.id, false);
 }
 
+// Before a failure is counted: a live transfer of the right account and amount in the group is
+// recorded; if recording fails again, the booking must stay pending, never move to failed. A
+// mismatch still throws (NonRetriableError), which the caller treats as nothing found.
+export async function reconcileTransfer(
+  row: DueTransfer,
+  deps: TransferDeps,
+): Promise<ReconcileOutcome> {
+  if (row.amount_cents === 0) {
+    return null;
+  }
+  const existing = await findLiveTransfer(deps.stripe, row);
+  if (!existing) {
+    return null;
+  }
+  try {
+    return await recordedOutcome(deps, row.booking_id, existing, true);
+  } catch {
+    return "sent_not_recorded";
+  }
+}
+
 function errorText(error: unknown): string {
   return redactStripeIds(error instanceof Error ? error.message : String(error));
 }
@@ -189,12 +222,14 @@ function errorText(error: unknown): string {
 export async function runBookingTransfers({
   claim,
   runOne,
+  reconcile,
   noteError,
   log = defaultLog,
   error: logError = defaultError,
 }: {
   claim: () => Promise<DueTransfer[]>;
   runOne: (row: DueTransfer) => Promise<TransferOutcome>;
+  reconcile: (row: DueTransfer) => Promise<ReconcileOutcome>;
   noteError: (bookingId: string, error: string) => Promise<NoteTransferOutcome>;
   log?: Log;
   error?: Log;
@@ -208,15 +243,29 @@ export async function runBookingTransfers({
       outcome = "failed";
       const message = errorText(error);
       log("[transfers] booking failed", { booking_id: row.booking_id, error: message });
+      let found: ReconcileOutcome = null;
       try {
-        if ((await noteError(row.booking_id, message)) === "failed") {
-          logError("[transfers] payout failed for good", {
-            booking_id: row.booking_id,
-            failures: 3,
-          });
-        }
+        found = await reconcile(row);
       } catch {
-        log("[transfers] noting the error failed", { booking_id: row.booking_id });
+        found = null;
+      }
+      if (found === "sent_not_recorded") {
+        // Stays pending (claimed again once its claim is 1 hour old), never counted toward failed.
+        logError("[transfers] transfer sent but not recorded", { booking_id: row.booking_id });
+      } else if (found !== null) {
+        outcome = found;
+        log("[transfers] recorded a sent transfer after an error", { booking_id: row.booking_id });
+      } else {
+        try {
+          if ((await noteError(row.booking_id, message)) === "failed") {
+            logError("[transfers] payout failed for good", {
+              booking_id: row.booking_id,
+              failures: 3,
+            });
+          }
+        } catch {
+          log("[transfers] noting the error failed", { booking_id: row.booking_id });
+        }
       }
     }
     counts[outcome] = (counts[outcome] ?? 0) + 1;
@@ -287,7 +336,8 @@ function liveTransferDeps(): TransferDeps {
 // LANDMINE: a step.run that still fails after its retries throws a StepError into this handler
 // (Inngest v4), so runBookingTransfers' catch notes the error and keeps the batch going. The
 // booking stays pending and is claimed again once its claim is 1 hour old, until its 3rd failure
-// moves it to failed.
+// moves it to failed; before each note the reconcile step looks up the transfer group, so a
+// transfer that exists at Stripe is recorded (or left pending) and never ends as failed.
 export const bookingTransfersFunction = inngest.createFunction(
   {
     id: "booking-transfers",
@@ -305,6 +355,10 @@ export const bookingTransfersFunction = inngest.createFunction(
         step.run("claim", () => claimDueTransfersRpc(createAdminClient(), CLAIM_BATCH_SIZE)),
       runOne: (row) =>
         step.run(`transfer-${row.booking_id}`, () => transferBooking(row, liveTransferDeps())),
+      reconcile: (row) =>
+        step.run(`transfer-reconcile-${row.booking_id}`, () =>
+          reconcileTransfer(row, liveTransferDeps()),
+        ),
       noteError: (bookingId, error) =>
         step.run(`transfer-error-${bookingId}`, () =>
           noteTransferErrorRpc(createAdminClient(), bookingId, error),
