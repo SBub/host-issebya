@@ -11,6 +11,7 @@
 - `specs/patch/patch-adw-9e46f998-document-ical-sync-fail-closed.md`
 - `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
+- `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
 
 ## Overview
 
@@ -60,8 +61,17 @@ Both functions are registered in `src/app/api/inngest/route.ts`.
    `record_ical_fetch_failure` (returns null; false means written without the email) changes no
    counter, `last_error` or `next_sync_at`, queues no email and is also logged as `stale`, never
    as the decision's action (issue #128). The next scheduled sync fetches again.
+   An applied `sync_blocked_dates` also runs the conflict step in the same transaction (issue
+   #166): new overlaps of an imported block with a confirmed booking get a `booking_conflict` and
+   one `host_booking_conflict` email, conflicts whose block is gone become `block_removed`, and
+   blocks that echo our own export are only counted. It returns `conflicts` and `echoes`, which
+   `syncBlockedDates` (`ical-db.ts`) passes back as numbers only (the step's output); every other
+   action reports 0 for both. See `supabase/app_docs/booking-conflict.md`.
 5. One log line (never the URL):
-   `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n> invalid=<n> cancelled=<n> no_uid=<n>`.
+   `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n> invalid=<n> cancelled=<n> no_uid=<n> own_ignored=<n> conflicts=<n> echo=<n>`.
+   `own_ignored` counts events of our own export linked back (UID ending in `@host-issebya`,
+   `OWN_EXPORT_UID_SUFFIX` in `parse-feed.ts`), skipped by the parser before anything else;
+   `conflicts` is the number of new conflicts and `echo` the echo count of this apply.
 
 Fetch and parse errors are never thrown: they become a `failure` decision with backoff. Anything
 else (the database is down) throws, so Inngest retries. A run that still fails after its retries is
@@ -210,3 +220,13 @@ never the URL itself. The failing email and `last_error` never contain it either
   `apps/web/src/app/dev/ical/[file]/route.ts` in development only), press Sync now, then edit the
   files in `apps/web/dev-fixtures/ical/` and sync again. `apps/web/dev-fixtures/ical/README.md`
   lists the scenarios (new booking, cancellation, unchanged, empty hold, broken feed).
+- Issue #166 is covered by `parse-feed.unit.test.ts` (own-export UIDs are skipped and counted,
+  fixture `tests/ical/fixtures/own-export.ics`), `ical-feed-sync.unit.test.ts` (`own_ignored=`,
+  `conflicts=` and `echo=` in the log line) and
+  `tests/bookings/booking-conflict.integration.test.ts` (local stack: one conflict and one alert,
+  none more on a re-apply, `block_removed` when the block is gone). By hand: with a confirmed
+  booking of the unit (for example 2027-07-06 to 2027-07-09), link
+  `http://localhost:3011/dev/ical/conflict-sample.ics` (`apps/web/dev-fixtures/ical/conflict-sample.ics`,
+  source Booking.com, one event 2027-07-05 to 2027-07-08) and press Sync now: the log reads
+  `conflicts=1`, the bookings list shows a Conflict badge. Sync again: nothing new. Move the
+  event off the booking and sync: the conflict becomes `block_removed`.

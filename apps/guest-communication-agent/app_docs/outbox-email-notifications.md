@@ -13,6 +13,7 @@
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md`
 - `specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md`
+- `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
 
 ## Overview
 
@@ -45,15 +46,18 @@ test scope).
 
 ## Kinds
 
-| kind                      | cause                                                             | dedupe key                              | payload                                     | `send_after`    |
-| ------------------------- | ----------------------------------------------------------------- | --------------------------------------- | ------------------------------------------- | --------------- |
-| `host_new_question`       | `unanswered_question` insert                                      | `uq-notify-<question id>`               | `{unanswered_question_id, conversation_id}` | now             |
-| `guest_host_answer`       | `message` insert with `role = 'host'`                             | `guest-notify-<message id>`             | `{message_id, conversation_id}`             | now + 5 minutes |
-| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included                   | `quota-80-<tenant>-<period>`            | `{tenant_id, period_start}`                 | now             |
-| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`               | `ical-failing-<feed_id>-<UTC date>`     | `{ical_feed_id}`                            | now             |
-| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed)             | `booking-confirmed-<booking_id>`        | `{booking_id}`                              | now             |
-| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed)             | `booking-host-new-<booking_id>`         | `{booking_id}`                              | now             |
-| `host_payout_blocked`     | `public.release_transfer_claim` (host's Stripe account not ready) | `payout-blocked-<tenant_id>-<UTC date>` | `{tenant_id}`                               | now             |
+| kind                      | cause                                                                           | dedupe key                                  | payload                                     | `send_after`    |
+| ------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------- | --------------- |
+| `host_new_question`       | `unanswered_question` insert                                                    | `uq-notify-<question id>`                   | `{unanswered_question_id, conversation_id}` | now             |
+| `guest_host_answer`       | `message` insert with `role = 'host'`                                           | `guest-notify-<message id>`                 | `{message_id, conversation_id}`             | now + 5 minutes |
+| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included                                 | `quota-80-<tenant>-<period>`                | `{tenant_id, period_start}`                 | now             |
+| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`                             | `ical-failing-<feed_id>-<UTC date>`         | `{ical_feed_id}`                            | now             |
+| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed)                           | `booking-confirmed-<booking_id>`            | `{booking_id}`                              | now             |
+| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed)                           | `booking-host-new-<booking_id>`             | `{booking_id}`                              | now             |
+| `host_payout_blocked`     | `public.release_transfer_claim` (host's Stripe account not ready)               | `payout-blocked-<tenant_id>-<UTC date>`     | `{tenant_id}`                               | now             |
+| `host_booking_conflict`   | `private.record_booking_conflicts` (iCal block over a confirmed booking)        | `booking-conflict-<booking_conflict_id>`    | `{booking_id, booking_conflict_id}`         | now             |
+| `host_booking_conflict`   | trigger `booking_event_conflict_alert` (payment conflict event with a `reason`) | `booking-conflict-event-<booking_event_id>` | `{booking_id, booking_event_id}`            | now             |
+| `guest_booking_cancelled` | `public.record_booking_refund` (refund recorded, booking cancelled by the host) | `booking-cancelled-<booking_id>`            | `{booking_id}`                              | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -118,6 +122,33 @@ Stripe id. `hostPayoutBlockedEmail` (`src/outbox/emails.ts`) sends to the owners
 when the count is 0), asks to finish Stripe setup, and links `<WEB_APP_URL>/dashboard/payouts`.
 A payload without `tenant_id` fails. See `supabase/app_docs/booking-schema.md`.
 
+The conflict and cancellation kinds (issue #166, see `supabase/app_docs/booking-conflict.md`):
+
+- `host_booking_conflict` (`planHostBookingConflict`, `hostBookingConflictEmail`): one email per
+  iCal conflict (payload `booking_conflict_id`) or per payment conflict event (payload
+  `booking_event_id`, an integer). Its context reader is
+  `outbox_booking_conflict_email(booking_id, booking_conflict_id, booking_event_id)` (service
+  role), read by `bookingConflictEmailContext` (`src/outbox/outbox-db.ts`) together with
+  `outbox_booking_email` for recipients, guest, unit and dates. To every member of the tenant
+  (`hostRecipients`). An iCal conflict or a late hold over a block has the subject
+  `Possible double booking at <unit>` and names the platform (`Airbnb`, `Booking.com`, `VRBO`,
+  `Another calendar`) and the block's dates; the other payment conflicts (`payment_mismatch`,
+  `booking_cancelled`, `nights_taken`, `blocked_date_overlap` without `late_hold`) have the subject
+  `A payment for <unit> is being refunded`. The link is
+  `<WEB_APP_URL>/dashboard/bookings/<booking_id>` ("Open the booking"). Never a feed URL, a UID or
+  a Stripe id. A payload without `booking_id`, or without both `booking_conflict_id` and
+  `booking_event_id`, fails; a gone booking is skipped as `booking_gone`, a resolved conflict (or a
+  late hold whose booking was cancelled since) as `conflict_resolved`, no member email as
+  `no_recipients`.
+- `guest_booking_cancelled` (`guestBookingCancelledEmail`): queued instead of
+  `guest_booking_refunded` when `record_booking_refund` records the refund of a booking the host
+  cancelled (`cancel_booking_by_host`). It shares `planRefundEmail` and its context reader
+  (`bookingRefundContext`) with `guest_booking_refunded`: to the guest's login email, subject
+  `Your stay at <unit> was cancelled`, says the host had to cancel and the payment was refunded in
+  full (5 to 10 days to show), and links the unit page ("Pick other dates"). Sent only once the
+  payment is `refunded`: otherwise skipped as `not_refunded`; `booking_gone` and `no_recipients`
+  as for the refund email.
+
 ## Table and statuses
 
 `public.outbox` columns: `id`, `tenant_id`, `kind`, `payload`, `dedupe_key` (UNIQUE), `status`,
@@ -174,6 +205,10 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
   whose guest has no login email (`guest_booking_confirmed`), and a tenant without an owner email
   (`host_payout_blocked`).
 - `tenant_gone`: the tenant no longer exists (`host_payout_blocked`).
+- `conflict_resolved`: the conflict was resolved before the email went out, or a late hold's
+  booking was cancelled since (`host_booking_conflict`).
+- `not_refunded`: the payment is not `refunded` yet (`guest_booking_refunded`,
+  `guest_booking_cancelled`).
 - `account_ready`: the tenant's Stripe account can take transfers by the time the row is sent
   (`host_payout_blocked`); the next hourly run pays the bookings out.
 
@@ -299,6 +334,15 @@ Then:
   `no_recipients`, missing `tenant_id`) and `tests/outbox/outbox-db.unit.test.ts` (the context
   reader); pgTAP `supabase/tests/booking_transfer.test.sql` (the dedupe and
   `outbox_payout_blocked_email`).
+- `host_booking_conflict` and `guest_booking_cancelled` (issue #166):
+  `tests/outbox/emails.unit.test.ts` (the conflict email to every member, the other-calendar
+  label, never a Stripe id, a feed URL or a UID; the cancellation email),
+  `tests/outbox/process-outbox.unit.test.ts` (the cancellation email once refunded, the iCal
+  conflict email, a payment conflict read by its event id, `conflict_resolved`, a payload without a
+  conflict or event id) and `tests/outbox/outbox-db.unit.test.ts` (the conflict context reader,
+  a gone booking, a database error); pgTAP
+  `supabase/tests/booking_conflict.test.sql` (the rows, dedupe keys and
+  `outbox_booking_conflict_email`).
 
 ## Future
 
