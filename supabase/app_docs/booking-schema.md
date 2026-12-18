@@ -11,6 +11,7 @@
 - `specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md`
 - `specs/patch/patch-adw-c209992a-transfer-docs.md`
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
+- `specs/issue-210-adw-a56171c3-sdlc_planner-booking-conflict-follow-ups.md`
 
 ## Overview
 
@@ -215,6 +216,7 @@ ids (M4.3, issue #162).
 | `status`                     | `text`        | default `open`                                       |
 | `paid_at`                    | `timestamptz` | null until paid (M4.4)                               |
 | `refunded_at`                | `timestamptz` | null until refunded (M4.5)                           |
+| `refund_resends`             | `integer`     | default 0, `>= 0`; re-sends claimed (issue #210)     |
 | `created_at`                 | `timestamptz` | default `now()`                                      |
 | `updated_at`                 | `timestamptz` | default `now()`, moved by `payment_set_updated_at`   |
 
@@ -307,6 +309,8 @@ The function has no access check and stays revoked from `public`, `anon` and `au
   guest, price or status.
 - `security definer`, `stable`; `execute` granted to `anon` and `authenticated`. The token (192
   random bits, 48 hex characters) is the bearer secret.
+- Since issue #210 it is `volatile`: a known token stamps `property_unit.ical_export_last_fetched_at`
+  (the echo rule's evidence) without moving `updated_at`; see `supabase/app_docs/booking-conflict.md`.
 
 ### `public.rotate_ical_export_token(unit_id uuid)`
 
@@ -541,7 +545,8 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
   `none` or `skipped`) with a full refund, in one transaction: booking `cancelled` with
   `cancelled_at`, one `cancelled {by: host, user_id, reason}` event, a `paid` payment moved to
   `refund_pending` with one `refund_requested {payment_intent_id, amount_cents, currency, by: host}`
-  event, and every open `booking_conflict` of the booking resolved as `cancelled_and_refunded`.
+  event (`reason: host_cancelled` since issue #210), one `guest_booking_cancelled` outbox row
+  (`booking-cancelled-<booking_id>`, queued at cancel time since issue #210), and every open `booking_conflict` of the booking resolved as `cancelled_and_refunded`.
   Returns `(cancelled_booking_id, payment_id)`; the caller sends `booking/refund.requested`.
   Idempotent on a cancelled booking. `22004` without `booking_id`, `42501` for an unknown or
   foreign booking, `P0001 booking_not_confirmed`, `P0001 booking_transferred`. Lock order: unit
@@ -550,10 +555,10 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
 
 ### `public.record_booking_refund(payment_id, refund_id)` (replaced, issue #166)
 
-- Same signature and outcomes (`refunded`, `already_refunded`). Once it records the refund it
-  queues one guest email: `guest_booking_cancelled` (dedupe key `booking-cancelled-<booking_id>`)
-  when the booking has a `cancelled {by: host}` event, otherwise `guest_booking_refunded`
-  (`booking-refunded-<booking_id>`) as before. Service role only.
+- Same signature and outcomes (`refunded`, `already_refunded`). Since issue #210, once it records
+  the refund it always queues `guest_booking_refunded` (dedupe key `booking-refunded-<booking_id>`),
+  also after a host cancel; the cancel email `guest_booking_cancelled` is queued by
+  `cancel_booking_by_host` at cancel time. Service role only.
 
 ### Sweeper failures and refund fixes (issue #205)
 
@@ -594,6 +599,22 @@ null)` (dropped and re-created; two-argument callers still work): the `refunded`
   latest `refund_requested` reason, else the latest `conflict` reason, else null).
 
 All of them are service role only. pgTAP: `supabase/tests/booking_money_fixes.test.sql`.
+
+### Issue #210 (`20261218071851_booking_conflict_follow_ups.sql`)
+
+- `private.confirm_booking_payment` (hold to confirmed, on time or late) and
+  `private.settle_late_payment` (reconfirm) open the booking's iCal conflicts through
+  `private.open_booking_conflicts`, so a block imported while the booking was a hold alerts at
+  confirm. No late-hold conflict event (`{blocked_date_overlap, late_hold}`) is written any more.
+- `public.cancel_booking_by_host` queues `guest_booking_cancelled` in the cancel transaction and
+  tags its `refund_requested` event `reason: host_cancelled`; `public.record_booking_refund` always
+  queues `guest_booking_refunded`.
+- `payment.refund_resends`: `public.claim_stale_refunds` (re-created, volatile) counts each re-send
+  and returns `(booking_id, resends)`; the sweeper's event id is
+  `booking-refund-<booking_id>-resend-<n>`.
+
+Details in `supabase/app_docs/booking-conflict.md`. pgTAP:
+`supabase/tests/booking_conflict_follow_ups.test.sql`.
 
 ## The hold transaction
 

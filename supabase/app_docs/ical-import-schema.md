@@ -13,6 +13,7 @@
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/patch/patch-adw-71292d50-document-ical-feed-degraded.md`
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
+- `specs/issue-210-adw-a56171c3-sdlc_planner-booking-conflict-follow-ups.md`
 
 ## Overview
 
@@ -82,6 +83,9 @@ stored (guest names live there).
 
 - `ical_uid` (1 to 1000 characters), `start_date`, `end_date` (exclusive: the checkout day stays
   free), `first_seen_at`, `updated_at`.
+- `export_fetched_at` (issue #210): the unit's `property_unit.ical_export_last_fetched_at` when the
+  row was first stored; null when our export was never fetched before; never changes afterwards.
+  The echo rule's evidence, see `supabase/app_docs/booking-conflict.md`.
 - `blocked_date_end_after_start`: `end_date > start_date`.
 - `blocked_date_ical_feed_id_ical_uid_key` UNIQUE (`ical_feed_id`, `ical_uid`): one row per event
   of a feed, so a re-sync updates the row in place and never duplicates it.
@@ -167,10 +171,11 @@ set; `check_availability` now also returns it as `calendar_degraded` (issue #155
   `(id, source, slot, sync_version)` with the slot of the old `next_sync_at` and the feed's
   `sync_version` (the fence for the run's `onFailure`, issue #128). If the per-feed run never happens,
   the feed is claimed again after the lease with a new slot.
-- `sync_blocked_dates`: one transaction scoped to one feed. Locks the feed `FOR UPDATE`, which
-  re-reads the latest committed row; when its `sync_version` differs from `expected_version` it
+- `sync_blocked_dates`: one transaction scoped to one feed. Locks the feed `FOR NO KEY UPDATE` (since
+  issue #210; `FOR UPDATE` before), which still re-reads the latest committed row; when its `sync_version` differs from `expected_version` it
   returns `status = 'stale'` with `0, 0` and writes nothing, so a concurrent apply that committed
-  first makes the later one stale. Otherwise it upserts every event
+  first makes the later one stale. The weaker lock lets a confirm's conflict insert take its key
+  share on the feed row (the foreign key) without waiting on a sync. Otherwise it upserts every event
   `[{uid, start, end}]` on the UNIQUE (`ical_feed_id`, `ical_uid`) (duplicate UIDs in one fetch:
   the last wins), deletes the UIDs missing from this fetch, resets the health (`etag`,
   `content_hash`, `last_success_at`, `last_error = null`, both counters 0, next sync in 15
@@ -219,8 +224,10 @@ Conflict step and own-UID skip (issue #166, migration
 - `sync_blocked_dates` keeps its arguments but returns two more columns,
   `(status, upserted, deleted, conflicts, echoes)`; a stale apply returns zeros. Because the return
   type changed, the function was dropped and created (not `create or replace`).
-- Events whose UID ends in `@host-issebya` (our own export linked back) are never imported, and a
-  row of one stored before is deleted by the next apply.
+- Own export UIDs, per unit since issue #210 (migration `20261218071851`,
+  `private.is_own_unit_export_uid`): only UIDs `booking-<uuid>@host-issebya` of a booking of this
+  feed's unit (the unit's own export linked back) are skipped, and a stored row of one is deleted by
+  the next apply. Another unit's export (a room and its whole house) is imported like any calendar.
 - After the apply (rows, health, failing-feed email) it runs `private.record_booking_conflicts`:
   open conflicts of the feed whose block is gone become `block_removed`, new overlaps with a
   confirmed booking get a `booking_conflict`, a `booking_event` `conflict` and one

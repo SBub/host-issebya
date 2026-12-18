@@ -68,9 +68,10 @@ Both functions are registered in `src/app/api/inngest/route.ts`.
    `syncBlockedDates` (`ical-db.ts`) passes back as numbers only (the step's output); every other
    action reports 0 for both. See `supabase/app_docs/booking-conflict.md`.
 5. One log line (never the URL):
-   `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n> invalid=<n> cancelled=<n> no_uid=<n> own_ignored=<n> conflicts=<n> echo=<n>`.
-   `own_ignored` counts events of our own export linked back (UID ending in `@host-issebya`,
-   `OWN_EXPORT_UID_SUFFIX` in `parse-feed.ts`), skipped by the parser before anything else;
+   `[ical] <host> #<hash> <action> events=<n> recurring_ignored=<n> old_ignored=<n> invalid=<n> cancelled=<n> no_uid=<n> conflicts=<n> echo=<n>`.
+   Since issue #210 the parser reads our own export's events (`booking-<uuid>@host-issebya`) like
+   any other and the `own_ignored` count is gone: the database skips only the feed's own unit's
+   UIDs (`private.is_own_unit_export_uid`, `supabase/app_docs/ical-import-schema.md`);
    `conflicts` is the number of new conflicts and `echo` the echo count of this apply.
 
 Fetch and parse errors are never thrown: they become a `failure` decision with backoff. Anything
@@ -220,9 +221,9 @@ never the URL itself. The failing email and `last_error` never contain it either
   `apps/web/src/app/dev/ical/[file]/route.ts` in development only), press Sync now, then edit the
   files in `apps/web/dev-fixtures/ical/` and sync again. `apps/web/dev-fixtures/ical/README.md`
   lists the scenarios (new booking, cancellation, unchanged, empty hold, broken feed).
-- Issue #166 is covered by `parse-feed.unit.test.ts` (own-export UIDs are skipped and counted,
-  fixture `tests/ical/fixtures/own-export.ics`), `ical-feed-sync.unit.test.ts` (`own_ignored=`,
-  `conflicts=` and `echo=` in the log line) and
+- Issues #166 and #210 are covered by `parse-feed.unit.test.ts` (own-export UIDs are read like any
+  other, fixture `tests/ical/fixtures/own-export.ics`), `ical-feed-sync.unit.test.ts` (own-export
+  events passed to the database, `conflicts=` and `echo=` in the log line) and
   `tests/bookings/booking-conflict.integration.test.ts` (local stack: one conflict and one alert,
   none more on a re-apply, `block_removed` when the block is gone). By hand: with a confirmed
   booking of the unit (for example 2027-07-06 to 2027-07-09), link

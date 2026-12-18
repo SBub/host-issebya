@@ -10,6 +10,7 @@
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/issue-160-adw-4e21d490-sdlc_planner-booking-table-busy-nights-ical-export.md`
 - `specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md`
+- `specs/issue-210-adw-a56171c3-sdlc_planner-booking-conflict-follow-ups.md`
 
 ## Overview
 
@@ -80,6 +81,11 @@ M4.1 (D7 export, issue #160). The other direction: other platforms read our book
   `force-dynamic`). A calendar platform has no session, so it reads through the anon client and
   `public.ical_export` checks the token (`supabase/app_docs/booking-schema.md`). `/ical` is not a
   protected prefix.
+- Fetch stamp (issue #210): `public.ical_export` (now volatile) stamps
+  `property_unit.ical_export_last_fetched_at` on every known token, the echo rule's evidence
+  (`supabase/app_docs/booking-conflict.md`). `property_unit_set_updated_at` does not fire when only
+  that stamp moves, so a platform's fetch never moves `updated_at` (the unit form's optimistic
+  lock).
 - Handler and writer: `src/lib/ical-export.ts`. `parseExportParam` accepts only
   `<token>.ics` with a token matching `^[0-9a-f]{48}$` (the `encode(gen_random_bytes(24), 'hex')`
   of the column default and `rotate_ical_export_token`, marked LANDMINE: change both together).
