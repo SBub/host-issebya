@@ -297,6 +297,7 @@ procedures, not code documentation) and anything gitignored.
     - When a guest paid after the hold expired (reconfirm or refund) or got a `guest_booking_refunded` email
     - When touching `confirm_booking_from_sweeper`, `claim_expired_holds` or `payment_after_expiry` rows
     - When changing the refund re-send of the sweeper (`claim_stale_refunds`, `refund_resent`) or a host cancel's refund was not sent
+    - When one failing booking blocks the sweep, or when changing `checkBooking`, the sweeper failure backoff or when the refund event is sent
 
 - `apps/guest-communication-agent/app_docs/booking-transfers.md`
   - Conditions:
