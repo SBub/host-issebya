@@ -37,27 +37,29 @@ id-level reads (the sweepers and `kb_document_tenant`).
     the conversation's own `property_unit_id`, which since issue #44 is the unit of the page the
     guest wrote on (one thread per guest per unit); `agent-db.unit.test.ts` guards it.
   - `model-call-<n>` and `tool-<n>-<i>`: up to `MAX_TOOL_ROUNDS = 3` tool rounds. Each model call
-    (`reply-model.ts`) is its own memoized step `model-call-<round>` (`toolChoice` `auto`, `none`
-    on `model-call-3`, so the last call must answer). Each `search_knowledge_base` call is its own
+    (`reply-model.ts`) is its own memoized step `model-call-<round>` (`toolChoice` `any` (SDK
+    `required`), `reply` (forced `send_reply`) on `model-call-3`, so the last call must answer
+    through `send_reply`). An empty or invalid final reply (`send_reply` missing or failing
+    `parseReplyOutput`) no longer throws; it is carried as `availabilityClaims: null` and held
+    (`HOLDING_REPLY_TEXT`, question escalated). Each `search_knowledge_base` call is its own
     step `tool-<round>-<index>`; an unknown tool name gets an "unknown tool" result without a step.
     Token usage is summed over rounds, and `save-reply` stores the tool calls and results in
     `turn.messages`. A retry reuses every finished model and tool step. Search details:
     `tenant-agent-kb-search.md`. Each model call and each search embedding writes an `llm_call`
     row (see `supabase/app_docs/plan-limits-cost-tracking.md`).
-  - `availability-guard`, `availability-guard-<i>`, `model-call-guard` (issues #141, #168 and
-    #177): after the tool loop and before `secret-check`, `decideAvailabilityGuard` decides
-    whether the final reply may be sent. A quote or a stay claim (dates from the reply,
-    `get_quote` or the newest of the last 10 guest messages that names a stay) whose stay
-    `check_availability` did not check in this run is re-checked server-side
-    (`availability-guard-<i>`) and the reply is regenerated once with `toolChoice` `none`
-    (`model-call-guard`). The question is escalated and `HOLDING_REPLY_TEXT` is saved when the
-    check cannot confirm, when a stay claim has nothing checked in this run (unless the reply
-    only asks for dates), or when it names a date outside every checked window. A clause about an
-    amenity (parking, check-in, pool and the like) is not a stay claim, so an amenity-only answer
-    is sent untouched. The regenerated reply is guarded again inline (no new step) and held with
-    `HOLDING_REPLY_TEXT` when it would need another check or escalation. When a host-only entry
-    is the top match, no guard check (`availability-guard-<i>`) and no `model-call-guard` run,
-    and the secret check withholds and escalates. The secret check and `save-reply` use the reply
+  - `availability-guard`, `availability-guard-<i>`, `model-call-guard` (issues #141, #168, #177
+    and #189): after the tool loop and before `secret-check`, `decideAvailabilityGuard` decides
+    whether the final reply may be sent. It reads the final reply's structured
+    `availability_claims` (each needs a definite `check_availability` result for exactly the same
+    `checkIn`/`checkOut` in this run) plus the `get_quote` inputs, with a date-range backstop for a
+    reply without claims. A claimed or quoted stay that was not checked in this run is re-checked
+    server-side (`availability-guard-<i>`) and the reply is regenerated once with `toolChoice`
+    `reply` (`model-call-guard`). The question is escalated and `HOLDING_REPLY_TEXT` is saved when
+    the check cannot confirm, when a claim disagrees with its result, or when the structured reply
+    is missing or invalid. The regenerated reply is guarded again inline on its own claims (no new
+    step) and held with `HOLDING_REPLY_TEXT` when it would need another check or escalation. When a
+    host-only entry is the top match, no guard check (`availability-guard-<i>`) and no
+    `model-call-guard` run, and the secret check withholds and escalates. The secret check and `save-reply` use the reply
     actually sent. Details: `tenant-agent-availability-quote.md`.
   - `save-reply`: `save_assistant_reply`, idempotent per guest message. It also charges the
     reservation (`charge_reply`) in the same transaction.
