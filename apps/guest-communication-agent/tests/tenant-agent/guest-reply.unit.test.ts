@@ -1284,6 +1284,28 @@ describe("availability and quote tools", () => {
         expect.anything(),
       );
     });
+
+    it("holds a yes on the booked guest's own stay without a regeneration (issue #236)", async () => {
+      h = harness({
+        ...happyState(),
+        availability: notAvailable,
+        guestStays: [{ check_in: stay.checkIn, check_out: stay.checkOut }],
+      });
+      h.generateReply.mockResolvedValueOnce(checkRound()).mockResolvedValueOnce(yes);
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(memo.has("model-call-guard")).toBe(false);
+      expect(h.generateReply).toHaveBeenCalledTimes(2);
+      expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
   });
 
   describe("issue #183", () => {
