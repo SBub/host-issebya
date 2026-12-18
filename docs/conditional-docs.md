@@ -99,6 +99,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing `booking`, `booking_event`, their constraints, triggers or RLS
     - When handling `23P01` `booking_no_overlap` or `23503` `booking_unit_fkey`
     - When writing a booking or a status move in M4.3 and later
+    - When changing `payment`, `create_booking_hold`, `record_booking_checkout`, `release_booking_hold`, `booking_page` or `guest_booking`
+    - When changing the lock order or `sync_blocked_dates`, `quote_stay_raw` or `platform_fee_bps`
 
 ## apps/web
 
@@ -168,6 +170,12 @@ procedures, not code documentation) and anything gitignored.
     - When changing the busy calendar on `/stay/[unitId]` (`src/lib/busy-calendar.ts`, `busy-calendar.tsx`) or "Calendar last updated"
     - When changing the unconfirmed calendar notice (`isCalendarUnconfirmed`, `CALENDAR_UNCONFIRMED_TEXT`) or reading `get_public_unit.timezone` / `has_calendar_feeds`
 
+- `apps/web/app_docs/guest-booking.md`
+  - Conditions:
+    - When changing `/book/[unitId]`, `/trips/[bookingId]` or the Pay and Pay now actions
+    - When changing the Checkout session (`booking-checkout.ts`, its timing or idempotency key) or `BOOKINGS_ENABLED`
+    - When testing the booking flow by hand in Stripe test mode
+
 ## apps/guest-communication-agent
 
 - `apps/guest-communication-agent/AGENTS.md` - always, for any change under that app
@@ -231,6 +239,7 @@ procedures, not code documentation) and anything gitignored.
     - When reading or updating `evals/baseline.json`
     - When adding an `availability` case or a fixture `calendar` / `pricePeriods`
     - When changing how `--check` compares with the baseline (`compareToBaseline`)
+    - When adding a case with `bookingLinks` or a fixture unit with `bookable`
     - When `--check` fails on a drop that looks like noise, or exits 2 on a malformed `evals/baseline.json`
 - `apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md`
   - Conditions:
@@ -252,6 +261,7 @@ procedures, not code documentation) and anything gitignored.
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
     - When changing `private.unit_busy_rows`, `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
     - When changing the availability guard (`availability-guard.ts`, the stay parser `stay-text.ts`) or which replies need a `check_availability` call
+    - When changing the booking link at the end of `get_quote` (`booking-link.ts`, `BOOKINGS_ENABLED`) or `unit_bookable`
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`
   - Conditions:

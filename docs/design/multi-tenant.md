@@ -511,6 +511,23 @@ Rules:
   capability requested. A tenant can take paid bookings only when
   `private.tenant_can_take_bookings(tenant_id)` is true (account linked, transfers active, payouts
   enabled). See `apps/web/app_docs/host-payouts-connect.md`.
+- As built in M4.3 (issue #162):
+  - The hold lasts 36 minutes; the Checkout session expires 31 minutes after the hold's creation.
+    Stripe's minimum is 30 minutes from now, so a hold older than 60 seconds never opens a session,
+    and the hold outlives the session so a payment finished at the last second lands inside it.
+    The idempotency key is `booking-checkout-<booking_id>`.
+  - Card payments only (`payment_method_types: ["card"]`).
+  - Calendar freshness replaces the inline 3 s fetch of step 2: a booking is refused with
+    `calendar_not_confirmed` unless every feed of the unit succeeded less than 30 minutes ago and
+    is not degraded. Opening the booking page asks for a sync of the unit's feeds
+    (`request_booking_calendar_refresh`, at most one per feed per minute) and the page re-checks.
+  - Bookings open 90 days ahead (`too_far_ahead_for_booking`); quotes keep the 365 day window.
+  - The platform fee is snapshotted into `booking.platform_fee_cents` from
+    `private.platform_fee_bps()`, 0 until the fee is decided.
+  - Lock order: `ical_feed` row (iCal import only), then `property_unit` row, then `booking` and
+    `blocked_date` rows; `sync_blocked_dates` now locks the unit row after the feed row, and
+    `create_booking_hold` never locks a feed row.
+  - See `apps/web/app_docs/guest-booking.md` and `supabase/app_docs/booking-schema.md`.
 
 Additions after review:
 
