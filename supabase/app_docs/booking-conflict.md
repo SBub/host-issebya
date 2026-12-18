@@ -8,6 +8,7 @@
 - `specs/patch/patch-adw-d04102f4-document-booking-conflict-host-cancel.md`
 - `specs/issue-210-adw-a56171c3-sdlc_planner-booking-conflict-follow-ups.md` (the follow-ups)
 - `specs/patch/patch-adw-a56171c3-document-booking-conflict-follow-ups.md`
+- `specs/issue-213-adw-b284eb16-sdlc_planner-ignore-own-sync-echo-proof.md` (own sync fetches are not echo proof)
 
 ## Overview
 
@@ -121,12 +122,21 @@ export was fetched after that booking was created and before the block was first
 `blocked_date.export_fetched_at > booking.created_at`. An echo gets no conflict and no alert and is
 counted in `echoes`.
 
-The evidence: `public.ical_export` stamps `property_unit.ical_export_last_fetched_at` on every known
-token, and `sync_blocked_dates` copies that stamp into `blocked_date.export_fetched_at` when it first
+The evidence: `public.ical_export(token, record_fetch default true)` stamps
+`property_unit.ical_export_last_fetched_at` on every known token unless `record_fetch` is false (a
+null value does not stamp either), and `sync_blocked_dates` copies that stamp into `blocked_date.export_fetched_at` when it first
 stores the row; it never changes afterwards. A null `export_fetched_at` (no fetch before the block
 was first seen) is never an echo, so the same exact dates on a platform that never read our export
 are a real conflict. Rows stored before migration `20261218071851` have a null stamp, so an existing
 echo alerts once.
+
+Since issue #213 our own sync agent's fetches are not evidence: a unit may import a sibling unit's
+export (#210), so the agent reads that export every 15 minutes. The route
+`apps/web/src/app/ical/[token]/route.ts` passes `record_fetch = false` when `isOwnIcalSync` (in
+`apps/web/src/lib/ical-export.ts`) sees the exact User-Agent `host-issebya-ical-sync`, which must
+equal the one in `apps/guest-communication-agent/src/ical/fetch-feed.ts`. Migration
+`20261218100417_ical_export_skip_own_sync.sql` replaced the one-argument function; a one-argument
+call still stamps. The rule and `sync_blocked_dates` are unchanged.
 
 Since issue #197 (`20261218083610_property_unit_column_update_grants.sql`) `property_unit` has
 column update grants for members, and `ical_export_last_fetched_at` is not one of them: only
@@ -204,7 +214,9 @@ another tenant. Locks the conflict row only.
 Same signature, replaced. Since issue #210, once the refund is recorded it always queues
 `guest_booking_refunded` (dedupe key `booking-refunded-<booking_id>`), also after a host cancel,
 whose `guest_booking_cancelled` email `cancel_booking_by_host` queued already at cancel time. (Issue
-#166 chose the cancel email here; that choice is gone.)
+#166 chose the cancel email here; that choice is gone.) Its subject (`guestBookingRefundedEmail` in
+`apps/guest-communication-agent/src/outbox/emails.ts`) is "Your refund for <unit> has been sent" for
+reason `host_cancelled`, and "Your booking for <unit> could not be kept" otherwise.
 
 ## The refund re-send: `public.claim_stale_refunds(batch_size default 50)`
 
@@ -265,7 +277,7 @@ No cycle exists.
   isolation.
 - `supabase/tests/booking_conflict_follow_ups.test.sql` (issue #210): conflicts recorded when a
   booking is confirmed (on time and late, once), the echo evidence (`ical_export` stamps the unit
-  without moving `updated_at`, `export_fetched_at`), reopen after `block_removed` while a kept
+  without moving `updated_at`, but not with `record_fetch` false (issue #213), `export_fetched_at`), reopen after `block_removed` while a kept
   conflict stays, the cancel email at cancel time, per-unit own UIDs, `refund_resends`, the grants
   and tenant isolation.
 - `supabase/tests/booking_conflict_concurrent.test.sql` (`dblink`): `cancel_booking_by_host`

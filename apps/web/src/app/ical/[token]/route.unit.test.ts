@@ -15,8 +15,9 @@ function use(handler: FakeHandler): FakeCall[] {
   return fake.calls;
 }
 
-function get(token: string) {
-  return GET(new Request(`http://localhost:3011/ical/${token}`), {
+function get(token: string, userAgent?: string) {
+  const headers: Record<string, string> = userAgent ? { "user-agent": userAgent } : {};
+  return GET(new Request(`http://localhost:3011/ical/${token}`, { headers }), {
     params: Promise.resolve({ token }),
   });
 }
@@ -42,7 +43,12 @@ describe("/ical/[token]", () => {
     expect(response.status).toBe(404);
     expect(await response.text()).toBe("");
     expect(calls).toEqual([
-      { table: "rpc:ical_export", op: "select", payload: { token: TOKEN }, filters: [] },
+      {
+        table: "rpc:ical_export",
+        op: "select",
+        payload: { token: TOKEN, record_fetch: true },
+        filters: [],
+      },
     ]);
     expect(logged()).not.toContain(TOKEN);
   });
@@ -80,6 +86,23 @@ describe("/ical/[token]", () => {
     expect(body).toContain("UID:booking-5eed0000-0000-4000-8000-000000000041@host-issebya");
     expect(logged()).not.toContain(TOKEN);
   });
+
+  it("does not stamp the fetch of our own sync agent", async () => {
+    const calls = use(() => ok([{ unit_name: "Sea View Apartment", bookings: [] }]));
+    const response = await get(`${TOKEN}.ics`, "host-issebya-ical-sync");
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.payload)).toEqual([{ token: TOKEN, record_fetch: false }]);
+  });
+
+  it.each([["Airbnb/1.0"], [undefined]])(
+    "stamps the fetch of any other client (User-Agent %s)",
+    async (userAgent) => {
+      const calls = use(() => ok([{ unit_name: "Sea View Apartment", bookings: [] }]));
+      const response = await get(`${TOKEN}.ics`, userAgent);
+      expect(response.status).toBe(200);
+      expect(calls.map((call) => call.payload)).toEqual([{ token: TOKEN, record_fetch: true }]);
+    },
+  );
 
   it("is a 503 on a database error and never logs the token or the error message", async () => {
     use(() => ({ data: null, error: { message: `bad token ${TOKEN}` } }));

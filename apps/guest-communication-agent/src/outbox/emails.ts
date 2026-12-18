@@ -332,7 +332,10 @@ export function guestBookingRefundedEmail(
   const lines = [intro, refund];
   return {
     to: [ctx.guestEmail],
-    subject: `Your booking for ${ctx.unitName} could not be kept`,
+    subject:
+      ctx.reason === "host_cancelled"
+        ? `Your refund for ${ctx.unitName} has been sent`
+        : `Your booking for ${ctx.unitName} could not be kept`,
     text: `${lines.join("\n\n")}\n\nPick other dates: ${link}\n`,
     html: htmlPage(lines, link, "Pick other dates"),
   };

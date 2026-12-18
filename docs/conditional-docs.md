@@ -116,7 +116,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `booking_conflict`, its RLS, column privileges, partial unique index `booking_conflict_open_or_kept_key` or reopening after `block_removed`, or its resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)
     - When changing `private.record_booking_conflicts`, the payment conflict alert trigger, `cancel_booking_by_host`, `keep_booking_despite_conflict`, `claim_stale_refunds` and `refund_resends` (the refund re-send claim) or `outbox_booking_conflict_email`
     - When changing `private.open_booking_conflicts` or the conflict check at confirm
-    - When changing the echo rule (`private.blocked_date_is_echo`), `ical_export_last_fetched_at` or `export_fetched_at`
+    - When changing the echo rule (`private.blocked_date_is_echo`), `ical_export_last_fetched_at`, `export_fetched_at` or the `record_fetch` argument of `ical_export` (own sync fetches)
     - When writing pgTAP tests for booking conflicts or the host cancel
 
 ## apps/web
