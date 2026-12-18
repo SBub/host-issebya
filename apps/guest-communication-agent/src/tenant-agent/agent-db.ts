@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { isIsoDate } from "@/lib/local-date";
 import {
   type AgentSigningKey,
   type AgentTokenIds,
@@ -158,6 +159,7 @@ export interface AgentStore {
   checkAvailability(checkIn: string, checkOut: string): Promise<AvailabilityResult>;
   quoteStay(checkIn: string, checkOut: string, guests: number): Promise<QuoteResult>;
   unitBookable(): Promise<{ unitId: string; bookable: boolean }>;
+  bookingHorizon(): Promise<string>;
   escalate(messageId: string, question: string): Promise<string>;
   isEscalated(messageId: string): Promise<boolean>;
   reserveReply(messageId: string): Promise<ReserveResult>;
@@ -502,6 +504,20 @@ export function createAgentStore(
     return { unitId, bookable: data };
   }
 
+  // The last check-out date the booking page accepts for the conversation's unit (YYYY-MM-DD, the
+  // database's 90-day rule). An error or a value that is not an ISO date throws, so the step
+  // retries.
+  async function bookingHorizon(): Promise<string> {
+    const db = client();
+    const unitId = await conversationUnitId(db);
+    const { data, error } = await db.rpc("unit_booking_horizon", { unit_id: unitId });
+    failOn(error, "reading the unit's booking horizon");
+    if (typeof data !== "string" || !isIsoDate(data)) {
+      throw new Error("[tenant-agent] unit_booking_horizon returned an unexpected result");
+    }
+    return data;
+  }
+
   // One unanswered_question per guest message: a repeat returns the stored row's id.
   async function escalate(messageId: string, question: string): Promise<string> {
     const { data, error } = await client().rpc("record_unanswered_question", {
@@ -596,6 +612,7 @@ export function createAgentStore(
     checkAvailability,
     quoteStay,
     unitBookable,
+    bookingHorizon,
     escalate,
     isEscalated,
     reserveReply,

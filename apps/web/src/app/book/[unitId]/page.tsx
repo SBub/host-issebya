@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
   BOOKING_LINK_INVALID_TEXT,
   NO_CANCELLATION_POLICY_TEXT,
+  OWN_HOLD_LINK_TEXT,
+  OWN_HOLD_TEXT,
   bookingReasonText,
   formatStayDate,
   parseBookingPage,
@@ -10,7 +13,7 @@ import {
 } from "@/lib/bookings";
 import { bookingsEnabled } from "@/lib/env";
 import { notifyIcalSync } from "@/lib/ical-events";
-import { bookPath } from "@/lib/routes";
+import { bookPath, tripPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice } from "@/lib/unit-display";
@@ -24,7 +27,8 @@ type RefreshRow = { feed_id: string; source: string; slot: string; sync_version:
 // The guest's booking page of a stay (issue #162): the nights and their prices, the total, the
 // cancellation policy, then Pay or the reason the stay cannot be booked. Opening it asks for a
 // sync of the unit's calendars (at most one per feed per minute), so a stale calendar is usually
-// fresh again within a minute.
+// fresh again within a minute. A stay the guest already holds links to its trip page instead
+// (issue #197).
 export default async function BookPage({
   params,
   searchParams,
@@ -125,7 +129,12 @@ export default async function BookPage({
         <h2>Cancellation policy</h2>
         <p>{unit.cancellation_policy_text ?? NO_CANCELLATION_POLICY_TEXT}</p>
       </section>
-      {page.bookable && totalText ? (
+      {page.own_hold_id ? (
+        <>
+          <p>{OWN_HOLD_TEXT}</p>
+          <Link href={tripPath(page.own_hold_id)}>{OWN_HOLD_LINK_TEXT}</Link>
+        </>
+      ) : page.bookable && totalText ? (
         <>
           <p>{`Your dates are held for ${page.hold_minutes} minutes while you pay.`}</p>
           <PayForm

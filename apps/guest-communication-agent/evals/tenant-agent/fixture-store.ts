@@ -243,6 +243,10 @@ export function createFixtureStore({
         bookable: unit.bookable ?? false,
       };
     },
+    // Like unit_booking_horizon: today in the property's time zone plus 90 days.
+    async bookingHorizon() {
+      return addDays(todayIn(property.timezone, now()), 90);
+    },
     // One unanswered_question per guest message, like record_unanswered_question: a repeat
     // (the output check after the model escalated) returns the stored one.
     async escalate(_messageId, escalated) {

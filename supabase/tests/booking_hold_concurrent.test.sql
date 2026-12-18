@@ -10,7 +10,9 @@
 -- LANDMINE: as in booking_concurrent.test.sql, a second session cannot see this test transaction's
 -- uncommitted rows, so the fixture is committed through a dblink session ('setup') and removed at
 -- the end (and at the start, in case a previous run aborted): the tenant first (its bookings,
--- events and feeds cascade), then the auth users. Local Docker only; no real data.
+-- events and feeds cascade), then the auth users. Local Docker only; no real data. The database
+-- switch platform_setting.bookings_enabled (issue #197) is committed on through 'setup' too and set
+-- back to the value read at the start.
 
 -- The dblink connection string: see booking_concurrent.test.sql.
 \getenv dblink_host DBLINK_HOST
@@ -47,6 +49,10 @@ $$;
 create temp table outcome (step text primary key, result text) on commit drop;
 
 select extensions.dblink_connect('setup', :'dblink_conn');
+select bookings_enabled as saved_bookings_enabled from public.platform_setting \gset
+select extensions.dblink_exec(
+  'setup', 'update public.platform_setting set bookings_enabled = true'
+);
 select extensions.dblink_exec(
   'setup',
   $$delete from public.tenant where id = '00000000-0000-0000-0000-0000000000c8';
@@ -243,6 +249,14 @@ select is(
   'case 2: the stale hold has exactly one expired event'
 );
 
+-- Guest 1's holds of cases 1 and 2 stop being live, so case 3a's hold stays within the per-guest
+-- cap of 2 live holds (issue #197).
+select extensions.dblink_exec(
+  'setup',
+  $$update public.booking set hold_expires_at = now() - interval '1 second'
+    where guest_id = '00000000-0000-0000-0003-0000000c8001' and status = 'hold'$$
+);
+
 -- Case 3a: a hold holds the unit lock; an import of the same nights waits --------------------
 select extensions.dblink_exec('holder', 'begin');
 select extensions.dblink_exec('holder',
@@ -314,6 +328,10 @@ select extensions.dblink_exec(
   $$delete from public.tenant where id = '00000000-0000-0000-0000-0000000000c8';
   delete from auth.users where id in (
     '00000000-0000-0000-0000-0000000c8001', '00000000-0000-0000-0000-0000000c8002')$$
+);
+select extensions.dblink_exec(
+  'setup',
+  format('update public.platform_setting set bookings_enabled = %L', :'saved_bookings_enabled')
 );
 select extensions.dblink_disconnect('setup');
 

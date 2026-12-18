@@ -27,8 +27,9 @@
   key from `yarn supabase status -o env` (or `apps/web/.env.development`), never the service
   role key. The single exception is `tests/integration/fixture-tenant.ts`: test-only and
   local-only, it reads the key from `yarn supabase status -o env`, refuses a non-local URL, is used
-  only to create fixture tenants and to delete them and the users a test created, and is never
-  imported from `src/`.
+  only to create fixture tenants, to delete them and the users a test created, and to set the
+  local `platform_setting.bookings_enabled` switch (`setBookingsEnabled`, restored in `afterAll`),
+  and is never imported from `src/`.
 - Every integration test that creates users, guests, conversations or messages chats on a fixture
   tenant (`createFixtureTenant`), never on a seeded unit, records every user and tenant it creates,
   and deletes them in `afterAll` with `cleanupFixture` (or `deleteFixture` when no email lookup is

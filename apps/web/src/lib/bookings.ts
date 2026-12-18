@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAuthError } from "@/lib/auth-errors";
-import { openBookingCheckout, type BookingStripe } from "@/lib/booking-checkout";
+import { checkoutExpiresAt, openBookingCheckout, type BookingStripe } from "@/lib/booking-checkout";
 import { BOOKING_OVERLAP_TEXT, isBookingOverlap, type DbError } from "@/lib/db-errors";
 
 // The guest's booking flow (issue #162, D5): the plain sentences, the shapes of the booking RPCs
@@ -8,6 +8,8 @@ import { BOOKING_OVERLAP_TEXT, isBookingOverlap, type DbError } from "@/lib/db-e
 // imports next/*, so the integration test runs the same code against the local stack.
 
 export const BOOKING_REASON_TEXT: Record<string, string> = {
+  bookings_disabled: "Online booking is not open yet. Message the host instead.",
+  too_many_holds: "You already have dates on hold. Finish paying or wait until they are released.",
   bookings_off_for_unit: "This host cannot take bookings online yet. Message them instead.",
   own_unit: "This is your property, so you cannot book it.",
   unavailable: "These dates are not available.",
@@ -34,13 +36,28 @@ export const HOLD_ENDED_TEXT = "This hold has ended. Please start a new booking.
 export const CALENDAR_GAVE_UP_TEXT =
   "We could not confirm the host's calendars. Please try again later.";
 export const NO_CANCELLATION_POLICY_TEXT = "The host has not set a cancellation policy.";
+export const OWN_HOLD_TEXT = "You already hold these dates.";
+export const OWN_HOLD_LINK_TEXT = "Go to your booking";
 
-// Checkout's expires_at is the hold's created_at + 31 minutes, and Stripe needs it at least 30
-// minutes ahead; a hold older than this cannot open a session.
-const HOLD_MAX_AGE_SECONDS = 60;
+export function paymentWindowClosedText(releaseTime: string): string {
+  return `Your payment window has closed. The dates are released at ${releaseTime}.`;
+}
+
+// Checkout's expires_at is the hold's created_at + 33 minutes (checkoutExpiresAt), and Stripe
+// needs it at least 30 minutes ahead; a hold older than this cannot open a session. The 90 seconds
+// leave 89 s of slack (see CHECKOUT_MINUTES_AFTER_HOLD in booking-checkout.ts).
+const HOLD_MAX_AGE_SECONDS = 90;
 
 export function isHoldTooOld(createdAt: string, now: Date): boolean {
   return now.getTime() - Date.parse(createdAt) > HOLD_MAX_AGE_SECONDS * 1000;
+}
+
+// Pay now replays the hold's Checkout session only while it has at least this long to live, so the
+// guest never lands on a session that expires before they can pay.
+const PAY_NOW_MIN_REMAINING_MS = 45_000;
+
+export function isPayNowOpen(booking: Pick<GuestBooking, "created_at">, now: Date): boolean {
+  return checkoutExpiresAt(booking) * 1000 - now.getTime() >= PAY_NOW_MIN_REMAINING_MS;
 }
 
 // The message for a create_booking_hold error: the overlap, a refusal code (P0001 with the code as
@@ -130,6 +147,8 @@ export type BookingPage = {
   quote: BookingQuote | null;
   calendar_fresh: boolean;
   hold_minutes: number;
+  // The caller's own live hold of these nights, if any.
+  own_hold_id: string | null;
   unit: {
     id: string;
     name: string;
@@ -192,6 +211,7 @@ export function parseBookingPage(value: unknown): BookingPage | null {
     quote,
     calendar_fresh: value.calendar_fresh === true,
     hold_minutes: typeof value.hold_minutes === "number" ? value.hold_minutes : 36,
+    own_hold_id: typeof value.own_hold_id === "string" ? value.own_hold_id : null,
     unit: {
       id: unit.id,
       name: unit.name,
@@ -254,6 +274,9 @@ export type GuestBooking = {
   created_at: string;
   hold_expires_at: string | null;
   payment_status: string | null;
+  // The Checkout snapshot written by the hold (null for a booking without one).
+  checkout_item_name: string | null;
+  checkout_customer_email: string | null;
 };
 
 const GUEST_BOOKING_STRINGS = [
@@ -303,6 +326,9 @@ export function parseGuestBooking(value: unknown): GuestBooking | null {
     created_at: row.created_at as string,
     hold_expires_at: typeof row.hold_expires_at === "string" ? row.hold_expires_at : null,
     payment_status: typeof row.payment_status === "string" ? row.payment_status : null,
+    checkout_item_name: typeof row.checkout_item_name === "string" ? row.checkout_item_name : null,
+    checkout_customer_email:
+      typeof row.checkout_customer_email === "string" ? row.checkout_customer_email : null,
   };
 }
 
@@ -361,7 +387,6 @@ function errorType(err: unknown): string {
 type CheckoutDeps = {
   supabase: SupabaseClient;
   stripe: () => { stripe: BookingStripe; baseUrl: string };
-  guestEmail: string | null;
   now: () => Date;
 };
 
@@ -403,7 +428,7 @@ async function checkoutHold(
   let session: { sessionId: string; url: string };
   try {
     const { stripe, baseUrl } = deps.stripe();
-    session = await openBookingCheckout({ stripe, booking, guestEmail: deps.guestEmail, baseUrl });
+    session = await openBookingCheckout({ stripe, booking, baseUrl });
   } catch (err) {
     console.error("[bookings] could not open the checkout", {
       booking_id: booking.booking_id,
@@ -494,9 +519,19 @@ export async function checkoutExistingHold(
   if (!booking) {
     return { kind: "not_found" };
   }
-  const view = tripView(booking, null, deps.now());
+  const now = deps.now();
+  const view = tripView(booking, null, now);
   if (view !== "held" && view !== "waiting") {
     return message(HOLD_ENDED_TEXT, false);
+  }
+  // A page loaded while Pay now was open and pressed after its window closed.
+  if (!isPayNowOpen(booking, now)) {
+    return message(
+      booking.hold_expires_at
+        ? paymentWindowClosedText(formatHoldUntil(booking.hold_expires_at, booking.timezone))
+        : HOLD_ENDED_TEXT,
+      false,
+    );
   }
   return checkoutHold(deps, booking, false);
 }

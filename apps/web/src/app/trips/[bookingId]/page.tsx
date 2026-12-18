@@ -2,7 +2,9 @@ import { notFound } from "next/navigation";
 import {
   formatHoldUntil,
   formatStayDate,
+  isPayNowOpen,
   parseGuestBooking,
+  paymentWindowClosedText,
   tripView,
   type TripView,
 } from "@/lib/bookings";
@@ -24,6 +26,7 @@ const STATE_TEXT: Record<Exclude<TripView, "held">, string> = {
 
 // The guest's trip page of one booking (issue #162). Only the booking's guest sees it (404 for
 // anyone else). The ?checkout= return value only chooses what to show; nothing is written from it.
+// Pay now shows only while the hold's Checkout session has at least 45 seconds left (issue #197).
 export default async function TripPage({
   params,
   searchParams,
@@ -51,7 +54,8 @@ export default async function TripPage({
     notFound();
   }
 
-  const view = tripView(booking, checkoutParam, new Date());
+  const now = new Date();
+  const view = tripView(booking, checkoutParam, now);
   const totalText = formatPrice(booking.total_cents, booking.currency);
 
   return (
@@ -60,11 +64,15 @@ export default async function TripPage({
       <p>{`Check-in ${formatStayDate(booking.start_date)}, check-out ${formatStayDate(booking.end_date)}`}</p>
       <p>{booking.guests_count === 1 ? "1 guest" : `${booking.guests_count} guests`}</p>
       <p>{`Total ${totalText}`}</p>
-      {view === "held" && booking.hold_expires_at ? (
+      {view === "held" && booking.hold_expires_at && isPayNowOpen(booking, now) ? (
         <>
           <p>{`Your dates are held until ${formatHoldUntil(booking.hold_expires_at, booking.timezone)}`}</p>
           <PayNowForm action={payNow.bind(null, booking.booking_id)} totalText={totalText} />
         </>
+      ) : view === "held" && booking.hold_expires_at ? (
+        <p role="status">
+          {paymentWindowClosedText(formatHoldUntil(booking.hold_expires_at, booking.timezone))}
+        </p>
       ) : view === "held" ? null : (
         <p role="status">{STATE_TEXT[view]}</p>
       )}

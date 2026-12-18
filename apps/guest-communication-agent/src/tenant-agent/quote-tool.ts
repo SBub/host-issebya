@@ -46,6 +46,9 @@ export const QUOTE_NOT_AVAILABLE_TEXT =
 export const NOT_A_BOOKING_TEXT =
   "A quote is not a booking: tell the guest the host will confirm the dates.";
 
+export const BOOKING_HORIZON_TEXT =
+  "Online booking opens 90 days ahead, so there is no booking link for these dates. Tell the guest they can book online closer to the stay or ask the host.";
+
 function quoteErrorText(error: QuoteErrorCode): string {
   switch (error) {
     case "invalid_guests":
@@ -111,11 +114,14 @@ function mixedRatesLine(nightly: Night[], currency: string): string | null {
   return `Mixed rates: ${joinAnd(parts)}. Explain this briefly to the guest.`;
 }
 
-// link: the booking page of the stay (bookings on and the unit bookable), else null.
+// link: the booking page of the stay (bookings on, the unit bookable and the check-out within the
+// booking horizon), else null. beyondHorizon: the unit is bookable but the check-out is past the
+// horizon, so the quote says when online booking opens.
 export function formatQuote(
   input: QuoteInput,
   result: QuoteResult,
   link: string | null = null,
+  beyondHorizon = false,
 ): string {
   if (!result.ok) {
     return quoteErrorText(result.error);
@@ -126,7 +132,11 @@ export function formatQuote(
     ...nightlyLines(result.nightly, result.currency),
     ...(mixed === null ? [] : [mixed]),
     `Total: ${formatPrice(result.totalCents, result.currency)}`,
-    ...(link === null ? [NOT_A_BOOKING_TEXT] : [`Book: ${link}`, BOOKING_LINK_NOTE]),
+    ...(link !== null
+      ? [`Book: ${link}`, BOOKING_LINK_NOTE]
+      : beyondHorizon
+        ? [BOOKING_HORIZON_TEXT, NOT_A_BOOKING_TEXT]
+        : [NOT_A_BOOKING_TEXT]),
   ].join("\n");
 }
 
@@ -186,8 +196,16 @@ export async function runGetQuote({
     }
     const { unitId, bookable } = await deps.store.unitBookable();
     span.setAttribute("gca.bookable", bookable);
-    const link = bookable ? bookingLink(deps.bookingLinkBase, unitId, parsed.data) : null;
-    return formatQuote(parsed.data, result, link);
+    if (!bookable) {
+      return formatQuote(parsed.data, result);
+    }
+    const horizon = await deps.store.bookingHorizon();
+    span.setAttribute("gca.booking_horizon", horizon);
+    // ISO dates compare as strings; the same rule as the page's too_far_ahead_for_booking.
+    if (checkOut > horizon) {
+      return formatQuote(parsed.data, result, null, true);
+    }
+    return formatQuote(parsed.data, result, bookingLink(deps.bookingLinkBase, unitId, parsed.data));
   }
   return steppedSpan(
     step,

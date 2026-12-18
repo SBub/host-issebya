@@ -137,6 +137,25 @@ describe("/book/[unitId]", () => {
     },
   );
 
+  it("links the guest's own hold of these dates instead of saying they are taken", async () => {
+    const holdId = "00000000-0000-0000-000b-0000000000a1";
+    use(ok(page({ bookable: false, reason: "unavailable", own_hold_id: holdId })));
+    const html = await render();
+    expect(html).toContain("You already hold these dates.");
+    expect(html).toContain(`<a href="/trips/${holdId}">Go to your booking</a>`);
+    expect(html).not.toContain(BOOKING_REASON_TEXT.unavailable);
+    expect(html).not.toContain("Pay €");
+  });
+
+  it("says the guest already has dates on hold", async () => {
+    use(ok(page({ bookable: false, reason: "too_many_holds" })));
+    const html = await render();
+    expect(html).toContain(
+      "You already have dates on hold. Finish paying or wait until they are released.",
+    );
+    expect(html).not.toContain("Go to your booking");
+  });
+
   it("sends each refreshed feed through the ical sync event, without breaking on a failure", async () => {
     send.mockRejectedValueOnce(new Error("inngest down"));
     use(
