@@ -10,6 +10,8 @@
 - specs/issue-197-adw-bef39617-sdlc_planner-booking-db-switch-hold-cap.md
 - specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md
 - specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
+- specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md
+- specs/patch/patch-adw-111dcee8-refund-disputed-docs.md
 
 Issues #162 (M4.3) and #163 (M4.4). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
 `supabase/app_docs/booking-schema.md`.
@@ -234,11 +236,16 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
   `booking_event` history (oldest first), its `booking_conflict` rows with the feed's source
   (`booking_conflict_ical_feed_fkey`) and the guest name (`booking_guest_names`). Never a feed URL,
   a UID or a Stripe id.
-- Shows the unit and dates, guest, guests, total, status ("Cancelled. The refund is being
-  processed." while the payment is `refund_pending`; "Expired" for a hold past its
+- Shows the unit and dates, guest, guests, total, status (while a cancelled booking's payment is
+  `refund_pending`, issue #225, `refundProblemText`: a `payment_failed` `refund_failed` event with
+  `cause = disputed` shows "Cancelled. This booking's payment is disputed in Stripe. Handle it in
+  the Stripe dashboard."; one without `cause` "Cancelled. The refund failed. A manual refund is
+  needed."; otherwise "Cancelled. The refund is being processed."; "Expired" for a hold past its
   `hold_expires_at`, issue #200, as in the lists) and payout; "Open conflicts" (one line per
   open conflict: "<platform> shows <start> to <end>"); "Payment notices" (`paymentConflictText`,
-  one per payment conflict event); and the "History" of events with their UTC time (`eventText`).
+  one per payment conflict event); and the "History" of events with their UTC time (`eventText`;
+  since issue #225 the disputed event reads "The payment is disputed in Stripe. No refund was
+  made.").
 - Each open conflict offers **Cancel and refund <guest>** (only when `canCancel`: confirmed and
   `transfer_status` `none` or `skipped`) and **Keep this booking (I will cancel on <platform>)**.
   Without an open conflict the cancel button is shown alone when `canCancel`. A booking already
@@ -344,6 +351,9 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
 - Issue #200: `holdIsPast` is true at and after `hold_expires_at`, false before and without one
   (`bookings.unit.test.ts`); `bookingStatusText` shows a hold past its time as "Expired", like the
   trip page, and `parseHostBookings` keeps `hold_expires_at` (`booking-lists.unit.test.ts`).
+- Issue #225: `refundProblemText` and the disputed `eventText` (`booking-detail.unit.test.ts`); the
+  host booking page shows the disputed and the failed refund status lines
+  (`src/app/dashboard/bookings/[bookingId]/page.unit.test.ts`).
 
 ## Manual test steps (local, Stripe test mode)
 
