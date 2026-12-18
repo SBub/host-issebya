@@ -15,7 +15,7 @@ import { agentStripe } from "@/stripe/client";
 
 // Keeps tenant.stripe_account_id and its readiness current (issue #161). apps/web creates the
 // Express account and verifies the Connect webhook; this job reads the account from Stripe (after
-// onboarding and on "Refresh status") or applies a signed account.updated, and the database
+// onboarding, on "Refresh status" and on a signed account.updated), and the database
 // applies it in one transaction, idempotent and order safe (public.apply_stripe_account_state).
 // Service role because Connect is a cross-tenant system job (docs/design/multi-tenant.md D4).
 
@@ -124,13 +124,17 @@ export async function syncConnectAccount({
   return outcome;
 }
 
-// A verified account.updated from the Connect webhook.
+// LANDMINE: the event is a signal only. The account is read from Stripe and applied with the
+// fetch time as as_of, because event.created has whole-second resolution and must never order
+// states. Never apply the payload's flags.
 export async function applyConnectEvent({
   data,
+  retrieve,
   apply,
   log = defaultLog,
 }: {
   data: unknown;
+  retrieve: (accountId: string) => Promise<RetrievedAccount>;
   apply: Apply;
   log?: Log;
 }): Promise<ConnectOutcome> {
@@ -139,15 +143,20 @@ export async function applyConnectEvent({
     throw new NonRetriableError(`[connect] invalid ${CONNECT_ACCOUNT_UPDATED} data`);
   }
   const event = parsed.data;
+  const account = await retrieve(event.account_id);
+  if (event.tenant_hint !== null && account.metadataTenantId !== event.tenant_hint) {
+    log("[connect] account metadata mismatch", {
+      event_id: event.event_id,
+      account_id: event.account_id,
+    });
+    throw new NonRetriableError("[connect] account metadata mismatch");
+  }
   const outcome = await apply({
     event_id: event.event_id,
-    as_of: event.created,
+    as_of: account.retrievedAt,
     account_id: event.account_id,
     tenant_hint: event.tenant_hint,
-    transfers_active: event.transfers_active,
-    payouts_enabled: event.payouts_enabled,
-    details_submitted: event.details_submitted,
-    disabled_reason: event.disabled_reason,
+    ...account.readiness,
   });
   logOutcome(log, outcome, { event_id: event.event_id, account_id: event.account_id });
   return outcome;
@@ -215,6 +224,7 @@ export const stripeConnectEventFunction = inngest.createFunction(
   async ({ event, step }) =>
     applyConnectEvent({
       data: event.data,
+      retrieve: (accountId) => step.run("retrieve", () => retrieveAccount(accountId)),
       apply: (args) =>
         step.run("apply", () => applyStripeAccountStateRpc(createAdminClient(), args)),
     }),

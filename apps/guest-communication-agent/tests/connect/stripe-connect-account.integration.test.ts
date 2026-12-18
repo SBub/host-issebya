@@ -114,6 +114,16 @@ describe.skipIf(skipReason !== null)("stripe connect account against the local s
         details_submitted: true,
         disabled_reason: "requirements.past_due",
       },
+      retrieve: async (): Promise<RetrievedAccount> => ({
+        metadataTenantId: fixture.tenantId,
+        readiness: {
+          transfers_active: false,
+          payouts_enabled: payoutsEnabled,
+          details_submitted: true,
+          disabled_reason: "requirements.past_due",
+        },
+        retrievedAt: created,
+      }),
       apply,
       log: () => undefined,
     });

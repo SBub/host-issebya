@@ -97,8 +97,13 @@ Rules:
   `STRIPE_CONNECT_WEBHOOK_SECRET`. Only `account.updated` is handled; another type is 200 `ignored`,
   a bad signature 400, a missing secret or a failed send 500. It sends `connect/account.updated`
   with ids and readiness only (never the raw payload, bank or identity data). The agent's
-  `stripe-connect-event` job applies it with the Stripe event id and `as_of` = the event's
-  `created` time.
+  `stripe-connect-event` job treats it as a signal only: it reads the account from Stripe
+  (`accounts.retrieve`, step `retrieve`), keeps the metadata tenant check (a set `tenant_hint`
+  that differs from `metadata.tenant_id` is logged and non-retriable), and applies the fetched
+  state with the Stripe event id (dedupe unchanged) and `as_of` = the fetch time in milliseconds.
+  The payload's readiness flags and `created` (whole seconds) are never applied, so a newer event
+  in the same second as an API read, or two same-second events in the wrong order, still end on
+  Stripe's current state (issue #194).
 - Both jobs log `stale` and `unknown_account`, treat invalid data as non-retriable and throw on a
   database error so Inngest retries. The readiness mapping (only an active `transfers` capability
   counts) is the same in the webhook and the agent (`accountReadiness`).
@@ -116,7 +121,8 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
 | `connect/account.updated` | `/api/stripe/connect-webhook`     | `stripe-<evt_id>`                          |
 
 - `stripe-connect-account` (link and refresh): concurrency `limit: 1`, key `event.data.tenant_id`.
-- `stripe-connect-event` (`account.updated`): concurrency `limit: 1`, key `event.data.account_id`.
+- `stripe-connect-event` (`account.updated`): concurrency `limit: 1`, key `event.data.account_id`;
+  steps `retrieve` then `apply`, so a replay applies the same `as_of`.
 
 ## Idempotency keys
 
@@ -164,7 +170,8 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
   `src/lib/routes.unit.test.ts` and `src/lib/permissions.unit.test.ts` (fixtures in
   `src/testing/stripe-events.ts`).
 - Web DOM: `src/app/dashboard/payouts/payouts-status.dom.test.tsx`.
-- Agent: `tests/connect/stripe-connect-account.unit.test.ts`,
+- Agent: `tests/connect/stripe-connect-account.unit.test.ts` (including both same-second
+  scenarios: an event in the same second as an API read, two same-second events out of order),
   `tests/stripe/client.unit.test.ts` and `tests/connect/stripe-connect-account.integration.test.ts`
   (local stack).
 
