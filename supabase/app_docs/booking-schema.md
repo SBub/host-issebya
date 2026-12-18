@@ -207,7 +207,10 @@ RLS is enabled on both tables. Policies, all `for select to authenticated`:
   back. No agent, anon or public policy, and no insert, update or delete policy: only the service
   role and security definer functions write.
 - The service role keeps insert and select on both tables and update on `booking` (M4.3 and
-  later); `update`, `delete` and `truncate` on `booking_event` are revoked from it.
+  later); `update`, `delete` and `truncate` on `booking_event` are revoked from it, and so are
+  `delete` and `truncate` on `booking` (issue #194): a booking delete would cascade to its
+  append-only events. Only a tenant delete (offboarding, FK cascade) removes bookings and their
+  events.
 - A guest never reads `booking_event`.
 
 ## Busy rows

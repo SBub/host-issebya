@@ -6,6 +6,7 @@ import {
   applyConnectEvent,
   applyStripeAccountStateRpc,
   syncConnectAccount,
+  type AccountReadiness,
   type ApplyStripeAccountStateArgs,
   type RetrievedAccount,
 } from "@/connect/stripe-connect-account";
@@ -159,41 +160,158 @@ describe("syncConnectAccount", () => {
   });
 });
 
+// The database rule of public.apply_stripe_account_state: dedupe on event_id, stale when
+// as_of < synced_at, else store the readiness with synced_at = as_of.
+function memoryApply() {
+  const seen = new Set<string>();
+  const state: { syncedAt: string | null; readiness: AccountReadiness | null } = {
+    syncedAt: null,
+    readiness: null,
+  };
+  const apply = vi.fn(async (args: ApplyStripeAccountStateArgs) => {
+    if (args.event_id !== null) {
+      if (seen.has(args.event_id)) {
+        return "duplicate" as const;
+      }
+      seen.add(args.event_id);
+    }
+    if (state.syncedAt !== null && Date.parse(args.as_of) < Date.parse(state.syncedAt)) {
+      return "stale" as const;
+    }
+    state.syncedAt = args.as_of;
+    state.readiness = {
+      transfers_active: args.transfers_active,
+      payouts_enabled: args.payouts_enabled,
+      details_submitted: args.details_submitted,
+      disabled_reason: args.disabled_reason,
+    };
+    return "applied" as const;
+  });
+  return { apply, state };
+}
+
+const NOT_READY: AccountReadiness = {
+  transfers_active: false,
+  payouts_enabled: false,
+  details_submitted: false,
+  disabled_reason: "requirements.past_due",
+};
+
+function eventData(eventId: string, created: string, flags: AccountReadiness = NOT_READY) {
+  return { event_id: eventId, created, account_id: "acct_1", tenant_hint: TENANT, ...flags };
+}
+
 describe("applyConnectEvent", () => {
-  it("applies the event with its id, created time and hint", async () => {
+  it("applies the account as read from Stripe, not the payload", async () => {
     const f = fakes();
+    f.retrieve.mockResolvedValueOnce({
+      metadataTenantId: TENANT,
+      readiness: READINESS,
+      retrievedAt: "2026-12-18T08:00:01.234Z",
+    });
     const outcome = await applyConnectEvent({
-      data: {
-        event_id: "evt_1",
-        created: "2026-12-18T08:00:00.000Z",
-        account_id: "acct_1",
-        tenant_hint: null,
-        transfers_active: false,
-        payouts_enabled: true,
-        details_submitted: true,
-        disabled_reason: "requirements.pending_verification",
-      },
+      data: eventData("evt_1", "2026-12-18T08:00:00.000Z"),
+      retrieve: f.retrieve,
       apply: f.apply,
       log: f.log,
     });
     expect(outcome).toBe("applied");
+    expect(f.retrieve).toHaveBeenCalledWith("acct_1");
     expect(f.apply).toHaveBeenCalledWith({
       event_id: "evt_1",
-      as_of: "2026-12-18T08:00:00.000Z",
+      as_of: "2026-12-18T08:00:01.234Z",
       account_id: "acct_1",
-      tenant_hint: null,
-      transfers_active: false,
-      payouts_enabled: true,
-      details_submitted: true,
-      disabled_reason: "requirements.pending_verification",
+      tenant_hint: TENANT,
+      ...READINESS,
     });
   });
 
-  it("refuses invalid data as non-retriable", async () => {
+  it("applies a newer event created in the same second as an API read", async () => {
+    const db = memoryApply();
+    await syncConnectAccount({
+      data: { tenant_id: TENANT, account_id: "acct_1" },
+      kind: "link",
+      loadAccountId: async () => null,
+      retrieve: async () => ({
+        metadataTenantId: TENANT,
+        readiness: NOT_READY,
+        retrievedAt: "2026-12-18T10:00:00.500Z",
+      }),
+      apply: db.apply,
+    });
+    const outcome = await applyConnectEvent({
+      data: eventData("evt_1", "2026-12-18T10:00:00.000Z", READINESS),
+      retrieve: async () => ({
+        metadataTenantId: TENANT,
+        readiness: READINESS,
+        retrievedAt: "2026-12-18T10:00:00.900Z",
+      }),
+      apply: db.apply,
+    });
+    expect(outcome).toBe("applied");
+    expect(db.state.readiness).toEqual(READINESS);
+  });
+
+  it("ends on Stripe's current state when two same-second events arrive in the wrong order", async () => {
+    const db = memoryApply();
+    let tick = 0;
+    const retrieve = async (): Promise<RetrievedAccount> => {
+      tick += 1;
+      return {
+        metadataTenantId: TENANT,
+        readiness: READINESS,
+        retrievedAt: `2026-12-18T10:00:01.${String(tick * 100).padStart(3, "0")}Z`,
+      };
+    };
+    const created = "2026-12-18T10:00:00.000Z";
+    await applyConnectEvent({
+      data: eventData("evt_newer", created, READINESS),
+      retrieve,
+      apply: db.apply,
+    });
+    await applyConnectEvent({
+      data: eventData("evt_older", created, NOT_READY),
+      retrieve,
+      apply: db.apply,
+    });
+    expect(db.state.readiness).toEqual(READINESS);
+  });
+
+  it("returns duplicate for a redelivered event id", async () => {
+    const db = memoryApply();
+    const f = fakes();
+    const data = eventData("evt_1", "2026-12-18T10:00:00.000Z");
+    expect(await applyConnectEvent({ data, retrieve: f.retrieve, apply: db.apply })).toBe(
+      "applied",
+    );
+    expect(await applyConnectEvent({ data, retrieve: f.retrieve, apply: db.apply })).toBe(
+      "duplicate",
+    );
+  });
+
+  it("refuses an account whose metadata names another tenant", async () => {
+    const f = fakes(OTHER);
+    await expect(
+      applyConnectEvent({
+        data: eventData("evt_1", "2026-12-18T10:00:00.000Z"),
+        retrieve: f.retrieve,
+        apply: f.apply,
+        log: f.log,
+      }),
+    ).rejects.toBeInstanceOf(NonRetriableError);
+    expect(f.apply).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("[connect] account metadata mismatch", {
+      event_id: "evt_1",
+      account_id: "acct_1",
+    });
+  });
+
+  it("refuses invalid data as non-retriable without calling Stripe", async () => {
     const f = fakes();
     await expect(
-      applyConnectEvent({ data: { event_id: "nope" }, apply: f.apply }),
+      applyConnectEvent({ data: { event_id: "nope" }, retrieve: f.retrieve, apply: f.apply }),
     ).rejects.toBeInstanceOf(NonRetriableError);
+    expect(f.retrieve).not.toHaveBeenCalled();
   });
 });
 

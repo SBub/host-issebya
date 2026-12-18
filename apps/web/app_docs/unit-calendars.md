@@ -92,6 +92,10 @@ M4.1 (D7 export, issue #160). The other direction: other platforms read our book
 - Logging: every outcome writes one access line with the redacted path
   (`redactedExportPath`, `/ical/` plus the first 6 characters and `...`); never the token, never the
   Supabase error message.
+- Request and access logs: `next.config.ts` drops `/ical/` from the Next.js incoming request log
+  (`logging.incomingRequests.ignore`, checked by `tests/next-config.unit.test.ts`). Hosting or
+  proxy access logs must not be shipped or retained with full request paths for `/ical/` (strip or
+  redact the token), since the path is the secret.
 - Every response carries `Cache-Control: no-store`; a calendar is `text/calendar; charset=utf-8`.
 - Calendars section: under an "Export" heading, `calendars/export-link.tsx` (`ExportLink`) shows
   the link read-only with a Copy button ("Copied", or "Copy failed, select the link and copy it").

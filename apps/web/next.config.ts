@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
     root: path.join(__dirname, "..", ".."),
   },
   transpilePackages: ["unit-names"],
+  // The iCal export token is in the /ical/ path and must never reach a log.
+  logging: { incomingRequests: { ignore: [/^\/ical\//] } },
 };
 
 export default nextConfig;

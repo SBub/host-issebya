@@ -1,10 +1,11 @@
 -- public.booking and public.booking_event (issue #160, D2, D5): schema and checks, the UNIQUEs
 -- and foreign keys (names pinned for the web app and later slices), the no-overlap exclusion
 -- constraint (back-to-back allowed, expired and cancelled never block), the allowed status moves,
--- the frozen columns, the append-only event log, tenant and guest isolation, and no direct writes
--- for anon or authenticated.
+-- the frozen columns, the append-only event log, tenant and guest isolation, no direct writes
+-- for anon or authenticated, and no delete or truncate of a booking by the service role (issue
+-- #194).
 begin;
-select plan(76);
+select plan(81);
 select tests.seed_two_tenants();
 
 -- A full booking row as jsonb: tenant from the unit, one nightly row per night at 10000 cents, a
@@ -253,6 +254,24 @@ select is_empty(
     cross join (values ('UPDATE'), ('DELETE'), ('TRUNCATE')) p (priv)
     where pg_catalog.has_table_privilege(r.role, 'public.booking_event', p.priv)$$,
   'no role may update, delete or truncate booking_event'
+);
+select is_empty(
+  $$select r.role, p.priv
+    from (values ('service_role'), ('authenticated'), ('anon')) r (role)
+    cross join (values ('DELETE'), ('TRUNCATE')) p (priv)
+    where pg_catalog.has_table_privilege(r.role, 'public.booking', p.priv)$$,
+  'no role may delete or truncate booking'
+);
+set local role service_role;
+select throws_ok(
+  $$delete from public.booking where id = '00000000-0000-0000-000b-0000000000a1'$$,
+  '42501', null, 'the service role cannot delete a booking'
+);
+reset role;
+select is(
+  (select count(*)::integer from public.booking_event
+    where booking_id = '00000000-0000-0000-000b-0000000000a1'),
+  1, 'the events of the booking are still there'
 );
 
 -- Status moves -------------------------------------------------------------------------------
@@ -543,6 +562,21 @@ select is(
   + (select count(*)::integer from public.booking_event
     where tenant_id = '00000000-0000-0000-0000-00000000000a'),
   0, 'the bookings and events of tenant A are gone'
+);
+-- The service role (the fixtures' tenant cleanup) cannot delete a booking but still deletes a
+-- tenant: the FK cascade runs with the table owner's rights.
+set local role service_role;
+select lives_ok(
+  $$delete from public.tenant where id = '00000000-0000-0000-0000-00000000000b'$$,
+  'the service role deletes tenant B with bookings and events'
+);
+reset role;
+select is(
+  (select count(*)::integer from public.booking
+    where tenant_id = '00000000-0000-0000-0000-00000000000b')
+  + (select count(*)::integer from public.booking_event
+    where tenant_id = '00000000-0000-0000-0000-00000000000b'),
+  0, 'the bookings and events of tenant B are gone'
 );
 
 select * from finish();
