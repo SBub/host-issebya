@@ -10,6 +10,10 @@ describe("sendReplyTool", () => {
     );
     expect(sendReplyTool.description).not.toContain("passed to check_availability");
   });
+
+  it("offers cannot_check for a stay the calendar cannot check (issue #230)", () => {
+    expect(sendReplyTool.description).toContain("`cannot_check`");
+  });
 });
 
 describe("parseReplyOutput", () => {
@@ -72,11 +76,18 @@ describe("parseReplyOutput", () => {
     );
   });
 
-  it("keeps the first 10 of 11 claims (issue #228)", () => {
-    const claims = distinctClaims(11);
-    expect(parseReplyOutput({ reply: "Taken.", availability_claims: claims })?.claims).toEqual(
-      claims.slice(0, 10),
-    );
+  it("rejects 11 claims (issue #230)", () => {
+    expect(
+      parseReplyOutput({ reply: "Taken.", availability_claims: distinctClaims(11) }),
+    ).toBeNull();
+  });
+
+  it("accepts a cannot_check claim (issue #230)", () => {
+    const cannot = { ...claim, claim: "cannot_check" };
+    expect(parseReplyOutput({ reply: "Too far ahead.", availability_claims: [cannot] })).toEqual({
+      reply: "Too far ahead.",
+      claims: [cannot],
+    });
   });
 
   it("rejects a value that is not an object", () => {

@@ -102,7 +102,7 @@ describe("buildSystemPrompt", () => {
       "Always answer by calling send_reply with the reply text and availability_claims; never answer in plain text.",
     );
     expect(prompt).toContain(
-      "Every statement in the reply about whether dates are free or taken must appear in availability_claims with its exact checkIn and checkOut (available or not_available)",
+      "Every statement in the reply about whether dates are free or taken must appear in availability_claims with its exact checkIn and checkOut (available, not_available, or cannot_check for dates check_availability says are in the past or too far ahead)",
     );
     expect(prompt).toContain(
       "the guest's own booking, a person or service being available and free policies are not availability claims.",

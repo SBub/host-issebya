@@ -19,7 +19,11 @@ import {
   isDefiniteAvailability,
   runCheckAvailability,
 } from "@/tenant-agent/availability-tool";
-import { decideAvailabilityGuard, type GuardDecision } from "@/tenant-agent/availability-guard";
+import {
+  claimsReminder,
+  decideAvailabilityGuard,
+  type GuardDecision,
+} from "@/tenant-agent/availability-guard";
 import {
   GUEST_MESSAGE_SENT_EVENT,
   type GuestMessageSentData,
@@ -423,15 +427,32 @@ export async function runGuestReply({
     return { decision, today, ownStays };
   }
   // Runs stored before the step result held { decision, today } hold { action } at the top level;
-  // runs stored before ownStays read none (fail closed: the stay is checked).
-  type StoredGuardStep = Omit<GuardStepResult, "ownStays"> & { ownStays?: StayDates[] };
-  function readGuardStep(stored: StoredGuardStep | GuardDecision): GuardStepResult {
-    if ("decision" in stored) {
-      return { ...stored, ownStays: stored.ownStays ?? [] };
-    }
-    return { decision: stored, today: todayIn(context.facts.timezone, deps.now()), ownStays: [] };
+  // runs stored before ownStays read none (fail closed: the stay is checked); a check decision
+  // stored before unclaimed existed reads none.
+  type StoredDecision =
+    | Exclude<GuardDecision, { action: "check" }>
+    | { action: "check"; stays: StayDates[]; unclaimed?: StayDates[] };
+  type StoredGuardStep = { decision: StoredDecision; today: string; ownStays?: StayDates[] };
+  function readDecision(decision: StoredDecision): GuardDecision {
+    return decision.action === "check"
+      ? { action: "check", stays: decision.stays, unclaimed: decision.unclaimed ?? [] }
+      : decision;
   }
-  const stored: StoredGuardStep | GuardDecision = await steppedSpan(
+  function readGuardStep(stored: StoredGuardStep | StoredDecision): GuardStepResult {
+    if ("decision" in stored) {
+      return {
+        decision: readDecision(stored.decision),
+        today: stored.today,
+        ownStays: stored.ownStays ?? [],
+      };
+    }
+    return {
+      decision: readDecision(stored),
+      today: todayIn(context.facts.timezone, deps.now()),
+      ownStays: [],
+    };
+  }
+  const stored: StoredGuardStep | StoredDecision = await steppedSpan(
     step,
     "availability-guard",
     traceAnchor,
@@ -466,11 +487,16 @@ export async function runGuestReply({
         output: { type: "text", value },
       });
     }
-    const guardCall: ModelMessage = { role: "assistant", content: callParts };
-    const guardResult: ModelMessage = { role: "tool", content: resultParts };
-    messages.push(guardCall, guardResult);
-    turnMessages.push(guardCall, guardResult);
+    if (callParts.length > 0) {
+      const guardCall: ModelMessage = { role: "assistant", content: callParts };
+      const guardResult: ModelMessage = { role: "tool", content: resultParts };
+      messages.push(guardCall, guardResult);
+      turnMessages.push(guardCall, guardResult);
+    }
     if (values.every(isDefiniteAvailability)) {
+      const required = [...guard.decision.stays, ...guard.decision.unclaimed];
+      // An instruction for this call only, never part of the saved conversation.
+      messages.push({ role: "system", content: claimsReminder(required) });
       const regenerated = await modelCall("model-call-guard", "reply", true);
       rounds.push(regenerated);
       last = regenerated;
@@ -486,7 +512,7 @@ export async function runGuestReply({
         today: guard.today,
         replyText: regenerated.text,
         ownStays: guard.ownStays,
-        guardChecked: guard.decision.stays,
+        guardChecked: required,
       });
       if (recheck.action !== "send") {
         holdForHost = true;
