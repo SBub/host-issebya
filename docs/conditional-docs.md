@@ -276,6 +276,12 @@ procedures, not code documentation) and anything gitignored.
     - When the agent refuses a guest asking about another unit's code without searching first, or the other-unit prompt rule changes
     - When changing `match_kb_private_shared` or the private shared entry rule
 
+- `apps/guest-communication-agent/app_docs/booking-hold-expiry-refund.md`
+  - Conditions:
+    - When changing the `booking-hold-sweeper` cron, `booking-refund` or how `stripe-booking-event` handles `checkout.session.expired`
+    - When a guest paid after the hold expired (reconfirm or refund) or got a `guest_booking_refunded` email
+    - When touching `confirm_booking_from_sweeper`, `claim_expired_holds` or `payment_after_expiry` rows
+
 ---
 
 ## packages/dev-stack
