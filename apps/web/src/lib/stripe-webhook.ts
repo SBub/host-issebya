@@ -5,6 +5,13 @@ import {
   type BillingStripeEventData,
   type SendBillingEvent,
 } from "@/lib/billing-events";
+import {
+  BOOKING_STRIPE_EVENT,
+  bookingStripeEventId,
+  sendBookingEvent,
+  type BookingStripeEventData,
+  type SendBookingEvent,
+} from "@/lib/booking-events";
 import { isUuid } from "@/lib/uuid";
 
 function idOf(value: string | { id: string } | null | undefined): string | null {
@@ -78,20 +85,68 @@ export function normalizeStripeEvent(event: Stripe.Event): BillingStripeEventDat
   }
 }
 
+// A booking's Checkout (mode payment) completion as the record the booking job applies; an
+// unpaid one is ignored with a log line; anything else, or a session without our booking id, is
+// null.
+export function normalizeBookingPaymentEvent(
+  event: Stripe.Event,
+): { data: BookingStripeEventData } | { ignore: "unpaid" } | null {
+  if (event.type !== "checkout.session.completed") {
+    return null;
+  }
+  const session = event.data.object;
+  if (session.mode !== "payment") {
+    return null;
+  }
+  const bookingId = uuidOrNull(session.metadata?.booking_id);
+  if (!bookingId) {
+    return null;
+  }
+  if (session.payment_status !== "paid") {
+    return { ignore: "unpaid" };
+  }
+  const paymentIntentId = idOf(session.payment_intent);
+  const amountTotal = session.amount_total;
+  if (
+    !paymentIntentId ||
+    typeof amountTotal !== "number" ||
+    !Number.isInteger(amountTotal) ||
+    !session.currency
+  ) {
+    return null;
+  }
+  return {
+    data: {
+      event_id: event.id,
+      type: event.type,
+      created: new Date(event.created * 1000).toISOString(),
+      checkout_session_id: session.id,
+      booking_id: bookingId,
+      payment_intent_id: paymentIntentId,
+      amount_total: amountTotal,
+      // Stripe sends lowercase; payment.currency is uppercase.
+      currency: session.currency.toUpperCase(),
+    },
+  };
+}
+
 export type WebhookResult = { status: number; body: { received: boolean; message?: string } };
 
-// Verifies the signature over the raw body, then hands the event to the billing job. Stripe
-// retries anything but a 2xx, so a missing secret or a failed send answers 500.
+// Verifies the signature over the raw body, then hands the event to the billing job or, for a
+// booking's paid Checkout, to the booking job. Stripe retries anything but a 2xx, so a missing
+// secret or a failed send answers 500.
 export async function handleStripeWebhook({
   body,
   signature,
   secret,
   send,
+  sendBooking = sendBookingEvent,
 }: {
   body: string;
   signature: string | null;
   secret: string | undefined;
   send: SendBillingEvent;
+  sendBooking?: SendBookingEvent;
 }): Promise<WebhookResult> {
   if (!secret) {
     console.error("[stripe-webhook] STRIPE_WEBHOOK_SECRET is not set");
@@ -109,12 +164,44 @@ export async function handleStripeWebhook({
 
   const data = normalizeStripeEvent(event);
   if (!data) {
-    return { status: 200, body: { received: true, message: "ignored" } };
+    return handleBookingEvent(event, sendBooking);
   }
   try {
     await send({ id: stripeEventId(event.id), name: BILLING_STRIPE_EVENT, data });
   } catch (err) {
     console.error("[stripe-webhook] could not hand the event to the billing job", {
+      event_id: event.id,
+      error: err instanceof Error ? err.name : "unknown",
+    });
+    return { status: 500, body: { received: false, message: "retry" } };
+  }
+  return { status: 200, body: { received: true } };
+}
+
+async function handleBookingEvent(
+  event: Stripe.Event,
+  sendBooking: SendBookingEvent,
+): Promise<WebhookResult> {
+  const booking = normalizeBookingPaymentEvent(event);
+  if (!booking) {
+    return { status: 200, body: { received: true, message: "ignored" } };
+  }
+  if ("ignore" in booking) {
+    console.warn("[stripe-webhook] booking checkout completed but not paid", {
+      event_id: event.id,
+      checkout_session_id:
+        event.type === "checkout.session.completed" ? event.data.object.id : null,
+    });
+    return { status: 200, body: { received: true, message: "ignored" } };
+  }
+  try {
+    await sendBooking({
+      id: bookingStripeEventId(event.id),
+      name: BOOKING_STRIPE_EVENT,
+      data: booking.data,
+    });
+  } catch (err) {
+    console.error("[stripe-webhook] could not hand the event to the booking job", {
       event_id: event.id,
       error: err instanceof Error ? err.name : "unknown",
     });

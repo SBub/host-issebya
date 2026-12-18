@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 import type { BillingStripeEvent } from "@/lib/billing-events";
-import { handleStripeWebhook, normalizeStripeEvent } from "@/lib/stripe-webhook";
+import type { BookingStripeEvent } from "@/lib/booking-events";
 import {
+  handleStripeWebhook,
+  normalizeBookingPaymentEvent,
+  normalizeStripeEvent,
+} from "@/lib/stripe-webhook";
+import {
+  TEST_BOOKING,
   TEST_TENANT,
   TEST_WEBHOOK_SECRET,
   checkoutCompleted,
+  paymentCompleted,
   sign,
   subscriptionEvent,
 } from "@/testing/stripe-events";
@@ -157,5 +164,137 @@ describe("normalizeStripeEvent", () => {
 
   it("ignores a checkout that is not a subscription", () => {
     expect(normalizeStripeEvent(parse(checkoutCompleted({ mode: "payment" })))).toBeNull();
+  });
+});
+
+function fakeSendBooking() {
+  return vi.fn(async (event: BookingStripeEvent) => {
+    void event;
+    return undefined;
+  });
+}
+
+async function postBooking(body: string, sendBooking = fakeSendBooking()) {
+  const send = fakeSend();
+  const result = await handleStripeWebhook({
+    body,
+    signature: sign(body),
+    secret: TEST_WEBHOOK_SECRET,
+    send,
+    sendBooking,
+  });
+  return { result, send, sendBooking };
+}
+
+describe("handleStripeWebhook booking hand-off", () => {
+  it("sends a paid booking checkout once to the booking job", async () => {
+    const { result, send, sendBooking } = await postBooking(paymentCompleted());
+    expect(result).toEqual({ status: 200, body: { received: true } });
+    expect(send).not.toHaveBeenCalled();
+    expect(sendBooking).toHaveBeenCalledTimes(1);
+    expect(sendBooking).toHaveBeenCalledWith({
+      id: "stripe-booking-evt_payment_1",
+      name: "booking/stripe-event.received",
+      data: {
+        event_id: "evt_payment_1",
+        type: "checkout.session.completed",
+        created: new Date(1_796_000_300 * 1000).toISOString(),
+        checkout_session_id: "cs_test_booking_1",
+        booking_id: TEST_BOOKING,
+        payment_intent_id: "pi_test_1",
+        amount_total: 40002,
+        currency: "EUR",
+      },
+    });
+  });
+
+  it("reads an expanded payment intent's id", async () => {
+    const { sendBooking } = await postBooking(
+      paymentCompleted({ payment_intent: { id: "pi_expanded_1", object: "payment_intent" } }),
+    );
+    expect(sendBooking.mock.calls[0]?.[0].data.payment_intent_id).toBe("pi_expanded_1");
+  });
+
+  it("never sends a subscription checkout to the booking job", async () => {
+    const { send, sendBooking } = await postBooking(checkoutCompleted());
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sendBooking).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a missing booking_id", { booking_id: null }],
+    ["a booking_id that is not a uuid", { booking_id: "not-a-uuid" }],
+    ["a missing payment intent", { payment_intent: null }],
+    ["a missing amount", { amount_total: null }],
+    ["a missing currency", { currency: null }],
+  ])("ignores a paid session with %s", async (_label, overrides) => {
+    const { result, send, sendBooking } = await postBooking(paymentCompleted(overrides));
+    expect(result).toEqual({ status: 200, body: { received: true, message: "ignored" } });
+    expect(send).not.toHaveBeenCalled();
+    expect(sendBooking).not.toHaveBeenCalled();
+  });
+
+  it("ignores and logs an unpaid booking checkout, without the URL or payload", async () => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { result, sendBooking } = await postBooking(
+      paymentCompleted({ payment_status: "unpaid" }),
+    );
+    expect(result).toEqual({ status: 200, body: { received: true, message: "ignored" } });
+    expect(sendBooking).not.toHaveBeenCalled();
+    expect(warnings).toHaveBeenCalledWith(
+      "[stripe-webhook] booking checkout completed but not paid",
+      { event_id: "evt_payment_1", checkout_session_id: "cs_test_booking_1" },
+    );
+    expect(JSON.stringify(warnings.mock.calls)).not.toContain("checkout.stripe.com");
+    warnings.mockRestore();
+  });
+
+  it("ignores an expired booking checkout", async () => {
+    const { result, sendBooking } = await postBooking(
+      paymentCompleted({ type: "checkout.session.expired", payment_status: "unpaid" }),
+    );
+    expect(result).toEqual({ status: 200, body: { received: true, message: "ignored" } });
+    expect(sendBooking).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 when the booking send fails, so Stripe retries", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const sendBooking = vi.fn(async () => {
+      throw new Error("inngest down");
+    });
+    const { result } = await postBooking(paymentCompleted(), sendBooking);
+    expect(result).toEqual({ status: 500, body: { received: false, message: "retry" } });
+    expect(errors).toHaveBeenCalledWith(
+      "[stripe-webhook] could not hand the event to the booking job",
+      { event_id: "evt_payment_1", error: "Error" },
+    );
+    errors.mockRestore();
+  });
+
+  it("gives a redelivered booking event the same Inngest id", async () => {
+    const sendBooking = fakeSendBooking();
+    await postBooking(paymentCompleted(), sendBooking);
+    await postBooking(paymentCompleted(), sendBooking);
+    expect(sendBooking.mock.calls.map(([event]) => event.id)).toEqual([
+      "stripe-booking-evt_payment_1",
+      "stripe-booking-evt_payment_1",
+    ]);
+  });
+});
+
+describe("normalizeBookingPaymentEvent", () => {
+  const parse = (body: string) => JSON.parse(body) as Stripe.Event;
+
+  it("uppercases the currency", () => {
+    const result = normalizeBookingPaymentEvent(parse(paymentCompleted({ currency: "usd" })));
+    expect(result && "data" in result ? result.data.currency : null).toBe("USD");
+  });
+
+  it("returns null for a subscription checkout", () => {
+    expect(normalizeBookingPaymentEvent(parse(checkoutCompleted()))).toBeNull();
+  });
+
+  it("leaves the subscription normalizer returning null for a booking checkout", () => {
+    expect(normalizeStripeEvent(parse(paymentCompleted()))).toBeNull();
   });
 });

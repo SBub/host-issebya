@@ -1,3 +1,5 @@
+import { formatPrice } from "@/tenant-agent/prompt";
+
 export interface HostQuestionContext {
   recipients: string[];
   tenantName: string;
@@ -37,6 +39,27 @@ export interface HostIcalFeedFailingContext {
   consecutiveFailures: number;
   // Since when the feed applies with unreadable events; null when every event was read.
   degradedSince: string | null;
+}
+
+export interface BookingEmailContext {
+  bookingStatus: string;
+  guestEmail: string | null;
+  guestName: string | null;
+  hostRecipients: string[];
+  tenantName: string;
+  unitName: string;
+  propertyAddress: string | null;
+  // ISO calendar dates of the property, [startDate, endDate).
+  startDate: string;
+  endDate: string;
+  // Postgres time ("15:00:00") or null.
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  guestsCount: number;
+  // Integer cents.
+  totalCents: number;
+  currency: string;
+  bookingPath: string;
 }
 
 export interface Email {
@@ -156,5 +179,69 @@ export function hostIcalFeedFailingEmail(
       : `A calendar for ${ctx.unitName} has not synced for 24 hours`,
     text: `${intro}\n\n${error}\n\n${next}\n\nOpen the unit: ${link}\n`,
     html: htmlPage([intro, error, next], link, "Open the unit"),
+  };
+}
+
+// "Tue, 5 Jan 2027": a calendar date of the property, formatted without shifting it.
+const STAY_DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function stayDate(isoDate: string): string {
+  return STAY_DATE_FORMAT.format(new Date(`${isoDate}T00:00:00Z`));
+}
+
+function stayDay(isoDate: string, time: string | null): string {
+  return time ? `${stayDate(isoDate)}, from ${time.slice(0, 5)}` : stayDate(isoDate);
+}
+
+function guestsText(count: number): string {
+  return count === 1 ? "1 guest" : `${count} guests`;
+}
+
+// Ids, amounts and dates only: never a Stripe id.
+export function guestBookingConfirmedEmail(
+  ctx: BookingEmailContext & { guestEmail: string },
+  webAppUrl: string,
+): Email {
+  const link = `${baseUrl(webAppUrl)}${ctx.bookingPath}`;
+  const intro = `Your stay at ${ctx.unitName} with ${ctx.tenantName} is confirmed and paid.`;
+  const checkIn = `Check-in: ${stayDay(ctx.startDate, ctx.checkInTime)}`;
+  const checkOut = ctx.checkOutTime
+    ? `Check-out: ${stayDate(ctx.endDate)}, by ${ctx.checkOutTime.slice(0, 5)}`
+    : `Check-out: ${stayDate(ctx.endDate)}`;
+  const guests = `Guests: ${guestsText(ctx.guestsCount)}`;
+  const total = `Total paid: ${formatPrice(ctx.totalCents, ctx.currency)}`;
+  const lines = [intro, checkIn, checkOut, guests, total];
+  if (ctx.propertyAddress) {
+    lines.push(`Address: ${ctx.propertyAddress}`);
+  }
+  return {
+    to: [ctx.guestEmail],
+    subject: `Your stay at ${ctx.unitName} is confirmed`,
+    text: `${lines.join("\n")}\n\nSee your trip: ${link}\n`,
+    html: htmlPage(lines, link, "See your trip"),
+  };
+}
+
+export function hostNewBookingEmail(ctx: BookingEmailContext, webAppUrl: string): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/bookings`;
+  const start = stayDate(ctx.startDate);
+  const end = stayDate(ctx.endDate);
+  const who = ctx.guestName ? `${ctx.guestName} booked` : "A guest booked";
+  const intro = `${who} ${ctx.unitName} and paid.`;
+  const dates = `Dates: ${start} to ${end}`;
+  const guests = `Guests: ${guestsText(ctx.guestsCount)}`;
+  const total = `Total: ${formatPrice(ctx.totalCents, ctx.currency)}`;
+  const lines = [intro, dates, guests, total];
+  return {
+    to: ctx.hostRecipients,
+    subject: `New booking: ${ctx.unitName}, ${start} to ${end}`,
+    text: `${lines.join("\n")}\n\nSee your bookings: ${link}\n`,
+    html: htmlPage(lines, link, "Open your bookings"),
   };
 }

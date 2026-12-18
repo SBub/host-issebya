@@ -27,6 +27,45 @@ export function checkoutCompleted(
   });
 }
 
+export const TEST_BOOKING = "00000000-0000-0000-000b-0000000000b1";
+
+// A booking's Checkout session (mode payment). null removes a field.
+export function paymentCompleted(
+  overrides: {
+    id?: string;
+    type?: string;
+    payment_status?: string;
+    booking_id?: string | null;
+    payment_intent?: string | { id: string; object: string } | null;
+    amount_total?: number | null;
+    currency?: string | null;
+  } = {},
+): string {
+  const pick = <T>(value: T | undefined, fallback: T): T =>
+    value === undefined ? fallback : value;
+  const bookingId = pick(overrides.booking_id, TEST_BOOKING);
+  return JSON.stringify({
+    id: overrides.id ?? "evt_payment_1",
+    object: "event",
+    type: overrides.type ?? "checkout.session.completed",
+    created: 1_796_000_300,
+    data: {
+      object: {
+        id: "cs_test_booking_1",
+        object: "checkout.session",
+        mode: "payment",
+        payment_status: overrides.payment_status ?? "paid",
+        payment_intent: pick(overrides.payment_intent, "pi_test_1"),
+        amount_total: pick(overrides.amount_total, 40002),
+        currency: pick(overrides.currency, "eur"),
+        client_reference_id: bookingId,
+        url: "https://checkout.stripe.com/c/pay/cs_test_booking_1#secret",
+        metadata: bookingId === null ? {} : { booking_id: bookingId },
+      },
+    },
+  });
+}
+
 export function subscriptionEvent(
   type: string,
   status: string,

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { bookingsEnabled } from "@/lib/env";
 import { hasGuestProfile, isMember } from "@/lib/profiles";
 import { accountMenuItems } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
@@ -19,7 +20,11 @@ export async function AccountMenu() {
     isMember(supabase, user.id),
     hasGuestProfile(supabase, user.id),
   ]);
-  const items = accountMenuItems({ isMember: member, hasGuest: guest });
+  const items = accountMenuItems({
+    isMember: member,
+    hasGuest: guest,
+    bookingsEnabled: bookingsEnabled(),
+  });
 
   return (
     <nav aria-label="Account">

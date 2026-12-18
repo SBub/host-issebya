@@ -116,6 +116,16 @@ describe("/trips/[bookingId]", () => {
     expect(html).not.toContain("Pay now");
   });
 
+  it("shows a paid booking as Confirmed with its stay and no Pay now", async () => {
+    use([booking({ status: "confirmed", hold_expires_at: null, payment_status: "paid" })]);
+    const html = await render("success");
+    expect(html).toContain("Confirmed");
+    expect(html).toContain("Check-in Tue, 5 Jan 2027, check-out Fri, 8 Jan 2027");
+    expect(html).toContain("2 guests");
+    expect(html).toContain("Total €400.02");
+    expect(html).not.toContain("Pay now");
+  });
+
   it("never renders a Stripe id", async () => {
     use([booking({ payment_status: "open" })]);
     const html = await render("success");

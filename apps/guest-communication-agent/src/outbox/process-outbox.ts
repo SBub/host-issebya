@@ -1,12 +1,15 @@
 import { failureOutcome } from "@/outbox/backoff";
 import {
+  type BookingEmailContext,
   type Email,
   type GuestAnswerContext,
   type HostIcalFeedFailingContext,
   type HostQuestionContext,
   type HostQuotaContext,
+  guestBookingConfirmedEmail,
   guestHostAnswerEmail,
   hostIcalFeedFailingEmail,
+  hostNewBookingEmail,
   hostNewQuestionEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
@@ -20,6 +23,7 @@ export interface OutboxDeps {
   guestContext: (messageId: string) => Promise<GuestAnswerContext | null>;
   quotaContext: (tenantId: string, periodStart: string) => Promise<HostQuotaContext | null>;
   icalFailingContext: (feedId: string) => Promise<HostIcalFeedFailingContext | null>;
+  bookingContext: (bookingId: string) => Promise<BookingEmailContext | null>;
   provider: EmailProvider;
   webAppUrl: string;
   markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
@@ -107,6 +111,50 @@ async function planHostIcalFeedFailing(row: OutboxRow, deps: OutboxDeps): Promis
   return { email: hostIcalFeedFailingEmail(ctx, deps.webAppUrl) };
 }
 
+// The confirmed booking's context, or why no email goes out.
+async function confirmedBooking(
+  row: OutboxRow,
+  deps: OutboxDeps,
+): Promise<{ ctx: BookingEmailContext } | NoSend> {
+  const bookingId = payloadId(row, "booking_id");
+  if (!bookingId) {
+    return { fail: "payload has no booking_id" };
+  }
+  const ctx = await deps.bookingContext(bookingId);
+  if (!ctx) {
+    return { skip: "booking_gone" };
+  }
+  if (ctx.bookingStatus !== "confirmed") {
+    return { skip: "booking_not_confirmed" };
+  }
+  return { ctx };
+}
+
+async function planGuestBookingConfirmed(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const booking = await confirmedBooking(row, deps);
+  if (!("ctx" in booking)) {
+    return booking;
+  }
+  const { ctx } = booking;
+  if (!ctx.guestEmail) {
+    return { skip: "no_recipients" };
+  }
+  return {
+    email: guestBookingConfirmedEmail({ ...ctx, guestEmail: ctx.guestEmail }, deps.webAppUrl),
+  };
+}
+
+async function planHostNewBooking(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const booking = await confirmedBooking(row, deps);
+  if (!("ctx" in booking)) {
+    return booking;
+  }
+  if (booking.ctx.hostRecipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostNewBookingEmail(booking.ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -117,6 +165,10 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planHostQuotaWarning(row, deps);
     case "host_ical_feed_failing":
       return planHostIcalFeedFailing(row, deps);
+    case "guest_booking_confirmed":
+      return planGuestBookingConfirmed(row, deps);
+    case "host_new_booking":
+      return planHostNewBooking(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }
