@@ -116,6 +116,9 @@ export function createGenerateReply(
       model: openrouterToolChoice.chat(model),
       system,
       messages,
+      // LANDMINE: the only system message in messages is guest-reply.ts's claimsReminder, built from
+      // the guard's stay dates only, never from guest text. Unset, the SDK warns on every guard call.
+      allowSystemInMessages: true,
       tools: {
         [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,
         [ESCALATE_TO_HOST]: escalateToHostTool,

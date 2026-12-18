@@ -1,4 +1,4 @@
-import { generateText } from "ai";
+import { generateText, type ModelMessage } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaidCallError } from "@/tenant-agent/llm-calls";
 import { createGenerateReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
@@ -75,6 +75,21 @@ describe("generateReply", () => {
         maxOutputTokens: 2000,
         toolChoice: { type: "tool", toolName: "send_reply" },
       }),
+    );
+  });
+
+  it("allows the server-built system message in messages (issue #232)", async () => {
+    generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
+    const messages: ModelMessage[] = [
+      { role: "user", content: "Is 1 to 3 May free?" },
+      {
+        role: "system",
+        content: "In availability_claims, list these stays: 2027-05-01 to 2027-05-03.",
+      },
+    ];
+    await generateReply("system", messages, { toolChoice: "reply" });
+    expect(generateTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ allowSystemInMessages: true, messages }),
     );
   });
 
