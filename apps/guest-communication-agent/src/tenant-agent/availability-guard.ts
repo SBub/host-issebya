@@ -8,9 +8,10 @@ import { findDates, normalizeText, parseStays } from "@/tenant-agent/stay-text";
 // policy) are removed. Its stays come from the reply, get_quote and, only when the reply names no
 // date of its own, the newest of the last 10 guest messages that names one; each must have a
 // definite check_availability result in this run. With nothing checked, a stay claim is held only
-// when the conversation is about a stay. A stay claim naming a date outside every checked window is
-// held, and a positive one ("is available") is held unless the calendar answered "Available:" for
-// what it names.
+// when the conversation is about a stay: a calendar tool ran, or one of the last 10 guest messages
+// names a date, a stay word or an availability word. A stay claim naming a date outside every
+// checked window is held, and a positive one ("is available") is held unless the calendar answered
+// "Available:" for what it names.
 
 export type GuardDecision =
   { action: "send" } | { action: "check"; stays: StayDates[] } | { action: "escalate" };
@@ -80,11 +81,9 @@ function namesDates(text: string, today: string): boolean {
   return dates.length > 0 || days.length > 0;
 }
 
-// Every guest message counts, not only the last GUEST_HISTORY: a stay named earlier still makes a
-// later claim a stay claim.
 function aboutStay(input: GuardInput): boolean {
   if (input.calendarCalled) return true;
-  return input.guestTexts.some((text) => {
+  return input.guestTexts.slice(0, GUEST_HISTORY).some((text) => {
     const normalized = normalizeText(text);
     return (
       namesDates(text, input.today) ||

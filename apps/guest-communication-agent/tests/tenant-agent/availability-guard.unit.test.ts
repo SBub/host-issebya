@@ -227,12 +227,15 @@ describe("decideAvailabilityGuard", () => {
           guestTexts: ["Great, can we book it then?", "Is the flat quiet?"],
         }),
       ).toEqual({ action: "escalate" });
+    });
+
+    it("neither re-checks nor holds on a stay older than the last 10 guest messages", () => {
       const fillers = Array.from({ length: 10 }, (_, index) => `Message ${String(index)}`);
       expect(
         decide("Yes, it is available, please book on the website.", {
           guestTexts: [...fillers, "Is it free 18 to 21 February 2027?"],
         }),
-      ).toEqual({ action: "escalate" });
+      ).toEqual({ action: "send" });
     });
 
     it("checks only the newest guest message that names a stay", () => {
@@ -329,6 +332,34 @@ describe("decideAvailabilityGuard", () => {
           { guestTexts: stayConversation },
         ),
       ).toEqual({ action: "send" });
+    });
+  });
+
+  describe("reads only the last 10 guest messages for the stay gate (issue #188)", () => {
+    const umbrellas = "Two beach umbrellas are available in the hall cupboard.";
+    const recent = [
+      "Do you have beach umbrellas?",
+      "Thanks!",
+      "Is there a supermarket nearby?",
+      "Where is the nearest beach?",
+      "Can we bring a dog?",
+      "Is there a hairdryer?",
+      "How far is the airport?",
+      "Any restaurant tips?",
+      "Is the area quiet?",
+      "Hello",
+    ];
+
+    it("sends an amenity reply when the only stay message is older than the last 10", () => {
+      const guestTexts = [...recent, "Can we book 18 to 21 February 2027?"];
+      expect(guestTexts.length).toBe(11);
+      expect(decide(umbrellas, { guestTexts })).toEqual({ action: "send" });
+    });
+
+    it("holds the same reply when the stay message is the 10th newest", () => {
+      const guestTexts = [...recent.slice(0, 9), "Can we book next weekend?", recent[9] as string];
+      expect(guestTexts.length).toBe(11);
+      expect(decide(umbrellas, { guestTexts })).toEqual({ action: "escalate" });
     });
   });
 
