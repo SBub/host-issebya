@@ -79,6 +79,7 @@ describe("parseHostBookings", () => {
         transferred_at: null,
         transfer_last_error: null,
         payment_status: null,
+        has_conflict: false,
       },
     ]);
     expect(parseHostBookings(null)).toEqual([]);
@@ -130,6 +131,7 @@ function payoutRow(patch: Partial<HostBookingRow> = {}): HostBookingRow {
     transferred_at: null,
     transfer_last_error: null,
     payment_status: "paid",
+    has_conflict: false,
     ...patch,
   };
 }
@@ -203,13 +205,51 @@ describe("loadHostBookings", () => {
       if (call.table === "rpc:booking_guest_names") {
         return ok([{ booking_id: A, guest_name: "Ana" }]);
       }
+      if (call.table === "booking_event") return ok([]);
       throw new Error(`unexpected ${call.table}`);
     });
     const result = await loadHostBookings(fake.client);
-    expect(result).toEqual({ rows: [expect.objectContaining({ id: A, guest_name: "Ana" })] });
+    expect(result).toEqual({
+      rows: [expect.objectContaining({ id: A, guest_name: "Ana", has_conflict: false })],
+    });
     expect(fake.calls[1]?.payload).toEqual({ booking_ids: [A] });
     expect(fake.calls[0]?.columns).toContain("transfer_status");
     expect(fake.calls[0]?.columns).toContain("payment!payment_booking_fkey(status)");
+  });
+
+  it("flags an open iCal conflict and a payment conflict event, not a resolved conflict", async () => {
+    const C = "00000000-0000-0000-000b-0000000000a3";
+    const fake = fakeSupabase((call) => {
+      if (call.table === "booking") {
+        return ok([
+          hostRow(A, { booking_conflict: [{ resolved_at: null }] }),
+          hostRow(B, { booking_conflict: [{ resolved_at: "2027-01-01T00:00:00Z" }] }),
+          hostRow(C, { booking_conflict: [] }),
+        ]);
+      }
+      if (call.table === "rpc:booking_guest_names") return ok([]);
+      if (call.table === "booking_event") {
+        return ok([
+          { booking_id: C, data: { reason: "payment_mismatch" } },
+          { booking_id: B, data: { source: "airbnb" } },
+        ]);
+      }
+      throw new Error(`unexpected ${call.table}`);
+    });
+    const result = await loadHostBookings(fake.client);
+    expect("rows" in result && result.rows.map((row) => [row.id, row.has_conflict])).toEqual([
+      [A, true],
+      [B, false],
+      [C, true],
+    ]);
+    const events = fake.calls.find((call) => call.table === "booking_event");
+    expect(events?.filters).toEqual([
+      ["type", "conflict"],
+      ["booking_id", [A, B, C]],
+    ]);
+    expect(fake.calls[0]?.columns).toContain(
+      "booking_conflict!booking_conflict_booking_fkey(resolved_at)",
+    );
   });
 
   it("does not call booking_guest_names without bookings", async () => {

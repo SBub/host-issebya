@@ -421,8 +421,9 @@ select results_eq(
 );
 select is(
   (select count(*)::integer from public.outbox
-    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000f2'),
-  0, 'nights taken: no outbox row before the refund'
+    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000f2'
+      and kind <> 'host_booking_conflict'),
+  0, 'nights taken: no guest outbox row before the refund (host alerts: booking_conflict.test.sql)'
 );
 select is(
   (select count(*)::integer from public.booking_event
@@ -538,7 +539,8 @@ select results_eq(
 );
 select is(
   (select count(*)::integer from public.outbox
-    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000b1'),
+    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000b1'
+      and kind <> 'host_booking_conflict'),
   2, 'the late hold over a blocked date still gets its two confirmation emails'
 );
 
@@ -675,7 +677,8 @@ select results_eq(
 );
 select results_eq(
   $$select kind, dedupe_key, payload from public.outbox
-    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000f2'$$,
+    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000f2'
+      and kind <> 'host_booking_conflict'$$,
   $$values ('guest_booking_refunded'::text,
     'booking-refunded-00000000-0000-0000-000e-0000000000f2'::text,
     '{"booking_id": "00000000-0000-0000-000e-0000000000f2"}'::jsonb)$$,

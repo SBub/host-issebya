@@ -70,7 +70,7 @@ describe.skipIf(skipReason !== null)("a degraded iCal feed against the local sta
       unreadable_events: 1,
     });
     expect(error).toBeNull();
-    expect(data).toEqual([{ status: "applied", upserted: 0, deleted: 0 }]);
+    expect(data).toEqual([{ status: "applied", upserted: 0, deleted: 0, conflicts: 0, echoes: 0 }]);
   }
 
   async function backdateDegraded(feedId: string, ms: number): Promise<void> {

@@ -17,7 +17,7 @@ const feed: FeedSyncState = {
   hasBlockedDates: true,
   syncVersion: 7,
 };
-const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0 };
+const NONE = { recurring: 0, old: 0, cancelled: 0, noUid: 0, invalid: 0, own: 0 };
 const ok: FetchResult = { kind: "ok", body: "BEGIN:VCALENDAR", etag: '"e2"' };
 const event = { uid: "u1", start: "2027-01-01", end: "2027-01-03" };
 const parsedEvents: ParseResult = { ok: true, events: [event], skipped: NONE, invalidUids: [] };

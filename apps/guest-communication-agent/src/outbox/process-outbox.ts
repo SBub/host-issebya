@@ -1,5 +1,6 @@
 import { failureOutcome } from "@/outbox/backoff";
 import {
+  type BookingConflictEmailContext,
   type BookingEmailContext,
   type BookingRefundEmailContext,
   type Email,
@@ -8,9 +9,11 @@ import {
   type HostPayoutBlockedContext,
   type HostQuestionContext,
   type HostQuotaContext,
+  guestBookingCancelledEmail,
   guestBookingConfirmedEmail,
   guestBookingRefundedEmail,
   guestHostAnswerEmail,
+  hostBookingConflictEmail,
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
   hostNewQuestionEmail,
@@ -30,6 +33,11 @@ export interface OutboxDeps {
   bookingContext: (bookingId: string) => Promise<BookingEmailContext | null>;
   bookingRefundContext: (bookingId: string) => Promise<BookingRefundEmailContext | null>;
   payoutBlockedContext: (tenantId: string) => Promise<HostPayoutBlockedContext | null>;
+  bookingConflictContext: (ref: {
+    bookingId: string;
+    bookingConflictId: string | null;
+    bookingEventId: number | null;
+  }) => Promise<BookingConflictEmailContext | null>;
   provider: EmailProvider;
   webAppUrl: string;
   markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
@@ -161,7 +169,12 @@ async function planHostNewBooking(row: OutboxRow, deps: OutboxDeps): Promise<Pla
   return { email: hostNewBookingEmail(booking.ctx, deps.webAppUrl) };
 }
 
-async function planGuestBookingRefunded(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+// Both refund emails go out only once the refund is recorded (payment refunded).
+async function planRefundEmail(
+  row: OutboxRow,
+  deps: OutboxDeps,
+  build: typeof guestBookingRefundedEmail,
+): Promise<Plan> {
   const bookingId = payloadId(row, "booking_id");
   if (!bookingId) {
     return { fail: "payload has no booking_id" };
@@ -176,9 +189,32 @@ async function planGuestBookingRefunded(row: OutboxRow, deps: OutboxDeps): Promi
   if (!ctx.guestEmail) {
     return { skip: "no_recipients" };
   }
-  return {
-    email: guestBookingRefundedEmail({ ...ctx, guestEmail: ctx.guestEmail }, deps.webAppUrl),
-  };
+  return { email: build({ ...ctx, guestEmail: ctx.guestEmail }, deps.webAppUrl) };
+}
+
+function eventId(row: OutboxRow): number | null {
+  const value = row.payload?.booking_event_id;
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+}
+
+async function planHostBookingConflict(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const bookingId = payloadId(row, "booking_id");
+  const bookingConflictId = payloadId(row, "booking_conflict_id");
+  const bookingEventId = eventId(row);
+  if (!bookingId || (!bookingConflictId && bookingEventId === null)) {
+    return { fail: "payload has no booking_id, booking_conflict_id or booking_event_id" };
+  }
+  const ctx = await deps.bookingConflictContext({ bookingId, bookingConflictId, bookingEventId });
+  if (!ctx) {
+    return { skip: "booking_gone" };
+  }
+  if (!ctx.conflictOpen) {
+    return { skip: "conflict_resolved" };
+  }
+  if (ctx.booking.hostRecipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostBookingConflictEmail(ctx, deps.webAppUrl) };
 }
 
 async function planHostPayoutBlocked(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
@@ -214,7 +250,11 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
     case "host_new_booking":
       return planHostNewBooking(row, deps);
     case "guest_booking_refunded":
-      return planGuestBookingRefunded(row, deps);
+      return planRefundEmail(row, deps, guestBookingRefundedEmail);
+    case "guest_booking_cancelled":
+      return planRefundEmail(row, deps, guestBookingCancelledEmail);
+    case "host_booking_conflict":
+      return planHostBookingConflict(row, deps);
     case "host_payout_blocked":
       return planHostPayoutBlocked(row, deps);
     default:

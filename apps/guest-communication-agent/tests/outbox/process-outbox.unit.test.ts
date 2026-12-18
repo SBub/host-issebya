@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
+  BookingConflictEmailContext,
   BookingEmailContext,
   BookingRefundEmailContext,
   GuestAnswerContext,
@@ -146,6 +147,29 @@ const payoutRow: OutboxRow = {
   status: "sending",
 };
 
+const icalConflict: BookingConflictEmailContext = {
+  bookingId: "00000000-0000-0000-000b-0000000000b1",
+  booking: confirmedBooking,
+  conflictOpen: true,
+  source: "airbnb",
+  blockStart: "2027-01-06",
+  blockEnd: "2027-01-09",
+  reason: null,
+  lateHold: false,
+};
+
+const conflictRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-0000000000d1",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_booking_conflict",
+  payload: {
+    booking_id: "00000000-0000-0000-000b-0000000000b1",
+    booking_conflict_id: "00000000-0000-0000-000f-0000000000f1",
+  },
+  attempts: 1,
+  status: "sending",
+};
+
 function bookingRow(kind: "guest_booking_confirmed" | "host_new_booking"): OutboxRow {
   return {
     id: `00000000-0000-0000-000c-0000000000${kind === "host_new_booking" ? "b2" : "b1"}`,
@@ -170,6 +194,9 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     ),
     payoutBlockedContext: vi.fn(
       async (): Promise<HostPayoutBlockedContext | null> => payoutBlocked,
+    ),
+    bookingConflictContext: vi.fn(
+      async (): Promise<BookingConflictEmailContext | null> => icalConflict,
     ),
     provider: { send },
     webAppUrl: "https://app.test",
@@ -492,6 +519,121 @@ describe("processOutboxRow guest_booking_refunded", () => {
     });
     await expect(processOutboxRow(refundRow, deps)).resolves.toBe("skipped");
     expect(deps.markSkipped).toHaveBeenCalledWith(refundRow, "no_recipients");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("processOutboxRow guest_booking_cancelled", () => {
+  const cancelledRow: OutboxRow = { ...refundRow, kind: "guest_booking_cancelled" };
+
+  it("sends the cancellation email to the guest once refunded", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(cancelledRow, deps)).resolves.toBe("sent");
+    expect(deps.bookingRefundContext).toHaveBeenCalledWith("00000000-0000-0000-000b-0000000000b1");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["guest@test.local"],
+        subject: "Your stay at Unit A was cancelled",
+        idempotencyKey: cancelledRow.id,
+      }),
+    );
+  });
+
+  it("skips a payment that is not refunded yet", async () => {
+    const { deps, send } = fakeDeps({
+      bookingRefundContext: vi.fn(async () => ({
+        ...refundedBooking,
+        paymentStatus: "refund_pending",
+      })),
+    });
+    await expect(processOutboxRow(cancelledRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(cancelledRow, "not_refunded");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a guest without an email", async () => {
+    const { deps, send } = fakeDeps({
+      bookingRefundContext: vi.fn(async () => ({ ...refundedBooking, guestEmail: null })),
+    });
+    await expect(processOutboxRow(cancelledRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(cancelledRow, "no_recipients");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("processOutboxRow host_booking_conflict", () => {
+  it("sends the iCal conflict email to every member", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(conflictRow, deps)).resolves.toBe("sent");
+    expect(deps.bookingConflictContext).toHaveBeenCalledWith({
+      bookingId: "00000000-0000-0000-000b-0000000000b1",
+      bookingConflictId: "00000000-0000-0000-000f-0000000000f1",
+      bookingEventId: null,
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["owner@test.local", "staff@test.local"],
+        subject: "Possible double booking at Unit A",
+        idempotencyKey: conflictRow.id,
+      }),
+    );
+  });
+
+  it("reads a payment conflict by its event id", async () => {
+    const row = {
+      ...conflictRow,
+      payload: { booking_id: "00000000-0000-0000-000b-0000000000b1", booking_event_id: 42 },
+    };
+    const { deps } = fakeDeps({
+      bookingConflictContext: vi.fn(async () => ({
+        ...icalConflict,
+        source: null,
+        blockStart: null,
+        blockEnd: null,
+        reason: "payment_mismatch",
+      })),
+    });
+    await expect(processOutboxRow(row, deps)).resolves.toBe("sent");
+    expect(deps.bookingConflictContext).toHaveBeenCalledWith({
+      bookingId: "00000000-0000-0000-000b-0000000000b1",
+      bookingConflictId: null,
+      bookingEventId: 42,
+    });
+  });
+
+  it("skips a conflict resolved before the email went out", async () => {
+    const { deps, send } = fakeDeps({
+      bookingConflictContext: vi.fn(async () => ({ ...icalConflict, conflictOpen: false })),
+    });
+    await expect(processOutboxRow(conflictRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(conflictRow, "conflict_resolved");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a booking that is gone", async () => {
+    const { deps, send } = fakeDeps({ bookingConflictContext: vi.fn(async () => null) });
+    await expect(processOutboxRow(conflictRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(conflictRow, "booking_gone");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips without a member email", async () => {
+    const { deps, send } = fakeDeps({
+      bookingConflictContext: vi.fn(async () => ({
+        ...icalConflict,
+        booking: { ...confirmedBooking, hostRecipients: [] },
+      })),
+    });
+    await expect(processOutboxRow(conflictRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(conflictRow, "no_recipients");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fails a payload without a conflict or event id", async () => {
+    const row = { ...conflictRow, payload: { booking_id: "00000000-0000-0000-000b-0000000000b1" } };
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.bookingConflictContext).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 });

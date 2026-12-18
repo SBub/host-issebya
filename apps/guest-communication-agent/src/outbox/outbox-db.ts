@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase";
 import type {
+  BookingConflictEmailContext,
   BookingEmailContext,
   BookingRefundEmailContext,
   GuestAnswerContext,
@@ -21,7 +22,9 @@ type OutboxKind =
   | "guest_booking_confirmed"
   | "host_new_booking"
   | "guest_booking_refunded"
-  | "host_payout_blocked";
+  | "host_payout_blocked"
+  | "host_booking_conflict"
+  | "guest_booking_cancelled";
 
 export interface OutboxRow {
   id: string;
@@ -282,6 +285,53 @@ export async function bookingRefundContext(
     amountCents: row.amount_cents,
     currency: row.currency,
     stayPath: row.stay_path,
+  };
+}
+
+// The conflict (booking_conflict_id) or payment conflict event (booking_event_id) of one booking,
+// with the booking email context; null when the booking is gone.
+export async function bookingConflictEmailContext(ref: {
+  bookingId: string;
+  bookingConflictId: string | null;
+  bookingEventId: number | null;
+}): Promise<BookingConflictEmailContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_booking_conflict_email", {
+    booking_id: ref.bookingId,
+    booking_conflict_id: ref.bookingConflictId,
+    booking_event_id: ref.bookingEventId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_booking_conflict_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          booking_status: string;
+          conflict_open: boolean | null;
+          source: string | null;
+          block_start: string | null;
+          block_end: string | null;
+          reason: string | null;
+          late_hold: boolean | null;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  const booking = await bookingEmailContext(ref.bookingId);
+  if (!booking) {
+    return null;
+  }
+  return {
+    bookingId: ref.bookingId,
+    booking,
+    conflictOpen: row.conflict_open === true,
+    source: row.source,
+    blockStart: row.block_start,
+    blockEnd: row.block_end,
+    reason: row.reason,
+    lateHold: row.late_hold === true,
   };
 }
 

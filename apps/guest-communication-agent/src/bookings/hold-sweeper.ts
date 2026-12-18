@@ -4,6 +4,7 @@ import {
   type ConfirmOutcome,
   type ReleaseOutcome,
   claimExpiredHoldsRpc,
+  claimStaleRefundsRpc,
   claimUnsettledBookingsRpc,
   confirmBookingFromSweeperRpc,
   releaseBookingHoldSystemRpc,
@@ -15,7 +16,8 @@ import { createAdminClient } from "@/lib/supabase";
 import { agentStripe } from "@/stripe/client";
 
 // Every minute (issue #164, docs/design/multi-tenant.md D5): holds past hold_expires_at and expired
-// or cancelled bookings with an unsettled payment. Stripe is asked about each Checkout session
+// or cancelled bookings with an unsettled payment, and refunds waiting for more than 10 minutes
+// (issue #166), whose refund event is sent again. Stripe is asked about each Checkout session
 // before anything is released: a paid session is confirmed (or reconfirmed, or refunded), an open
 // one is expired first, an expired one is released. No guest message on expiry. Ids and counts
 // only in logs, never a session URL.
@@ -33,6 +35,7 @@ export interface CheckoutSessionState {
 }
 
 export type SettleOutcome = ConfirmOutcome | ReleaseOutcome | "skipped";
+type SweepCounts = Partial<Record<SettleOutcome | "refund_resent", number>>;
 
 type Log = (message: string, fields: Record<string, unknown>) => void;
 
@@ -105,19 +108,21 @@ export async function settleBooking(
 export async function sweepHolds({
   claimHolds,
   claimUnsettled,
+  claimStaleRefunds,
   check,
   requestRefunds,
   log = (message, fields) => console.info(message, fields),
 }: {
   claimHolds: () => Promise<ClaimedBooking[]>;
   claimUnsettled: () => Promise<ClaimedBooking[]>;
+  claimStaleRefunds: () => Promise<string[]>;
   check: (booking: ClaimedBooking) => Promise<SettleOutcome>;
   requestRefunds: (events: BookingRefundEvent[]) => Promise<unknown>;
   log?: Log;
-}): Promise<Partial<Record<SettleOutcome, number>>> {
+}): Promise<SweepCounts> {
   const claimed = [...(await claimHolds()), ...(await claimUnsettled())];
   const seen = new Set<string>();
-  const counts: Partial<Record<SettleOutcome, number>> = {};
+  const counts: SweepCounts = {};
   const refunds: BookingRefundEvent[] = [];
   for (const booking of claimed) {
     if (seen.has(booking.bookingId)) {
@@ -129,6 +134,16 @@ export async function sweepHolds({
     if (outcome === "refund_required") {
       refunds.push(bookingRefundEvent(booking.bookingId));
     }
+  }
+  // Same event id as the first request (booking-refund-<booking_id>).
+  const requested = new Set(refunds.map((event) => event.data.booking_id));
+  for (const bookingId of await claimStaleRefunds()) {
+    if (requested.has(bookingId)) {
+      continue;
+    }
+    requested.add(bookingId);
+    refunds.push(bookingRefundEvent(bookingId));
+    counts.refund_resent = (counts.refund_resent ?? 0) + 1;
   }
   if (refunds.length > 0) {
     await requestRefunds(refunds);
@@ -177,6 +192,10 @@ export const bookingHoldSweeperFunction = inngest.createFunction(
       claimUnsettled: () =>
         step.run("claim-unsettled", () =>
           claimUnsettledBookingsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
+        ),
+      claimStaleRefunds: () =>
+        step.run("claim-stale-refunds", () =>
+          claimStaleRefundsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
         ),
       check: (booking) =>
         step.run(`check-${booking.bookingId}`, () => settleBooking(booking, liveSettleDeps())),

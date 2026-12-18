@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   type BookingEmailContext,
   guestBookingConfirmedEmail,
+  guestBookingCancelledEmail,
   guestBookingRefundedEmail,
   guestHostAnswerEmail,
+  hostBookingConflictEmail,
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
   hostNewQuestionEmail,
@@ -418,5 +420,127 @@ describe("hostPayoutBlockedEmail", () => {
     expect(text).not.toMatch(STRIPE_ID);
     expect(text).not.toMatch(/\b(acct|ch|tr|pi)_/);
     expect(text).not.toContain(String.fromCharCode(0x2014));
+  });
+});
+
+describe("guestBookingCancelledEmail", () => {
+  const cancelCtx = {
+    paymentStatus: "refunded",
+    guestEmail: "guest@test.local",
+    guestName: "Guest X",
+    unitName: "Unit <A>",
+    startDate: "2027-01-05",
+    endDate: "2027-01-07",
+    amountCents: 20000,
+    currency: "EUR",
+    stayPath: "/stay/00000000-0000-0000-0002-00000000000a",
+  };
+
+  it("tells the guest the host cancelled and the payment was refunded in full", () => {
+    const email = guestBookingCancelledEmail(cancelCtx, "https://app.test/");
+    expect(email.to).toEqual(["guest@test.local"]);
+    expect(email.subject).toBe("Your stay at Unit <A> was cancelled");
+    expect(email.text).toContain(
+      "Your host had to cancel your stay at Unit <A>, Tue, 5 Jan 2027 to Thu, 7 Jan 2027. " +
+        "Your payment of €200.00 has been refunded in full.",
+    );
+    expect(email.text).toContain(
+      "Pick other dates: https://app.test/stay/00000000-0000-0000-0002-00000000000a",
+    );
+    expect(email.html).toContain("Unit &lt;A&gt;");
+  });
+});
+
+describe("hostBookingConflictEmail", () => {
+  const booking = {
+    bookingStatus: "confirmed",
+    guestEmail: "guest@test.local",
+    guestName: "Guest X",
+    hostRecipients: ["owner@test.local", "staff@test.local"],
+    tenantName: "Tenant A",
+    unitName: "Unit A",
+    propertyAddress: null,
+    startDate: "2027-01-05",
+    endDate: "2027-01-07",
+    checkInTime: null,
+    checkOutTime: null,
+    guestsCount: 2,
+    totalCents: 20000,
+    currency: "EUR",
+    bookingPath: "/trips/00000000-0000-0000-000b-0000000000b1",
+  };
+  const ical = {
+    bookingId: "00000000-0000-0000-000b-0000000000b1",
+    booking,
+    conflictOpen: true,
+    source: "booking",
+    blockStart: "2027-01-06",
+    blockEnd: "2027-01-09",
+    reason: null,
+    lateHold: false,
+  };
+  const link = "https://app.test/dashboard/bookings/00000000-0000-0000-000b-0000000000b1";
+  const payment = { ...ical, source: null, blockStart: null, blockEnd: null };
+
+  it("tells every member about a possible double booking from a calendar", () => {
+    const email = hostBookingConflictEmail(ical, "https://app.test/");
+    expect(email.to).toEqual(["owner@test.local", "staff@test.local"]);
+    expect(email.subject).toBe("Possible double booking at Unit A");
+    expect(email.text).toContain(
+      "Possible double booking: Booking.com now shows Wed, 6 Jan 2027 to Sat, 9 Jan 2027 on " +
+        "Unit A, which overlaps a booking made here by Guest X for Tue, 5 Jan 2027 to Thu, 7 Jan " +
+        "2027. Open the booking to resolve it.",
+    );
+    expect(email.text).toContain(`Open the booking: ${link}`);
+    expect(email.html).toContain(`href="${link}"`);
+  });
+
+  it("labels another calendar", () => {
+    expect(hostBookingConflictEmail({ ...ical, source: "other" }, "x").text).toContain(
+      "Possible double booking: Another calendar now shows",
+    );
+  });
+
+  it.each([
+    [
+      "payment_mismatch",
+      false,
+      "A payment for Guest X's booking at Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 did not match the booking. It is being refunded in full.",
+      "A payment for Unit A is being refunded",
+    ],
+    [
+      "booking_cancelled",
+      false,
+      "Guest X paid for Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 after the booking was cancelled. The payment is being refunded in full.",
+      "A payment for Unit A is being refunded",
+    ],
+    [
+      "nights_taken",
+      false,
+      "Guest X paid for Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 after the hold ended and the nights were no longer free. The payment is being refunded in full.",
+      "A payment for Unit A is being refunded",
+    ],
+    [
+      "blocked_date_overlap",
+      false,
+      "Guest X paid for Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 after the hold ended and the nights were no longer free. The payment is being refunded in full.",
+      "A payment for Unit A is being refunded",
+    ],
+    [
+      "blocked_date_overlap",
+      true,
+      "Possible double booking: Guest X paid for Tue, 5 Jan 2027 to Thu, 7 Jan 2027 on Unit A after the hold ran out, and another calendar now blocks some of these nights. Open the booking to resolve it.",
+      "Possible double booking at Unit A",
+    ],
+  ])("explains the payment conflict %s (late hold %s)", (reason, lateHold, text, subject) => {
+    const email = hostBookingConflictEmail({ ...payment, reason, lateHold }, "https://app.test");
+    expect(email.text).toContain(text);
+    expect(email.subject).toBe(subject);
+    expect(email.text).toContain(`Open the booking: ${link}`);
+  });
+
+  it("never carries a Stripe id, a feed URL or a UID", () => {
+    const email = hostBookingConflictEmail(ical, "https://app.test");
+    expect(`${email.text}${email.html}`).not.toMatch(/pi_|re_|ch_|\.ics|@/);
   });
 });
