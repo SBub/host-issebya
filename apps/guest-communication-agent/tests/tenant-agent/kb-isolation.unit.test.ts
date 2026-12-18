@@ -196,6 +196,8 @@ function databaseFor(token: string) {
         return ok({ id: "00000000-0000-0000-0005-0000000000bb" });
       case "rpc:reserve_reply":
         return ok({ status: "reserved", used: 1, included: 500 });
+      case "rpc:conversation_guest_stays":
+        return ok([]);
       case "llm_call":
         return ok(null);
       default:
@@ -209,6 +211,7 @@ function reply(partial: Partial<GeneratedReply>): GeneratedReply {
     text: "",
     toolCalls: [],
     availabilityClaims: (partial.toolCalls?.length ?? 0) > 0 ? null : [],
+    truncated: false,
     model: "test-model",
     inputTokens: 1,
     outputTokens: 1,

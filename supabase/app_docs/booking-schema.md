@@ -17,6 +17,7 @@
 - `specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md`
 - `specs/patch/patch-adw-9e0fc7ce-document-m4-follow-up-hardening.md`
 - `specs/issue-217-adw-2159bb3e-sdlc_planner-booking-switch-follow-ups.md`
+- `specs/issue-215-adw-d0df52a4-sdlc_planner-availability-guard-follow-ups.md`
 - `specs/issue-224-adw-829fe7c0-sdlc_planner-guest-hold-cap-serialization-test.md`
 
 ## Overview
@@ -327,7 +328,8 @@ RLS is enabled on both tables. Policies, all `for select to authenticated`:
 | `booking_event_select_member` | `booking_event` | `tenant_id in private.member_tenant_ids()` |
 
 - `anon` and `authenticated` lose every privilege on both tables; `authenticated` gets `select`
-  back. No agent, anon or public policy, and no insert, update or delete policy: only the service
+  back. No agent, anon or public policy (the agent reads its guest's confirmed stays only through
+  `public.conversation_guest_stays()`), and no insert, update or delete policy: only the service
   role and security definer functions write.
 - The service role keeps insert and select on both tables and update on `booking` (M4.3 and
   later); `update`, `delete` and `truncate` on `booking_event` are revoked from it, and so are
@@ -593,6 +595,18 @@ The shared confirm, executable by `service_role` only, reused by the M4.5 sweepe
   (`private.current_guest_id()`), newest stay first, at most 200, with unit name, status, dates,
   nights, guests, total, currency, `hold_expires_at` and `payment_status`. Never a Stripe id. No
   rows for a caller without a guest row. Used by `/trips`.
+
+### `public.conversation_guest_stays()` (issue #215)
+
+- Migration `20261218103006_conversation_guest_stays.sql`. Security definer, stable, read only,
+  executable by `authenticated` but agent token only: without `private.agent_conversation_id()`
+  it raises 42501 (a member, a guest, a tenant token). Returns `(check_in, check_out)` (`'[)'`,
+  check-out exclusive), the confirmed bookings of the token conversation's guest on that
+  conversation's unit, in the token's tenant (`private.agent_tenant_id()`), oldest first. Holds,
+  cancelled bookings and other guests' or other units' bookings are not returned. `booking` keeps
+  no agent policy: this is the agent's only read of it, used by the tenant agent's availability
+  guard (`apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`). pgTAP:
+  `supabase/tests/conversation_guest_stays.test.sql`.
 
 ### `public.outbox_booking_email(booking_id)`
 

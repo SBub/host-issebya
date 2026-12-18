@@ -18,7 +18,7 @@ const availabilityClaimSchema = stayDatesSchema.extend({
 
 const replyOutputSchema = z.object({
   reply: z.string().trim().min(1),
-  availability_claims: z.array(availabilityClaimSchema).max(MAX_CLAIMS),
+  availability_claims: z.array(availabilityClaimSchema).max(MAX_CLAIMS).default([]),
 });
 
 export type AvailabilityClaim = z.infer<typeof availabilityClaimSchema>;
@@ -26,7 +26,7 @@ export type AvailabilityClaim = z.infer<typeof availabilityClaimSchema>;
 // No execute: the reply model reads it as the way to answer.
 export const sendReplyTool = tool({
   description:
-    "Send your reply to the guest. Always answer through this tool, never in plain text. `reply` is the message text. `availability_claims` lists every stay the reply says is free (`available`) or taken (`not_available`), with the exact checkIn and checkOut passed to check_availability; leave it empty when the reply says nothing about whether dates are free.",
+    "Send your reply to the guest. Always answer through this tool, never in plain text. `reply` is the message text. `availability_claims` lists every stay the reply says is free (`available`) or taken (`not_available`), with its exact checkIn and checkOut. List EVERY stay the reply says is free or taken, including dates you suggest and dates you did not check. The server checks each one. Leave it empty when the reply says nothing about whether dates are free.",
   inputSchema: replyOutputSchema,
 });
 

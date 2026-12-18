@@ -3,10 +3,12 @@ import { type AgentStore, createAgentStore, type ReplyTurn } from "@/tenant-agen
 import {
   GUEST_REPLY_CONCURRENCY,
   type GuestReplyDeps,
+  guardSpanValue,
   handleGuestReplyFailure,
   MAX_TOOL_ROUNDS,
   PRIVATE_ENTRY_LOG,
   runGuestReply,
+  UNSTRUCTURED_REPLY_LOG,
   WITHHELD_REPLY_LOG,
 } from "@/tenant-agent/guest-reply";
 import {
@@ -57,6 +59,7 @@ const modelReply: GeneratedReply = {
   text: "Check-in is from 15:00.",
   toolCalls: [],
   availabilityClaims: [],
+  truncated: false,
   model: "test-model",
   inputTokens: 120,
   outputTokens: 12,
@@ -74,6 +77,7 @@ function toolCallReply(round: number, query = "parking"): GeneratedReply {
       { toolCallId: `call-${round}`, toolName: "search_knowledge_base", input: { query } },
     ],
     availabilityClaims: null,
+    truncated: false,
     model: "test-model",
     inputTokens: 100,
     outputTokens: 5,
@@ -155,6 +159,7 @@ function harness(state: FakeState = happyState()): Harness {
     quoteStay,
     unitBookable: real.unitBookable,
     bookingHorizon: real.bookingHorizon,
+    guestStays: real.guestStays,
     escalate,
     isEscalated,
     reserveReply,
@@ -709,6 +714,7 @@ describe("availability and quote tools", () => {
   });
 
   it("holds a final reply without a structured object (plain text)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     h = harness({ ...happyState(), guestText: "Is it free on 3 February?" });
     h.generateReply.mockResolvedValueOnce(
       claimsReply("Yes, the room is free on 3 February.", null),
@@ -716,6 +722,12 @@ describe("availability and quote tools", () => {
     const { step, memo } = memoizingStep();
 
     await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    const warnings = warn.mock.calls.filter(([message]) => message === UNSTRUCTURED_REPLY_LOG);
+    expect(warnings).toEqual([
+      [UNSTRUCTURED_REPLY_LOG, { runId: RUN_ID, model: expect.any(String) }],
+    ]);
+    warn.mockRestore();
 
     expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
     expect(memo.has("model-call-guard")).toBe(false);
@@ -846,11 +858,10 @@ describe("availability and quote tools", () => {
     expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
   });
 
-  it("re-checks a too far ahead answer that names a range without claims and sends the regenerated one", async () => {
+  it("sends a too far ahead answer that names the range the run already checked", async () => {
     const farStay = { checkIn: "2028-02-03", checkOut: "2028-02-06" };
     const text =
       "I can only check availability up to 365 days ahead; 3 to 6 February 2028 is too far for now.";
-    const regenerated = "I can only check stays within the next 365 days; please pick other dates.";
     h = harness({ ...happyState(), availability: { error: "too_far_ahead" } });
     h.generateReply
       .mockResolvedValueOnce(
@@ -858,16 +869,158 @@ describe("availability and quote tools", () => {
           { toolCallId: "call-a", toolName: "check_availability", input: farStay },
         ]),
       )
-      .mockResolvedValueOnce(claimsReply(text, []))
-      .mockResolvedValueOnce(claimsReply(regenerated, []));
+      .mockResolvedValueOnce(claimsReply(text, []));
     const { step, memo } = memoizingStep();
 
     await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
 
-    expect(memo.has("availability-guard-0")).toBe(true);
-    expect(memo.has("model-call-guard")).toBe(true);
+    expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+    expect(memo.has("model-call-guard")).toBe(false);
+    expect(h.generateReply).toHaveBeenCalledTimes(2);
     expect(h.escalate).not.toHaveBeenCalled();
-    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, regenerated, expect.anything());
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
+  });
+
+  it("saves a refusal with no claims after a Not available check without a guard check", async () => {
+    const text = "Sorry, it is taken from 3 to 6 February.";
+    h = harness({ ...happyState(), availability: notAvailable });
+    h.generateReply
+      .mockResolvedValueOnce(checkRound())
+      .mockResolvedValueOnce(claimsReply(text, []));
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+    expect(memo.has("model-call-guard")).toBe(false);
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
+  });
+
+  it("saves a booked guest's reply about their own stay without a check or a regeneration", async () => {
+    const text = "Cancellation is free up to 7 days before your stay from 10 to 14 March 2027.";
+    const own = { checkIn: "2027-03-10", checkOut: "2027-03-14" };
+    h = harness({
+      ...happyState(),
+      guestText: "Can I cancel?",
+      availability: notAvailable,
+      guestStays: [{ check_in: own.checkIn, check_out: own.checkOut }],
+    });
+    h.generateReply.mockResolvedValueOnce(claimsReply(text, []));
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+    expect(memo.has("model-call-guard")).toBe(false);
+    expect(h.checkAvailability).not.toHaveBeenCalled();
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
+    expect(JSON.parse(memo.get("availability-guard") as string).ownStays).toEqual([own]);
+  });
+
+  describe("an unclaimed suggestion next to a claimed refusal (issue #215)", () => {
+    const january = { checkIn: "2027-01-06", checkOut: "2027-01-09" };
+    const suggested = { checkIn: "2027-01-11", checkOut: "2027-01-14" };
+    const text = "Sorry, 6 to 9 January 2027 is taken, but 11 to 14 January 2027 is available.";
+
+    // The loop's check of January is Not available; the guard's check of the suggestion returns
+    // guardAvailability.
+    function suggestionRun(guardAvailability: unknown, regenerated: GeneratedReply) {
+      const busy = harness({ ...happyState(), availability: notAvailable });
+      const guard = harness({ ...happyState(), availability: guardAvailability });
+      h = harness();
+      h.checkAvailability
+        .mockImplementationOnce((checkIn: string, checkOut: string) =>
+          busy.deps.store.checkAvailability(checkIn, checkOut),
+        )
+        .mockImplementationOnce((checkIn: string, checkOut: string) =>
+          guard.deps.store.checkAvailability(checkIn, checkOut),
+        );
+      h.generateReply
+        .mockResolvedValueOnce(
+          calendarReply(0, [
+            { toolCallId: "call-a", toolName: "check_availability", input: january },
+          ]),
+        )
+        .mockResolvedValueOnce(claimsReply(text, [{ ...january, claim: "not_available" }]))
+        .mockResolvedValueOnce(regenerated);
+    }
+
+    it("checks the suggestion and sends the regenerated reply when it is Available", async () => {
+      suggestionRun(
+        FRESH_AVAILABILITY,
+        claimsReply(text, [{ ...january, claim: "not_available" }]),
+      );
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(h.checkAvailability).toHaveBeenLastCalledWith(suggested.checkIn, suggested.checkOut);
+      expect(memo.get("availability-guard-0")).toContain("Available: check-in 2027-01-11");
+      expect(memo.has("model-call-guard")).toBe(true);
+      expect(h.escalate).not.toHaveBeenCalled();
+      expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, text, expect.anything());
+    });
+
+    it("holds a regenerated yes when the guard's check is Not available", async () => {
+      suggestionRun(
+        notAvailable,
+        claimsReply(text, [
+          { ...january, claim: "not_available" },
+          { ...suggested, claim: "available" },
+        ]),
+      );
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(memo.get("availability-guard-0")).toContain("Not available:");
+      expect(memo.has("model-call-guard")).toBe(true);
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
+  });
+
+  describe("a reply cut by the output limit", () => {
+    it("retries a cut reply once as its own step and uses the retry", async () => {
+      h.generateReply
+        .mockResolvedValueOnce({ ...claimsReply("", null), truncated: true })
+        .mockResolvedValueOnce(modelReply);
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(memo.has("model-call-0")).toBe(true);
+      expect(memo.has("model-call-0-length")).toBe(true);
+      expect(h.generateReply).toHaveBeenCalledTimes(2);
+      expect(h.generateReply.mock.calls[1][2]).toEqual({ toolChoice: "any" });
+      expect(h.escalate).not.toHaveBeenCalled();
+      expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, modelReply.text, expect.anything());
+      const turn = h.saveReply.mock.calls[0][2] as ReplyTurn;
+      expect(turn.output_tokens).toBe(24);
+    });
+
+    it("does not retry a second cut and holds its invalid reply", async () => {
+      h.generateReply.mockResolvedValue({ ...claimsReply("", null), truncated: true });
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect(memo.has("model-call-0-length")).toBe(true);
+      expect(memo.has("model-call-0-length-length")).toBe(false);
+      expect(h.generateReply).toHaveBeenCalledTimes(2);
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
   });
 
   describe("issue #183", () => {
@@ -959,6 +1112,43 @@ describe("availability and quote tools", () => {
         expect.anything(),
       );
     });
+  });
+
+  it("logs no structured-data warning for a valid reply", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { step } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+    expect(warn.mock.calls.filter(([message]) => message === UNSTRUCTURED_REPLY_LOG)).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it("logs a regenerated reply without structured data once and holds it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    h.generateReply
+      .mockResolvedValueOnce(
+        calendarReply(0, [
+          { toolCallId: "call-q", toolName: "get_quote", input: { ...stay, guests: 2 } },
+        ]),
+      )
+      .mockResolvedValueOnce(claimsReply(UNCHECKED_REPLY, [isAvailable]))
+      .mockResolvedValueOnce(claimsReply(CHECKED_REPLY, null));
+    const { step, memo } = memoizingStep();
+
+    await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+    memo.delete("save-reply");
+    await runGuestReply({ data, runId: RUN_ID, step: memoizingStep(memo).step, deps: h.deps });
+
+    expect(warn.mock.calls.filter(([message]) => message === UNSTRUCTURED_REPLY_LOG)).toEqual([
+      [UNSTRUCTURED_REPLY_LOG, { runId: RUN_ID, model: "test-model" }],
+    ]);
+    expect(h.saveReply).toHaveBeenLastCalledWith(
+      IDS.messageId,
+      HOLDING_REPLY_TEXT,
+      expect.anything(),
+    );
+    warn.mockRestore();
   });
 
   it("accepts an availability-guard step stored in the old shape", async () => {
@@ -1448,5 +1638,13 @@ describe("the output check against other units' secrets", () => {
       runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
     ).rejects.toThrow("permission denied");
     expect(h.saveReply).not.toHaveBeenCalled();
+  });
+});
+
+describe("guardSpanValue", () => {
+  it("labels a missing structured reply apart from a wrong claim", () => {
+    expect(guardSpanValue(null, { action: "escalate" })).toBe("invalid_structured");
+    expect(guardSpanValue([], { action: "escalate" })).toBe("escalate");
+    expect(guardSpanValue([], { action: "send" })).toBe("send");
   });
 });

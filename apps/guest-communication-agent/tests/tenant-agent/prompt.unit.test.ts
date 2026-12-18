@@ -107,6 +107,10 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain(
       "the guest's own booking, a person or service being available and free policies are not availability claims.",
     );
+    expect(prompt).toContain(
+      "List EVERY stay the reply says is free or taken, including dates you suggest and dates you did not check. The server checks each one.",
+    );
+    expect(prompt).not.toContain("for dates checked with check_availability in this turn");
   });
 
   it("sends every dated price question to get_quote instead of the base price", () => {

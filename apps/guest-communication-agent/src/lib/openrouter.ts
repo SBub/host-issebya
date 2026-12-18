@@ -13,9 +13,11 @@ import { createOpenAI } from "@ai-sdk/openai";
 // text/toolCalls/content/reasoning/warnings, see run-model.ts's empty-
 // completion diagnostics). @ai-sdk/openai's providerOptions.openai is a
 // closed zod schema with no passthrough for unknown keys, so OpenRouter's
-// own provider.ignore request-body field
-// (https://openrouter.ai/docs/features/provider-routing) can only be
-// injected via a fetch override, not providerOptions.
+// own provider fields (https://openrouter.ai/docs/features/provider-routing)
+// can only be injected via a fetch override, not providerOptions. This
+// override injects provider.ignore and provider.require_parameters: with the
+// latter OpenRouter routes only to providers that honour every request
+// parameter, tool_choice included (the tenant agent's forced send_reply).
 const EXCLUDED_OPENROUTER_PROVIDERS = ["streamlake"];
 
 export function injectProviderExclusions(init: RequestInit | undefined): RequestInit | undefined {
@@ -30,6 +32,7 @@ export function injectProviderExclusions(init: RequestInit | undefined): Request
   body.provider = {
     ...(body.provider as Record<string, unknown> | undefined),
     ignore: [...new Set([...existingIgnore, ...EXCLUDED_OPENROUTER_PROVIDERS])],
+    require_parameters: true,
   };
   // OpenRouter usage accounting: the response's usage.cost is the call's cost in USD, recorded
   // in llm_call (issue #59). Same closed-schema reason as provider.ignore above.

@@ -108,6 +108,9 @@ export interface FakeState {
   // The raw result of unit_booking_horizon ("2027-03-16" by default) and an error for it.
   horizon?: unknown;
   horizonError?: string;
+  // The rows of conversation_guest_stays (none by default) and an error for it.
+  guestStays?: unknown;
+  guestStaysError?: string;
   // The rows readSecretSources reads: the tenant's units and its secret entries; empty by default.
   secretUnits?: { id: string; property_id: string; name: string }[];
   secretEntries?: {
@@ -215,6 +218,10 @@ export function resolverFor(state: FakeState) {
         return state.horizonError
           ? { data: null, error: { message: state.horizonError } }
           : ok("horizon" in state ? state.horizon : "2027-03-16");
+      case "rpc:conversation_guest_stays":
+        return state.guestStaysError
+          ? { data: null, error: { message: state.guestStaysError } }
+          : ok("guestStays" in state ? state.guestStays : []);
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
       case "rpc:record_unanswered_question":

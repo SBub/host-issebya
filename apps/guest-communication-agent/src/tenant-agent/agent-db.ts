@@ -8,6 +8,7 @@ import {
 } from "@/tenant-agent/agent-token";
 import { toPgVector } from "@/tenant-agent/embeddings";
 import { insertLlmCall, type LlmCallRecord } from "@/tenant-agent/llm-calls";
+import type { StayDates } from "@/tenant-agent/stay-dates";
 import type { SecretSources } from "@/tenant-agent/unit-secrets";
 
 // Every database call of a guest-reply run goes through this store as the agent of one
@@ -160,6 +161,7 @@ export interface AgentStore {
   quoteStay(checkIn: string, checkOut: string, guests: number): Promise<QuoteResult>;
   unitBookable(): Promise<{ unitId: string; bookable: boolean }>;
   bookingHorizon(): Promise<string>;
+  guestStays(): Promise<StayDates[]>;
   escalate(messageId: string, question: string): Promise<string>;
   isEscalated(messageId: string): Promise<boolean>;
   reserveReply(messageId: string): Promise<ReserveResult>;
@@ -518,6 +520,27 @@ export function createAgentStore(
     return data;
   }
 
+  // The confirmed stays of the conversation's guest on the conversation's unit. An error or a row
+  // whose dates are not ISO dates throws, so the step retries.
+  async function guestStays(): Promise<StayDates[]> {
+    const { data, error } = await client().rpc("conversation_guest_stays");
+    failOn(error, "reading the guest's stays");
+    if (!Array.isArray(data)) {
+      throw new Error("[tenant-agent] conversation_guest_stays returned an unexpected result");
+    }
+    return data.map((row: { check_in?: unknown; check_out?: unknown }) => {
+      if (
+        typeof row?.check_in !== "string" ||
+        typeof row.check_out !== "string" ||
+        !isIsoDate(row.check_in) ||
+        !isIsoDate(row.check_out)
+      ) {
+        throw new Error("[tenant-agent] conversation_guest_stays returned an unexpected result");
+      }
+      return { checkIn: row.check_in, checkOut: row.check_out };
+    });
+  }
+
   // One unanswered_question per guest message: a repeat returns the stored row's id.
   async function escalate(messageId: string, question: string): Promise<string> {
     const { data, error } = await client().rpc("record_unanswered_question", {
@@ -613,6 +636,7 @@ export function createAgentStore(
     quoteStay,
     unitBookable,
     bookingHorizon,
+    guestStays,
     escalate,
     isEscalated,
     reserveReply,

@@ -22,6 +22,8 @@
 - specs/patch/patch-adw-37037e26-add-booking-hold-docs.md
 - specs/issue-197-adw-bef39617-sdlc_planner-booking-db-switch-hold-cap.md
 - specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md
+- specs/issue-215-adw-d0df52a4-sdlc_planner-availability-guard-follow-ups.md
+- specs/patch/patch-adw-d0df52a4-document-availability-guard-follow-ups.md
 
 ## Overview
 
@@ -67,17 +69,21 @@ Agent side:
 
 ### Availability guard
 
-Issues #141, #168, #177, #183, #188 and #189. Since #189 the guard reads the final reply's
+Issues #141, #168, #177, #183, #188, #189 and #215. Since #189 the guard reads the final reply's
 structured claims, not its prose. A reply with an availability claim, or a quote, is sent only when
 every claimed or quoted stay had a definite `check_availability` result for exactly the same dates
 in this run, and the result agrees with the claim. Module `src/tenant-agent/availability-guard.ts`,
-`decideAvailabilityGuard({ claims, checked, checkedResults, requested, quoted, today, replyText })`,
+`decideAvailabilityGuard({ claims, checked, checkedResults, requested, quoted, today, replyText, ownStays })`,
 pure. Inputs: `claims` (the final reply's `availability_claims`, `null` when the structured reply
 was missing or invalid), `checked` (stays with a definite `check_availability` result in this run),
 `checkedResults` (the texts of those results, at the same index), `requested` (the `get_quote`
 inputs), `quoted` (a quote was given), `today` (`YYYY-MM-DD` in the property zone,
 `todayIn(facts.timezone, now)`, memoized in the `availability-guard` step result so a replay uses
-the same day) and `replyText` (used only by the backstop).
+the same day), `replyText` (used only by the backstop) and `ownStays` (the guest's own confirmed
+stays on this unit, issue #215, read with `store.guestStays()`, the RPC
+`public.conversation_guest_stays()`, inside the memoized `availability-guard` step, so a replay and
+the recheck use the same list; the calendar reports them as busy, so a reply about the guest's own
+stay is never checked).
 
 - Structured reply (`src/tenant-agent/reply-tool.ts`): the final model call answers through the
   `send_reply` tool (`SEND_REPLY`, no `execute`), input `{ reply, availability_claims }`. Each claim
@@ -87,10 +93,21 @@ the same day) and `replyText` (used only by the backstop).
 - Forced tool choice (`reply-model.ts`, `sdkToolChoice`): `toolChoice: "any"` maps to the SDK's
   `required` (some tool must be called, `send_reply` included); `"reply"` forces `send_reply`. Why
   a tool call and not JSON schema / structured outputs: OpenRouter lists `tool_choice` for every
-  provider of `deepseek/deepseek-v4-pro` but `structured_outputs` for only some, and
-  `@ai-sdk/openai` `providerOptions` cannot add `require_parameters` (landmine in
-  `src/lib/openrouter.ts`), so a forced tool call works on every endpoint the router may pick. If a
-  provider rejects `required` or a named tool choice, every reply holds (fail closed).
+  provider of `deepseek/deepseek-v4-pro` but `structured_outputs` for only some. Since issue #215
+  `src/lib/openrouter.ts` (`injectProviderExclusions`, the fetch override, because the
+  `providerOptions.openai` schema is closed) adds `provider.require_parameters: true` next to
+  `provider.ignore` on every OpenRouter request of the shared client, so OpenRouter routes only to
+  providers that honour every sent parameter, `tool_choice` included. If a provider rejects
+  `required` or a named tool choice, every reply holds (fail closed). The prompt rule and the
+  `send_reply` description ask the model to list EVERY stay the reply says is free or taken,
+  including suggested and unchecked dates (the server checks each); a missing `availability_claims`
+  key reads as `[]` (`.default([])` in `reply-tool.ts`).
+- Output limit: `MAX_OUTPUT_TOKENS` in `reply-model.ts` is 2000 (the `send_reply` JSON plus a
+  reasoning model's thinking tokens). A completion with finish reason `length` is returned with
+  `truncated: true` instead of throwing (even when empty), and `modelCall` in `guest-reply.ts`
+  retries it once as its own step `${stepId}-length` (for example `model-call-0-length`,
+  `model-call-guard-length`; one `llm_call` row per paid call, the cut reply counts in the turn's
+  tokens). The retry is used whatever its finish reason; there is no second retry.
 - Exact match: every claim, and every `get_quote` input when a quote was returned, needs a definite
   `check_availability` result for exactly the same `checkIn`/`checkOut` in this run; missing ones
   return `check` with those stays. Then `available` needs a result starting with
@@ -98,13 +115,25 @@ the same day) and `replyText` (used only by the backstop).
   ("Not available:"); any mismatch escalates. A wider or overlapping checked window does not count.
 - Null holds: `claims === null` (missing, plain-text or invalid `send_reply`, or a memoized
   pre-#189 `model-call-<round>` without `availabilityClaims`) returns `escalate`.
-- Backstop: with an empty `availability_claims`, a reply whose `normalizeText` output matches
-  `AVAILABILITY_WORD_PATTERN` and names a date range (`parseStays`) goes through the check path for
-  those stays. The word list: available, unavailable, availability, vacant, taken, disponivel(s),
+- Structured-data warning: a final reply with no valid `send_reply` call logs
+  `UNSTRUCTURED_REPLY_LOG` ("[guest-reply] reply without structured data") with only
+  `{ runId, model }`, never the reply text: inside the `availability-guard` step for the loop reply,
+  and inside the `model-call-guard` step for the regenerated reply (so an Inngest replay does not log
+  it twice); a cut reply logs only on its last attempt.
+- Backstop: since issue #215 the backstop runs on every reply, not only when `availability_claims`
+  is empty. Each range the reply names next to an availability word (`normalizeText` matches
+  `AVAILABILITY_WORD_PATTERN`, ranges from `parseStays`) is compared with the run's facts: a range
+  that is one of the claims, has a definite result in `checked`, or is one of `ownStays` needs
+  nothing; any other range joins the claims and quoted stays to verify and goes through the check
+  path. The word list stays the only gate (without it every reply naming a range, such as check-in
+  and check-out times, would cost a check and a paid regeneration). The word list: available, unavailable, availability, vacant, taken, disponivel(s),
   disponibilidade, livre(s), disponible, disponibilidad, libre(s), frei, verfugbar, the `ocupad`
   stem, "is/are/be/still/it free" and "free from/on/for/between". Booked and reserved words are not
-  in it (they describe the guest's own booking). Accepted trade-off: a dateless claim ("Yes, it is
-  available!") with empty claims is sent.
+  in it (they describe the guest's own booking). Accepted trade-offs: a dateless claim ("Yes, it is
+  available!") with empty claims is sent, and so is an unclaimed sentence whose range already has a
+  result in this run, even if its wording contradicts that result (the defence is the claim list,
+  compared with its result); ranges `parseStays` cannot read ("next weekend", "the 8th until the
+  14th") are judged only by the claims.
 - Removed heuristics (issue #189): the prose stay gate and its clause and amenity rules (#177,
   #183), the newest-of-last-10 guest messages stay source (#188, `guestTexts`), `calendarCalled`,
   the outside-every-window date rule, `findDates` and `mayRegenerate`.
@@ -123,18 +152,23 @@ the same day) and `replyText` (used only by the backstop).
   When every result is definite the reply is regenerated once with `toolChoice: "reply"` (forced
   `send_reply`) as step `model-call-guard`, the guard's stays and results join
   `checked`/`checkedResults`, and `decideAvailabilityGuard` runs again inline on
-  `regenerated.availabilityClaims ?? null` (no new step, the memoized `today`); anything but `send`
+  `regenerated.availabilityClaims ?? null` (no new step, the memoized `today`, and
+  `ownStays: guard.ownStays`); anything but `send`
   holds for the host (no second check, no loop). If any result is not definite (stale or degraded
   calendar, error), no model call is made and the run holds. `escalate`, and any hold, escalates
   the guest question and saves `HOLDING_REPLY_TEXT`. Fail closed: an unverified claim is never
-  sent. `readGuardStep` reads a stored `availability-guard` step in either shape,
-  `{ decision, today }` or the pre-#176 `{ action }` (then `today` is recomputed), so replaying an
-  old run no longer throws.
+  sent. `readGuardStep` reads a stored `availability-guard` step in three shapes:
+  `{ decision, today, ownStays }`, `{ decision, today }` (pre-#215, `ownStays` reads as `[]`, fail
+  closed: the stay is checked) and the pre-#176 `{ action }` (then `today` is recomputed), so
+  replaying an old run never throws.
 - Host-only top match (`privateTopMatch`): when a host-only entry is the top knowledge-base match,
   no `availability-guard-<i>` check and no `model-call-guard` run, and `escalate` does not set the
   hold; the secret check withholds and escalates anyway.
 - It runs after the tool loop and before `secret-check` and `save-reply`; the decision is in span
-  `tenant_agent.availability_guard` with attribute `gca.availability_guard` (the decision's action).
+  `tenant_agent.availability_guard` with attribute `gca.availability_guard`,
+  `guardSpanValue(claims, decision)`: `invalid_structured` when the claims are `null` (a provider
+  that ignored the forced call, a cut or malformed object), else the decision's action, so a missing
+  structured reply is told apart from a wrong claim.
 
 Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/web/src/app/stay/[unitId]/busy-calendar.tsx` renders them under the chat on `/stay/[unitId]`, with "Calendar last updated <time>" when known. The stay page computes "today" and past days in the property zone (`get_public_unit.timezone`), and shows the unconfirmed calendar notice (`CALENDAR_UNCONFIRMED_TEXT`, `isCalendarUnconfirmed` in `apps/web/src/lib/busy-calendar.ts`, the same 6 hour rule as the agent) when `has_calendar_feeds` is true and the calendar never synced or is stale. Since issue #155 `isCalendarUnconfirmed` also shows the notice when `public_calendar_degraded` is true.
 
@@ -164,6 +198,7 @@ Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/w
 - Issue #183: `availability-guard.unit.test.ts` "compares each claim with the calendar (issue #183)" (never a yes over a busy range, a yes after too far ahead holds, the too far ahead answer with no claims goes through the backstop check, a matching no and yes send); `guest-reply.unit.test.ts` "does not re-check an old stay when a booked guest asks for the keys", "holds a yes after a too far ahead result" and "holds a yes about a busy date after a Not available result".
 - Issue #188: `availability-guard.unit.test.ts` "sends replies with no claims that are not about a stay (issues #141, #183, #188)" (the guard reads no guest history, so the umbrellas reply is sent after any conversation).
 - Issue #189: `availability-guard.unit.test.ts` "a missing or invalid structured reply (issue #189)" plus the backstop block "the backstop for a reply with no claims (issues #141, #168)"; `reply-tool.unit.test.ts` (`parseReplyOutput` rejects every malformed object); `reply-model.unit.test.ts` (forced `required` / `send_reply` tool choice, `send_reply` parsing, invalid input to `null` without throwing, a mixed round drops `send_reply`); `guest-reply.unit.test.ts` (plain-text or old-shape memoized reply held, a claim checked and regenerated with `"reply"`, step ids unchanged); `prompt.unit.test.ts` "answers through send_reply and records every availability statement (issue #189)".
+- Issue #215: `supabase/tests/conversation_guest_stays.test.sql` (the RPC's access and rows); `availability-guard.unit.test.ts` "the backstop compares with the run's facts (issue #215)" (an unclaimed suggestion next to a claimed refusal is checked, a range with a matching result or a claim is sent, a booked guest's own stay is sent and checked for anyone else) and "pins replies the date parser has no range for (issue #215)"; `guest-reply.unit.test.ts` (no guard check for a range already checked or the guest's own stay, the unclaimed suggestion checked and regenerated, "a reply cut by the output limit", the structured-data warning, `guardSpanValue`); `reply-model.unit.test.ts` (`truncated`); `reply-tool.unit.test.ts` (`sendReplyTool` asks for every stated stay, missing `availability_claims` reads as `[]`); `agent-db.unit.test.ts` (`guestStays`); `tests/lib/openrouter.unit.test.ts` (`require_parameters`); `prompt.unit.test.ts` (the every-stay rule).
 - Issue #160: `supabase/tests/booking_busy_rows.test.sql` (confirmed bookings and live holds come out of `private.unit_busy_rows` and are busy in `check_availability`, for the owner and the agent token, and in `public_busy_days`; a hold past its expiry whose status is still `hold`, an expired and a cancelled booking are not; back-to-back stays are available; a booking next to a blocked date merges into one run).
 
 - Issue #162: `tests/tenant-agent/booking-link.unit.test.ts` (`bookingLinkBaseFromEnv` is null unless the flag is exactly `"true"`, strips trailing slashes; `bookingLink` builds the booking page link); `quote-tool.unit.test.ts` "runGetQuote booking link" (the link and the note end the quote when bookings are on and the unit is bookable; no `unit_bookable` call while off; no link for an unbookable unit; no link and no `unit_bookable` call on a quote error, busy dates or a stale calendar); `prompt.unit.test.ts` (the no-booking rule while links are off, only that rule swapped for the booking link rule while on); `agent-db.unit.test.ts` (`unitBookable`); the eval case `availability-quote-booking-link` (see `tenant-agent-offline-evals.md`); `supabase/tests/booking_hold.test.sql` (`unit_bookable`, `quote_stay` unchanged).
@@ -173,5 +208,5 @@ Web side: `apps/web/src/lib/busy-calendar.ts` builds the month grids and `apps/w
 
 - Most of the change is in `apps/guest-communication-agent`; it also touches `supabase/` and `apps/web`.
 - `evals/baseline.json` has an `availability` row (66.7, 24/36) that `--check` compares like every other category.
-- The paid eval baseline (#145, `evals/baseline.json`) must be re-run for issue #189 (`yarn workspace guest-communication-agent eval`, real model, costs money; the owner runs it, the test phase does not).
+- The paid eval baseline (#145, `evals/baseline.json`) must be re-run for issues #189 and #215 (`yarn workspace guest-communication-agent eval`, real model, costs money; the owner runs it, the test phase does not).
 - Extension points: bookings are in `private.unit_busy_rows` (issue #160), as a `union all` of confirmed bookings and holds with `hold_expires_at > now()`, with the `start_date < p_to and end_date > p_from` predicate on the plain columns. An expired hold whose status is still `hold` (the sweeper has not run yet) is not busy. M4.3 expires stale holds of the unit before it inserts a booking, because `booking_no_overlap` checks status only and would still refuse those dates. Never add busy rows to `private.unit_busy_runs` or `private.unit_busy_ranges_raw` directly. Seasonal prices are now applied inside `quote_stay` (issue #96, `price_period`). Public signatures stay.

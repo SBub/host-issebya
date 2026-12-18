@@ -3,11 +3,12 @@ import type { AvailabilityClaim } from "@/tenant-agent/reply-tool";
 import type { StayDates } from "@/tenant-agent/stay-dates";
 import { normalizeText, parseStays } from "@/tenant-agent/stay-text";
 
-// The reply's availability_claims are checked against the definite check_availability results of
-// this run for exactly the same dates: "available" needs "Available:", "not_available" needs "Not
-// available:". A claim (or a quoted stay) without a result is checked server-side first. A missing
-// or invalid structured reply holds. With no claims, a reply that still names a date range next to
-// an availability word made an unrecorded claim, so those stays go through the check path.
+// Every reply's full date ranges are compared with its availability_claims, the definite
+// check_availability results of this run and the guest's own confirmed stays. A claim must match
+// the result for exactly its dates: "available" needs "Available:", "not_available" needs "Not
+// available:". A claim, a quoted stay or a range named next to an availability word that has none
+// of these facts is checked server-side first. The word list is the only gate on the reply's
+// ranges. A missing or invalid structured reply holds.
 
 export type GuardDecision =
   { action: "send" } | { action: "check"; stays: StayDates[] } | { action: "escalate" };
@@ -25,6 +26,9 @@ interface GuardInput {
   // YYYY-MM-DD at the property.
   today: string;
   replyText: string;
+  // The guest's confirmed stays on this unit: the calendar reports them as busy, so a reply about
+  // the guest's own stay is never checked.
+  ownStays: StayDates[];
 }
 
 // The backstop's only word list, tested on normalizeText output. Booked and reserved words are not
@@ -47,21 +51,21 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
   if (claims === null) {
     return { action: "escalate" };
   }
-  if (claims.length === 0) {
-    const stays = backstopStays(input.replyText, input.today);
-    if (stays.length > 0) {
-      return { action: "check", stays };
-    }
-  }
 
-  const toVerify = new Map<string, StayDates>();
-  const claimed = claims.map((claim) => ({ checkIn: claim.checkIn, checkOut: claim.checkOut }));
-  for (const stay of [...claimed, ...(input.quoted ? input.requested : [])]) {
-    toVerify.set(stayKey(stay), { checkIn: stay.checkIn, checkOut: stay.checkOut });
-  }
   const results = new Map<string, string>();
   for (const [index, stay] of input.checked.entries()) {
     results.set(stayKey(stay), input.checkedResults[index] ?? "");
+  }
+  const claimKeys = new Set(claims.map(stayKey));
+  const ownKeys = new Set(input.ownStays.map(stayKey));
+  const unbacked = backstopStays(input.replyText, input.today).filter((stay) => {
+    const key = stayKey(stay);
+    return !claimKeys.has(key) && !results.has(key) && !ownKeys.has(key);
+  });
+
+  const toVerify = new Map<string, StayDates>();
+  for (const stay of [...claims, ...(input.quoted ? input.requested : []), ...unbacked]) {
+    toVerify.set(stayKey(stay), { checkIn: stay.checkIn, checkOut: stay.checkOut });
   }
   const missing = [...toVerify.entries()]
     .filter(([key]) => !results.has(key))

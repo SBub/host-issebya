@@ -44,6 +44,7 @@ import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import { bookingLinkBaseFromEnv } from "@/tenant-agent/booking-link";
 import { GET_QUOTE, QUOTE_HEADING, runGetQuote } from "@/tenant-agent/quote-tool";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
+import type { AvailabilityClaim } from "@/tenant-agent/reply-tool";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 import { findOtherUnitSecrets } from "@/tenant-agent/unit-secrets";
@@ -62,6 +63,10 @@ export const WITHHELD_REPLY_LOG =
 export const PRIVATE_ENTRY_LOG =
   "[guest-reply] withheld a reply because the question matched a host-only entry";
 
+// A final reply without a valid send_reply call: a provider that ignored the forced tool call, a
+// cut or malformed object. Logged with the run id and model only, never the reply text.
+export const UNSTRUCTURED_REPLY_LOG = "[guest-reply] reply without structured data";
+
 // escalate_to_host's question limit.
 const MAX_QUESTION_LENGTH = 1000;
 const DEFAULT_WITHHELD_QUESTION = "A guest asked about another unit's access details.";
@@ -79,6 +84,18 @@ interface GuardStepResult {
   decision: GuardDecision;
   // The property's date the decision used, memoized so a replay re-checks with the same day.
   today: string;
+  // The guest's confirmed stays on this unit, memoized so a replay and the recheck use the same
+  // list.
+  ownStays: StayDates[];
+}
+
+// The span value of the availability-guard step: a missing or invalid structured reply is its own
+// value, so a provider that ignores the forced tool call is told apart from a wrong claim.
+export function guardSpanValue(
+  claims: AvailabilityClaim[] | null,
+  decision: GuardDecision,
+): GuardDecision["action"] | "invalid_structured" {
+  return claims === null ? "invalid_structured" : decision.action;
 }
 
 type StepTools = GetStepTools<typeof inngest>;
@@ -284,7 +301,14 @@ export async function runGuestReply({
     return `Unknown tool: ${call.toolName}`;
   }
 
-  async function modelCall(stepId: string, toolChoice: "any" | "reply"): Promise<GeneratedReply> {
+  // warnUnstructured: the guard's regeneration, which no later step inspects, logs a reply without
+  // structured data inside its own step, so an Inngest replay does not log it again.
+  async function modelStep(
+    stepId: string,
+    toolChoice: "any" | "reply",
+    warnUnstructured: boolean,
+    lastAttempt: boolean,
+  ): Promise<GeneratedReply> {
     async function callModel(span: Span): Promise<GeneratedReply> {
       const reply = await withLlmCallRecord(
         {
@@ -304,9 +328,31 @@ export async function runGuestReply({
         deps.now,
       );
       span.setAttribute("braintrust.output", reply.text);
+      if (
+        warnUnstructured &&
+        reply.availabilityClaims === null &&
+        (lastAttempt || !reply.truncated)
+      ) {
+        console.warn(UNSTRUCTURED_REPLY_LOG, { runId, model: reply.model });
+      }
       return reply;
     }
     return steppedSpan(step, stepId, traceAnchor, "tenant_agent.model_call", attributes, callModel);
+  }
+
+  // A reply cut by the output limit is retried once as its own step (one llm_call row per paid
+  // call); the cut reply counts in the turn's tokens. The retry is used whatever its finish reason.
+  async function modelCall(
+    stepId: string,
+    toolChoice: "any" | "reply",
+    warnUnstructured = false,
+  ): Promise<GeneratedReply> {
+    const reply = await modelStep(stepId, toolChoice, warnUnstructured, false);
+    if (reply.truncated !== true) {
+      return reply;
+    }
+    rounds.push(reply);
+    return modelStep(`${stepId}-length`, toolChoice, warnUnstructured, true);
   }
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
@@ -357,6 +403,7 @@ export async function runGuestReply({
     context.messages.filter((row) => row.role === "guest").at(-1)?.content ?? "";
   async function decideGuard(span: Span): Promise<GuardStepResult> {
     const today = todayIn(context.facts.timezone, deps.now());
+    const ownStays = await deps.store.guestStays();
     const decision = decideAvailabilityGuard({
       claims: loopClaims,
       checked: checkedStays,
@@ -365,18 +412,24 @@ export async function runGuestReply({
       quoted,
       today,
       replyText: loopReply,
+      ownStays,
     });
-    span.setAttribute("gca.availability_guard", decision.action);
-    return { decision, today };
-  }
-  // Runs stored before the step result held { decision, today } hold { action } at the top level.
-  function readGuardStep(stored: GuardStepResult | GuardDecision): GuardStepResult {
-    if ("decision" in stored) {
-      return stored;
+    if (loopClaims === null) {
+      console.warn(UNSTRUCTURED_REPLY_LOG, { runId, model: last.model });
     }
-    return { decision: stored, today: todayIn(context.facts.timezone, deps.now()) };
+    span.setAttribute("gca.availability_guard", guardSpanValue(loopClaims, decision));
+    return { decision, today, ownStays };
   }
-  const stored: GuardStepResult | GuardDecision = await steppedSpan(
+  // Runs stored before the step result held { decision, today } hold { action } at the top level;
+  // runs stored before ownStays read none (fail closed: the stay is checked).
+  type StoredGuardStep = Omit<GuardStepResult, "ownStays"> & { ownStays?: StayDates[] };
+  function readGuardStep(stored: StoredGuardStep | GuardDecision): GuardStepResult {
+    if ("decision" in stored) {
+      return { ...stored, ownStays: stored.ownStays ?? [] };
+    }
+    return { decision: stored, today: todayIn(context.facts.timezone, deps.now()), ownStays: [] };
+  }
+  const stored: StoredGuardStep | GuardDecision = await steppedSpan(
     step,
     "availability-guard",
     traceAnchor,
@@ -416,7 +469,7 @@ export async function runGuestReply({
     messages.push(guardCall, guardResult);
     turnMessages.push(guardCall, guardResult);
     if (values.every(isDefiniteAvailability)) {
-      const regenerated = await modelCall("model-call-guard", "reply");
+      const regenerated = await modelCall("model-call-guard", "reply", true);
       rounds.push(regenerated);
       last = regenerated;
       checkedStays.push(...guard.decision.stays);
@@ -430,6 +483,7 @@ export async function runGuestReply({
         quoted,
         today: guard.today,
         replyText: regenerated.text,
+        ownStays: guard.ownStays,
       });
       if (recheck.action !== "send") {
         holdForHost = true;

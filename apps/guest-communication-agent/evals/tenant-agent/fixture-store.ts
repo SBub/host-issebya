@@ -247,6 +247,10 @@ export function createFixtureStore({
     async bookingHorizon() {
       return addDays(todayIn(property.timezone, now()), 90);
     },
+    // The eval guests have no confirmed booking.
+    async guestStays() {
+      return [];
+    },
     // One unanswered_question per guest message, like record_unanswered_question: a repeat
     // (the output check after the model escalated) returns the stored one.
     async escalate(_messageId, escalated) {
