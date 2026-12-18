@@ -13,6 +13,7 @@
 - specs/issue-168-adw-33f833c7-sdlc_planner-availability-guard-guest-dates-recheck.md
 - specs/issue-177-adw-4b2ac7a7-sdlc_planner-guard-untied-availability-claims.md
 - specs/issue-183-adw-a3697cd4-sdlc_planner-scope-availability-guard-to-stays.md
+- specs/issue-188-adw-8b5e11d9-sdlc_planner-scope-availability-guard-history-window.md
 
 ## Overview
 
@@ -108,13 +109,12 @@ after `model-call-guard` passes `true`), `guestTexts` (the guest messages, newes
     one message: a dateless claim refers to the stay under discussion).
   - (3) any known stay not in `checked`: `check(missing)`. (4) a quote with no claim: `send`.
   - (5) a claim with nothing checked: the stay gate `aboutStay` first. The conversation is about a
-    stay when `calendarCalled` is true, or any guest message names a date, a stay word
-    (`STAY_WORD_PATTERN`: weekend, night(s), stay, book(ing), come, arrive, check-in, fim de
-    semana, noite(s), ficar, reservar) or an availability word. Not about a stay: `send` (the
-    umbrella and restaurant replies of the issue). About a stay: `escalate` unless the reply only
-    asks for dates (`ASK_DATES_PATTERN`), so "next weekend" is still held. `aboutStay` scans every
-    guest message, not only the last `GUEST_HISTORY`: a stay named earlier still makes a later
-    claim a stay claim.
+    stay when `calendarCalled` is true, or one of the last 10 guest messages (`GUEST_HISTORY`, the
+    same window as step (2)) names a date, a stay word (`STAY_WORD_PATTERN`: weekend, night(s),
+    stay, book(ing), come, arrive, check-in, fim de semana, noite(s), ficar, reservar) or an
+    availability word. Not about a stay: `send` (the umbrella and restaurant replies of the issue).
+    About a stay: `escalate` unless the reply only asks for dates (`ASK_DATES_PATTERN`), so "next
+    weekend" is still held.
   - (6) a claim whose `findDates` date, or day-only ordinal, lies outside every checked window:
     `escalate`. A window is a checked stay (check-in to check-out inclusive) or the span of the
     ISO dates in a definite result text, so a "free again from" date of a Not available result
@@ -182,6 +182,7 @@ None. The 6 hour staleness limit is `STALE_AFTER_MS` in `availability-tool.ts`.
 - Issue #168: `tests/tenant-agent/stay-text.unit.test.ts` (ISO pairs, a shared month in several languages, month first, two full dates across the new year, numeric ranges, a past date rolls to the next year; no stay for a single date, a time, "may" or an impossible range; `mentionsDate`, replaced by `findDates` in #177); new `tests/tenant-agent/availability-guard.unit.test.ts` cases (the guest's dates behind a dateless claim, numeric ranges, taken/ocupado/reservado, escalate a guest question with no checkable stay, send a request for dates, a stay in words that differs from the one checked, harmless single-date or time replies, a calendar tool that confirmed nothing); and four `tests/tenant-agent/guest-reply.unit.test.ts` run tests ("checks the guest's stay behind a dateless claim and sends the regenerated reply", "holds a regenerated reply that offers a stay nobody checked", "does not count a degraded calendar check as a check", "runs no paid guard call when a host-only entry is the top match").
 - Issue #177: `availability-guard.unit.test.ts` "never sends a claim it cannot tie to a checked stay (issue #177)" (an earlier guest message's stay behind a dateless claim, a next-weekend claim with nothing checked, no stay within the last 10 guest messages, only the newest guest message with a stay, ordinal and nights ranges and day-only ordinals outside the checked stay, the dates of a definite result, an amenity answer beside a stay claim) and "escalates a single-date claim with nothing checked"; `stay-text.unit.test.ts` "parseStays ordinal and nights forms (issue #177)" and `findDates`; `availability-tool.unit.test.ts` `isDefiniteAvailability`; `guest-reply.unit.test.ts` "checks the stay of an earlier guest message behind a dateless claim", "holds a next-weekend claim with nothing checked", "sends an answer to a stay the calendar refuses as too far ahead", "accepts an availability-guard step stored in the old shape" and "runs the guard check of an old-shape availability-guard step".
 - Issue #183: `availability-guard.unit.test.ts` "sends replies that are not about a stay (issue #183)" (the issue's replies in a conversation without a stay, the guest's booking, a person or a free policy is not a claim, a stay claim still holds) and "compares the reply's yes or no with the calendar (issue #183)" (a booked guest asking for keys is not re-checked, a yes after too far ahead holds, no yes over a busy range, day-only ordinals across two months hold, a matching no and yes send), plus `mayRegenerate` "refuses a Not available stay the reply never claimed anything about"; `guest-reply.unit.test.ts` "does not re-check an old stay when a booked guest asks for the keys", "holds instead of regenerating when the guard's re-check is Not available for a stay the reply never claimed", "holds a yes after a too far ahead result" and "holds a yes about a busy date after a Not available result".
+- Issue #188: `availability-guard.unit.test.ts` "reads only the last 10 guest messages for the stay gate (issue #188)" (an amenity reply is sent when the only stay message is the 11th newest, and held when it is the 10th); the #177 case "no stay within the last 10 guest messages" is now "neither re-checks nor holds on a stay older than the last 10 guest messages".
 
 ## Notes
 
