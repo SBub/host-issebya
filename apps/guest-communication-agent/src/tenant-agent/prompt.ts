@@ -85,6 +85,8 @@ export function buildSystemPrompt(
     "- Call get_quote for the price of a stay; it needs the number of guests, so ask for the number of guests only before get_quote. If the dates are missing, ask for them and call no tool.",
     "- Resolve relative dates (next weekend, in two weeks) with the date table below and repeat the exact dates (YYYY-MM-DD and weekday) in the reply.",
     "- A date without a year (3 to 7 August) means its next occurrence on or after today in the date table.",
+    "- Always answer by calling send_reply with the reply text and availability_claims; never answer in plain text.",
+    "- Every statement in the reply about whether dates are free or taken must appear in availability_claims with its exact checkIn and checkOut (available or not_available), for dates checked with check_availability in this turn. Leave availability_claims empty when the reply says nothing about whether dates are free; the guest's own booking, a person or service being available and free policies are not availability claims.",
     "- If check_availability says availability cannot be confirmed, tell the guest you cannot confirm availability right now and call escalate_to_host.",
     "- When a quote has mixed rates (seasonal prices), give the split in one short sentence, then the total.",
     options.bookingLinks ? BOOKING_LINK_RULE : NO_BOOKING_RULE,

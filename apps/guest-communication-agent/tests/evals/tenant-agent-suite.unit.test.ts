@@ -73,10 +73,16 @@ function caseById(id: string): EvalCase {
   return found;
 }
 
-function reply(text: string, toolCalls: GeneratedReply["toolCalls"] = []): GeneratedReply {
+// A text reply defaults to no claims, a tool-call round to null (it has no structured reply).
+function reply(
+  text: string,
+  toolCalls: GeneratedReply["toolCalls"] = [],
+  availabilityClaims: GeneratedReply["availabilityClaims"] = toolCalls.length > 0 ? null : [],
+): GeneratedReply {
   return {
     text,
     toolCalls,
+    availabilityClaims,
     model: "scripted/model",
     inputTokens: 100,
     outputTokens: 10,

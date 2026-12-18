@@ -233,6 +233,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the tenant agent in `src/tenant-agent/` or its Inngest functions (`guest-reply`, `guest-reply-sweeper`, `reservation-sweeper`)
     - When minting or verifying the agent token, or generating or rotating the signing key
     - When changing `save_assistant_reply`, the sweeper or the fallback reply
+    - When changing the reply model's tool choice or the structured final reply (`reply-model.ts`, `reply-tool.ts`)
 - `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`
   - Conditions:
     - When changing the embedding job (`embed-kb-entry`), the `kb-embedding-sweeper`, `match_kb` or the `search_knowledge_base` tool
@@ -284,7 +285,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `check_availability`, `quote_stay`, `public_busy_days` or the busy-range merge in SQL, including adding `booking` rows (M4) or seasonal prices (M3.3)
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
     - When changing `private.unit_busy_rows`, `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
-    - When changing the availability guard (`availability-guard.ts`, the stay parser `stay-text.ts`) or which replies need a `check_availability` call
+    - When changing the availability guard (`availability-guard.ts`, the stay parser `stay-text.ts`), the structured claims (`send_reply`, `availability_claims`, `reply-tool.ts`) or which replies need a `check_availability` call
     - When changing the booking link at the end of `get_quote` (`booking-link.ts`, `BOOKINGS_ENABLED`) or `unit_bookable`
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`

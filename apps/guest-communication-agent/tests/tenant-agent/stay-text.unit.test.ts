@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findDates, parseStays } from "@/tenant-agent/stay-text";
+import { parseStays } from "@/tenant-agent/stay-text";
 
 const today = "2026-12-14";
 
@@ -75,23 +75,5 @@ describe("parseStays ordinal and nights forms (issue #177)", () => {
   it("reads no stay from nights or a date alone", () => {
     expect(parseStays("for 6 nights", today)).toEqual([]);
     expect(parseStays("8 January", today)).toEqual([]);
-  });
-});
-
-describe("findDates", () => {
-  it("finds single dates", () => {
-    expect(findDates("on 3 February", today)).toEqual({ dates: ["2027-02-03"], days: [] });
-    expect(findDates("18/02", today)).toEqual({ dates: ["2027-02-18"], days: [] });
-    expect(findDates("2027-02-03", today)).toEqual({ dates: ["2027-02-03"], days: [] });
-  });
-
-  it("finds day-only ordinals of a range", () => {
-    expect(findDates("the 8th until the 14th", today)).toEqual({ dates: [], days: [8, 14] });
-  });
-
-  it("ignores may, times, relative days and ordinals of a noun", () => {
-    for (const text of ["2 may sleep", "15:00", "next weekend", "the 1st floor"]) {
-      expect(findDates(text, today)).toEqual({ dates: [], days: [] });
-    }
   });
 });

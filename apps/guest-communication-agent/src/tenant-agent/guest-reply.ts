@@ -19,11 +19,7 @@ import {
   isDefiniteAvailability,
   runCheckAvailability,
 } from "@/tenant-agent/availability-tool";
-import {
-  decideAvailabilityGuard,
-  type GuardDecision,
-  mayRegenerate,
-} from "@/tenant-agent/availability-guard";
+import { decideAvailabilityGuard, type GuardDecision } from "@/tenant-agent/availability-guard";
 import {
   GUEST_MESSAGE_SENT_EVENT,
   type GuestMessageSentData,
@@ -57,7 +53,7 @@ import { findOtherUnitSecrets } from "@/tenant-agent/unit-secrets";
 // results hold ids, facts, model replies and tool outputs, never the agent token (see agent-db.ts).
 // Each model call and each tool call is its own step, so a retry reuses them all.
 
-// After this many rounds of tool calls the last model call is forced to answer in text.
+// After this many rounds of tool calls the last model call is forced to answer through send_reply.
 export const MAX_TOOL_ROUNDS = 3;
 
 export const WITHHELD_REPLY_LOG =
@@ -212,7 +208,6 @@ export async function runGuestReply({
   const requestedStays: StayDates[] = [];
   const checkedResults: string[] = [];
   let quoted = false;
-  let calendarCalled = false;
 
   async function runTool(
     call: GeneratedReply["toolCalls"][number],
@@ -233,7 +228,6 @@ export async function runGuestReply({
       return outcome.text;
     }
     if (call.toolName === CHECK_AVAILABILITY) {
-      calendarCalled = true;
       const text = await runCheckAvailability({
         input: call.input,
         step,
@@ -251,7 +245,6 @@ export async function runGuestReply({
       return text;
     }
     if (call.toolName === GET_QUOTE) {
-      calendarCalled = true;
       const text = await runGetQuote({
         input: call.input,
         step,
@@ -291,7 +284,7 @@ export async function runGuestReply({
     return `Unknown tool: ${call.toolName}`;
   }
 
-  async function modelCall(stepId: string, toolChoice: "auto" | "none"): Promise<GeneratedReply> {
+  async function modelCall(stepId: string, toolChoice: "any" | "reply"): Promise<GeneratedReply> {
     async function callModel(span: Span): Promise<GeneratedReply> {
       const reply = await withLlmCallRecord(
         {
@@ -317,7 +310,7 @@ export async function runGuestReply({
   }
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-    const toolChoice = round === MAX_TOOL_ROUNDS ? "none" : "auto";
+    const toolChoice = round === MAX_TOOL_ROUNDS ? "reply" : "any";
     const reply = await modelCall(`model-call-${round}`, toolChoice);
     rounds.push(reply);
     if (reply.toolCalls.length === 0 || round === MAX_TOOL_ROUNDS) {
@@ -353,27 +346,23 @@ export async function runGuestReply({
 
   const first = rounds[0] as GeneratedReply;
   let last = rounds.at(-1) as GeneratedReply;
-  if (last.text.length === 0) {
-    throw new Error("[tenant-agent] the final model call returned no text");
-  }
 
   // Must run before secret-check and save-reply, which act on the reply actually sent. Its
   // check_availability calls are server-side, not tool calls of the model.
+  // An empty or plain-text final reply has no claims (null) and is held. A model-call step memoized
+  // before availabilityClaims existed has no such field: held too (fail closed).
   const loopReply = last.text;
-  const guestTexts = context.messages
-    .filter((row) => row.role === "guest")
-    .map((row) => row.content)
-    .reverse();
-  const latestGuestText = guestTexts[0] ?? "";
+  const loopClaims = last.availabilityClaims ?? null;
+  const latestGuestText =
+    context.messages.filter((row) => row.role === "guest").at(-1)?.content ?? "";
   async function decideGuard(span: Span): Promise<GuardStepResult> {
     const today = todayIn(context.facts.timezone, deps.now());
     const decision = decideAvailabilityGuard({
+      claims: loopClaims,
       checked: checkedStays,
       checkedResults,
       requested: requestedStays,
       quoted,
-      calendarCalled,
-      guestTexts,
       today,
       replyText: loopReply,
     });
@@ -426,32 +415,19 @@ export async function runGuestReply({
     const guardResult: ModelMessage = { role: "tool", content: resultParts };
     messages.push(guardCall, guardResult);
     turnMessages.push(guardCall, guardResult);
-    if (
-      values.every(isDefiniteAvailability) &&
-      mayRegenerate({
-        replyText: loopReply,
-        today: guard.today,
-        requested: requestedStays,
-        stays: guard.decision.stays,
-        results: values,
-      })
-    ) {
-      const regenerated = await modelCall("model-call-guard", "none");
+    if (values.every(isDefiniteAvailability)) {
+      const regenerated = await modelCall("model-call-guard", "reply");
       rounds.push(regenerated);
-      if (regenerated.text.length === 0) {
-        throw new Error("[tenant-agent] the guard's model call returned no text");
-      }
       last = regenerated;
       checkedStays.push(...guard.decision.stays);
       checkedResults.push(...values);
       // Pure and built from memoized values only, so a replay decides the same way without a step.
       const recheck = decideAvailabilityGuard({
+        claims: regenerated.availabilityClaims ?? null,
         checked: checkedStays,
         checkedResults,
         requested: requestedStays,
         quoted,
-        calendarCalled: true,
-        guestTexts,
         today: guard.today,
         replyText: regenerated.text,
       });

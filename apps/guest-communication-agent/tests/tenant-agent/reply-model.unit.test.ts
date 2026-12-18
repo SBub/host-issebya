@@ -25,6 +25,10 @@ function modelResult(text: string, toolCalls: unknown[] = []) {
   } as unknown as Awaited<ReturnType<typeof generateText>>;
 }
 
+function sendReply(input: unknown) {
+  return { toolCallId: "reply-1", toolName: "send_reply", input };
+}
+
 describe("generateReply", () => {
   beforeEach(() => {
     generateTextMock.mockReset();
@@ -34,7 +38,7 @@ describe("generateReply", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     generateTextMock.mockResolvedValue(modelResult("  "));
 
-    const error = await generateReply("system", [], { toolChoice: "auto" }).catch(
+    const error = await generateReply("system", [], { toolChoice: "any" }).catch(
       (thrown: unknown) => thrown,
     );
 
@@ -52,18 +56,22 @@ describe("generateReply", () => {
 
   it("calls the model without SDK retries", async () => {
     generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
-    await generateReply("system", [], { toolChoice: "none" });
+    await generateReply("system", [], { toolChoice: "reply" });
     expect(generateTextMock).toHaveBeenCalledWith(
-      expect.objectContaining({ maxRetries: 0, toolChoice: "none" }),
+      expect.objectContaining({
+        maxRetries: 0,
+        toolChoice: { type: "tool", toolName: "send_reply" },
+      }),
     );
   });
 
   it("returns the text and the mapped usage", async () => {
     generateTextMock.mockResolvedValue(modelResult(" Check-in is at 15:00. "));
-    const reply = await generateReply("system", [], { toolChoice: "auto" });
+    const reply = await generateReply("system", [], { toolChoice: "any" });
     expect(reply).toMatchObject({
       text: "Check-in is at 15:00.",
       toolCalls: [],
+      availabilityClaims: null,
       model: REPLY_MODEL,
       inputTokens: 120,
       outputTokens: 3,
@@ -73,10 +81,85 @@ describe("generateReply", () => {
 
   it("calls and reports the model it was created for", async () => {
     generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
-    const reply = await createGenerateReply("some/model")("system", [], { toolChoice: "auto" });
+    const reply = await createGenerateReply("some/model")("system", [], { toolChoice: "any" });
     expect(generateTextMock).toHaveBeenCalledWith(
       expect.objectContaining({ model: { model: "some/model" } }),
     );
     expect(reply.model).toBe("some/model");
+  });
+
+  it("requires a tool call in the tool rounds and registers send_reply", async () => {
+    generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
+    await generateReply("system", [], { toolChoice: "any" });
+    const args = generateTextMock.mock.calls[0]?.[0] as { toolChoice: unknown; tools: object };
+    expect(args.toolChoice).toBe("required");
+    expect(Object.keys(args.tools)).toContain("send_reply");
+  });
+
+  it("returns the reply and the claims of a send_reply call", async () => {
+    generateTextMock.mockResolvedValue(
+      modelResult("", [
+        sendReply({
+          reply: " Yes, 3 to 6 February 2027 is available. ",
+          availability_claims: [
+            { checkIn: "2027-02-03", checkOut: "2027-02-06", claim: "available" },
+          ],
+        }),
+      ]),
+    );
+    const reply = await generateReply("system", [], { toolChoice: "reply" });
+    expect(reply).toMatchObject({
+      text: "Yes, 3 to 6 February 2027 is available.",
+      toolCalls: [],
+      availabilityClaims: [{ checkIn: "2027-02-03", checkOut: "2027-02-06", claim: "available" }],
+    });
+  });
+
+  it("maps an invalid send_reply call to null claims without throwing", async () => {
+    generateTextMock.mockResolvedValue(
+      modelResult("", [{ ...sendReply({ reply: "Hello" }), invalid: true }]),
+    );
+    const reply = await generateReply("system", [], { toolChoice: "reply" });
+    expect(reply).toMatchObject({ text: "Hello", toolCalls: [], availabilityClaims: null });
+  });
+
+  it("maps a send_reply input that fails the schema to null claims", async () => {
+    generateTextMock.mockResolvedValue(
+      modelResult("", [
+        sendReply({
+          reply: "It is free.",
+          availability_claims: [{ checkIn: "3 Feb", checkOut: "2027-02-06", claim: "free" }],
+        }),
+      ]),
+    );
+    const reply = await generateReply("system", [], { toolChoice: "reply" });
+    expect(reply).toMatchObject({ text: "It is free.", toolCalls: [], availabilityClaims: null });
+  });
+
+  it("returns plain text without a tool call with null claims", async () => {
+    generateTextMock.mockResolvedValue(modelResult("Yes, it is available."));
+    const reply = await generateReply("system", [], { toolChoice: "reply" });
+    expect(reply).toMatchObject({
+      text: "Yes, it is available.",
+      toolCalls: [],
+      availabilityClaims: null,
+    });
+  });
+
+  it("drops a send_reply call that comes with a data tool call", async () => {
+    const check = {
+      toolCallId: "call-1",
+      toolName: "check_availability",
+      input: { checkIn: "2027-02-03", checkOut: "2027-02-06" },
+    };
+    generateTextMock.mockResolvedValue(
+      modelResult("", [
+        check,
+        sendReply({ reply: "Yes, it is available.", availability_claims: [] }),
+      ]),
+    );
+    const reply = await generateReply("system", [], { toolChoice: "any" });
+    expect(reply.toolCalls).toEqual([check]);
+    expect(reply.availabilityClaims).toBeNull();
   });
 });

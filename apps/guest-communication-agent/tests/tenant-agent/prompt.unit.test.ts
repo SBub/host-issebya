@@ -97,6 +97,18 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("after a quote say the host will confirm, never promise the dates");
   });
 
+  it("answers through send_reply and records every availability statement (issue #189)", () => {
+    expect(prompt).toContain(
+      "Always answer by calling send_reply with the reply text and availability_claims; never answer in plain text.",
+    );
+    expect(prompt).toContain(
+      "Every statement in the reply about whether dates are free or taken must appear in availability_claims with its exact checkIn and checkOut (available or not_available)",
+    );
+    expect(prompt).toContain(
+      "the guest's own booking, a person or service being available and free policies are not availability claims.",
+    );
+  });
+
   it("sends every dated price question to get_quote instead of the base price", () => {
     expect(prompt).toContain(
       "For any price question about specific dates or a month (the nightly rate in August, the price for a weekend), call get_quote; the base nightly price in the facts may be given only for a question with no dates, and then say seasonal prices may differ.",
