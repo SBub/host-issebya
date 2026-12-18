@@ -27,6 +27,7 @@
 - specs/issue-228-adw-ae55bcf9-sdlc_planner-guard-claim-matching-require-parameters.md
 - specs/patch/patch-adw-ae55bcf9-document-guard-claim-matching.md
 - specs/issue-230-adw-3edc38e5-sdlc_planner-guard-claims-from-run-results.md
+- specs/issue-232-adw-52f8b0f3-sdlc_planner-allow-system-message-claims-reminder.md
 - specs/patch/patch-adw-3edc38e5-document-guard-claims-from-run-results.md
 
 ## Overview
