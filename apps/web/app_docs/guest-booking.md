@@ -9,6 +9,7 @@
 - specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md
 - specs/issue-197-adw-bef39617-sdlc_planner-booking-db-switch-hold-cap.md
 - specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md
+- specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
 
 Issues #162 (M4.3) and #163 (M4.4). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
 `supabase/app_docs/booking-schema.md`.
@@ -198,11 +199,19 @@ The agent job `stripe-booking-event`
   `src/lib/booking-lists.ts`): the bookings of the caller's tenants, read only. RLS decides the
   tenant (no tenant filter); the latest 100 by check-in date, newest first. Columns: unit,
   check-in, check-out, guests, total, status, guest. A hold shows "Waiting for payment"
-  (`bookingStatusText`). Guest names come from `booking_guest_names` (members only, names never
+  (`bookingStatusText`), and since issue #200 a hold past its `hold_expires_at` that the sweeper
+  has not expired yet shows "Expired" (see "A hold past its time" below). Guest names come from `booking_guest_names` (members only, names never
   emails; "Guest" when unnamed). A login without a membership is redirected to `/host/start`.
 - `/trips` (`src/app/trips/page.tsx`, loader `loadGuestTrips`): the guest's own bookings through
   `guest_trips`, newest stay first, each linking to `/trips/<id>` with its dates and status. A
   login without a guest row gets "No trips yet."
+- A hold past its time (issue #200): `bookingStatusText(status, holdExpiresAt, now)` in
+  `src/lib/booking-lists.ts` returns "Expired" for a `hold` whose `hold_expires_at` has passed,
+  through the shared `holdIsPast(holdExpiresAt, now)` rule of `src/lib/bookings.ts` (true at and
+  after `hold_expires_at`, false before and without one). `tripView` on `/trips/<id>` uses the
+  same rule, so `/trips`, `/dashboard/bookings`, `/dashboard/bookings/<id>` and `/trips/<id>`
+  agree. Each page takes `now` once per render; `loadHostBookings` and `loadHostBooking` select
+  `hold_expires_at` (`HostBookingRow.hold_expires_at`), and `guest_trips` already returns it.
 - The account menu shows "My trips" (`/trips`) to a user with a guest row, and the dashboard
   header shows a "Bookings" link (`bookingsPath`). Both paths come from `src/lib/routes.ts`.
 - While `BOOKINGS_ENABLED` is off both pages are 404 and both links are hidden.
@@ -225,7 +234,8 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
   (`booking_conflict_ical_feed_fkey`) and the guest name (`booking_guest_names`). Never a feed URL,
   a UID or a Stripe id.
 - Shows the unit and dates, guest, guests, total, status ("Cancelled. The refund is being
-  processed." while the payment is `refund_pending`) and payout; "Open conflicts" (one line per
+  processed." while the payment is `refund_pending`; "Expired" for a hold past its
+  `hold_expires_at`, issue #200, as in the lists) and payout; "Open conflicts" (one line per
   open conflict: "<platform> shows <start> to <end>"); "Payment notices" (`paymentConflictText`,
   one per payment conflict event); and the "History" of events with their UTC time (`eventText`).
 - Each open conflict offers **Cancel and refund <guest>** (only when `canCancel`: confirmed and
@@ -330,6 +340,9 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
   sentences (`bookings.unit.test.ts`, `src/app/trips/[bookingId]/page.unit.test.ts`), the own-hold
   link (`src/app/book/[unitId]/page.unit.test.ts`), and `booking.integration.test.ts`, which turns the database switch on in
   `beforeAll` and restores it in `afterAll`. pgTAP: `supabase/tests/booking_switch_hold_cap.test.sql`.
+- Issue #200: `holdIsPast` is true at and after `hold_expires_at`, false before and without one
+  (`bookings.unit.test.ts`); `bookingStatusText` shows a hold past its time as "Expired", like the
+  trip page, and `parseHostBookings` keeps `hold_expires_at` (`booking-lists.unit.test.ts`).
 
 ## Manual test steps (local, Stripe test mode)
 

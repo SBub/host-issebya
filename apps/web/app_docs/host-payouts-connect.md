@@ -4,6 +4,7 @@
 
 - specs/issue-161-adw-a0bc7aa8-sdlc_planner-stripe-connect-host-payouts.md
 - specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md
+- specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
 
 Issue #161 (M4.2). Design: `docs/design/multi-tenant.md` D4, D5 and section 8 "Payouts".
 
@@ -45,8 +46,10 @@ Migration `supabase/migrations/20261218011712_stripe_connect_account.sql`.
 payouts_enabled, details_submitted, disabled_reason)`, service role only, one transaction, returns
 one outcome:
 
-- `duplicate`: the `event_id` is already in `stripe_event`; nothing changes. A null `event_id` (an
-  API read by the link or refresh job) is not deduplicated or recorded.
+- `duplicate`: the `event_id` is already in `stripe_event` with an outcome; nothing changes. Since
+  issue #200 an event recorded by `public.receive_stripe_connect_event` and not finished yet (null
+  outcome) is applied, not a duplicate. A null `event_id` (an API read by the link or refresh job)
+  is not deduplicated or recorded.
 - `unknown_account`: no tenant is linked to the account and the hint links nothing.
 - `stale`: `as_of` is strictly older than the stored `stripe_account_synced_at`; an equal `as_of`
   applies.
@@ -64,6 +67,15 @@ Rules:
   `unknown_account`.
 - A null `as_of` or `account_id` raises `22004`; the whole call rolls back, including the
   `stripe_event` row.
+
+Issue #200 (`20261218091552_m4_follow_up_hardening.sql`) adds two service-role-only functions
+around it:
+
+- `public.receive_stripe_connect_event(event_id, account_id)`: records the event id before the
+  Stripe read. `received` for a new id or one whose earlier attempt did not finish (a row with a
+  null outcome is received again), `duplicate` for a finished one.
+- `public.fail_stripe_connect_event(event_id)`: ends a received event with the outcome `failed`
+  (`stripe_event_outcome_check` gains it); a later redelivery is `duplicate`.
 
 ## Bookable rule
 
@@ -92,16 +104,26 @@ Rules:
   the tenant's `stripe_account_id` (none ends as `not_linked`, nothing read or written). It
   retrieves the account from Stripe, checks that `metadata.tenant_id` is the tenant (a mismatch is
   logged and non-retriable, the account is never linked), then applies it with `event_id = null`,
-  `as_of` = the retrieval time and `tenant_hint` = the tenant.
+  `as_of` = the retrieval time and `tenant_hint` = the tenant. Since issue #200 an account Stripe
+  will never return (see below) throws a `NonRetriableError` (`[connect] account unavailable`,
+  logged with Stripe's code only).
 - Signed events: `POST /api/stripe/connect-webhook` (`src/app/api/stripe/connect-webhook/route.ts`,
   logic in `src/lib/stripe-connect-webhook.ts`) verifies the raw body with
   `STRIPE_CONNECT_WEBHOOK_SECRET`. Only `account.updated` is handled; another type is 200 `ignored`,
   a bad signature 400, a missing secret or a failed send 500. It sends `connect/account.updated`
   with ids and readiness only (never the raw payload, bank or identity data). The agent's
-  `stripe-connect-event` job treats it as a signal only: it reads the account from Stripe
-  (`accounts.retrieve`, step `retrieve`), keeps the metadata tenant check (a set `tenant_hint`
-  that differs from `metadata.tenant_id` is logged and non-retriable), and applies the fetched
-  state with the Stripe event id (dedupe unchanged) and `as_of` = the fetch time in milliseconds.
+  `stripe-connect-event` job treats it as a signal only. Since issue #200 it first records the
+  event id (`receive_stripe_connect_event`, step `receive`); `duplicate` returns at once, without
+  a Stripe call. It then reads the account from Stripe (`accounts.retrieve`, step `retrieve`),
+  keeps the metadata tenant check (a set `tenant_hint` that differs from `metadata.tenant_id` is
+  logged, the event is ended with `fail_stripe_connect_event` and the job stops non-retriable),
+  and applies the fetched state with the Stripe event id and `as_of` = the fetch time in
+  milliseconds. `retrieveAccount` stamps `retrievedAt` before `accounts.retrieve`, so `as_of` is
+  never later than the state it describes. A permanent Stripe error (HTTP 403 or 404, a
+  permission error, code `resource_missing` or `account_invalid`) is returned as unavailable: the
+  event job calls `fail_stripe_connect_event` (step `fail`) and returns `failed` instead of
+  failing every redelivery; a retriable error (rate limit, outage, network) still throws and the
+  event stays received.
   The payload's readiness flags and `created` (whole seconds) are never applied, so a newer event
   in the same second as an API read, or two same-second events in the wrong order, still end on
   Stripe's current state (issue #194).
@@ -123,13 +145,15 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
 
 - `stripe-connect-account` (link and refresh): concurrency `limit: 1`, key `event.data.tenant_id`.
 - `stripe-connect-event` (`account.updated`): concurrency `limit: 1`, key `event.data.account_id`;
-  steps `retrieve` then `apply`, so a replay applies the same `as_of`.
+  steps `receive`, `retrieve`, then `apply` (or `fail` for an account Stripe will never return or
+  a metadata mismatch, issue #200), so a replay applies the same `as_of`.
 
 ## Idempotency keys
 
 - Account create: `connect-account-<tenant_id>` (Stripe keeps a key for 24 hours), so a double
   "Set up payouts" is one account.
-- Webhook: the Stripe event id, stored in `stripe_event` (a redelivered event is `duplicate`).
+- Webhook: the Stripe event id, stored in `stripe_event` before the Stripe read (a redelivered
+  finished event is `duplicate` and never calls Stripe).
 - Inngest: the event ids above.
 
 ## Environment
@@ -171,17 +195,26 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
 The host's booking list has a Payout column (issue #165). `payoutText` in
 `src/lib/booking-lists.ts` picks the first that applies:
 
-| Booking                                                            | Text                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------- |
-| `transfer_status = 'transferred'` with amount and `transferred_at` | "Sent <date>, <amount>" (UTC day of the transfer) |
-| payment `refund_pending` or `refunded`                             | "Not paid out (refunded)"                         |
-| `cancelled`                                                        | "Not paid out"                                    |
-| `transfer_status = 'skipped'`                                      | "Nothing to pay out"                              |
-| `confirmed`, `transfer_status = 'none'` with `transfer_last_error` | "Waiting for your Stripe setup"                   |
-| any other `confirmed`                                              | "After check-out"                                 |
-| hold or expired                                                    | empty                                             |
+| Booking                                                                     | Text                                                  |
+| --------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `transfer_status = 'transferred'` with amount and `transferred_at`          | "Sent <date>, <amount>" (UTC day of the transfer)     |
+| payment `refund_pending` or `refunded`                                      | "Not paid out (refunded)"                             |
+| `cancelled`                                                                 | "Not paid out"                                        |
+| `transfer_status = 'skipped'`, `transfer_last_error` `refunded_outside_app` | "Not paid out (refunded)" (issue #200)                |
+| `transfer_status = 'skipped'`, `transfer_last_error` `disputed`             | "Not paid out (disputed)" (issue #200)                |
+| any other `transfer_status = 'skipped'`                                     | "Nothing to pay out"                                  |
+| `transfer_status = 'failed'`                                                | "Payout problem, we are looking into it" (issue #200) |
+| `confirmed`, `transfer_status = 'none'` with `transfer_last_error`          | "Waiting for your Stripe setup"                       |
+| any other `confirmed`                                                       | "After check-out"                                     |
+| hold or expired                                                             | empty                                                 |
+
+The booking page's History (`eventText` in `src/lib/booking-detail.ts`) names the two issue #200
+events: `transfer_skipped` reads "Not paid out: refunded or disputed in Stripe" and
+`transfer_failed` reads "Payout problem, we are looking into it" (`PAYOUT_FAILED_TEXT`, shared
+with `payoutText`).
 
 The transfers themselves are made by the agent's hourly `booking-transfers` job; see
+`apps/guest-communication-agent/app_docs/booking-transfers.md`,
 `supabase/app_docs/booking-schema.md` and `docs/design/multi-tenant.md` D5.
 
 ## Tests
@@ -207,6 +240,13 @@ The transfers themselves are made by the agent's hourly `booking-transfers` job;
   scenarios: an event in the same second as an API read, two same-second events out of order),
   `tests/stripe/client.unit.test.ts` and `tests/connect/stripe-connect-account.integration.test.ts`
   (local stack).
+- Issue #200: the `payoutText` cases for a payout skipped for a refund or a dispute made in Stripe
+  and for a `failed` payout (`src/lib/booking-lists.unit.test.ts`), the two event texts
+  (`src/lib/booking-detail.unit.test.ts`); agent `tests/connect/retrieve-account.unit.test.ts`
+  (`retrievedAt` stamped before the call), the `receive`/`fail` cases in
+  `tests/connect/stripe-connect-account.unit.test.ts` (duplicate never reads Stripe, an
+  unavailable account ends `failed`, a retriable error propagates without marking the event) and
+  its integration test; pgTAP `supabase/tests/stripe_connect_event_receive.test.sql`.
 
 ## Manual steps (local, Stripe test mode)
 
