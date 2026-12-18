@@ -208,6 +208,11 @@ The host's booking list has a Payout column (issue #165). `payoutText` in
 | any other `confirmed`                                                       | "After check-out"                                     |
 | hold or expired                                                             | empty                                                 |
 
+For a confirmed booking skipped as `refunded_outside_app` or `disputed`, the booking page
+(`/dashboard/bookings/<id>`) hides the cancel action (`canCancel`, `isRefundedOutsideApp`) and
+shows "This booking was refunded or disputed in Stripe. Handle it in the Stripe dashboard."
+(`cancel_booking_by_host` refuses it with P0001 `refunded_outside_app`, issue #217).
+
 The booking page's History (`eventText` in `src/lib/booking-detail.ts`) names the two issue #200
 events: `transfer_skipped` reads "Not paid out: refunded or disputed in Stripe" and
 `transfer_failed` reads "Payout problem, we are looking into it" (`PAYOUT_FAILED_TEXT`, shared

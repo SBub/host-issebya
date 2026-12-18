@@ -3,8 +3,9 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 // Test-only, local-only: a fresh tenant an integration test owns. The service role client of
 // ../outbox/local-service-stack creates the tenant on plan pro, its owner (an auth user with a
-// password) and the membership, and deletes it all afterwards; the property and the chat unit are
-// inserted by the owner's own session (the service role may not run the timezone check). The code
+// password), the membership and the chat unit (a fixed id is not in the member INSERT grant), and
+// deletes it all afterwards; the property is inserted by the owner's own session (the service role
+// may not run the timezone check). The code
 // under test keeps using the anon key, minted agent tokens or a user session. Deleting the tenant
 // cascades its properties, units, conversations, messages, questions, kb documents, outbox rows,
 // quota rows, usage events, llm calls and memberships; deleting an auth user cascades its guest row.
@@ -90,7 +91,7 @@ async function populate(
   );
   check(
     (
-      await owner.from("property_unit").insert({
+      await service.from("property_unit").insert({
         id: unitId,
         tenant_id: tenantId,
         property_id: propertyId,

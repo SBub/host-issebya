@@ -6,13 +6,17 @@
 -- 3. A hold and an iCal import (sync_blocked_dates) of one unit serialize on the unit row, in both
 --    orders. The import moves an existing blocked date (an update, which takes no foreign key lock
 --    on the unit), so without the unit lock in sync_blocked_dates neither side would wait.
+-- 4. A hold never waits on a key share lock of its guest (the lock a first chat message's
+--    conversation insert takes), so it cannot deadlock with ensure_conversation (issue #217).
 --
 -- LANDMINE: as in booking_concurrent.test.sql, a second session cannot see this test transaction's
 -- uncommitted rows, so the fixture is committed through a dblink session ('setup') and removed at
 -- the end (and at the start, in case a previous run aborted): the tenant first (its bookings,
 -- events and feeds cascade), then the auth users. Local Docker only; no real data. The database
--- switch platform_setting.bookings_enabled (issue #197) is committed on through 'setup' too and set
--- back to the value read at the start.
+-- switch platform_setting.bookings_enabled (issue #197) is committed on through 'setup' too and
+-- always set back to its default false at the end, never to a value read at the start: an aborted
+-- run leaves it on, and the next run of this file turns it off at its end, so it never stays on
+-- across runs (issue #217). yarn supabase db reset also restores it.
 
 -- The dblink connection string: see booking_concurrent.test.sql.
 \getenv dblink_host DBLINK_HOST
@@ -25,7 +29,7 @@
 
 begin;
 create extension if not exists dblink with schema extensions;
-select plan(13);
+select plan(14);
 
 -- Waits until the backend pid waits on a lock; raises after about 10 s so a broken setup fails
 -- instead of hanging.
@@ -49,7 +53,6 @@ $$;
 create temp table outcome (step text primary key, result text) on commit drop;
 
 select extensions.dblink_connect('setup', :'dblink_conn');
-select bookings_enabled as saved_bookings_enabled from public.platform_setting \gset
 select extensions.dblink_exec(
   'setup', 'update public.platform_setting set bookings_enabled = true'
 );
@@ -320,6 +323,31 @@ select is(
   'case 3b: no hold exists over the imported nights'
 );
 
+-- Guest 2's live holds stop being live, so case 4 stays within the per-guest cap.
+select extensions.dblink_exec(
+  'setup',
+  $$update public.booking set hold_expires_at = now() - interval '1 second'
+    where guest_id = '00000000-0000-0000-0003-0000000c8002' and status = 'hold'$$
+);
+
+-- Case 4: another session holds key share on the guest row; the hold never waits on it ---------
+select extensions.dblink_exec('holder', 'begin');
+select * from extensions.dblink('holder',
+  $$select 1 from public.guest where id = '00000000-0000-0000-0003-0000000c8002' for key share$$)
+  as t (n integer);
+select extensions.dblink_exec('racer', $$set lock_timeout = '3s'$$);
+insert into outcome
+  select 'case4', result from extensions.dblink('racer',
+    $$select pg_temp.try_hold('00000000-0000-0000-0000-0000000c8002', 70, 72)$$) as t (result text);
+select extensions.dblink_exec('holder', 'rollback');
+select extensions.dblink_exec('racer', 'reset lock_timeout');
+
+select is(
+  (select result from outcome where step = 'case4'),
+  'created',
+  'case 4: a hold never waits on a key share lock of its guest (no deadlock with a first chat message)'
+);
+
 select extensions.dblink_disconnect('importer');
 select extensions.dblink_disconnect('racer');
 select extensions.dblink_disconnect('holder');
@@ -330,8 +358,7 @@ select extensions.dblink_exec(
     '00000000-0000-0000-0000-0000000c8001', '00000000-0000-0000-0000-0000000c8002')$$
 );
 select extensions.dblink_exec(
-  'setup',
-  format('update public.platform_setting set bookings_enabled = %L', :'saved_bookings_enabled')
+  'setup', 'update public.platform_setting set bookings_enabled = false'
 );
 select extensions.dblink_disconnect('setup');
 

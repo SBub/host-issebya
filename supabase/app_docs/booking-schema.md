@@ -29,7 +29,7 @@ Milestone M4.1 (issue #160), D2, D5 and D7 in `docs/design/multi-tenant.md`. The
 3. RLS and grants: members and the booking's guest read; only the service role and security
    definer functions write.
 4. `private.unit_busy_rows` (same signature): blocked dates plus confirmed bookings and live holds.
-5. `public.ical_export(token)`: the export calendar of a unit.
+5. `public.ical_export(token, record_fetch)`: the export calendar of a unit.
 6. `public.rotate_ical_export_token(unit_id)`: a member makes a new export link.
 
 Milestone M4.3 (issue #162), D2, D4 and D5. The migration
@@ -103,7 +103,10 @@ Issue #197 (`20261218083608_booking_switch_hold_cap.sql`,
 
 The second migration replaces the table-wide `update` of `authenticated` on `property_unit` with
 column grants (see `supabase/app_docs/tenant-core-schema.md`), so a member can no longer write
-`ical_export_last_fetched_at` or `ical_export_token`.
+`ical_export_last_fetched_at` or `ical_export_token`. Issue #217
+(`20261218105855_booking_switch_follow_ups.sql`) does the same for `insert`: a column grant with
+the same list as `update`, so a member cannot insert a unit with either column set (`id`,
+`created_at` and `updated_at` take their defaults too).
 
 ## `booking`
 
@@ -365,7 +368,7 @@ The function has no access check and stays revoked from `public`, `anon` and `au
 
 ## Functions
 
-### `public.ical_export(token text)`
+### `public.ical_export(token text, record_fetch boolean default true)`
 
 - Returns `(unit_name text, bookings jsonb)`: one row for a known `ical_export_token`, with
   `bookings` `[]` when there is nothing to export; no row for an unknown or null token, so the
@@ -379,6 +382,9 @@ The function has no access check and stays revoked from `public`, `anon` and `au
   random bits, 48 hex characters) is the bearer secret.
 - Since issue #210 it is `volatile`: a known token stamps `property_unit.ical_export_last_fetched_at`
   (the echo rule's evidence) without moving `updated_at`; see `supabase/app_docs/booking-conflict.md`.
+- Since issue #213 (`20261218100417_ical_export_skip_own_sync.sql`) it takes `record_fetch`:
+  false or null skips the stamp. The export route passes false for our own sync agent's fetch, so
+  only other platforms' fetches count as evidence.
 
 ### `public.rotate_ical_export_token(unit_id uuid)`
 
@@ -463,9 +469,12 @@ own_hold_id, unit {id, name, property_name, timezone, cancellation_policy_text, 
 ### `public.request_booking_calendar_refresh(unit_id)`
 
 - The booking page's refresh on open: moves `next_sync_at` of every feed of the unit to the
-  current minute at the latest and returns `(feed_id, source, slot, sync_version)` per feed for the
-  iCal sync events, never the URL. Two calls in one minute return the same slots, so a guest causes
-  at most one sync per feed per minute.
+  current minute at the latest, stamps `ical_feed.booking_refresh_requested_at` and returns
+  `(feed_id, source, slot, sync_version)` per feed for the iCal sync events, never the URL.
+- Since issue #217 (`20261218105855_booking_switch_follow_ups.sql`): no rows and no change while
+  the switch is off, and at most one refresh per unit per minute, whoever the caller is. A feed
+  whose `booking_refresh_requested_at` is in the current minute is skipped, so a second call in the
+  same minute returns no rows; a concurrent one waits on the feed rows and then returns none.
 - Any logged-in user, no membership check; 42501 without a user and for an unknown unit. Locks
   feed rows only, never the unit row.
 
@@ -478,7 +487,10 @@ own_hold_id, unit {id, name, property_name, timezone, cancellation_policy_text, 
   `bookings_off_for_unit`, a quote error code, `too_far_ahead_for_booking`, `too_many_holds`,
   `calendar_not_confirmed`, `unavailable` for a blocked date); 23P01 `booking_no_overlap` for an
   overlapping live hold or booking.
-- Since issue #197 it also locks the caller's guest row and writes the Checkout snapshot.
+- Since issue #197 it also locks the caller's guest row and writes the Checkout snapshot. Since
+  issue #217 that lock is `for no key update`, which never conflicts with the key share lock of a
+  foreign key check, so a guest's first chat message (`ensure_conversation`) cannot deadlock with
+  a hold.
 - `execute` granted to `authenticated`.
 
 ### `public.booking_checkout_snapshot` and `private.booking_checkout_item_name(...)`
@@ -789,8 +801,8 @@ Details in `supabase/app_docs/booking-conflict.md`. pgTAP:
    `client_request_id`.
 2. Idempotency: a booking of this `(guest_id, client_request_id)` is returned as is (`created`
    false), whatever unit or dates it names.
-3. Otherwise lock the unit row (`select ... for update`), then the caller's guest row (issue
-   #197, so two concurrent holds of one guest on different units cannot both pass the cap), then
+3. Otherwise lock the unit row (`select ... for update`), then the caller's guest row
+   (`for no key update` since issue #217; issue #197, so two concurrent holds of one guest on different units cannot both pass the cap), then
    look for that booking again: under READ COMMITTED a double press that waited on the lock now
    sees the committed one.
 4. Refusals: `private.booking_refusal` (P0001 with the code).
@@ -812,8 +824,11 @@ Everywhere: the `ical_feed` row (iCal import only), then the `property_unit` row
 and `blocked_date` rows.
 
 - `sync_blocked_dates` takes the feed row, then the unit row, then writes `blocked_date` rows.
-- `create_booking_hold` takes the unit row, then the caller's guest row (issue #197), then booking
-  rows, and never a feed row. No function locks a guest row and then a unit row, so no cycle.
+- `create_booking_hold` takes the unit row, then the caller's guest row (issue #197; `for no key
+update` since issue #217), then booking rows, and never a feed row. No function locks a guest row
+  and then a unit row, so no cycle. `ensure_conversation` takes a key share lock on the guest (the
+  conversation foreign key check) before it waits on the unit; no key update does not conflict with
+  key share, so the two cannot deadlock.
 - `request_booking_calendar_refresh` locks feed rows only, never the unit row.
 
 So no cycle exists and the two writers cannot deadlock; an import and a hold of one unit

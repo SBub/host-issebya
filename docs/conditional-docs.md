@@ -184,7 +184,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing Sync now (`notifyIcalSync`) or the duplicate calendar message
     - When using or changing the development iCal fixture route (`/dev/ical/<file>.ics`)
     - When changing the iCal export route `/ical/<token>.ics`, `src/lib/ical-export.ts` or the export link and its rotation
-    - When changing `public.ical_export` or the `ical_export_last_fetched_at` stamp
+    - When changing `public.ical_export` or the `ical_export_last_fetched_at` stamp, or the own-sync User-Agent check
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:
