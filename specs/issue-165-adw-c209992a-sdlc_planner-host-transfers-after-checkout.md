@@ -115,6 +115,14 @@ Use these files to implement the feature:
   the `security invoker` + service-role-only pattern, outbox insert with
   `on conflict on constraint outbox_dedupe_key_key do nothing`.
 - `supabase/migrations/20261218033310_booking_no_service_role_delete.sql` - latest booking grants.
+- `supabase/migrations/20261218042318_booking_hold_expiry_refund.sql` (M4.5, issue #164) - the
+  LATEST `outbox_kind_check` (copy this list, it adds `guest_booking_refunded`), the repo-wide lock
+  order (unit row, then booking row, then payment row), `public.claim_expired_holds` /
+  `claim_unsettled_bookings` (the newest claim function pattern), `outbox_booking_refund_email`
+  (a recent outbox context function). Facts this plan relies on: only an `open` or `expired`
+  payment ever moves to `refund_pending` (a `paid` one never does), and a late payment can
+  re-confirm an expired booking (`reconfirmed`), which then is `confirmed` + `paid` and becomes due
+  for a transfer like any other.
 - `supabase/migrations/20261218011712_stripe_connect_account.sql` - `tenant.stripe_account_id`,
   `stripe_account_transfers_active`, `private.tenant_can_take_bookings`.
 - `supabase/migrations/20261216203321_availability_quote.sql` - `private.unit_local_today(unit_id)`
@@ -138,8 +146,24 @@ Use these files to implement the feature:
 - `apps/guest-communication-agent/src/bookings/stripe-booking-event.ts` - the model for a
   Stripe-driven job (injected deps, RPC wrappers that throw, outcome lists, logs of ids only),
   `retrieveLatestChargeId`.
-- `apps/guest-communication-agent/src/tenant-agent/reservation-sweeper.ts` - the model for an hourly
-  cron (`triggers: [{ cron: ... }]`).
+- `apps/guest-communication-agent/src/bookings/booking-db.ts` - typed wrappers of the booking
+  functions (take a `SupabaseClient`, throw on a database error or an unexpected return value);
+  put the new transfer RPC wrappers here, in the same style.
+- `apps/guest-communication-agent/src/bookings/hold-sweeper.ts` - the closest model for the new
+  cron: `inngest.createFunction({ id, triggers: [{ cron }], concurrency: { limit: 1 } })`, a claim
+  step, one `step.run` per claimed booking, counts logged, injected `*Deps` with a `live*Deps()`
+  factory.
+- `apps/guest-communication-agent/src/bookings/booking-refund.ts` - the model for money leaving the
+  platform: `createOrReuseRefund` lists existing Stripe objects before creating (with its LANDMINE
+  comment on the 24 hour idempotency window), `onFailure` that records the failure through a step.
+  `booking-transfers.ts` mirrors this for transfers (`createOrReuseTransfer`); reference that
+  LANDMINE tersely instead of restating it.
+- `apps/guest-communication-agent/tests/bookings/hold-sweeper.unit.test.ts`,
+  `booking-refund.unit.test.ts`, `booking-expiry.integration.test.ts` - the newest unit and
+  integration test models (fake deps, admin fixtures on the local stack).
+- `apps/guest-communication-agent/app_docs/booking-hold-expiry-refund.md` - M4.5 doc; the new
+  transfers doc links to it for the refund side.
+- `apps/guest-communication-agent/src/tenant-agent/reservation-sweeper.ts` - another hourly cron.
 - `apps/guest-communication-agent/src/connect/stripe-connect-account.ts` - `NonRetriableError` use.
 - `apps/guest-communication-agent/src/app/api/inngest/route.ts` - register the new function.
 - `apps/guest-communication-agent/src/outbox/outbox-db.ts`, `src/outbox/process-outbox.ts`,
@@ -229,8 +253,10 @@ IMPORTANT: Execute every step in order, top to bottom.
   (issue #165, D2, D4, D5), including the lock order: `claim_due_transfers` locks booking rows only
   (`for update of k skip locked`; the payment and tenant rows are read, never locked);
   `record_transfer`, `release_transfer_claim`, `skip_transfer`, `note_transfer_error` lock one
-  booking row, then insert into `booking_event` / `outbox`. No cycle with
-  `private.confirm_booking_payment` (booking, then payment).
+  booking row, then insert into `booking_event` / `outbox`. None of them locks a unit or payment
+  row, so they fit the M4.5 order (unit, then booking, then payment) and no cycle exists with
+  `private.confirm_booking_payment`, `private.settle_late_payment` or
+  `release_booking_hold_system`.
 - `alter table public.booking add column`:
   - `transfer_status text not null default 'none'`
   - `stripe_transfer_id text null`
@@ -264,8 +290,11 @@ stripe_transfer_id, transfer_amount_cents on public.booking`:
 
 ### 3. Migration: outbox kind, grants and functions
 
-- `outbox_kind_check`: drop and re-add with the full list from
-  `20261218025442_booking_payment_confirm.sql` plus `host_payout_blocked`.
+- `outbox_kind_check`: drop and re-add with the full list from the latest migration that defines
+  it, `20261218042318_booking_hold_expiry_refund.sql` (`host_new_question`, `guest_host_answer`,
+  `host_quota_warning`, `host_ical_feed_failing`, `guest_booking_confirmed`, `host_new_booking`,
+  `guest_booking_refunded`), plus `host_payout_blocked`. Before writing, check with
+  `grep -ln outbox_kind_check supabase/migrations/` that no later migration changed it again.
 - `grant execute on function private.unit_local_today(uuid) to service_role;` (the invoker functions
   below need it; usage on schema private was granted in M4.4). Say so in a comment, like M4.4 did.
 - `public.claim_due_transfers(batch_size integer default 50, only_tenant uuid default null)` returns
@@ -404,8 +433,14 @@ metadata: { booking_id, tenant_id } }, { idempotencyKey: \`booking-transfer-${ro
   `error.message` from Stripe's error type only if it carries no account details; otherwise a fixed
   text plus the Stripe error `code`).
 - RPC wrappers (`claimDueTransfersRpc`, `recordTransferRpc`, `releaseTransferClaimRpc`,
-  `skipTransferRpc`, `noteTransferErrorRpc`) on `createAdminClient()`, each throwing on error with
-  `[transfers] <fn> failed: <message>`, validating return shapes like `applyBookingPaymentEventRpc`.
+  `skipTransferRpc`, `noteTransferErrorRpc`) go in `src/bookings/booking-db.ts` next to the M4.5
+  wrappers, taking a `SupabaseClient` (the cron passes `createAdminClient()`), each throwing on error
+  with `[transfers] <fn> failed: <message>` and validating return shapes like the existing wrappers
+  there (outcome allow-lists).
+- Split the Stripe side like `booking-refund.ts`: a `TransferStripe` interface (`listByGroup`,
+  `create`) with a `liveTransferStripe()` factory, and `createOrReuseTransfer(stripe, row, chargeId)`
+  holding steps 3 to 5 below; it references the `createOrReuseRefund` LANDMINE instead of restating
+  it.
   `recordTransferRpc` maps a 23505 whose message names `booking_stripe_transfer_id_key` to a
   `NonRetriableError` (one transfer must never be recorded on two bookings; a human looks).
 - Stripe calls through `agentStripe()` only: `listTransfersByGroup(group)` =
@@ -599,8 +634,12 @@ Run every command below; fix any failure without weakening a rule, type, policy 
 
 - Property whose local date is ahead of UTC (`Pacific/Kiritimati`) and behind it (`Pacific/Pago_Pago`).
 - Check-out today vs tomorrow (half-open `[)`: `end_date` is the check-out day, due on that day).
-- Booking cancelled or refunded after the claim but before the transfer (row stays `pending`, never
-  re-claimed; documented as an M4.5 follow-up: refunds after a transfer need a transfer reversal).
+- Booking cancelled after the claim but before the transfer (row stays `pending`, never re-claimed).
+  A claimed booking's payment cannot become `refund_pending` in M4.5 (only `open` or `expired`
+  payments move there), so a refund and a transfer of the same booking cannot race today; state
+  this in `booking-transfers.md`.
+- A late payment that re-confirms an expired booking (`reconfirmed`, M4.5): due like any confirmed,
+  paid booking once its check-out day comes.
 - `platform_fee_cents = total_cents` (zero amount, skipped).
 - `stripe_charge_id` null on the payment.
 - Stripe transfer in the group to another account or with another amount (never create, alert).
@@ -650,7 +689,9 @@ then `yarn supabase test db`. Leave the local stack running.
 - No paid eval runs: the agent's prompt and tools do not change.
 - Stripe test mode only: every client is `agentStripe()` (refuses keys not starting with `sk_test_`
   or `rk_test_`); tests never call Stripe.
-- Follow-up for M4.5 (refunds): a refund after a transfer needs a transfer reversal
+- M4.5 (issue #164, merged into develop and into this branch) refunds only expired or cancelled
+  bookings, which are never claimed. Follow-up for any future refund of a confirmed booking (a host
+  or guest cancellation): a refund after a transfer needs a transfer reversal
   (`transfers.createReversal`) before or with the refund; a booking refunded while `pending` stays
   `pending` and is never paid out. Record this in `booking-transfers.md`.
 - The fund holding limit must be confirmed from Stripe's docs in task 1 and written into D5; do not
