@@ -285,6 +285,12 @@ procedures, not code documentation) and anything gitignored.
     - When a guest paid after the hold expired (reconfirm or refund) or got a `guest_booking_refunded` email
     - When touching `confirm_booking_from_sweeper`, `claim_expired_holds` or `payment_after_expiry` rows
 
+- `apps/guest-communication-agent/app_docs/booking-transfers.md`
+  - Conditions:
+    - When changing the `booking-transfers` cron or how the host share is transferred to the Connect account
+    - When a host was not paid after check-out, was paid twice, or got a `host_payout_blocked` email
+    - When touching `claim_due_transfers`, `record_transfer` or the transfer idempotency and group-mismatch guards
+
 ---
 
 ## packages/dev-stack
