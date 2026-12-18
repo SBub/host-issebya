@@ -8,6 +8,9 @@
 --    on the unit), so without the unit lock in sync_blocked_dates neither side would wait.
 -- 4. A hold never waits on a key share lock of its guest (the lock a first chat message's
 --    conversation insert takes), so it cannot deadlock with ensure_conversation (issue #217).
+-- 5. Two holds of one guest on different units serialize on the guest row lock (for no key
+--    update), so the second counts the first against the cap of 2 live holds: it waits, then is
+--    refused with too_many_holds. Without that lock the cap could be overrun (issue #224).
 --
 -- LANDMINE: as in booking_concurrent.test.sql, a second session cannot see this test transaction's
 -- uncommitted rows, so the fixture is committed through a dblink session ('setup') and removed at
@@ -29,7 +32,7 @@
 
 begin;
 create extension if not exists dblink with schema extensions;
-select plan(14);
+select plan(17);
 
 -- Waits until the backend pid waits on a lock; raises after about 10 s so a broken setup fails
 -- instead of hanging.
@@ -62,8 +65,8 @@ select extensions.dblink_exec(
   delete from auth.users where id in (
     '00000000-0000-0000-0000-0000000c8001', '00000000-0000-0000-0000-0000000c8002')$$
 );
--- A ready tenant, one unit with one fresh feed holding blocked date race-0 at day 80, two guests,
--- and a stale hold of guest 2 over [day 30, day 33).
+-- A ready tenant, one unit with one fresh feed holding blocked date race-0 at day 80, a second unit
+-- without feeds (fresh, for case 5), two guests, and a stale hold of guest 2 over [day 30, day 33).
 select extensions.dblink_exec(
   'setup',
   $$insert into public.tenant (
@@ -76,7 +79,9 @@ select extensions.dblink_exec(
     id, tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency
   ) values
     ('00000000-0000-0000-0002-0000000000c8', '00000000-0000-0000-0000-0000000000c8',
-      '00000000-0000-0000-0001-0000000000c8', 'room', 'Hold race unit', 2, 10000, 'EUR');
+      '00000000-0000-0000-0001-0000000000c8', 'room', 'Hold race unit', 2, 10000, 'EUR'),
+    ('00000000-0000-0000-0002-0000000001c8', '00000000-0000-0000-0000-0000000000c8',
+      '00000000-0000-0000-0001-0000000000c8', 'room', 'Hold race unit 2', 2, 10000, 'EUR');
   insert into public.ical_feed (
     id, tenant_id, property_unit_id, source, url, next_sync_at, last_success_at
   ) values
@@ -114,11 +119,14 @@ create temp table pids on commit drop as
   select 'importer', pid
     from extensions.dblink('importer', 'select pg_backend_pid()') as t (pid int);
 
--- The racer's hold as a guest user, in its own statement: 'created', '23P01 <constraint>' or
--- '<sqlstate> <message>'.
+-- The racer's hold as a guest user, in its own statement, on p_unit (the first unit by default):
+-- 'created', '23P01 <constraint>' or '<sqlstate> <message>'.
 select extensions.dblink_exec(
   'racer',
-  $q$create function pg_temp.try_hold(p_user uuid, p_from integer, p_to integer) returns text
+  $q$create function pg_temp.try_hold(
+    p_user uuid, p_from integer, p_to integer,
+    p_unit uuid default '00000000-0000-0000-0002-0000000000c8'
+  ) returns text
   language plpgsql
   as $fn$
   declare
@@ -129,7 +137,7 @@ select extensions.dblink_exec(
   begin
     perform tests.authenticate_as(p_user);
     begin
-      perform 1 from public.create_booking_hold('00000000-0000-0000-0002-0000000000c8',
+      perform 1 from public.create_booking_hold(p_unit,
         v_today + p_from, v_today + p_to, 2, gen_random_uuid());
       return 'created';
     exception when others then
@@ -346,6 +354,45 @@ select is(
   (select result from outcome where step = 'case4'),
   'created',
   'case 4: a hold never waits on a key share lock of its guest (no deadlock with a first chat message)'
+);
+
+-- Case 5: two holds of one guest on different units serialize on the guest row ----------------
+-- Guest 2 still has case 4's live hold (1 live). The holder's hold of guest 2 on unit 1 is the
+-- second; the racer's hold of guest 2 on unit 2 takes a different unit lock, so only the guest
+-- lock makes it wait.
+select extensions.dblink_exec('holder', 'begin');
+select extensions.dblink_exec('holder',
+  $q$do $d$ begin perform tests.authenticate_as('00000000-0000-0000-0000-0000000c8002'); end $d$ $q$);
+select extensions.dblink_exec(
+  'holder',
+  $q$do $d$ begin perform 1 from public.create_booking_hold('00000000-0000-0000-0002-0000000000c8',
+    (now() at time zone 'Europe/Lisbon')::date + 74, (now() at time zone 'Europe/Lisbon')::date + 76,
+    2, gen_random_uuid()); end $d$ $q$
+);
+select extensions.dblink_send_query('racer',
+  $$select pg_temp.try_hold('00000000-0000-0000-0000-0000000c8002', 76, 78,
+    '00000000-0000-0000-0002-0000000001c8')$$);
+select pg_temp.wait_for_lock((select pid from pids where name = 'racer'));
+select extensions.dblink_exec('holder', 'commit');
+insert into outcome
+  select 'case5', result from extensions.dblink_get_result('racer') as t (result text);
+select * from extensions.dblink_get_result('racer') as t (result text);
+
+select ok(true, 'case 5: two holds of one guest on different units serialize on the guest row');
+select is(
+  (select result from outcome where step = 'case5'),
+  'P0001 too_many_holds',
+  'case 5: once the first commits, the second hold counts it and is refused with too_many_holds'
+);
+select is(
+  (select n from extensions.dblink(
+    'setup',
+    $$select count(*)::integer from public.booking
+      where guest_id = '00000000-0000-0000-0003-0000000c8002' and status = 'hold'
+        and hold_expires_at > now()$$
+  ) as t (n integer)),
+  2,
+  'case 5: the guest has exactly 2 live holds (the cap is not overrun)'
 );
 
 select extensions.dblink_disconnect('importer');
