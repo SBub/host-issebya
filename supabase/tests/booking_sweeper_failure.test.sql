@@ -289,7 +289,7 @@ select tests.clear_authentication();
 
 create temp table new_functions (signature text) on commit drop;
 insert into new_functions values
-  ('public.record_sweeper_failure(uuid, text)'),
+  ('public.record_sweeper_failure(uuid, text, text)'),
   ('public.clear_sweeper_failure(uuid)'),
   ('public.claim_expired_holds(integer)'),
   ('public.claim_unsettled_bookings(integer)');

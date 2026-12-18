@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { formatStayDate } from "@/lib/bookings";
+import { formatStayDate, holdIsPast } from "@/lib/bookings";
 import type { DbError } from "@/lib/db-errors";
 import { formatPrice } from "@/lib/unit-display";
 
@@ -14,9 +14,21 @@ const BOOKING_STATUS_TEXT: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-export function bookingStatusText(status: string): string {
+// A hold past hold_expires_at reads "Expired", as on the trip page (tripView).
+export function bookingStatusText(status: string, holdExpiresAt: string | null, now: Date): string {
+  if (status === "hold" && holdIsPast(holdExpiresAt, now)) {
+    return "Expired";
+  }
   return BOOKING_STATUS_TEXT[status] ?? status;
 }
+
+// The skip reasons of a positive payout (skip_transfer, issue #200).
+const SKIPPED_PAYOUT_TEXT: Record<string, string> = {
+  refunded_outside_app: "Not paid out (refunded)",
+  disputed: "Not paid out (disputed)",
+};
+
+export const PAYOUT_FAILED_TEXT = "Payout problem, we are looking into it";
 
 // A guest without a name (email OTP gives none).
 const UNNAMED_GUEST_TEXT = "Guest";
@@ -29,6 +41,7 @@ export type HostBookingRow = {
   guests_count: number;
   total_cents: number;
   currency: string;
+  hold_expires_at: string | null;
   unit_name: string;
   guest_name: string;
   transfer_status: string;
@@ -90,7 +103,10 @@ export function payoutText(row: HostBookingRow): string {
     return "Not paid out";
   }
   if (row.transfer_status === "skipped") {
-    return "Nothing to pay out";
+    return SKIPPED_PAYOUT_TEXT[row.transfer_last_error ?? ""] ?? "Nothing to pay out";
+  }
+  if (row.transfer_status === "failed") {
+    return PAYOUT_FAILED_TEXT;
   }
   if (row.status === "confirmed") {
     if (row.transfer_status === "none" && row.transfer_last_error !== null) {
@@ -161,6 +177,7 @@ export function parseHostBookings(data: unknown): HostBookingRow[] {
       guests_count: row.guests_count as number,
       total_cents: row.total_cents as number,
       currency: row.currency as string,
+      hold_expires_at: stringOrNull(row.hold_expires_at),
       unit_name: unit.name,
       guest_name: UNNAMED_GUEST_TEXT,
       transfer_status: typeof row.transfer_status === "string" ? row.transfer_status : "none",
@@ -254,7 +271,7 @@ export async function loadHostBookings(
   const bookings = await supabase
     .from("booking")
     .select(
-      "id, status, start_date, end_date, guests_count, total_cents, currency, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status), booking_conflict!booking_conflict_booking_fkey(resolved_at)",
+      "id, status, start_date, end_date, guests_count, total_cents, currency, hold_expires_at, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status), booking_conflict!booking_conflict_booking_fkey(resolved_at)",
     )
     .order("start_date", { ascending: false })
     .limit(100);

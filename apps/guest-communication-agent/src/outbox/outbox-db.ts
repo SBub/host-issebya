@@ -5,6 +5,7 @@ import type {
   BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
+  HostPaymentCheckStuckContext,
   HostPayoutBlockedContext,
   HostQuestionContext,
   HostQuotaContext,
@@ -24,7 +25,8 @@ type OutboxKind =
   | "guest_booking_refunded"
   | "host_payout_blocked"
   | "host_booking_conflict"
-  | "guest_booking_cancelled";
+  | "guest_booking_cancelled"
+  | "host_payment_check_stuck";
 
 export interface OutboxRow {
   id: string;
@@ -364,6 +366,41 @@ export async function payoutBlockedEmailContext(
     tenantName: row.tenant_name,
     accountReady: row.account_ready,
     waitingCount: row.waiting_count,
+  };
+}
+
+export async function paymentCheckStuckEmailContext(
+  bookingId: string,
+): Promise<HostPaymentCheckStuckContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_payment_check_stuck_email", {
+    booking_id: bookingId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_payment_check_stuck_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          recipients: string[] | null;
+          tenant_name: string;
+          unit_name: string;
+          start_date: string;
+          end_date: string;
+          still_stuck: boolean;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    bookingId,
+    recipients: row.recipients ?? [],
+    tenantName: row.tenant_name,
+    unitName: row.unit_name,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    stillStuck: row.still_stuck === true,
   };
 }
 

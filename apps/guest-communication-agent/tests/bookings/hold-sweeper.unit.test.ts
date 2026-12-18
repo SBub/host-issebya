@@ -1,3 +1,4 @@
+import Stripe from "stripe";
 import { describe, expect, it, vi } from "vitest";
 import type {
   ClaimedBooking,
@@ -242,6 +243,7 @@ describe("sweepHolds", () => {
     expect(warn).toHaveBeenCalledWith("[bookings] hold sweeper check failed", {
       booking_id: BOOKING,
       error_type: "Error",
+      error_code: null,
     });
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/cs_|No such/);
   });
@@ -334,15 +336,27 @@ describe("sweepHolds", () => {
   });
 });
 
+function missingSession(): Stripe.errors.StripeInvalidRequestError {
+  return new Stripe.errors.StripeInvalidRequestError({
+    type: "invalid_request_error",
+    code: "resource_missing",
+    message: "No such checkout.session: cs_test_1; sk_test_secret",
+  });
+}
+
 describe("sweeperErrorType", () => {
-  it("prefers the Stripe error type, then the error name", () => {
-    const stripeError = Object.assign(new Error("No such checkout.session"), {
+  it("reads Stripe's raw type and code, not stripe-node's class name", () => {
+    expect(missingSession().type).toBe("StripeInvalidRequestError");
+    expect(sweeperErrorType(missingSession())).toEqual({
       type: "invalid_request_error",
+      code: "resource_missing",
     });
-    expect(sweeperErrorType(stripeError)).toBe("invalid_request_error");
-    expect(sweeperErrorType(new TypeError("boom"))).toBe("TypeError");
-    expect(sweeperErrorType("boom")).toBe("unknown");
-    expect(sweeperErrorType(null)).toBe("unknown");
+  });
+
+  it("falls back to the error name without a code", () => {
+    expect(sweeperErrorType(new TypeError("boom"))).toEqual({ type: "TypeError", code: null });
+    expect(sweeperErrorType("boom")).toEqual({ type: "unknown", code: null });
+    expect(sweeperErrorType(null)).toEqual({ type: "unknown", code: null });
   });
 });
 
@@ -350,11 +364,14 @@ describe("checkBooking", () => {
   function checkDeps(settle: CheckDeps["settle"]) {
     return {
       settle: vi.fn(settle),
-      recordFailure: vi.fn(async (bookingId: string, errorType: string) => {
-        void bookingId;
-        void errorType;
-        return 3;
-      }),
+      recordFailure: vi.fn(
+        async (bookingId: string, errorType: string, errorCode: string | null) => {
+          void bookingId;
+          void errorType;
+          void errorCode;
+          return 3;
+        },
+      ),
       clearFailure: vi.fn(async (bookingId: string) => {
         void bookingId;
       }),
@@ -362,18 +379,21 @@ describe("checkBooking", () => {
     };
   }
 
-  it("records a failure with the Stripe error type and returns error", async () => {
+  it("records a failure with the Stripe error type and code and returns error", async () => {
     const deps = checkDeps(async () => {
-      throw Object.assign(new Error("No such checkout.session: cs_test_1; sk_test_secret"), {
-        type: "invalid_request_error",
-      });
+      throw missingSession();
     });
     await expect(checkBooking(hold, deps)).resolves.toBe("error");
-    expect(deps.recordFailure).toHaveBeenCalledWith(BOOKING, "invalid_request_error");
+    expect(deps.recordFailure).toHaveBeenCalledWith(
+      BOOKING,
+      "invalid_request_error",
+      "resource_missing",
+    );
     expect(deps.clearFailure).not.toHaveBeenCalled();
     expect(deps.warn).toHaveBeenCalledWith("[bookings] hold sweeper check failed", {
       booking_id: BOOKING,
       error_type: "invalid_request_error",
+      error_code: "resource_missing",
       failures: 3,
     });
     expect(JSON.stringify(deps.warn.mock.calls)).not.toMatch(/cs_|sk_|No such/);

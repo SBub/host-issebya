@@ -26,6 +26,7 @@ export default async function TripsPage() {
     return failOnDbError(result.failed, "Could not load your trips");
   }
   const trips = result.rows;
+  const now = new Date();
 
   return (
     <main>
@@ -38,7 +39,7 @@ export default async function TripsPage() {
             <li key={trip.booking_id}>
               <Link href={tripPath(trip.booking_id)}>{trip.unit_name}</Link>{" "}
               <span>{`${formatStayDate(trip.start_date)} to ${formatStayDate(trip.end_date)}`}</span>{" "}
-              <span>{bookingStatusText(trip.status)}</span>
+              <span>{bookingStatusText(trip.status, trip.hold_expires_at, now)}</span>
             </li>
           ))}
         </ul>

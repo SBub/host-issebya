@@ -10,6 +10,7 @@ import {
   formatHoldUntil,
   formatStayDate,
   holdErrorText,
+  holdIsPast,
   isHoldTooOld,
   isPayNowOpen,
   parseBookingPage,
@@ -220,6 +221,17 @@ describe("parsers", () => {
       parseGuestBooking([{ ...BOOKING, checkout_item_name: null, checkout_customer_email: null }]),
     ).toMatchObject({ checkout_item_name: null, checkout_customer_email: null });
     expect(parseGuestBooking([])).toBeNull();
+  });
+});
+
+describe("holdIsPast", () => {
+  const now = new Date("2026-12-18T10:00:00.000Z");
+
+  it("is true at and after hold_expires_at, false before and without one", () => {
+    expect(holdIsPast("2026-12-18T09:59:59.999Z", now)).toBe(true);
+    expect(holdIsPast("2026-12-18T10:00:00.000Z", now)).toBe(true);
+    expect(holdIsPast("2026-12-18T10:00:00.001Z", now)).toBe(false);
+    expect(holdIsPast(null, now)).toBe(false);
   });
 });
 

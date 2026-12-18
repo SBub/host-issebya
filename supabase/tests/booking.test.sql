@@ -48,7 +48,8 @@ as $$
     'cancelled_at', null,
     'created_at', now(),
     'updated_at', now(),
-    'transfer_status', 'none'
+    'transfer_status', 'none',
+    'transfer_failures', 0
   )
   from public.property_unit pu
   where pu.id = p_unit;
@@ -77,8 +78,8 @@ select columns_are('public', 'booking', array[
   'status', 'hold_expires_at', 'nightly', 'total_cents', 'platform_fee_cents', 'currency',
   'client_request_id', 'confirmed_at', 'cancelled_at', 'created_at', 'updated_at',
   'transfer_status', 'stripe_transfer_id', 'transfer_amount_cents', 'transfer_claimed_at',
-  'transferred_at', 'transfer_last_error'
-], 'booking has exactly the columns of issues #160 and #165');
+  'transferred_at', 'transfer_last_error', 'transfer_failures'
+], 'booking has exactly the columns of issues #160, #165 and #200');
 select columns_are('public', 'booking_event', array[
   'id', 'tenant_id', 'booking_id', 'type', 'data', 'created_at'
 ], 'booking_event has exactly the columns of the issue');

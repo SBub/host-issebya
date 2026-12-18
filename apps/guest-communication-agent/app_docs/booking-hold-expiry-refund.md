@@ -5,6 +5,7 @@
 - specs/issue-164-adw-6ee6091c-sdlc_planner-hold-expiry-sweeper-late-payment-refund.md
 - specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md
 - specs/issue-205-adw-ccd634bd-sdlc_planner-harden-hold-sweeper-refunds.md
+- specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
 
 ## Overview
 
@@ -25,8 +26,9 @@ Refund re-send (issue #166): each sweep also calls `claim_stale_refunds(50)` (`c
 
 Hardening (issue #205):
 
-- One bad booking no longer stalls the sweep. `checkBooking` (`src/bookings/hold-sweeper.ts`) wraps `settleBooking` and catches its error: it calls `record_sweeper_failure(booking_id, error_type)` (`recordSweeperFailureRpc`), logs a warning with the booking id, the error type (`sweeperErrorType`: the Stripe `type`, else the error name, never the message) and the failure count, and returns `error`. `sweepHolds` also catches a throwing check, so the loop goes on and the sweep counts `error`. A success clears the failure row (`clear_sweeper_failure`) when the claim reported `sweeperFailures > 0`.
+- One bad booking no longer stalls the sweep. `checkBooking` (`src/bookings/hold-sweeper.ts`) wraps `settleBooking` and catches its error: it calls `record_sweeper_failure(booking_id, error_type, error_code)` (`recordSweeperFailureRpc`), logs a warning with the booking id, `error_type`, `error_code` and the failure count, and returns `error`. Since issue #200 `sweeperErrorType` returns `{type, code}`: Stripe's API error type `rawType` (`invalid_request_error`; stripe-node's own `type` is the class name, `StripeInvalidRequestError`), else the error name, and Stripe's `code` (`resource_missing`) or null. Never the message. `sweepHolds` also catches a throwing check, so the loop goes on and the sweep counts `error`. A success clears the failure row (`clear_sweeper_failure`) when the claim reported `sweeperFailures > 0`.
 - After 5 failures in a row the claims (`claim_expired_holds`, `claim_unsettled_bookings`) skip the booking for 1 hour (`booking_sweeper_failure` table), then try it again.
+- Stuck alert (issue #200): the 5th failure in a row also queues one `host_payment_check_stuck` email per booking (dedupe key `sweeper-stuck-<booking_id>`) to the tenant's owners. The outbox worker (`planHostPaymentCheckStuck` in `src/outbox/process-outbox.ts`, context from `outbox_payment_check_stuck_email`) sends `hostPaymentCheckStuckEmail` (`src/outbox/emails.ts`): subject "A payment could not be checked", the unit and stay dates (never a Stripe id), "Nothing was released or refunded automatically. We are looking into it." and a link to `/dashboard/bookings/<id>`. It is skipped as `resolved` when the booking is no longer stuck, `no_recipients` without an owner email, and `booking_gone` for an unknown booking. Nothing is released automatically.
 - The refund event of a `refund_required` booking is sent right after its check (step `request-refund-<booking_id>`), not at the end of the sweep, so a later failure cannot lose it. If the send fails, the payment stays `refund_pending` and `claim_stale_refunds` re-sends it. The stale re-send stays one batched event (`resend-refunds`).
 - `stripe-booking-event` resolves the refund target with `booking_of_checkout_session` (step `refund-target`): the booking that owns the session's payment, falling back to the metadata booking.
 - `booking-refund` passes the refund's amount and currency (from Stripe's refund, currency upper-cased) to `record_booking_refund`, so the `guest_booking_refunded` email states the amount actually refunded.
@@ -50,6 +52,7 @@ No new environment variables. Uses the agent's existing Stripe key and Supabase 
 - `booking-expiry.integration.test.ts` against local Supabase.
 - `hold-sweeper.unit.test.ts` (issues #166, #205): stale refunds get the refund event again, once per booking; a failing check is isolated and counted as `error`; the refund event is sent right after the check.
 - `booking_sweeper_failure.test.sql`, `booking_money_fixes.test.sql` (issue #205).
+- Issue #200: `hold-sweeper.unit.test.ts` reads Stripe's raw type and code (not stripe-node's class name), falls back to the error name without a code, and records a failure with both; `process-outbox.unit.test.ts` sends the `host_payment_check_stuck` email to the owners with the stay and a booking link and fails a payload without `booking_id`; `booking-expiry.integration.test.ts` checks that the claims skip a hold after five failed checks with one alert; `booking_sweeper_stuck_alert.test.sql` covers the database side.
 - `yarn supabase test db`: `booking_expiry.test.sql`, `booking_expiry_concurrent.test.sql`, `booking_payment.test.sql`.
 
 ## Notes

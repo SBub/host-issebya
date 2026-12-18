@@ -14,6 +14,8 @@
 - `specs/issue-210-adw-a56171c3-sdlc_planner-booking-conflict-follow-ups.md`
 - `specs/issue-197-adw-bef39617-sdlc_planner-booking-db-switch-hold-cap.md`
 - `specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md`
+- `specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md`
+- `specs/patch/patch-adw-9e0fc7ce-document-m4-follow-up-hardening.md`
 
 ## Overview
 
@@ -67,6 +69,20 @@ service_role`.
 
 The hourly job that calls them is `booking-transfers` in `apps/guest-communication-agent`.
 
+Issue #200 (`20261218091552_m4_follow_up_hardening.sql`), D2, D4, D5 and D6, hardens M4:
+
+1. `booking.transfer_failures` and the final transfer status `failed` (3 failed payout attempts);
+   `booking_event` types `transfer_skipped` and `transfer_failed`.
+2. `public.skip_transfer` (same signature) also skips a positive amount, for a charge refunded
+   outside the app or disputed; `public.note_transfer_error` (re-created) returns `text`.
+3. `public.receive_stripe_connect_event` and `public.fail_stripe_connect_event`, and
+   `public.apply_stripe_account_state` (same signature) applies an event received first.
+4. `booking_sweeper_failure.last_error_code`, `public.record_sweeper_failure` (re-created with an
+   optional `error_code`) queueing the `host_payment_check_stuck` email, and
+   `public.outbox_payment_check_stuck_email`.
+
+Every new function is service role only. Details under the functions below.
+
 Issue #197 (`20261218083608_booking_switch_hold_cap.sql`,
 `20261218083610_property_unit_column_update_grants.sql`), D5. The first migration adds:
 
@@ -111,12 +127,13 @@ column grants (see `supabase/app_docs/tenant-core-schema.md`), so a member can n
 | `cancelled_at`          | `timestamptz` | null until cancelled                                                                               |
 | `created_at`            | `timestamptz` | default `now()`                                                                                    |
 | `updated_at`            | `timestamptz` | default `now()`, moved by `booking_set_updated_at`                                                 |
-| `transfer_status`       | `text`        | default `none`; `none`, `pending`, `transferred`, `skipped` (M4.6)                                 |
+| `transfer_status`       | `text`        | default `none`; `none`, `pending`, `transferred`, `skipped` (M4.6), `failed` (issue #200)          |
 | `stripe_transfer_id`    | `text`        | the `tr_` id of the transfer that paid the booking; UNIQUE, never changes                          |
 | `transfer_amount_cents` | `bigint`      | the payout, always `total_cents - platform_fee_cents`; written by the claim, never changes         |
 | `transfer_claimed_at`   | `timestamptz` | when the job last claimed it; a `pending` row is claimed again after 1 hour                        |
 | `transferred_at`        | `timestamptz` | when the transfer was recorded                                                                     |
 | `transfer_last_error`   | `text`        | why the last attempt did not finish (plain text, never a Stripe account detail); cleared on record |
+| `transfer_failures`     | `integer`     | default 0, `>= 0`; counted by `note_transfer_error`, the 3rd moves the booking to `failed`         |
 
 ### Constraints
 
@@ -136,7 +153,8 @@ column grants (see `supabase/app_docs/tenant-core-schema.md`), so a member can n
 | `booking_guest_id_client_request_id_key`   | UNIQUE `(guest_id, client_request_id)`: a double-pressed Pay never creates two bookings                                               |
 | `booking_id_guest_id_property_unit_id_key` | UNIQUE `(id, guest_id, property_unit_id)`: target of `review` (M5)                                                                    |
 | `booking_tenant_id_id_key`                 | UNIQUE `(tenant_id, id)`: target of `payment` and `booking_event`, so their rows stay in the booking's tenant                         |
-| `booking_transfer_status_check`            | `transfer_status` is `none`, `pending`, `transferred` or `skipped`                                                                    |
+| `booking_transfer_status_check`            | `transfer_status` is `none`, `pending`, `transferred`, `skipped` or `failed` (issue #200)                                             |
+| `booking_transfer_failures_check`          | `transfer_failures >= 0` (issue #200)                                                                                                 |
 | `booking_transfer_amount_check`            | `transfer_amount_cents` is null, or `>= 0` and `= total_cents - platform_fee_cents`                                                   |
 | `booking_transfer_id_check`                | `(transfer_status = 'transferred') = (stripe_transfer_id is not null)`                                                                |
 | `booking_transferred_check`                | a `transferred` booking has `transferred_at` and `transfer_amount_cents`                                                              |
@@ -186,14 +204,16 @@ Nothing leaves `cancelled`.
   `transfer_status`, `stripe_transfer_id` or `transfer_amount_cents`): a recorded
   `stripe_transfer_id` or `transfer_amount_cents` never changes; the same status passes (a
   re-claim is `pending -> pending`); otherwise only these moves pass, any other raises 23514.
-  `transferred` and `skipped` are final.
+  `transferred`, `skipped` and `failed` are final. On a skipped booking `transfer_last_error`
+  holds the reason (`refunded_outside_app` or `disputed` for a positive amount).
 
 | From      | To            | When                                                                 |
 | --------- | ------------- | -------------------------------------------------------------------- |
 | `none`    | `pending`     | `claim_due_transfers`                                                |
 | `pending` | `transferred` | `record_transfer`                                                    |
-| `none`    | `skipped`     | `skip_transfer` (zero amount)                                        |
-| `pending` | `skipped`     | `skip_transfer` (zero amount)                                        |
+| `none`    | `skipped`     | `skip_transfer` (zero amount, `refunded_outside_app` or `disputed`)  |
+| `pending` | `skipped`     | `skip_transfer` (zero amount, `refunded_outside_app` or `disputed`)  |
+| `pending` | `failed`      | `note_transfer_error`, the 3rd failure (issue #200), final           |
 | `pending` | `none`        | `release_transfer_claim`, only with a non-null `transfer_last_error` |
 
 ## `booking_event`
@@ -203,7 +223,7 @@ Nothing leaves `cancelled`.
 | `id`         | `bigint`      | identity primary key                            |
 | `tenant_id`  | `uuid`        | references `tenant (id)` on delete cascade      |
 | `booking_id` | `uuid`        | with `tenant_id`, `booking_event_booking_fkey`  |
-| `type`       | `text`        | one of the eleven types below                   |
+| `type`       | `text`        | one of the thirteen types below                 |
 | `data`       | `jsonb`       | default `{}`; ids and amounts, never guest text |
 | `created_at` | `timestamptz` | default `now()`                                 |
 
@@ -211,7 +231,10 @@ Nothing leaves `cancelled`.
   delete cascade (bookings are never deleted; the cascade only serves tenant offboarding).
 - `booking_event_type_check`: `hold_created`, `checkout_opened`, `paid`, `payment_after_expiry`,
   `payment_failed`, `expired`, `cancelled`, `conflict`, `refund_requested`, `refunded`,
-  `transferred`. `link_sent` is not a type: a link sent by the agent has no booking row.
+  `transferred`, and since issue #200 `transfer_skipped` (`{reason, amount_cents}`, a positive
+  payout skipped for a refund or dispute made outside the app) and `transfer_failed`
+  (`{failures}`, never the error text). `link_sent` is not a type: a link sent by the agent has no
+  booking row.
 - `booking_event_data_check`: `data` is a JSON object.
 - No UNIQUE: it is a log; idempotency comes from the status update it is written with. Index
   `booking_event_tenant_booking_idx` `(tenant_id, booking_id)` covers the foreign key and the event
@@ -577,7 +600,9 @@ The shared confirm, executable by `service_role` only, reused by the M4.5 sweepe
 total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amount_cents`,
   `currency`, the tenant's `stripe_account_id`, the payment's `stripe_charge_id` and
   `stripe_payment_intent_id`, and `transfers_active`. A refunded or cancelled booking is never
-  returned.
+  returned, and a `transferred`, `skipped` or `failed` one is never claimed.
+- It never asks Stripe: the transfer job checks the charge for a refund or dispute made outside
+  the app before it pays out (issue #200).
 
 ### `public.record_transfer(booking_id, transfer_id)`
 
@@ -602,16 +627,26 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
 
 - Security invoker, service role only. Locks the booking row. For a booking with nothing to pay
   out (`total_cents - platform_fee_cents = 0`), from `none` or `pending`: `skipped` with
-  `transfer_amount_cents = 0` and `reason` in `transfer_last_error`; returns true, false when
-  already skipped. 23514 for a positive amount, P0001 for a transferred booking, P0002 for an
-  unknown one, 22004 on a null argument.
+  `transfer_amount_cents = 0` and `reason` in `transfer_last_error`, no event; returns true, false
+  when already skipped. P0001 for a transferred booking, P0002 for an unknown one, 22004 on a null
+  argument.
+- Since issue #200 a positive amount is skipped only with reason `refunded_outside_app` (the
+  charge was refunded outside the app) or `disputed`: `transfer_amount_cents` stays as claimed
+  (null from `none`), the reason goes to `transfer_last_error` and one `booking_event`
+  `transfer_skipped` `{reason, amount_cents}` is written. Any other reason on a positive amount
+  still raises 23514.
 
 ### `public.note_transfer_error(booking_id, error)`
 
-- Security invoker, service role only. Stores the error of a failed attempt (first 500
-  characters) in `transfer_last_error` of a `pending` booking and returns true; false otherwise.
-  The status does not change: the booking is claimed again once its claim is 1 hour old. 22004 on
-  a null argument.
+- Security invoker, service role only. Since issue #200 it returns `text` (dropped and
+  re-created). For a `pending` booking it stores the error of a failed attempt (first 500
+  characters) in `transfer_last_error` and adds one to `transfer_failures`, then returns:
+  - `noted`: still `pending`, claimed again once its claim is 1 hour old;
+  - `failed`: the 3rd failure moved the booking to the final `transfer_status` `failed` and wrote
+    one `booking_event` `transfer_failed` `{failures}` (never the error text); an owner settles it
+    by hand;
+  - `not_pending`: the booking is not `pending`, nothing changes.
+- 22004 on a null argument. Locks the booking row only.
 
 ### `public.outbox_payout_blocked_email(tenant_id)`
 
@@ -621,6 +656,30 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
   `waiting_count` (confirmed bookings with `transfer_status = 'none'` and a
   `transfer_last_error`). Never a Stripe id. No row for an unknown tenant. See
   `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+
+### `public.receive_stripe_connect_event(event_id, account_id)` (issue #200)
+
+- Security invoker, service role only. Records a Connect `account.updated` event id in
+  `stripe_event` (type `account.updated`, `stripe_object_id` the account id) before the account is
+  read from Stripe. Returns `received` for a new id, or for a row whose earlier attempt did not
+  finish (outcome still null: it is received again), and `duplicate` for a finished one (any
+  outcome), so a redelivery of a finished event never calls Stripe. 22004 on a null argument.
+  Locks the `stripe_event` row only.
+
+### `public.fail_stripe_connect_event(event_id)` (issue #200)
+
+- Security invoker, service role only. Ends a received Connect event as `failed` (the account
+  cannot be read from Stripe for good, or its metadata does not match) with `processed_at`, and
+  returns true; false when the event is unknown or already finished. A later redelivery answers
+  `duplicate`. 22004 on a null argument.
+- `stripe_event_outcome_check` gains `failed`.
+
+### `public.apply_stripe_account_state` (replaced, issue #200)
+
+- Same signature and outcomes. A row recorded by `receive_stripe_connect_event` and not finished
+  yet (null outcome) is now applied; `duplicate` only when the event's outcome is already set.
+  Locks the `stripe_event` row, then the tenant row, as before. Service role only. See
+  `apps/web/app_docs/host-payouts-connect.md`.
 
 ### `public.sync_blocked_dates` (replaced)
 
@@ -657,7 +716,7 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
 The migration `supabase/migrations/20261218064328_booking_money_fixes.sql`:
 
 - `public.booking_sweeper_failure` (`booking_id` primary key, `tenant_id`, `failures`, `retry_at`,
-  `last_error_type`, `updated_at`; foreign key `(tenant_id, booking_id)` to `booking`, cascade):
+  `last_error_type`, `last_error_code` (issue #200), `updated_at`; foreign key `(tenant_id, booking_id)` to `booking`, cascade):
   the hold sweeper's failed checks in a row. RLS on, no policy, no grant to `anon` or
   `authenticated`: service role only. A separate table so failure bookkeeping never rewrites
   `booking.updated_at` (the order of `claim_unsettled_bookings`) or fires booking triggers. pgTAP:
@@ -666,6 +725,19 @@ The migration `supabase/migrations/20261218064328_booking_money_fixes.sql`:
   an unknown booking; 22004 without `booking_id`); from 5 failures `retry_at = now() + 1 hour`.
   `error_type` is cut to 100 characters (a Stripe error type or an error name, never a message).
   `public.clear_sweeper_failure(booking_id)` deletes the row after a successful check.
+- Issue #200 (`20261218091552_m4_follow_up_hardening.sql`): `last_error_type` holds Stripe's raw
+  error type (`rawType`, for example `invalid_request_error`), else the error name; the new column
+  `last_error_code` holds Stripe's error code (`resource_missing`), at most 100 characters, null
+  when the error had none. `public.record_sweeper_failure(booking_id, error_type, error_code
+default null)` (dropped and re-created) stores both, and its 5th failure queues one
+  `host_payment_check_stuck` outbox row to the tenant's owners (payload `{tenant_id, booking_id}`,
+  dedupe key `sweeper-stuck-<booking_id>`, once per booking ever). Nothing is released
+  automatically. `outbox_kind_check` gains `host_payment_check_stuck`.
+- `public.outbox_payment_check_stuck_email(booking_id)` (issue #200): security definer (it reads
+  `auth.users`), service role only. The "a payment could not be checked" email: `recipients` (the
+  owners' emails), `tenant_name`, `unit_name`, `start_date`, `end_date` and `still_stuck` (5 or more
+  failures still recorded, so the worker skips a resolved one). Never a Stripe id. No row for an
+  unknown booking.
 - `public.claim_expired_holds(batch_size)` and `public.claim_unsettled_bookings(batch_size)`
   (dropped and re-created): one more result column `sweeper_failures`; they skip a booking whose
   `retry_at` is in the future and order by `retry_at nulls first`, then `hold_expires_at` /
@@ -762,6 +834,12 @@ rows (`for update of k skip locked`; payment and tenant rows are read, never loc
 booking row, then insert into `booking_event` or `outbox`. None locks a unit or payment row, so
 they fit the order unit, then booking, then payment, and no cycle exists with the payment path.
 
+Issue #200 adds no new cycle: `skip_transfer` and `note_transfer_error` still lock one `booking`
+row, then insert into `booking_event`; `record_sweeper_failure` locks its `booking_sweeper_failure`
+row (key-sharing the booking row through the foreign key), then inserts into `outbox`;
+`receive_stripe_connect_event` and `fail_stripe_connect_event` lock one `stripe_event` row, and
+`apply_stripe_account_state` locks it, then the tenant row, as before.
+
 The unit `for update` also briefly blocks inserts of rows that reference the unit by foreign key
 (`blocked_date`, `booking`, and the like) until the transaction ends.
 
@@ -850,3 +928,18 @@ shows the has-bookings message.
   granted `property_unit` columns.
 - `supabase/tests/booking_hold.test.sql` and `supabase/tests/booking_hold_concurrent.test.sql` turn
   the switch on first (issue #197).
+- `supabase/tests/booking_transfer_follow_ups.test.sql` (issue #200): `transfer_failures` and the
+  `failed` status, `note_transfer_error`'s outcomes (`noted`, `failed` with one `transfer_failed`
+  event, `not_pending`), `skip_transfer` with `refunded_outside_app` and `disputed` (one
+  `transfer_skipped` event, amount kept) and 23514 for any other reason on a positive amount, and
+  `claim_due_transfers` never claiming a `failed` booking.
+- `supabase/tests/stripe_connect_event_receive.test.sql` (issue #200):
+  `receive_stripe_connect_event` (`received`, again `received` while unfinished, `duplicate` once
+  finished), `fail_stripe_connect_event`, `apply_stripe_account_state` applying a received event,
+  and the grants.
+- `supabase/tests/booking_sweeper_stuck_alert.test.sql` (issue #200): `last_error_code`, one
+  `host_payment_check_stuck` outbox row on the 5th failure and never a second,
+  `outbox_payment_check_stuck_email` (`still_stuck`, no Stripe id) and the grants.
+- `supabase/tests/unanswered_guest_messages.test.sql` (isolation fix, issue #200): turns chat off on
+  every unit outside tenant A inside its transaction, so rows other suites left on other tenants
+  never reach this cross-tenant function's output.

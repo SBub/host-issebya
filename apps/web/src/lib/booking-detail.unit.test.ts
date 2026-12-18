@@ -33,6 +33,7 @@ function row(patch: Partial<HostBookingRow> = {}): HostBookingRow {
     guests_count: 2,
     total_cents: 40002,
     currency: "EUR",
+    hold_expires_at: null,
     unit_name: "Unit A",
     guest_name: "Ana",
     transfer_status: "none",
@@ -63,6 +64,12 @@ describe("booking detail texts", () => {
     expect(eventText(event("refund_requested"))).toBe("Refund requested");
     expect(eventText(event("refunded"))).toBe("Refunded");
     expect(eventText(event("transferred"))).toBe("Paid out to you");
+    expect(eventText(event("transfer_skipped", { reason: "disputed" }))).toBe(
+      "Not paid out: refunded or disputed in Stripe",
+    );
+    expect(eventText(event("transfer_failed", { failures: 3 }))).toBe(
+      "Payout problem, we are looking into it",
+    );
     expect(eventText(event("expired"))).toBe("Hold expired");
     expect(eventText(event("payment_failed", { reason: "refund_failed" }))).toBe(
       "The refund failed. A manual refund is needed.",

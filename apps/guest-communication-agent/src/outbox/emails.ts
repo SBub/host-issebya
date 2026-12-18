@@ -99,6 +99,18 @@ export interface HostPayoutBlockedContext {
   waitingCount: number;
 }
 
+// What the host_payment_check_stuck email needs: the booking's unit and stay, never a Stripe id.
+export interface HostPaymentCheckStuckContext {
+  bookingId: string;
+  recipients: string[];
+  tenantName: string;
+  unitName: string;
+  startDate: string;
+  endDate: string;
+  // false once a sweeper check succeeded since: the worker skips a resolved email.
+  stillStuck: boolean;
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -342,6 +354,25 @@ export function hostPayoutBlockedEmail(ctx: HostPayoutBlockedContext, webAppUrl:
     subject: "Finish your Stripe setup to receive payouts",
     text: `${lines.join("\n\n")}\n\nOpen payouts: ${link}\n`,
     html: htmlPage(lines, link, "Open payouts"),
+  };
+}
+
+// No Stripe id: the payment is named by the unit and the stay only.
+export function hostPaymentCheckStuckEmail(
+  ctx: HostPaymentCheckStuckContext,
+  webAppUrl: string,
+): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/bookings/${ctx.bookingId}`;
+  const stay = `${ctx.unitName}, ${stayDate(ctx.startDate)} to ${stayDate(ctx.endDate)}`;
+  const lines = [
+    `We could not check the payment for ${stay} with Stripe after several tries.`,
+    "Nothing was released or refunded automatically. We are looking into it.",
+  ];
+  return {
+    to: ctx.recipients,
+    subject: "A payment could not be checked",
+    text: `${lines.join("\n\n")}\n\nOpen the booking: ${link}\n`,
+    html: htmlPage(lines, link, "Open the booking"),
   };
 }
 

@@ -268,22 +268,43 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     ]);
   });
 
-  it("the sweeper claims skip a hold after five failed checks in a row", async () => {
+  it("the sweeper claims skip a hold after five failed checks in a row, with one alert", async () => {
     const before = await claimExpiredHoldsRpc(admin, 200);
     expect(before.find((row) => row.bookingId === failing)).toMatchObject({
       checkoutSessionId: sessions[failing],
       sweeperFailures: 0,
     });
+    const stuckAlerts = async () =>
+      (
+        await admin
+          .from("outbox")
+          .select("kind, payload, dedupe_key")
+          .eq("tenant_id", fixture.tenantId)
+          .eq("kind", "host_payment_check_stuck")
+      ).data;
     for (let n = 1; n <= 4; n += 1) {
-      await expect(recordSweeperFailureRpc(admin, failing, "invalid_request_error")).resolves.toBe(
-        n,
-      );
+      await expect(
+        recordSweeperFailureRpc(admin, failing, "invalid_request_error", "resource_missing"),
+      ).resolves.toBe(n);
     }
+    expect(await stuckAlerts()).toEqual([]);
     const afterFour = await claimExpiredHoldsRpc(admin, 200);
     expect(afterFour.find((row) => row.bookingId === failing)?.sweeperFailures).toBe(4);
-    await expect(recordSweeperFailureRpc(admin, failing, "invalid_request_error")).resolves.toBe(5);
+    await expect(
+      recordSweeperFailureRpc(admin, failing, "invalid_request_error", null),
+    ).resolves.toBe(5);
     const afterFive = await claimExpiredHoldsRpc(admin, 200);
     expect(afterFive.map((row) => row.bookingId)).not.toContain(failing);
+    await expect(
+      recordSweeperFailureRpc(admin, failing, "invalid_request_error", null),
+    ).resolves.toBe(6);
+    expect(await stuckAlerts()).toEqual([
+      {
+        kind: "host_payment_check_stuck",
+        payload: { tenant_id: fixture.tenantId, booking_id: failing },
+        dedupe_key: `sweeper-stuck-${failing}`,
+      },
+    ]);
   });
 
   it("Lane C: a late payment whose nights are taken is refunded once, with one email", async () => {

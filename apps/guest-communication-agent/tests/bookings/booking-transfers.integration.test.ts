@@ -25,8 +25,9 @@ import {
 import { localAgentStack } from "../tenant-agent/local-stack";
 
 // The transfer job down to the database (issue #165): claim, Stripe list before create, record,
-// release for a host whose account is not ready, and a crash between the Stripe create and the
-// database write. Stripe is an in-memory mock keyed by transfer_group that honours the idempotency
+// release for a host whose account is not ready, a crash between the Stripe create and the
+// database write, a charge refunded outside the app (issue #200) and the final failed status after
+// 3 failed attempts. Stripe is an in-memory mock keyed by transfer_group that honours the idempotency
 // key (never the Stripe API). Every claim passes only_tenant, so other checkouts' bookings on a
 // shared stack are never touched. Skips like stripe-booking-event.integration.test.ts.
 
@@ -47,7 +48,13 @@ function lisbonDay(offsetDays: number): string {
 
 class MockStripe {
   transfers: (TransferSummary & { group: string })[] = [];
+  refundedCharges = new Set<string>();
   private byKey = new Map<string, TransferSummary>();
+
+  retrieveCharge = async (chargeId: string) => ({
+    amountRefunded: this.refundedCharges.has(chargeId) ? 500 : 0,
+    disputed: false,
+  });
 
   listByGroup = async (group: string): Promise<TransferSummary[]> =>
     this.transfers.filter((transfer) => transfer.group === group);
@@ -78,6 +85,8 @@ describe.skipIf(skipReason !== null)("booking transfers against the local stack"
   const paid = randomUUID();
   const refunded = randomUUID();
   const clean = randomUUID();
+  const dashboardRefunded = randomUUID();
+  const failing = randomUUID();
   let admin: SupabaseClient;
   let fixture: FixtureTenant;
   let guestUserId: string | null = null;
@@ -165,6 +174,7 @@ describe.skipIf(skipReason !== null)("booking transfers against the local stack"
       runOne: (row: DueTransfer) => transferBooking(row, deps(stripe, overrides)),
       noteError: (bookingId, error) => noteTransferErrorRpc(admin, bookingId, error),
       log: () => undefined,
+      error: () => undefined,
     });
   }
 
@@ -318,5 +328,59 @@ describe.skipIf(skipReason !== null)("booking transfers against the local stack"
     await expect(runJob(stripe)).resolves.toEqual({});
     expect(stripe.transfers).toHaveLength(0);
     expect((await transferState(refunded)).transfer_status).toBe("none");
+  });
+
+  it("skips a booking whose charge was refunded outside the app, without a transfer", async () => {
+    await insertPaidBooking(dashboardRefunded, -14, "paid");
+    const stripe = new MockStripe();
+    stripe.refundedCharges.add(`ch_it_${run}_${dashboardRefunded.slice(0, 8)}`);
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      await expect(runJob(stripe)).resolves.toEqual({ skipped_refunded: 1 });
+    } finally {
+      console.warn = warn;
+    }
+    expect(stripe.transfers).toHaveLength(0);
+    expect(await transferState(dashboardRefunded)).toEqual({
+      transfer_status: "skipped",
+      stripe_transfer_id: null,
+      transfer_amount_cents: 18500,
+      transfer_last_error: "refunded_outside_app",
+    });
+    const events = await admin
+      .from("booking_event")
+      .select("type, data")
+      .eq("booking_id", dashboardRefunded);
+    expect(events.data).toEqual([
+      {
+        type: "transfer_skipped",
+        data: { reason: "refunded_outside_app", amount_cents: 18500 },
+      },
+    ]);
+  });
+
+  it("moves a booking that fails 3 times to failed, never claimed again", async () => {
+    await insertPaidBooking(failing, -18, "paid");
+    const stripe = new MockStripe();
+    const failingCreate = {
+      stripe: Object.assign(new MockStripe(), {
+        create: async (): Promise<TransferSummary> => {
+          throw new Error("Stripe error (api_error)");
+        },
+      }),
+    };
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await expect(runJob(stripe, failingCreate)).resolves.toEqual({ failed: 1 });
+      await backdateClaim(failing);
+    }
+    expect(await transferState(failing)).toMatchObject({
+      transfer_status: "failed",
+      transfer_last_error: "Stripe error (api_error)",
+    });
+    const events = await admin.from("booking_event").select("type, data").eq("booking_id", failing);
+    expect(events.data).toEqual([{ type: "transfer_failed", data: { failures: 3 } }]);
+    await expect(runJob(stripe)).resolves.toEqual({});
+    expect(stripe.transfers).toHaveLength(0);
   });
 });

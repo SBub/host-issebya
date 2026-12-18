@@ -109,6 +109,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing `booking_sweeper_failure`, `record_sweeper_failure`, `clear_sweeper_failure` or the sweeper claims (`claim_expired_holds`, `claim_unsettled_bookings`)
     - When changing `settle_late_payment`, `expire_stale_unit_holds`, `booking_of_checkout_session`, the refund `reason` or the amount `record_booking_refund` and `outbox_booking_refund_email` carry
     - When changing `platform_setting`, `private.bookings_enabled`, the per-guest hold cap or `booking_checkout_snapshot`
+    - When changing `transfer_failures`, the `failed` transfer status, the `skip_transfer` reasons or `note_transfer_error` outcomes
+    - When changing `receive_stripe_connect_event`, `fail_stripe_connect_event` or the `host_payment_check_stuck` outbox kind
 - `supabase/app_docs/booking-conflict.md`
   - Conditions:
     - When changing `booking_conflict`, its RLS, column privileges, partial unique index `booking_conflict_open_or_kept_key` or reopening after `block_removed`, or its resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)
@@ -174,6 +176,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `apply_stripe_account_state`, the tenant `stripe_account_*` columns or `tenant_can_take_bookings`
     - When changing the agent's `stripe-connect-account` or `stripe-connect-event` functions (`src/connect/`)
     - When changing the Payout column on `/dashboard/bookings` or the Recent payouts list
+    - When changing the Connect event order (record first, `failed` outcome) or the `failed` / refund / dispute payout texts
 
 - `apps/web/app_docs/unit-calendars.md`
   - Conditions:
@@ -196,6 +199,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the payment branch of `/api/stripe/webhook` or the agent's `stripe-booking-event` job
     - When changing `/dashboard/bookings`, `/trips` or the My trips menu item
     - When changing the host booking page `/dashboard/bookings/[bookingId]`, its cancel with full refund or keep actions, or `booking-refund-events.ts`
+    - When changing how a hold past its time reads on `/trips` or `/dashboard/bookings`
 
 ## apps/guest-communication-agent
 
@@ -304,12 +308,14 @@ procedures, not code documentation) and anything gitignored.
     - When touching `confirm_booking_from_sweeper`, `claim_expired_holds` or `payment_after_expiry` rows
     - When changing the refund re-send of the sweeper (`claim_stale_refunds`, `refund_resent`) or a host cancel's refund was not sent
     - When one failing booking blocks the sweep, or when changing `checkBooking`, the sweeper failure backoff or when the refund event is sent
+    - When changing the `host_payment_check_stuck` alert or the sweeper's `rawType`/`code` logging
 
 - `apps/guest-communication-agent/app_docs/booking-transfers.md`
   - Conditions:
     - When changing the `booking-transfers` cron or how the host share is transferred to the Connect account
     - When a host was not paid after check-out, was paid twice, or got a `host_payout_blocked` email
     - When touching `claim_due_transfers`, `record_transfer` or the transfer idempotency and group-mismatch guards
+    - When changing the charge check before a transfer, the group lookup order or the `failed` state after 3 attempts
 
 ---
 
