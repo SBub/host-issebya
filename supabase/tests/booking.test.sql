@@ -47,7 +47,8 @@ as $$
     'confirmed_at', null,
     'cancelled_at', null,
     'created_at', now(),
-    'updated_at', now()
+    'updated_at', now(),
+    'transfer_status', 'none'
   )
   from public.property_unit pu
   where pu.id = p_unit;
@@ -74,8 +75,10 @@ select tests.insert_booking(
 select columns_are('public', 'booking', array[
   'id', 'tenant_id', 'property_unit_id', 'guest_id', 'start_date', 'end_date', 'guests_count',
   'status', 'hold_expires_at', 'nightly', 'total_cents', 'platform_fee_cents', 'currency',
-  'client_request_id', 'confirmed_at', 'cancelled_at', 'created_at', 'updated_at'
-], 'booking has exactly the columns of the issue');
+  'client_request_id', 'confirmed_at', 'cancelled_at', 'created_at', 'updated_at',
+  'transfer_status', 'stripe_transfer_id', 'transfer_amount_cents', 'transfer_claimed_at',
+  'transferred_at', 'transfer_last_error'
+], 'booking has exactly the columns of issues #160 and #165');
 select columns_are('public', 'booking_event', array[
   'id', 'tenant_id', 'booking_id', 'type', 'data', 'created_at'
 ], 'booking_event has exactly the columns of the issue');
@@ -146,7 +149,7 @@ select results_eq(
     order by 1$$,
   $$values ('booking_guest_id_client_request_id_key' collate "C"), ('booking_guest_id_fkey'),
     ('booking_id_guest_id_property_unit_id_key'), ('booking_no_overlap'),
-    ('booking_tenant_id_fkey'), ('booking_tenant_id_id_key'), ('booking_unit_fkey')$$,
+    ('booking_stripe_transfer_id_key'), ('booking_tenant_id_fkey'), ('booking_tenant_id_id_key'), ('booking_unit_fkey')$$,
   'booking has its named UNIQUEs, exclusion constraint and foreign keys'
 );
 select col_is_unique(

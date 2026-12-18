@@ -1,5 +1,6 @@
 import type { PayoutsState } from "@/lib/connect";
 import { loadPayoutsTenant } from "@/lib/connect-tenant";
+import { loadRecentTransfers } from "@/lib/payout-transfers";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -8,6 +9,7 @@ import {
   startOnboarding,
 } from "@/app/dashboard/payouts/actions";
 import { PayoutsStatus } from "@/app/dashboard/payouts/payouts-forms";
+import { RecentTransfers } from "@/app/dashboard/payouts/recent-transfers";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +39,10 @@ export default async function PayoutsPage({
     disabledReason: tenant.stripe_account_disabled_reason,
     bookingsReady: typeof data === "boolean" ? data : null,
   };
+  const transfers = await loadRecentTransfers(supabase, tenant.id);
+  if ("failed" in transfers) {
+    return failOnDbError(transfers.failed, "Could not load the recent payouts");
+  }
   const { refresh } = await searchParams;
 
   return (
@@ -47,6 +53,7 @@ export default async function PayoutsPage({
         linkExpired={refresh === "1"}
         actions={{ startOnboarding, refreshStatus, openStripeDashboard }}
       />
+      <RecentTransfers rows={transfers.rows} />
     </main>
   );
 }

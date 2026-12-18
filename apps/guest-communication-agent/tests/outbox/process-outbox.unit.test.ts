@@ -4,6 +4,7 @@ import type {
   BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
+  HostPayoutBlockedContext,
   HostQuestionContext,
   HostQuotaContext,
 } from "@/outbox/emails";
@@ -129,6 +130,22 @@ const refundRow: OutboxRow = {
   status: "sending",
 };
 
+const payoutBlocked: HostPayoutBlockedContext = {
+  recipients: ["owner@test.local"],
+  tenantName: "Tenant A",
+  accountReady: false,
+  waitingCount: 2,
+};
+
+const payoutRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-0000000000c1",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_payout_blocked",
+  payload: { tenant_id: "00000000-0000-0000-0000-00000000000a" },
+  attempts: 1,
+  status: "sending",
+};
+
 function bookingRow(kind: "guest_booking_confirmed" | "host_new_booking"): OutboxRow {
   return {
     id: `00000000-0000-0000-000c-0000000000${kind === "host_new_booking" ? "b2" : "b1"}`,
@@ -150,6 +167,9 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     bookingContext: vi.fn(async (): Promise<BookingEmailContext | null> => confirmedBooking),
     bookingRefundContext: vi.fn(
       async (): Promise<BookingRefundEmailContext | null> => refundedBooking,
+    ),
+    payoutBlockedContext: vi.fn(
+      async (): Promise<HostPayoutBlockedContext | null> => payoutBlocked,
     ),
     provider: { send },
     webAppUrl: "https://app.test",
@@ -472,6 +492,54 @@ describe("processOutboxRow guest_booking_refunded", () => {
     });
     await expect(processOutboxRow(refundRow, deps)).resolves.toBe("skipped");
     expect(deps.markSkipped).toHaveBeenCalledWith(refundRow, "no_recipients");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("processOutboxRow host_payout_blocked", () => {
+  it("sends the Stripe setup email to the owners", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(payoutRow, deps)).resolves.toBe("sent");
+    expect(deps.payoutBlockedContext).toHaveBeenCalledWith("00000000-0000-0000-0000-00000000000a");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["owner@test.local"],
+        subject: "Finish your Stripe setup to receive payouts",
+        idempotencyKey: payoutRow.id,
+      }),
+    );
+  });
+
+  it("fails a payload without tenant_id", async () => {
+    const row = { ...payoutRow, payload: {} };
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a tenant that is gone", async () => {
+    const { deps, send } = fakeDeps({ payoutBlockedContext: vi.fn(async () => null) });
+    await expect(processOutboxRow(payoutRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(payoutRow, "tenant_gone");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips once the account is ready", async () => {
+    const { deps, send } = fakeDeps({
+      payoutBlockedContext: vi.fn(async () => ({ ...payoutBlocked, accountReady: true })),
+    });
+    await expect(processOutboxRow(payoutRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(payoutRow, "account_ready");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a tenant without owner emails", async () => {
+    const { deps, send } = fakeDeps({
+      payoutBlockedContext: vi.fn(async () => ({ ...payoutBlocked, recipients: [] })),
+    });
+    await expect(processOutboxRow(payoutRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(payoutRow, "no_recipients");
     expect(send).not.toHaveBeenCalled();
   });
 });

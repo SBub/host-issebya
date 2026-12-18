@@ -4,6 +4,7 @@ import type {
   BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
+  HostPayoutBlockedContext,
   HostQuestionContext,
   HostQuotaContext,
 } from "@/outbox/emails";
@@ -19,7 +20,8 @@ type OutboxKind =
   | "host_ical_feed_failing"
   | "guest_booking_confirmed"
   | "host_new_booking"
-  | "guest_booking_refunded";
+  | "guest_booking_refunded"
+  | "host_payout_blocked";
 
 export interface OutboxRow {
   id: string;
@@ -280,6 +282,36 @@ export async function bookingRefundContext(
     amountCents: row.amount_cents,
     currency: row.currency,
     stayPath: row.stay_path,
+  };
+}
+
+export async function payoutBlockedEmailContext(
+  tenantId: string,
+): Promise<HostPayoutBlockedContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_payout_blocked_email", {
+    tenant_id: tenantId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_payout_blocked_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          recipients: string[] | null;
+          tenant_name: string;
+          account_ready: boolean;
+          waiting_count: number;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    recipients: row.recipients ?? [],
+    tenantName: row.tenant_name,
+    accountReady: row.account_ready,
+    waitingCount: row.waiting_count,
   };
 }
 

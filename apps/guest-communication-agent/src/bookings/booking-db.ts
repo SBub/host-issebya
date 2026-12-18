@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { NonRetriableError } from "inngest";
 
 // Typed wrappers of the M4.5 booking functions (issue #164), all service role only (D4). Each
 // throws on a database error or an unexpected return value, so the Inngest step retries.
@@ -156,4 +157,132 @@ export async function recordBookingRefundFailureRpc(
     throw new Error(`[bookings] record_booking_refund_failure returned ${JSON.stringify(data)}`);
   }
   return data;
+}
+
+// The M4.6 transfer functions (issue #165), service role only like the ones above.
+
+export type TransferRecordOutcome = "recorded" | "already_recorded";
+
+// One row of public.claim_due_transfers, as the RPC returns it. amount_cents is the database's
+// total_cents - platform_fee_cents; it is sent to Stripe as is.
+export interface DueTransfer {
+  booking_id: string;
+  tenant_id: string;
+  amount_cents: number;
+  currency: string;
+  stripe_account_id: string | null;
+  stripe_charge_id: string | null;
+  stripe_payment_intent_id: string | null;
+  transfers_active: boolean;
+}
+
+async function transferRpc(
+  client: SupabaseClient,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const { data, error } = await client.rpc(name, args);
+  if (error) {
+    throw new Error(`[transfers] ${name} failed: ${error.message}`);
+  }
+  return data;
+}
+
+function transferBoolean(name: string, data: unknown): boolean {
+  if (typeof data !== "boolean") {
+    throw new Error(`[transfers] ${name} returned ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+function isDueTransfer(row: unknown): row is DueTransfer {
+  const r = row as Record<string, unknown> | null;
+  return (
+    typeof r === "object" &&
+    r !== null &&
+    typeof r.booking_id === "string" &&
+    typeof r.tenant_id === "string" &&
+    Number.isSafeInteger(r.amount_cents) &&
+    typeof r.currency === "string" &&
+    typeof r.transfers_active === "boolean"
+  );
+}
+
+export async function claimDueTransfersRpc(
+  client: SupabaseClient,
+  batchSize: number,
+  onlyTenant?: string,
+): Promise<DueTransfer[]> {
+  const data = await transferRpc(client, "claim_due_transfers", {
+    batch_size: batchSize,
+    ...(onlyTenant ? { only_tenant: onlyTenant } : {}),
+  });
+  const rows = (data ?? []) as unknown[];
+  if (!Array.isArray(rows) || !rows.every(isDueTransfer)) {
+    throw new Error("[transfers] claim_due_transfers returned an unexpected row");
+  }
+  return rows.map((row) => ({
+    booking_id: row.booking_id,
+    tenant_id: row.tenant_id,
+    amount_cents: row.amount_cents,
+    currency: row.currency,
+    stripe_account_id: row.stripe_account_id ?? null,
+    stripe_charge_id: row.stripe_charge_id ?? null,
+    stripe_payment_intent_id: row.stripe_payment_intent_id ?? null,
+    transfers_active: row.transfers_active,
+  }));
+}
+
+export async function recordTransferRpc(
+  client: SupabaseClient,
+  bookingId: string,
+  transferId: string,
+): Promise<TransferRecordOutcome> {
+  const { data, error } = await client.rpc("record_transfer", {
+    booking_id: bookingId,
+    transfer_id: transferId,
+  });
+  if (error) {
+    // One transfer must never be recorded on two bookings: no retry, a human looks.
+    if (error.code === "23505" && error.message.includes("booking_stripe_transfer_id_key")) {
+      throw new NonRetriableError(
+        `[transfers] record_transfer: transfer already pays another booking (booking ${bookingId})`,
+      );
+    }
+    throw new Error(`[transfers] record_transfer failed: ${error.message}`);
+  }
+  if (data !== "recorded" && data !== "already_recorded") {
+    throw new Error(`[transfers] record_transfer returned ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+export async function releaseTransferClaimRpc(
+  client: SupabaseClient,
+  bookingId: string,
+  error: string,
+): Promise<boolean> {
+  const data = await transferRpc(client, "release_transfer_claim", {
+    booking_id: bookingId,
+    error,
+  });
+  return transferBoolean("release_transfer_claim", data);
+}
+
+export async function skipTransferRpc(
+  client: SupabaseClient,
+  bookingId: string,
+  reason: string,
+): Promise<boolean> {
+  const data = await transferRpc(client, "skip_transfer", { booking_id: bookingId, reason });
+  return transferBoolean("skip_transfer", data);
+}
+
+export async function noteTransferErrorRpc(
+  client: SupabaseClient,
+  bookingId: string,
+  error: string,
+): Promise<boolean> {
+  const data = await transferRpc(client, "note_transfer_error", { booking_id: bookingId, error });
+  return transferBoolean("note_transfer_error", data);
 }
