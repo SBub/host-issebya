@@ -45,6 +45,7 @@ import {
   toModelMessages,
 } from "@/tenant-agent/prompt";
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
+import { bookingLinkBaseFromEnv } from "@/tenant-agent/booking-link";
 import { GET_QUOTE, QUOTE_HEADING, runGetQuote } from "@/tenant-agent/quote-tool";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
@@ -91,6 +92,9 @@ export interface GuestReplyDeps {
   generateReply: typeof generateReply;
   embedText: (value: string) => Promise<EmbeddingResult>;
   now: () => Date;
+  // The booking link base while BOOKINGS_ENABLED is on (bookingLinkBaseFromEnv), else null; the
+  // quote's link and the prompt rule follow it. Absent means off.
+  bookingLinkBase?: string | null;
 }
 
 export type GuestReplyResult =
@@ -191,7 +195,10 @@ export async function runGuestReply({
     loadContext,
   );
 
-  const system = buildSystemPrompt(context.facts, deps.now());
+  const bookingLinkBase = deps.bookingLinkBase ?? null;
+  const system = buildSystemPrompt(context.facts, deps.now(), {
+    bookingLinks: bookingLinkBase !== null,
+  });
   const messages: ModelMessage[] = toModelMessages(context.messages);
   const turnMessages: ModelMessage[] = [];
   const rounds: GeneratedReply[] = [];
@@ -252,7 +259,7 @@ export async function runGuestReply({
         traceAnchor,
         attributes,
         now: deps.now(),
-        deps: { store: deps.store },
+        deps: { store: deps.store, bookingLinkBase },
       });
       const stay = stayDatesSchema.safeParse(call.input);
       if (stay.success) {
@@ -581,6 +588,7 @@ function buildDeps(data: GuestMessageSentData): GuestReplyDeps {
     generateReply,
     embedText,
     now: () => new Date(),
+    bookingLinkBase: bookingLinkBaseFromEnv(),
   };
 }
 

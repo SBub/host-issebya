@@ -1,4 +1,4 @@
-# Booking schema: booking, booking_event, busy rows and the iCal export
+# Booking schema: booking, booking_event, payment, the hold functions, busy rows and the iCal export
 
 **ADW ID:** 4e21d490
 **Date:** 2026-12-18
@@ -6,6 +6,8 @@
 
 - `specs/issue-160-adw-4e21d490-sdlc_planner-booking-table-busy-nights-ical-export.md`
 - `specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md`
+- `specs/issue-162-adw-37037e26-sdlc_planner-booking-hold-stripe-checkout.md`
+- `specs/patch/patch-adw-37037e26-add-booking-hold-docs.md`
 
 ## Overview
 
@@ -22,8 +24,24 @@ Milestone M4.1 (issue #160), D2, D5 and D7 in `docs/design/multi-tenant.md`. The
 5. `public.ical_export(token)`: the export calendar of a unit.
 6. `public.rotate_ical_export_token(unit_id)`: a member makes a new export link.
 
-No flow writes a booking yet: holds, Checkout and the webhook come in M4.3 and later. Bookings are
-never deleted (D5).
+Milestone M4.3 (issue #162), D2, D4 and D5. The migration
+`supabase/migrations/20261218020029_booking_hold_checkout.sql` adds the first flow that writes a
+booking:
+
+1. `public.payment`: the Stripe Checkout session of a booking (one per booking) and, from M4.4 and
+   M4.5, its payment intent, charge and refund.
+2. `private.quote_stay_raw`, which `public.quote_stay` now wraps, so a quote and a hold price a
+   stay with the same SQL.
+3. The helpers `private.platform_fee_bps`, `private.unit_calendar_fresh_for_booking`,
+   `private.current_guest_id` and `private.booking_refusal`.
+4. The hold functions `public.unit_bookable`, `public.booking_page`,
+   `public.request_booking_calendar_refresh`, `public.create_booking_hold`,
+   `public.record_booking_checkout`, `public.release_booking_hold` and `public.guest_booking`.
+5. `public.sync_blocked_dates` (same signature) now also locks the unit row (see "Lock order").
+
+The web side (the booking page, Checkout, the trip page) is in
+`apps/web/app_docs/guest-booking.md`. The webhook that confirms a booking is M4.4; the hold sweeper
+and refunds are M4.5. Bookings are never deleted (D5).
 
 ## `booking`
 
@@ -130,6 +148,51 @@ Nothing leaves `cancelled`.
   foreign key cascade (`pg_trigger_depth() > 1`), which happens only when the tenant is deleted.
 - `booking_event_tenant_id_immutable`: `private.prevent_tenant_id_change()`.
 
+## `payment`
+
+One row per booking: the Stripe Checkout session of the booking and, later, its payment and refund
+ids (M4.3, issue #162).
+
+| Column                       | Type          | Notes                                                |
+| ---------------------------- | ------------- | ---------------------------------------------------- |
+| `id`                         | `uuid`        | primary key, `gen_random_uuid()`                     |
+| `tenant_id`                  | `uuid`        | references `tenant (id)` on delete cascade           |
+| `booking_id`                 | `uuid`        | with `tenant_id`, foreign key `payment_booking_fkey` |
+| `stripe_checkout_session_id` | `text`        | the `cs_` id of the session; never its URL           |
+| `stripe_payment_intent_id`   | `text`        | null until M4.4                                      |
+| `stripe_charge_id`           | `text`        | null until M4.4                                      |
+| `stripe_refund_id`           | `text`        | null until M4.5                                      |
+| `amount_cents`               | `bigint`      | copied from `booking.total_cents`                    |
+| `currency`                   | `text`        | copied from `booking.currency`                       |
+| `status`                     | `text`        | default `open`                                       |
+| `paid_at`                    | `timestamptz` | null until paid (M4.4)                               |
+| `refunded_at`                | `timestamptz` | null until refunded (M4.5)                           |
+| `created_at`                 | `timestamptz` | default `now()`                                      |
+| `updated_at`                 | `timestamptz` | default `now()`, moved by `payment_set_updated_at`   |
+
+### Constraints
+
+| Name                                     | Rule                                                                                                       |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `payment_booking_fkey`                   | `(tenant_id, booking_id)` references `booking (tenant_id, id)` on delete cascade (tenant offboarding only) |
+| `payment_amount_check`                   | `amount_cents >= 0`                                                                                        |
+| `payment_currency_check`                 | `currency ~ '^[A-Z]{3}$'`                                                                                  |
+| `payment_status_check`                   | `open`, `paid` (M4.4), `expired`, `refund_pending`, `refunded` (M4.5)                                      |
+| `payment_stripe_checkout_session_id_key` | UNIQUE `stripe_checkout_session_id` (D2)                                                                   |
+| `payment_booking_id_key`                 | UNIQUE `booking_id`: one payment per booking, a second session of one booking is refused                   |
+| `payment_stripe_payment_intent_id_key`   | UNIQUE `stripe_payment_intent_id` (nulls are distinct)                                                     |
+| `payment_stripe_refund_id_key`           | UNIQUE `stripe_refund_id` (nulls are distinct)                                                             |
+| `payment_tenant_id_id_key`               | UNIQUE `(tenant_id, id)`                                                                                   |
+
+- No extra index: the UNIQUE on `booking_id` serves the lookups by booking and the foreign key.
+- Triggers: `payment_set_updated_at` (`moddatetime (updated_at)`) and `payment_tenant_id_immutable`
+  (`private.prevent_tenant_id_change()`).
+- RLS enabled. One policy, `payment_select_member`, `for select to authenticated` using
+  `tenant_id in private.member_tenant_ids()`. `anon` and `authenticated` lose every privilege;
+  `authenticated` gets `select` back. Only security definer functions and the service role write.
+  A guest never reads `payment` directly; `guest_booking` returns only its status, never a Stripe
+  id.
+
 ## RLS and privileges
 
 RLS is enabled on both tables. Policies, all `for select to authenticated`:
@@ -192,6 +255,147 @@ The function has no access check and stays revoked from `public`, `anon` and `au
   conflict on its next save.
 - `security definer`, `volatile`; `execute` granted to `authenticated` only.
 
+### `private.quote_stay_raw(p_unit_id, p_check_in, p_check_out, p_guests)` and `public.quote_stay`
+
+- `private.quote_stay_raw` is the old body of `public.quote_stay` without the access check:
+  `{nights, nightly [{date, price_cents, period}], total_cents, currency}` or `{error}`. Internal
+  only (revoked from `public`, `anon`, `authenticated`); callers check access or the unit first.
+- `public.quote_stay` keeps its signature, result, access rule (`assert_unit_calendar_access`) and
+  grants, and now only delegates to it. `create_booking_hold` prices with the same function, so a
+  quote and a hold never disagree.
+
+### `private.platform_fee_bps()`
+
+- The platform fee in basis points. Returns 0 until the fee is decided (README open question).
+- `create_booking_hold` snapshots `(total_cents * platform_fee_bps()) / 10000` (integer division,
+  truncated) into `booking.platform_fee_cents`; a later migration replaces the function and
+  existing bookings keep their snapshot.
+
+### `private.unit_calendar_fresh_for_booking(p_unit_id)`
+
+- True when every iCal feed of the unit succeeded less than 30 minutes ago and is not degraded;
+  true for a unit without feeds. A feed that never succeeded, last succeeded 30 minutes ago or
+  earlier, or has `degraded_since` set makes it false (`calendar_not_confirmed`).
+
+### `private.current_guest_id()`
+
+- The caller's `guest` id (one auth user has at most one guest row), null without one.
+
+### `private.booking_refusal(p_unit_id, p_check_in, p_check_out, p_guests)`
+
+- Returns `(reason, quote)`: the ordered refusal checks shared by `booking_page` and
+  `create_booking_hold`, so the page and the hold never disagree. In order:
+  `bookings_off_for_unit` (`private.tenant_can_take_bookings` is false), the `quote_stay_raw` error
+  code, `too_far_ahead_for_booking` (check-out more than 90 days after today in the property's time
+  zone), `calendar_not_confirmed`; null when bookable. `quote` is the quote when it has no error.
+- `own_unit` and `unavailable` are the callers' checks. Internal only.
+
+### `public.unit_bookable(unit_id)`
+
+- Whether the unit's tenant can take bookings (`private.tenant_can_take_bookings`), so the agent
+  adds a booking link to a quote. Members of the unit's tenant and the agent token of a
+  conversation on the unit (`assert_unit_calendar_access`); 42501 for anyone else and for an
+  unknown unit. `execute` granted to `authenticated`.
+
+### `public.booking_page(unit_id, check_in, check_out, guests)`
+
+- What the booking page shows: `{bookable, reason, quote, calendar_fresh, hold_minutes, unit {id,
+name, property_name, timezone, cancellation_policy_text, max_guests}}`. `hold_minutes` is 36.
+- `reason`, in order: `own_unit` (the caller is a member of the unit's tenant), the
+  `private.booking_refusal` codes, `unavailable` (a blocked date, a confirmed booking or a live hold
+  overlaps, from `private.unit_busy_rows`).
+- Any logged-in user; 42501 without a user and for an unknown unit. Writes nothing.
+
+### `public.request_booking_calendar_refresh(unit_id)`
+
+- The booking page's refresh on open: moves `next_sync_at` of every feed of the unit to the
+  current minute at the latest and returns `(feed_id, source, slot, sync_version)` per feed for the
+  iCal sync events, never the URL. Two calls in one minute return the same slots, so a guest causes
+  at most one sync per feed per minute.
+- Any logged-in user, no membership check; 42501 without a user and for an unknown unit. Locks
+  feed rows only, never the unit row.
+
+### `public.create_booking_hold(unit_id, check_in, check_out, guests, client_request_id)`
+
+- Returns `(booking_id, status, hold_expires_at, total_cents, currency, created, created_at)`.
+  See "The hold transaction" below for the steps.
+- Errors: 42501 without a guest row and for an unknown unit; P0001 `own_unit`; 22004 without
+  `client_request_id`; P0001 with a refusal code as the message (`bookings_off_for_unit`, a quote
+  error code, `too_far_ahead_for_booking`, `calendar_not_confirmed`, `unavailable` for a blocked
+  date); 23P01 `booking_no_overlap` for an overlapping live hold or booking.
+- `execute` granted to `authenticated`.
+
+### `public.record_booking_checkout(booking_id, checkout_session_id)`
+
+- Locks the caller's booking (42501 for another guest's booking and an unknown id). The session id
+  must start with `cs_` (22023 otherwise).
+- The same session again returns false and writes nothing; another session for a booking that
+  already has a payment raises 23505 (`payment_booking_id_key`). A booking not on hold raises
+  P0001 `booking_not_on_hold`.
+- Otherwise inserts an `open` payment with the booking's total and currency, writes
+  `checkout_opened` `{checkout_session_id}` and returns true.
+
+### `public.release_booking_hold(booking_id)`
+
+- Cancels the caller's hold whose Checkout never started (no payment row): `status = 'cancelled'`,
+  `cancelled_at = now()`, event `cancelled` `{reason: checkout_not_started}`; returns true.
+- False and no change when the booking is not on hold or has a payment. 42501 for another guest's
+  booking and an unknown id.
+
+### `public.guest_booking(booking_id)`
+
+- The trip page of one booking for its guest: one row with `booking_id`, `tenant_id`,
+  `property_unit_id`, `unit_name`, `timezone` (the property's), `status`, `start_date`, `end_date`,
+  `nights`, `guests_count`, `total_cents`, `currency`, `created_at`, `hold_expires_at` and
+  `payment_status` (null without a payment). Never a Stripe id. No row for anyone but the
+  booking's guest.
+
+### `public.sync_blocked_dates` (replaced)
+
+- Same signature, result and behaviour as before (issues #94 to #155), plus one line: right after
+  it locks the feed row it locks the unit row (`for update`), so an iCal import and a hold of one
+  unit run one after the other. Service role only.
+
+## The hold transaction
+
+`create_booking_hold` runs in one transaction, in this order:
+
+1. The caller's guest row (`private.current_guest_id`, 42501 without one) and the unit's tenant
+   (42501 for an unknown unit); P0001 `own_unit` for a member of that tenant; 22004 without
+   `client_request_id`.
+2. Idempotency: a booking of this `(guest_id, client_request_id)` is returned as is (`created`
+   false), whatever unit or dates it names.
+3. Otherwise lock the unit row (`select ... for update`), then look for that booking again: under
+   READ COMMITTED a double press that waited on the lock now sees the committed one.
+4. Refusals: `private.booking_refusal` (P0001 with the code).
+5. Expire stale holds of the unit (`status = 'hold'` and `hold_expires_at < now()`) to `expired`,
+   one `expired` event `{reason: hold_expired}` each, so they stop blocking `booking_no_overlap`.
+6. `blocked_date` overlap with `[check_in, check_out)`: P0001 `unavailable`.
+7. Insert the booking with `status = 'hold'`, `hold_expires_at = now() + 36 minutes`, `nightly`,
+   `total_cents` and `currency` copied from the `quote_stay_raw` quote, `platform_fee_cents` from
+   `platform_fee_bps`, and `client_request_id`.
+8. Write `hold_created` `{total_cents, currency}` and return the row (`created` true).
+
+`booking_no_overlap` is the last guard: an overlapping live hold or confirmed booking makes the
+insert fail with 23P01, which is never caught in the function.
+
+## Lock order
+
+Everywhere: the `ical_feed` row (iCal import only), then the `property_unit` row, then `booking`
+and `blocked_date` rows.
+
+- `sync_blocked_dates` takes the feed row, then the unit row, then writes `blocked_date` rows.
+- `create_booking_hold` takes the unit row, then booking rows, and never a feed row.
+- `request_booking_calendar_refresh` locks feed rows only, never the unit row.
+
+So no cycle exists and the two writers cannot deadlock; an import and a hold of one unit
+serialise on the unit row, and a concurrent overlapping hold of another guest waits on the unit
+lock and then fails with 23P01. Without the unit lock in `sync_blocked_dates`, an import that only
+moves an existing blocked date (an update takes no foreign key lock on the unit) would not wait.
+
+The unit `for update` also briefly blocks inserts of rows that reference the unit by foreign key
+(`blocked_date`, `booking`, and the like) until the transaction ends.
+
 ## Seed
 
 `supabase/seed.sql` adds a booked guest login `booked-guest@test.local`
@@ -210,8 +414,18 @@ shows the has-bookings message.
 - `isUnitWithBookings`: `23503` with `"booking_unit_fkey"` in the message. The unit delete
   (`deleteUnitAction`, `delete-unit-form.tsx`) shows `UNIT_HAS_BOOKINGS_TEXT`, "This unit has
   bookings, so it cannot be deleted.", instead of an error page.
-- `23P01` from `booking_no_overlap` is the double-booking refusal the M4.3 Pay flow maps; no web
-  form writes a booking yet.
+- `isBookingOverlap`: `23P01` with `"booking_no_overlap"` in the message, from
+  `create_booking_hold`. The Pay flow shows `BOOKING_OVERLAP_TEXT`, "Someone has just reserved
+  some of these nights. Please pick other dates." `supabase/tests/booking_hold.test.sql` pins the
+  constraint name.
+- `P0001` from `create_booking_hold` carries the refusal code as the message (`own_unit`,
+  `bookings_off_for_unit`, `invalid_dates`, `check_out_not_after_check_in`, `in_the_past`,
+  `too_far_ahead`, `invalid_guests`, `too_many_guests`, `too_far_ahead_for_booking`,
+  `calendar_not_confirmed`, `unavailable`); `holdErrorText` in `apps/web/src/lib/bookings.ts` maps
+  it to a sentence. `booking_page` returns the same codes as `reason`.
+- `record_booking_checkout` raises 23505 (`payment_booking_id_key`), 22023 and P0001
+  `booking_not_on_hold`; the web shows "Payment could not start. Please try again." and keeps the
+  hold.
 
 ## Tests
 
@@ -229,5 +443,16 @@ shows the has-bookings message.
 - `supabase/tests/ical_export.test.sql`: the export holds only confirmed bookings and live holds of
   that unit that ended at most 30 days ago, never imported dates, guest, price or status; an unknown
   token has no row; members rotate the token and the old one stops working.
-- `supabase/tests/rls_enabled.test.sql`: `booking` and `booking_event` exist and are covered by the
-  RLS and tenant_id immutability checks (plan 26 to 28).
+- `supabase/tests/rls_enabled.test.sql`: `booking`, `booking_event` and `payment` exist and are
+  covered by the RLS and tenant_id immutability checks (plan 29).
+- `supabase/tests/booking_hold.test.sql` (issue #162): `create_booking_hold`'s refusal codes,
+  idempotency by `client_request_id`, the price copied from `quote_stay_raw` across a season, the
+  fee snapshot, stale hold expiry, `booking_no_overlap`; `booking_page`; `quote_stay` unchanged;
+  `unit_bookable`; `request_booking_calendar_refresh`; `payment` (UNIQUEs, foreign key, immutable
+  `tenant_id`, isolation); `record_booking_checkout`, `release_booking_hold`, `guest_booking`; the
+  grants.
+- `supabase/tests/booking_hold_concurrent.test.sql` (issue #162, `dblink`): two guests hold
+  overlapping nights at once (the second waits on the unit lock, then gets 23P01); a stale hold
+  expired by one session while another holds overlapping nights (no deadlock, one live booking per
+  night, exactly one `expired` event); a hold and a `sync_blocked_dates` import of one unit
+  serialise on the unit row in both orders.

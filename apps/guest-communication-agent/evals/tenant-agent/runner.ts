@@ -2,6 +2,9 @@ import { factsBlock, searchResultsIn } from "@/judges/inputs";
 import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { type GuestReplyDeps, runGuestReply } from "@/tenant-agent/guest-reply";
 import { buildSystemPrompt } from "@/tenant-agent/prompt";
+
+// The web app base of the booking links in the cases with bookingLinks.
+const BOOKING_LINK_BASE = "https://book.example.test";
 import { evalStep } from "./eval-step";
 import { createFixtureStore, findUnit, unitFacts } from "./fixture-store";
 import type { Judge, JudgeResult } from "./judge";
@@ -166,6 +169,7 @@ async function runCase(
         generateReply: recordingGenerateReply,
         embedText: deps.embedText,
         now: deps.now,
+        bookingLinkBase: evalCase.bookingLinks ? BOOKING_LINK_BASE : null,
       },
     });
   } catch (thrown) {

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
 import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, QuoteErrorCode, QuoteResult } from "@/tenant-agent/agent-db";
+import { BOOKING_LINK_NOTE, bookingLink } from "@/tenant-agent/booking-link";
 import {
   INVALID_DATES_TEXT,
   isCalendarStale,
@@ -110,7 +111,12 @@ function mixedRatesLine(nightly: Night[], currency: string): string | null {
   return `Mixed rates: ${joinAnd(parts)}. Explain this briefly to the guest.`;
 }
 
-export function formatQuote(input: QuoteInput, result: QuoteResult): string {
+// link: the booking page of the stay (bookings on and the unit bookable), else null.
+export function formatQuote(
+  input: QuoteInput,
+  result: QuoteResult,
+  link: string | null = null,
+): string {
   if (!result.ok) {
     return quoteErrorText(result.error);
   }
@@ -120,12 +126,14 @@ export function formatQuote(input: QuoteInput, result: QuoteResult): string {
     ...nightlyLines(result.nightly, result.currency),
     ...(mixed === null ? [] : [mixed]),
     `Total: ${formatPrice(result.totalCents, result.currency)}`,
-    NOT_A_BOOKING_TEXT,
+    ...(link === null ? [NOT_A_BOOKING_TEXT] : [`Book: ${link}`, BOOKING_LINK_NOTE]),
   ].join("\n");
 }
 
 interface QuoteToolDeps {
   store: AgentStore;
+  // The web app's base URL while BOOKINGS_ENABLED is on (bookingLinkBaseFromEnv), else null.
+  bookingLinkBase: string | null;
 }
 
 export interface RunGetQuoteParams {
@@ -168,12 +176,18 @@ export async function runGetQuote({
       return QUOTE_NOT_AVAILABLE_TEXT;
     }
     const result = await deps.store.quoteStay(checkIn, checkOut, guests);
-    if (result.ok) {
-      span.setAttribute("gca.quote_total_cents", result.totalCents);
-    } else {
+    if (!result.ok) {
       span.setAttribute("gca.quote_error", result.error);
+      return formatQuote(parsed.data, result);
     }
-    return formatQuote(parsed.data, result);
+    span.setAttribute("gca.quote_total_cents", result.totalCents);
+    if (deps.bookingLinkBase === null) {
+      return formatQuote(parsed.data, result);
+    }
+    const { unitId, bookable } = await deps.store.unitBookable();
+    span.setAttribute("gca.bookable", bookable);
+    const link = bookable ? bookingLink(deps.bookingLinkBase, unitId, parsed.data) : null;
+    return formatQuote(parsed.data, result, link);
   }
   return steppedSpan(
     step,

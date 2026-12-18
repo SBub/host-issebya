@@ -31,6 +31,7 @@ export const ONE_ROOM: FixtureTenant = {
           pricePeriods: [
             { name: "Carnival", start: "2027-02-20", end: "2027-02-25", nightlyPriceCents: 9000 },
           ],
+          bookable: true,
         },
       ],
       kb: [

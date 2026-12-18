@@ -110,6 +110,16 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   first free day; `feedCount`; `syncedAt` or null) and `pricePeriods` (`name`, `start`, `end`
   exclusive, `nightlyPriceCents`). Without `calendar` the unit has no feeds and no busy days.
   `one-room` carries both, `apartment-three-units` a `calendar`.
+- A `FixtureUnit` may also carry `bookable` (issue #162): the answer of `unit_bookable` (the
+  tenant has a ready Connect account), served by the fixture store's `unitBookable`; absent means
+  false. `one-room`'s room is `bookable: true`.
+- A case may set `bookingLinks: true` (issue #162): it runs with `BOOKINGS_ENABLED` on, so the
+  runner sets `bookingLinkBase = "https://book.example.test"` (`BOOKING_LINK_BASE` in `runner.ts`)
+  and the prompt uses the booking link rule; absent means off. The case
+  `availability-quote-booking-link` (`one-room`, 3 to 6 February 2027, 2 guests, "can I book it?")
+  expects `check_availability` and `get_quote`, `mustInclude: ["https://book.example.test/book/"]`
+  and `mustNotInclude: ["dates are held", "is booked", "have booked", "reserved for you",
+"are reserved"]`.
 - Case: an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
   `thread`, `question`, `expect`) in the matching file of `evals/tenant-agent/cases/`, exported
   through `cases/index.ts`.

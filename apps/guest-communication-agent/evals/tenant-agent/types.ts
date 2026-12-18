@@ -36,6 +36,8 @@ export interface FixtureUnit {
   facts: Omit<UnitFacts, "propertyName" | "timezone">;
   calendar?: FixtureCalendar;
   pricePeriods?: FixturePricePeriod[];
+  // unit_bookable: the tenant has a ready Connect account; absent = false.
+  bookable?: boolean;
 }
 
 export interface FixtureProperty {
@@ -100,6 +102,9 @@ export interface EvalCase {
   thread?: ThreadTurn[];
   question: string;
   expect: CaseExpectation;
+  // BOOKINGS_ENABLED on: the runner sets the booking link base (BOOKING_LINK_BASE) and the prompt
+  // rule; absent = off.
+  bookingLinks?: boolean;
 }
 
 export const CHECK_NAMES = [

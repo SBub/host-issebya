@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { UnitFacts } from "@/tenant-agent/agent-db";
-import { buildSystemPrompt, FALLBACK_REPLY_TEXT, toModelMessages } from "@/tenant-agent/prompt";
+import {
+  BOOKING_LINK_RULE,
+  buildSystemPrompt,
+  FALLBACK_REPLY_TEXT,
+  NO_BOOKING_RULE,
+  toModelMessages,
+} from "@/tenant-agent/prompt";
 
 const facts: UnitFacts = {
   unitName: "Sea View",
@@ -19,6 +25,23 @@ const facts: UnitFacts = {
 
 describe("buildSystemPrompt", () => {
   const prompt = buildSystemPrompt(facts, new Date(Date.UTC(2026, 11, 14, 12, 0, 0)));
+
+  it("keeps the no-booking rule while booking links are off", () => {
+    expect(prompt).toContain(NO_BOOKING_RULE);
+    expect(prompt).not.toContain(BOOKING_LINK_RULE);
+    expect(
+      buildSystemPrompt(facts, new Date(Date.UTC(2026, 11, 14, 12, 0, 0)), { bookingLinks: false }),
+    ).toBe(prompt);
+  });
+
+  it("swaps only that rule for the booking link rule while links are on", () => {
+    const withLinks = buildSystemPrompt(facts, new Date(Date.UTC(2026, 11, 14, 12, 0, 0)), {
+      bookingLinks: true,
+    });
+    expect(withLinks).toContain(BOOKING_LINK_RULE);
+    expect(withLinks).not.toContain(NO_BOOKING_RULE);
+    expect(withLinks.replace(BOOKING_LINK_RULE, NO_BOOKING_RULE)).toBe(prompt);
+  });
 
   it("holds the unit facts inside the facts block", () => {
     const block = prompt.slice(prompt.lastIndexOf("<facts>"), prompt.lastIndexOf("</facts>"));
