@@ -13,6 +13,7 @@
 - specs/issue-168-adw-33f833c7-sdlc_planner-availability-guard-guest-dates-recheck.md
 - specs/issue-177-adw-4b2ac7a7-sdlc_planner-guard-untied-availability-claims.md
 - specs/issue-183-adw-a3697cd4-sdlc_planner-scope-availability-guard-to-stays.md
+- specs/issue-188-adw-8b5e11d9-sdlc_planner-scope-availability-guard-history-window.md
 
 ## Overview
 
