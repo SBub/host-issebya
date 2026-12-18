@@ -644,6 +644,38 @@ describe("decideAvailabilityGuard", () => {
     expect(decide(text, { ...options, guardChecked: [far] })).toEqual({ action: "escalate" });
   });
 
+  describe("a claim on the guest's own stay keeps its exemption (issue #236)", () => {
+    const own = { checkIn: "2027-01-20", checkOut: "2027-01-25" };
+    const ownTaken =
+      "Not available: check-in 2027-01-20, check-out 2027-01-25 (5 nights). Busy nights: 2027-01-20 to 2027-01-24 (free again from 2027-01-25). Tell the guest these dates are taken and suggest other dates.";
+    const text = "Yes, 20 to 25 January 2027 is available.";
+    const options = {
+      claims: [claimOf(own, "available")],
+      checked: [own],
+      checkedResults: [ownTaken],
+    };
+
+    it("holds a yes on the guest's own stay and never regenerates", () => {
+      expect(decide(text, { ...options, ownStays: [own] })).toEqual({ action: "escalate" });
+    });
+
+    it("regenerates the same claim from another guest", () => {
+      expect(decide(text, options)).toEqual({ action: "check", stays: [], unclaimed: [own] });
+      expect(decide(text, { ...options, guardChecked: [own] })).toEqual({ action: "escalate" });
+    });
+
+    it("never lists the own stay next to another mismatched claim", () => {
+      expect(
+        decide("Yes, 20 to 25 January 2027 and 3 to 6 February 2027 are available.", {
+          claims: [claimOf(own, "available"), claimOf(stay, "available")],
+          checked: [own, stay],
+          checkedResults: [ownTaken, NOT_AVAILABLE],
+          ownStays: [own],
+        }),
+      ).toEqual({ action: "check", stays: [], unclaimed: [stay] });
+    });
+  });
+
   describe("claimsReminder states each stay's result (issue #233)", () => {
     const tail =
       ". The reply text must say the same, and list each one in availability_claims with that value (cannot_check for in the past or too far ahead).";

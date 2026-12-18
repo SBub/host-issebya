@@ -15,13 +15,13 @@ import { normalizeText, parseStays } from "@/tenant-agent/stay-text";
 // word list only decides whether a named range with no result needs a server-side check; claims
 // and quoted stays without a result are checked too. On the first pass a missing or wrong claim gets
 // one regeneration whose reminder states each stay's result and asks the text to agree; the guard
-// still reads claims, never the text against the results. After the guard's check, every range it
-// checked or asked to claim that the reply names must be claimed and match. A missing or invalid
-// structured reply holds.
+// still reads claims, never the text against the results. A mismatched claim on the guest's own
+// stay is never regenerated and holds. After the guard's check, every range it checked or asked to
+// claim that the reply names must be claimed and match. A missing or invalid structured reply holds.
 
 // stays: ranges with no result in this run, checked server-side. unclaimed: named ranges whose
-// result is not "Available:" and that have no claim, plus, on the first pass, claims whose value
-// does not match their result; never re-checked.
+// result is not "Available:" and that have no claim, plus, on the first pass, claims other than the
+// guest's own stays whose value does not match their result; never re-checked.
 export type GuardDecision =
   | { action: "send" }
   | { action: "check"; stays: StayDates[]; unclaimed: StayDates[] }
@@ -107,9 +107,10 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
   }
   if (input.guardChecked === undefined) {
     for (const claim of claims) {
-      const result = results.get(stayKey(claim));
-      if (result !== undefined && !claimMatches(claim, result)) {
-        unclaimedByKey.set(stayKey(claim), { checkIn: claim.checkIn, checkOut: claim.checkOut });
+      const key = stayKey(claim);
+      const result = results.get(key);
+      if (result !== undefined && !ownKeys.has(key) && !claimMatches(claim, result)) {
+        unclaimedByKey.set(key, { checkIn: claim.checkIn, checkOut: claim.checkOut });
       }
     }
   }
