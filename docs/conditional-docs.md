@@ -113,6 +113,7 @@ procedures, not code documentation) and anything gitignored.
     - When saving a row with optimistic locking (`updated_at`) or handling the conflict message
     - When changing `get_public_unit` fields or the `/stay/[unitId]` page, or the unit name UNIQUE
     - When changing how a whole-property KB entry is split into unit drafts (`unitDraftBody`, `droppedLines`) or the unit-code warnings
+    - When changing the confirm before deleting the original whole-property entry (`codeLines`, `linesMissingFrom`) or when the Split button shows
 - `apps/web/app_docs/absolute-imports.md`
   - Conditions:
     - When adding or moving files under `apps/web/src/` and choosing import paths

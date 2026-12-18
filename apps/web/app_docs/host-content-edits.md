@@ -11,6 +11,7 @@
 - specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md
 - specs/issue-175-adw-8b22b6b3-sdlc_planner-kb-split-never-copy-unnamed-codes.md
 - specs/issue-180-adw-5da71b43-sdlc_planner-kb-split-never-prefill-codes.md
+- specs/issue-185-adw-bd287073-sdlc_planner-kb-split-keep-codes-safe.md
 
 ## Overview
 
@@ -58,7 +59,10 @@ real guard; the UI only hides what RLS would refuse.
     stripped, whole words only (the agent's matching in `unit-secrets.ts`);
   - the body looks like it holds codes, the exported `looksLikeCodes(body, units)`: a word with a
     run of 3 or more digits that is not a word of a unit name, or one of the whole words `code`,
-    `password`, `passcode`, `pin`, `key box`, `keybox`, `senha`, `codigo` (so `código` too).
+    `password`, `passcode`, `pin`, `key box`, `keybox`, `senha`, `codigo` (so `código` too), and
+    since issue #185 the Wi-Fi and network words `wi-fi`, `wifi`, `network`, `rede`, so a Wi-Fi
+    line such as "Sea View Wi-Fi: SeaNet, moonlight." counts as a code and is never copied into a
+    split draft.
 - The warning is live and never blocks the save: `KbFields` keeps the inputs uncontrolled and
   mirrors `body` and `applies_to` in state from their `onChange` handlers, then renders the text
   as `<p role="status">` under "Applies to". It shows on the new entry page while typing and on the
@@ -98,8 +102,11 @@ hosts there; `src/lib/kb-warnings.ts` is web-only.
 - **Split into unit entries**: a button under the split warning, shown only when `KbForm` gets a
   `splitAction`. It opens a "New unit entries" section after the main form with one new entry form
   per named unit: title `<title> (<unit name>)`, the body from `unitDraftBody(body, unit, units)`,
-  "Applies to" that unit, the box ticked, button `Create entry for <unit name>`. Clicking the
-  button again replaces the drafts. The host can still edit each draft before saving.
+  "Applies to" that unit, the box ticked, button `Create entry for <unit name>`. The button is
+  hidden while a split has drafts on screen, saved or not (`KbForm` passes no `onSplit` then), so
+  a second click can never show saved drafts as unsaved again; it comes back once every draft is
+  discarded, and a new split starts the count again (issue #185). The host can still edit each
+  draft before saving.
 - `unitDraftBody(body, unit, units)` in `src/lib/kb-warnings.ts` splits the body on newlines. A
   code-like line or sentence (`looksLikeCodes`) is never copied into any draft, whatever unit it
   names. A non-code line goes into a unit's draft only if it contains that unit's full normalized
@@ -124,7 +131,17 @@ hosts there; `src/lib/kb-warnings.ts` is web-only.
   starts again), only when editing a stored whole-property entry. Each unsaved draft has a
   **Discard this draft** button that drops it from the screen (nothing stored is deleted), so an
   unneeded empty draft does not block the offer. The "Delete original entry" button shows with the
-  notice only when `KbForm` gets a `deleteAction`. `KbForm` also renders the edit page's **Delete
+  notice only when `KbForm` gets a `deleteAction`. The delete is confirmed (issue #185): `KbForm`
+  collects the original's code lines with `codeLines` (exported from `src/lib/kb-warnings.ts`,
+  every code-like line or sentence, split like `droppedLines`), both from the body at split time
+  and from the stored body, and keeps each saved draft's submitted body.
+  `linesMissingFrom(lines, bodies)` returns the lines found in no saved draft body (case,
+  diacritics and spacing ignored, each line once). When that list is empty, **Delete original
+  entry** submits `deleteAction` directly. Otherwise the click shows `UNSAVED_CODES_NOTICE`
+  ("These lines are in no unit entry yet:") as `<p role="status">`, the list of missing lines,
+  `DELETE_ANYWAY_QUESTION` ("Delete the original anyway?"), a **Delete anyway** button that
+  submits `deleteAction`, and a **Cancel** button that hides the confirm. A discarded draft's code
+  counts as missing, so the only copy of a code is never deleted in one click. `KbForm` also renders the edit page's **Delete
   entry** button from `deleteAction`, hidden while unsaved drafts are open and while the delete
   offer shows; `src/app/dashboard/kb/[kbId]/page.tsx` passes `deleteKbAction` bound to the entry,
   for owners only (owner only under RLS), and no longer renders its own delete form. The new-entry
@@ -227,6 +244,14 @@ None. The time zone defaults to the browser's zone on create.
   unsaved, Discard this draft per unsaved draft, the delete offer after saving and discarding, no
   offer when every draft is discarded, and no Delete entry without a delete action or on a new
   entry.
+- Issue #185: `kb-warnings.unit.test.ts` covers the Wi-Fi and network words in `looksLikeCodes`
+  ("counts Wi-Fi and network words as code words (issue #185)"), a Wi-Fi sentence copied into no
+  draft and listed as dropped ("Wi-Fi words count as codes (issue #185)"), `codeLines` and
+  `linesMissingFrom` (case, diacritics and spacing ignored, each missing line once);
+  `kb-form.dom.test.tsx` ("KbForm delete the original") covers the confirm when a code line is in
+  no saved entry, only the missing code lines listed, the direct delete when every code line is
+  saved, a discarded draft's code counted as missing, and Split into unit entries hidden while a
+  split is open.
 - `apps/web/src/app/dashboard/properties/[propertyId]/page.unit.test.ts`: the warning only for an
   unticked mixed whole-property entry.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,

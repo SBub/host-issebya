@@ -4,9 +4,12 @@ import { useActionState, useState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import {
+  codeLines,
+  DELETE_ANYWAY_QUESTION,
   DELETE_ORIGINAL_NOTICE,
   DROPPED_LINES_NOTICE,
   droppedLines,
+  linesMissingFrom,
   looksLikeCodes,
   mixedUnitCodesWarning,
   otherUnitsWarning,
@@ -14,6 +17,7 @@ import {
   splitEntryUnits,
   TICKED_SHARED_NOTICE,
   unitDraftBody,
+  UNSAVED_CODES_NOTICE,
 } from "@/lib/kb-warnings";
 import { FormMessage } from "@/app/dashboard/form-message";
 
@@ -30,6 +34,17 @@ interface SplitDraft {
 interface SplitResult {
   drafts: SplitDraft[];
   dropped: string[];
+  // The code-like lines or sentences of the body at split time (codeLines).
+  codes: string[];
+}
+
+interface SplitState extends SplitResult {
+  round: number;
+  // The unit ids of the drafts saved in this split; a failed save adds none.
+  saved: string[];
+  // The bodies of the drafts saved in this split, checked for the original's code lines before
+  // the original is deleted.
+  savedBodies: string[];
 }
 
 export function KbForm({
@@ -53,10 +68,8 @@ export function KbForm({
   deleteAction?: () => Promise<void>;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
-  // saved holds the unit ids of the drafts saved in this split; a failed save adds none.
-  const [split, setSplit] = useState<(SplitResult & { round: number; saved: string[] }) | null>(
-    null,
-  );
+  const [split, setSplit] = useState<SplitState | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const view = formView(state, initial, initialUpdatedAt);
   // The edit page always passes initialUpdatedAt, so this is a new entry not yet submitted.
   const prefillSecret = initialUpdatedAt === undefined && state.values === undefined;
@@ -64,8 +77,17 @@ export function KbForm({
   // create it twice.
   const created = initialUpdatedAt === undefined && state.status === "saved";
 
-  function startSplit({ drafts, dropped }: SplitResult): void {
-    setSplit((current) => ({ round: (current?.round ?? 0) + 1, drafts, dropped, saved: [] }));
+  // Only reachable while no split has drafts on screen (the Split button is hidden otherwise), so
+  // nothing saved is ever reset and shown as unsaved again.
+  function startSplit({ drafts, dropped, codes }: SplitResult): void {
+    setSplit((current) => ({
+      round: (current?.round ?? 0) + 1,
+      drafts,
+      dropped,
+      codes,
+      saved: [],
+      savedBodies: [],
+    }));
   }
 
   function saveDraftFor(unitId: string): Action {
@@ -75,11 +97,13 @@ export function KbForm({
       }
       const next = await splitAction(prev, formData);
       if (next.status === "saved") {
+        const body = String(formData.get("body") ?? "");
         setSplit(
           (current) =>
             current && {
               ...current,
               saved: current.saved.includes(unitId) ? current.saved : [...current.saved, unitId],
+              savedBodies: [...current.savedBodies, body],
             },
         );
       }
@@ -105,12 +129,22 @@ export function KbForm({
   // Only a saved whole-property entry (the edit page) has an original left to delete, and only
   // once at least one draft is saved and none is unsaved: deleting redirects, which would lose
   // the unsaved drafts, and discarding every draft must never offer to delete the only copy.
+  // Saved drafts start without codes and a discarded draft drops its unit, so before deleting,
+  // every code line of the original (at split time and as stored) missing from every saved draft
+  // body is listed and the host confirms (issue #185).
   const offerDelete =
     split !== null &&
     split.saved.length > 0 &&
     unsaved === 0 &&
     initialUpdatedAt !== undefined &&
     (initial.applies_to ?? "") === "";
+  const missing =
+    offerDelete && split !== null
+      ? linesMissingFrom(
+          [...split.codes, ...codeLines(initial.body ?? "", units)],
+          split.savedBodies,
+        )
+      : [];
 
   return (
     <>
@@ -122,7 +156,9 @@ export function KbForm({
           values={view.values}
           units={units}
           prefillSecret={prefillSecret}
-          onSplit={splitAction ? startSplit : undefined}
+          onSplit={
+            splitAction && (split === null || split.drafts.length === 0) ? startSplit : undefined
+          }
         />
         <button type="submit" disabled={pending || created}>
           {submitLabel}
@@ -132,10 +168,32 @@ export function KbForm({
       {offerDelete ? (
         <>
           <p role="status">{DELETE_ORIGINAL_NOTICE}</p>
-          {deleteAction ? (
+          {deleteAction && missing.length === 0 ? (
             <form action={deleteAction}>
               <button type="submit">Delete original entry</button>
             </form>
+          ) : null}
+          {deleteAction && missing.length > 0 && !confirmDelete ? (
+            <button type="button" onClick={() => setConfirmDelete(true)}>
+              Delete original entry
+            </button>
+          ) : null}
+          {deleteAction && missing.length > 0 && confirmDelete ? (
+            <>
+              <p role="status">{UNSAVED_CODES_NOTICE}</p>
+              <ul>
+                {missing.map((line, index) => (
+                  <li key={index}>{line}</li>
+                ))}
+              </ul>
+              <p>{DELETE_ANYWAY_QUESTION}</p>
+              <form action={deleteAction}>
+                <button type="submit">Delete anyway</button>
+              </form>
+              <button type="button" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </button>
+            </>
           ) : null}
         </>
       ) : null}
@@ -187,6 +245,10 @@ export function KbForm({
 // warnings and the split drafts. Each split draft starts with only the non-code lines or sentences
 // containing its unit's full name and no other unit's (unitDraftBody); codes are never copied, and
 // every line copied into no draft (droppedLines) is listed above the drafts (issues #175, #180).
+// The Split button is hidden (no onSplit) while a split has drafts on screen, saved or not, so a
+// second click never shows saved drafts as unsaved again; once every draft is discarded the host
+// may split again. The split also carries the body's code lines (codeLines), which the delete
+// confirm checks against the saved drafts (issue #185).
 // The secret checkbox is controlled: it shows the stored or
 // submitted value; only on a new entry not yet submitted (prefillSecret) that applies to a unit is
 // it also ticked while the body looks like it holds codes, so a shared front door code is never
@@ -275,6 +337,7 @@ function KbFields({
                       body: unitDraftBody(body, unit, units),
                     })),
                     dropped: droppedLines(body, units),
+                    codes: codeLines(body, units),
                   })
                 }
               >

@@ -2,8 +2,9 @@
 // #143, #149). Web-only: the agent never parses unit names out of an entry; a unit's codes reach
 // only its guests because they live in that unit's own entry, and a ticked whole-property entry
 // is never sent to the assistant.
-// - looksLikeCodes: a run of 3+ digits outside the unit names, or a code keyword. It pre-ticks a
-//   new unit entry's "Contains codes or passwords" box.
+// - looksLikeCodes: a run of 3+ digits outside the unit names, or a code keyword (code, password,
+//   PIN, key box, and the Wi-Fi and network words: wi-fi, wifi, network, rede; issue #185). It
+//   pre-ticks a new unit entry's "Contains codes or passwords" box.
 // - namedUnits: the units a body names, by full name or by a word of the name that is in no other
 //   unit name, case and diacritics ignored, whole words only.
 // - splitEntryUnits: a whole-property entry naming two or more units with codes, which the form
@@ -23,6 +24,11 @@
 // - DELETE_ORIGINAL_NOTICE: shown once at least one split draft is saved and no unsaved draft is
 //   left (a discarded draft does not count), so the original whole-property entry does not keep
 //   every code.
+// - codeLines: every code-like line or sentence of a body, split the same way as droppedLines.
+// - linesMissingFrom: the lines found in none of the given bodies (case, diacritics and spacing
+//   ignored). Before deleting the original after a split, the form lists the original's code
+//   lines missing from every saved unit entry under UNSAVED_CODES_NOTICE and asks
+//   DELETE_ANYWAY_QUESTION, so the only copy of a code is never deleted in one click (issue #185).
 // - wholePropertyCodesWarning: the inbox FAQ answer that looks like codes, set to the whole
 //   property and not ticked, is shown to guests of every unit.
 // The name helpers (normalize, isWordChar, nameWords) live in packages/unit-names, shared with the
@@ -42,6 +48,10 @@ export const DELETE_ORIGINAL_NOTICE =
 export const DROPPED_LINES_NOTICE =
   "These lines were not copied. Codes are never copied automatically: add each code to its unit's entry yourself. Keep shared lines in the original whole-property entry, unticked:";
 
+export const UNSAVED_CODES_NOTICE = "These lines are in no unit entry yet:";
+
+export const DELETE_ANYWAY_QUESTION = "Delete the original anyway?";
+
 export function wholePropertyCodesWarning(unitName: string): string {
   return `This answer is shown to guests of every unit. Keep it on ${unitName} if the code is only for that unit.`;
 }
@@ -58,6 +68,10 @@ const CODE_KEYWORDS = [
   "keybox",
   "senha",
   "codigo",
+  "wi-fi",
+  "wifi",
+  "network",
+  "rede",
 ];
 
 function hasWholeWord(text: string, word: string): boolean {
@@ -228,4 +242,30 @@ export function droppedLines<T extends { id: string; name: string }>(
     .flatMap((line) => line.parts)
     .filter((part) => part.owner === null && part.text.trim() !== "")
     .map((part) => part.text.trim());
+}
+
+export function codeLines<T extends { id: string; name: string }>(
+  body: string,
+  units: T[],
+): string[] {
+  return assignParts(body, units)
+    .flatMap((line) => line.parts)
+    .map((part) => part.text.trim())
+    .filter((text) => text !== "" && looksLikeCodes(text, units));
+}
+
+function comparable(text: string): string {
+  return normalize(text).replace(/\s+/g, " ").trim();
+}
+
+export function linesMissingFrom(lines: string[], bodies: string[]): string[] {
+  const haystacks = bodies.map(comparable);
+  const missing: string[] = [];
+  for (const line of lines) {
+    const needle = comparable(line);
+    if (!missing.includes(line) && !haystacks.some((haystack) => haystack.includes(needle))) {
+      missing.push(line);
+    }
+  }
+  return missing;
 }
