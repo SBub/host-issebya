@@ -27,7 +27,14 @@ Migrations, in order:
 ## Tables
 
 - `tenant`: `name` (1 to 200 visible characters), `plan` (free text, default `free`),
-  `stripe_account_id` UNIQUE (one Connect account per tenant).
+  `stripe_account_id` UNIQUE (one Connect account per tenant), linked only by
+  `public.apply_stripe_account_state` (only while null, never relinked). The five readiness
+  columns of that account (`stripe_account_transfers_active`, `stripe_account_payouts_enabled`,
+  `stripe_account_details_submitted`, `stripe_account_disabled_reason`,
+  `stripe_account_synced_at`) are written only by the service role through that function (issue
+  #161). The bookable rule is `private.tenant_can_take_bookings` (linked, transfers active, payouts
+  enabled), with the member wrapper `public.tenant_bookings_ready`. See
+  `apps/web/app_docs/host-payouts-connect.md`.
 - `tenant_member`: UNIQUE (`tenant_id`, `user_id`), `role` is `owner` or `staff`, index on
   `user_id` (the policy subquery filters by it). Cascades from `tenant` and `auth.users`.
 - `property`: `timezone` must be an IANA name (`private.is_iana_timezone`), UNIQUE (`tenant_id`,
@@ -68,8 +75,11 @@ Migrations, in order:
 Enforced by the database, independently of any application code:
 
 - Owners update `name` only. `authenticated` has a column privilege on `tenant (name)` and no
-  table-wide UPDATE, so an owner setting `plan` or `stripe_account_id` fails with `42501`. Those
-  two columns change only through the service role (billing jobs, D8). A future owner-editable
+  table-wide UPDATE, so an owner setting `plan`, `stripe_account_id` or one of the five
+  `stripe_account_*` readiness columns (`stripe_account_transfers_active`,
+  `stripe_account_payouts_enabled`, `stripe_account_details_submitted`,
+  `stripe_account_disabled_reason`, `stripe_account_synced_at`) fails with `42501`. Those columns
+  change only through the service role (billing and Connect jobs, D8, issue #161). A future owner-editable
   column of `tenant` needs its own `grant update (<column>)`.
 - `tenant_id` is immutable on `tenant_member`, `property` and `property_unit`, for every role,
   including `postgres`. The `<table>_tenant_id_immutable` BEFORE UPDATE triggers call

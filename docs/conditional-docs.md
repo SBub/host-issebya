@@ -150,6 +150,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing `apply_stripe_event`, `tenant_subscription`, `stripe_event` or who writes `tenant.plan`
     - When running `admin:set-plan` on a subscribed tenant
     - When changing the `tenant_plan_follow_quota` trigger or the `stripe-billing-event` Inngest function (`src/billing/` in the agent)
+- `apps/web/app_docs/host-payouts-connect.md`
+  - Conditions:
+    - When changing `/dashboard/payouts`, Connect onboarding or `/api/stripe/connect-webhook`
+    - When changing `apply_stripe_account_state`, the tenant `stripe_account_*` columns or `tenant_can_take_bookings`
+    - When changing the agent's `stripe-connect-account` or `stripe-connect-event` functions (`src/connect/`)
 
 - `apps/web/app_docs/unit-calendars.md`
   - Conditions:

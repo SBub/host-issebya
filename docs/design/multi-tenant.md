@@ -507,6 +507,10 @@ Rules:
 - Connect type: separate charges and transfers (platform charges the guest, transfers the
   tenant's share after check-out). Check Stripe's limits on how long funds may be held before the
   transfer.
+- As built in M4.2 (issue #161): hosts use Stripe Express accounts with only the `transfers`
+  capability requested. A tenant can take paid bookings only when
+  `private.tenant_can_take_bookings(tenant_id)` is true (account linked, transfers active, payouts
+  enabled). See `apps/web/app_docs/host-payouts-connect.md`.
 
 Additions after review:
 
