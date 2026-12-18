@@ -676,6 +676,39 @@ describe("decideAvailabilityGuard", () => {
     });
   });
 
+  describe("a claim on the guest's own stay with no result is never checked (issue #238)", () => {
+    const own = { checkIn: "2027-01-20", checkOut: "2027-01-25" };
+    const text = "Yes, 20 to 25 January 2027 is available.";
+    const options = { claims: [claimOf(own, "available")] };
+
+    it("holds the claim without a check or a reminder", () => {
+      expect(decide(text, { ...options, ownStays: [own] })).toEqual({ action: "escalate" });
+    });
+
+    it("checks the same claim from another guest", () => {
+      expect(decide(text, options)).toEqual({ action: "check", stays: [own], unclaimed: [] });
+    });
+
+    it("checks only the other unchecked claim next to it", () => {
+      const both = "Yes, 20 to 25 January 2027 and 3 to 6 February 2027 are available.";
+      const claims = [claimOf(own, "available"), claimOf(stay, "available")];
+      expect(decide(both, { claims, ownStays: [own] })).toEqual({
+        action: "check",
+        stays: [stay],
+        unclaimed: [],
+      });
+      expect(
+        decide(both, {
+          claims,
+          ownStays: [own],
+          checked: [stay],
+          checkedResults: [AVAILABLE],
+          guardChecked: [stay],
+        }),
+      ).toEqual({ action: "escalate" });
+    });
+  });
+
   describe("claimsReminder states each stay's result (issue #233)", () => {
     const tail =
       ". The reply text must say the same, and list each one in availability_claims with that value (cannot_check for in the past or too far ahead).";
