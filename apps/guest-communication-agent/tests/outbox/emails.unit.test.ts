@@ -345,6 +345,7 @@ describe("guestBookingRefundedEmail", () => {
     amountCents: 20000,
     currency: "EUR",
     stayPath: "/stay/00000000-0000-0000-0002-00000000000a",
+    reason: "nights_taken",
   };
 
   it("tells the guest the booking could not be kept and the payment was refunded", () => {
@@ -352,7 +353,8 @@ describe("guestBookingRefundedEmail", () => {
     expect(email.to).toEqual(["guest@test.local"]);
     expect(email.subject).toBe("Your booking for Unit <A> & 'B' could not be kept");
     expect(email.text).toContain(
-      "We could not keep your booking for Unit <A> & 'B', Tue, 5 Jan 2027 to Thu, 7 Jan 2027",
+      "We could not keep your booking for Unit <A> & 'B', Tue, 5 Jan 2027 to Thu, 7 Jan 2027: " +
+        "the nights were taken while your payment was being confirmed.",
     );
     expect(email.text).toContain("Your payment of €200.00 has been refunded in full.");
     expect(email.text).toContain("5 to 10 days");
@@ -369,6 +371,30 @@ describe("guestBookingRefundedEmail", () => {
     expect(
       guestBookingRefundedEmail({ ...refundCtx, amountCents: 12345, currency: "USD" }, "x").text,
     ).toContain("$123.45");
+  });
+
+  it("shows the amount of its context (what Stripe refunded)", () => {
+    const text = guestBookingRefundedEmail({ ...refundCtx, amountCents: 19000 }, "x").text;
+    expect(text).toContain("Your payment of €190.00 has been refunded in full.");
+    expect(text).not.toContain("€200.00");
+  });
+
+  const stay = "Unit <A> & 'B', Tue, 5 Jan 2027 to Thu, 7 Jan 2027";
+  it.each([
+    ["blocked_date_overlap", `We could not keep your booking for ${stay}: the nights were taken`],
+    ["payment_mismatch", `We could not confirm your payment for ${stay}.`],
+    ["booking_cancelled", `Your booking for ${stay} was cancelled.`],
+    ["check_in_passed", `Your payment for ${stay} arrived after the check-in day.`],
+    ["bookings_off", `Your host can no longer take bookings for ${stay}.`],
+    [null, `We could not keep your booking for ${stay}.`],
+    ["something_new", `We could not keep your booking for ${stay}.`],
+  ])("explains the refund reason %s", (reason, sentence) => {
+    const email = guestBookingRefundedEmail({ ...refundCtx, reason }, "https://app.test");
+    expect(email.text).toContain(sentence);
+    expect(email.text).toContain("Your payment of €200.00 has been refunded in full.");
+    if (reason !== "blocked_date_overlap") {
+      expect(email.text).not.toContain("nights were taken");
+    }
   });
 
   it("escapes the unit name in the HTML", () => {
@@ -434,6 +460,7 @@ describe("guestBookingCancelledEmail", () => {
     amountCents: 20000,
     currency: "EUR",
     stayPath: "/stay/00000000-0000-0000-0002-00000000000a",
+    reason: "nights_taken",
   };
 
   it("tells the guest the host cancelled and the payment was refunded in full", () => {
@@ -524,6 +551,18 @@ describe("hostBookingConflictEmail", () => {
       "blocked_date_overlap",
       false,
       "Guest X paid for Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 after the hold ended and the nights were no longer free. The payment is being refunded in full.",
+      "A payment for Unit A is being refunded",
+    ],
+    [
+      "check_in_passed",
+      false,
+      "Guest X paid for Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 after the check-in day had passed. The payment is being refunded in full.",
+      "A payment for Unit A is being refunded",
+    ],
+    [
+      "bookings_off",
+      false,
+      "Guest X paid for Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027 after the hold ended, while your account could not take bookings. The payment is being refunded in full.",
       "A payment for Unit A is being refunded",
     ],
     [

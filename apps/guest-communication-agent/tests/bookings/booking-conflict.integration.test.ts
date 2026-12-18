@@ -62,12 +62,18 @@ class MockStripe implements RefundStripe {
   list = async (paymentIntentId: string) =>
     this.refunds
       .filter((refund) => refund.paymentIntentId === paymentIntentId)
-      .map(({ id, status, bookingId }) => ({ id, status, bookingId }));
+      .map(({ id, status, bookingId }) => ({
+        id,
+        status,
+        bookingId,
+        amount: 20000,
+        currency: "eur",
+      }));
 
   create = async (args: { paymentIntentId: string; bookingId: string }) => {
     const id = `re_it_${randomUUID().slice(0, 8)}`;
     this.refunds.push({ id, status: "succeeded", ...args });
-    return id;
+    return { id, amount: 20000, currency: "eur" };
   };
 }
 
@@ -267,7 +273,7 @@ describe.skipIf(skipReason !== null)(
           bookingId,
           findPending: (id) => pendingBookingRefundRpc(admin, id),
           refund: (target) => createOrReuseRefund(stripe, bookingId, target),
-          record: (paymentId, refundId) => recordBookingRefundRpc(admin, paymentId, refundId),
+          record: (paymentId, refunded) => recordBookingRefundRpc(admin, paymentId, refunded),
           log: () => undefined,
         });
       await expect(refund()).resolves.toEqual({

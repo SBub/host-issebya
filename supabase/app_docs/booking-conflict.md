@@ -115,7 +115,9 @@ parser skips them first and counts them as `own_ignored` in the sync log line.
 
 Trigger `booking_event_conflict_alert`, after insert on `booking_event` when `type = 'conflict'`.
 The payment conflicts of M4.5 carry a `reason` (`payment_mismatch`, `booking_cancelled`,
-`nights_taken`, `blocked_date_overlap` with or without `late_hold`); for those it queues one
+`nights_taken`, `blocked_date_overlap` with or without `late_hold`, and since issue #205
+`check_in_passed` and `bookings_off` for a late payment after the check-in day or for a tenant that
+can no longer take bookings); for those it queues one
 `host_booking_conflict` row with payload `{booking_id, booking_event_id}` and dedupe key
 `booking-conflict-event-<event_id>`. iCal conflict events (no `reason`) queued their own alert.
 

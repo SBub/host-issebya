@@ -1,6 +1,7 @@
 import { NonRetriableError } from "inngest";
 import {
   type PendingRefund,
+  type RecordedRefund,
   type RefundRecordOutcome,
   pendingBookingRefundRpc,
   recordBookingRefundFailureRpc,
@@ -19,7 +20,13 @@ export interface RefundSummary {
   id: string;
   status: string | null;
   bookingId: string | null;
+  // Integer cents and Stripe's currency (lowercase), as Stripe returns them.
+  amount: number;
+  currency: string;
 }
+
+// The refund Stripe created: its id, amount and currency.
+type CreatedRefund = Pick<RefundSummary, "id" | "amount" | "currency">;
 
 export interface RefundStripe {
   list: (paymentIntentId: string) => Promise<RefundSummary[]>;
@@ -27,7 +34,7 @@ export interface RefundStripe {
     paymentIntentId: string;
     bookingId: string;
     idempotencyKey: string;
-  }) => Promise<string>;
+  }) => Promise<CreatedRefund>;
 }
 
 export type RefundBookingResult =
@@ -45,19 +52,19 @@ export async function createOrReuseRefund(
   stripe: RefundStripe,
   bookingId: string,
   target: PendingRefund,
-): Promise<string> {
+): Promise<RecordedRefund> {
   const existing = (await stripe.list(target.paymentIntentId)).find(
     (refund) =>
       refund.bookingId === bookingId && !DEAD_REFUND_STATUSES.includes(refund.status ?? ""),
   );
-  if (existing) {
-    return existing.id;
-  }
-  return stripe.create({
-    paymentIntentId: target.paymentIntentId,
-    bookingId,
-    idempotencyKey: `booking-refund-${target.paymentId}`,
-  });
+  const refund =
+    existing ??
+    (await stripe.create({
+      paymentIntentId: target.paymentIntentId,
+      bookingId,
+      idempotencyKey: `booking-refund-${target.paymentId}`,
+    }));
+  return { id: refund.id, amountCents: refund.amount, currency: refund.currency.toUpperCase() };
 }
 
 function liveRefundStripe(): RefundStripe {
@@ -71,6 +78,8 @@ function liveRefundStripe(): RefundStripe {
         id: refund.id,
         status: refund.status,
         bookingId: refund.metadata?.booking_id ?? null,
+        amount: refund.amount,
+        currency: refund.currency,
       }));
     },
     create: async ({ paymentIntentId, bookingId, idempotencyKey }) => {
@@ -82,7 +91,7 @@ function liveRefundStripe(): RefundStripe {
         },
         { idempotencyKey },
       );
-      return refund.id;
+      return { id: refund.id, amount: refund.amount, currency: refund.currency };
     },
   };
 }
@@ -96,8 +105,8 @@ export async function refundBooking({
 }: {
   bookingId: string;
   findPending: (bookingId: string) => Promise<PendingRefund | null>;
-  refund: (target: PendingRefund) => Promise<string>;
-  record: (paymentId: string, refundId: string) => Promise<RefundRecordOutcome>;
+  refund: (target: PendingRefund) => Promise<RecordedRefund>;
+  record: (paymentId: string, refund: RecordedRefund) => Promise<RefundRecordOutcome>;
   log?: Log;
 }): Promise<RefundBookingResult> {
   const target = await findPending(bookingId);
@@ -105,10 +114,10 @@ export async function refundBooking({
     log("[bookings] refund nothing_to_refund", { booking_id: bookingId });
     return { status: "nothing_to_refund" };
   }
-  const refundId = await refund(target);
-  const status = await record(target.paymentId, refundId);
+  const refunded = await refund(target);
+  const status = await record(target.paymentId, refunded);
   log(`[bookings] refund ${status}`, { booking_id: bookingId, payment_id: target.paymentId });
-  return { status, refund_id: refundId };
+  return { status, refund_id: refunded.id };
 }
 
 export async function handleBookingRefundFailure({
@@ -159,9 +168,9 @@ export const bookingRefundFunction = inngest.createFunction(
         step.run("refund", () =>
           createOrReuseRefund(liveRefundStripe(), parsed.data.booking_id, target),
         ),
-      record: (paymentId, refundId) =>
+      record: (paymentId, refunded) =>
         step.run("record-refund", () =>
-          recordBookingRefundRpc(createAdminClient(), paymentId, refundId),
+          recordBookingRefundRpc(createAdminClient(), paymentId, refunded),
         ),
     });
   },

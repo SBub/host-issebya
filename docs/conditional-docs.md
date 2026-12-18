@@ -105,6 +105,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing `apply_booking_payment_event`, `private.confirm_booking_payment`, `booking_guest_names`, `guest_trips` or `outbox_booking_email`
     - When changing the booking transfer columns, `booking_transfer_move` or the transfer functions (`claim_due_transfers`, `record_transfer`, `release_transfer_claim`, `skip_transfer`, `note_transfer_error`)
     - When changing `cancel_booking_by_host` or which guest email `record_booking_refund` queues (`guest_booking_cancelled` or `guest_booking_refunded`)
+    - When changing `booking_sweeper_failure`, `record_sweeper_failure`, `clear_sweeper_failure` or the sweeper claims (`claim_expired_holds`, `claim_unsettled_bookings`)
+    - When changing `settle_late_payment`, `expire_stale_unit_holds`, `booking_of_checkout_session`, the refund `reason` or the amount `record_booking_refund` and `outbox_booking_refund_email` carry
 - `supabase/app_docs/booking-conflict.md`
   - Conditions:
     - When changing `booking_conflict`, its RLS, column privileges, UNIQUE or resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)

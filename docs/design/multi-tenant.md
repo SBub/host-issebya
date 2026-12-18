@@ -491,11 +491,13 @@ Agent job stripe-booking-event (one run per booking at a time):
     payment = paid; booking hold ──► confirmed (only if still hold)
     outbox rows booking-confirmed-<booking_id> and booking-host-new-<booking_id>
       ◄── UNIQUE dedupe_key
-    booking already expired or cancelled: payment_after_expiry, status unchanged
-      (refund and compensation: M4.5)
+    booking already expired or cancelled (M4.5): refund unless cancelled, check-in passed or
+      the tenant cannot take bookings; else the unit's stale holds are expired and the booking
+      is reconfirmed when the nights are free, refunded otherwise
 
 Stripe webhook checkout.session.expired, or sweeper every minute:
-  booking hold ──► expired (dates free again); in-app message to the guest
+  booking hold ──► expired (dates free again); no guest message on expiry
+  sweeper: each booking is isolated; 5 failed checks in a row skip it for 1 hour
 
 Hourly payout job (Inngest booking-transfers, cron 17 * * * *, concurrency 1):
   claim_due_transfers ──► confirmed, payment paid, end_date on or before the unit's local today,
@@ -594,9 +596,16 @@ Rules:
 
 Additions after review:
 
-- Expiring stale holds happens in two places: the sweeper (every minute, also messages the guest)
-  and inside the "Pay" transaction for that unit (an expired hold would otherwise still block the
-  exclusion constraint until the sweeper runs).
+- Expiring stale holds happens in three places: the sweeper (every minute; it never messages the
+  guest on expiry), inside the "Pay" transaction for that unit, and before a late payment's
+  reconfirm (`private.settle_late_payment`, issue #205); an expired hold would otherwise still
+  block the exclusion constraint until the sweeper runs.
+- As built in issue #205: the sweeper isolates each booking (a failing check is counted as
+  `error` and the loop goes on; `public.booking_sweeper_failure` skips a booking for 1 hour after
+  5 failures in a row), sends each refund event right after its check, and the webhook job sends a
+  mismatched session's refund to the booking that owns the payment
+  (`public.booking_of_checkout_session`). The refund email states the reason and the amount Stripe
+  refunded. See `supabase/app_docs/booking-schema.md`.
 - Bookings are never deleted. Status changes are also written as rows in `booking_event`
   (`booking_id`, `tenant_id`, `type`, `data`, `created_at`) in the same transaction. The types,
   as built in `booking_event_type_check` (M4.1, issue #160): hold_created, checkout_opened, paid,

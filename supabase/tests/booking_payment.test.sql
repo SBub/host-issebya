@@ -45,6 +45,12 @@ grant execute on function tests.apply_paid(text, text, uuid, bigint, text) to se
 -- Tenant A: unit A has address and times; guest X holds b1 (confirmed path), b2 (mismatches),
 -- b3 (hold past its expiry), b4 (expired), b5 (cancelled), b6 (sweeper path). Tenant B: guest Y
 -- holds bB on unit B. Every payment is open, 20000 EUR.
+-- Tenant A can take bookings (a late payment is reconfirmed only then, issue #205).
+update public.tenant
+  set stripe_account_id = 'acct_test_a',
+    stripe_account_transfers_active = true,
+    stripe_account_payouts_enabled = true
+  where id = '00000000-0000-0000-0000-00000000000a';
 update public.property set address = 'Rua A 1, Lisbon'
   where id = '00000000-0000-0000-0001-00000000000a';
 update public.property_unit set check_in_time = '15:00', check_out_time = '11:00'
@@ -430,9 +436,9 @@ select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
-  array['apply_booking_payment', 'confirm_booking_payment', 'settle_late_payment',
-    'tenant_can_take_bookings', 'unit_local_today']::text[],
-  'the service role may execute only these five private functions (unit_local_today since #165)'
+  array['apply_booking_payment', 'confirm_booking_payment', 'expire_stale_unit_holds',
+    'settle_late_payment', 'tenant_can_take_bookings', 'unit_local_today']::text[],
+  'the service role may execute only these six private functions (unit_local_today since #165, expire_stale_unit_holds since #205)'
 );
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(

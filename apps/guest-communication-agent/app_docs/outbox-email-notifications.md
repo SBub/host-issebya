@@ -58,6 +58,7 @@ test scope).
 | `host_booking_conflict`   | `private.record_booking_conflicts` (iCal block over a confirmed booking)        | `booking-conflict-<booking_conflict_id>`    | `{booking_id, booking_conflict_id}`         | now             |
 | `host_booking_conflict`   | trigger `booking_event_conflict_alert` (payment conflict event with a `reason`) | `booking-conflict-event-<booking_event_id>` | `{booking_id, booking_event_id}`            | now             |
 | `guest_booking_cancelled` | `public.record_booking_refund` (refund recorded, booking cancelled by the host) | `booking-cancelled-<booking_id>`            | `{booking_id}`                              | now             |
+| `guest_booking_refunded`  | `public.record_booking_refund` (refund recorded, any other refund)              | `booking-refunded-<booking_id>`             | `{booking_id}`                              | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -133,13 +134,25 @@ The conflict and cancellation kinds (issue #166, see `supabase/app_docs/booking-
   (`hostRecipients`). An iCal conflict or a late hold over a block has the subject
   `Possible double booking at <unit>` and names the platform (`Airbnb`, `Booking.com`, `VRBO`,
   `Another calendar`) and the block's dates; the other payment conflicts (`payment_mismatch`,
-  `booking_cancelled`, `nights_taken`, `blocked_date_overlap` without `late_hold`) have the subject
+  `booking_cancelled`, `check_in_passed`, `bookings_off`, `nights_taken`, `blocked_date_overlap`
+  without `late_hold`) have the subject
   `A payment for <unit> is being refunded`. The link is
   `<WEB_APP_URL>/dashboard/bookings/<booking_id>` ("Open the booking"). Never a feed URL, a UID or
   a Stripe id. A payload without `booking_id`, or without both `booking_conflict_id` and
   `booking_event_id`, fails; a gone booking is skipped as `booking_gone`, a resolved conflict (or a
   late hold whose booking was cancelled since) as `conflict_resolved`, no member email as
   `no_recipients`.
+- `guest_booking_refunded` (`guestBookingRefundedEmail`, issues #164, #205): to the guest's login
+  email, subject `Your booking for <unit> could not be kept`. Its context reader
+  `outbox_booking_refund_email` (read by `bookingRefundContext`) returns the amount and currency
+  Stripe refunded (the latest `refunded` event, else the payment) and the `reason` of the refund.
+  The first sentence follows the reason: `nights_taken` and `blocked_date_overlap` "the nights were
+  taken while your payment was being confirmed", `payment_mismatch` "We could not confirm your
+  payment for <unit>, <dates>.", `booking_cancelled` "Your booking for <unit>, <dates> was
+  cancelled.", `check_in_passed` "... arrived after the check-in day.", `bookings_off` "Your host
+  can no longer take bookings for ...", anything else "We could not keep your booking for <unit>,
+  <dates>." Then the refunded amount (5 to 10 days to show) and a link to the unit page ("Pick
+  other dates"). Sent only once the payment is `refunded`.
 - `guest_booking_cancelled` (`guestBookingCancelledEmail`): queued instead of
   `guest_booking_refunded` when `record_booking_refund` records the refund of a booking the host
   cancelled (`cancel_booking_by_host`). It shares `planRefundEmail` and its context reader

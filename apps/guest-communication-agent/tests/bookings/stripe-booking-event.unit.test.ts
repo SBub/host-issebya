@@ -67,7 +67,19 @@ function fakeRefund() {
 }
 
 // The expired branch and the refund request are unused unless a test passes its own.
-const lanes = () => ({ release: fakeRelease(), requestRefund: fakeRefund() });
+// The payment's booking for the session; null makes the job fall back to the metadata booking.
+function fakeTarget(bookingId: string | null = null) {
+  return vi.fn(async (checkoutSessionId: string) => {
+    void checkoutSessionId;
+    return bookingId;
+  });
+}
+
+const lanes = () => ({
+  release: fakeRelease(),
+  refundTarget: fakeTarget(),
+  requestRefund: fakeRefund(),
+});
 
 function fakeCharge(chargeId: string | null = "ch_1") {
   return vi.fn(async (paymentIntentId: string) => {
@@ -141,6 +153,7 @@ describe("applyBookingPaymentEvent", () => {
           retrieveChargeId,
           apply,
           release,
+          refundTarget: fakeTarget(),
           requestRefund: fakeRefund(),
         }),
       ).rejects.toBeInstanceOf(NonRetriableError);
@@ -234,20 +247,59 @@ describe("applyBookingPaymentEvent", () => {
 
   it("requests one refund for refund_required, with the booking's event id", async () => {
     const requestRefund = fakeRefund();
+    const refundTarget = fakeTarget(BOOKING);
     await applyBookingPaymentEvent({
       data: eventData(),
       retrieveChargeId: fakeCharge(),
       apply: fakeApply("refund_required"),
       release: fakeRelease(),
+      refundTarget,
       requestRefund,
       warn: vi.fn(),
     });
+    expect(refundTarget).toHaveBeenCalledWith("cs_test_1");
     expect(requestRefund).toHaveBeenCalledTimes(1);
     expect(requestRefund).toHaveBeenCalledWith({
       id: `booking-refund-${BOOKING}`,
       name: "booking/refund.requested",
       data: { booking_id: BOOKING },
     });
+  });
+
+  it("names the payment's booking when it differs from the metadata booking (#203)", async () => {
+    const PAYMENT_BOOKING = "00000000-0000-0000-000b-0000000000b9";
+    const requestRefund = fakeRefund();
+    await applyBookingPaymentEvent({
+      data: eventData(),
+      retrieveChargeId: fakeCharge(),
+      apply: fakeApply("refund_required"),
+      release: fakeRelease(),
+      refundTarget: fakeTarget(PAYMENT_BOOKING),
+      requestRefund,
+      warn: vi.fn(),
+    });
+    expect(requestRefund).toHaveBeenCalledTimes(1);
+    expect(requestRefund).toHaveBeenCalledWith({
+      id: `booking-refund-${PAYMENT_BOOKING}`,
+      name: "booking/refund.requested",
+      data: { booking_id: PAYMENT_BOOKING },
+    });
+  });
+
+  it("falls back to the metadata booking when no payment has the session", async () => {
+    const requestRefund = fakeRefund();
+    await applyBookingPaymentEvent({
+      data: eventData(),
+      retrieveChargeId: fakeCharge(),
+      apply: fakeApply("refund_required"),
+      release: fakeRelease(),
+      refundTarget: fakeTarget(null),
+      requestRefund,
+      warn: vi.fn(),
+    });
+    expect(requestRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { booking_id: BOOKING } }),
+    );
   });
 
   it.each(["confirmed", "reconfirmed", "already_refunded", "unknown_booking"] as const)(
@@ -259,6 +311,7 @@ describe("applyBookingPaymentEvent", () => {
         retrieveChargeId: fakeCharge(),
         apply: fakeApply(outcome),
         release: fakeRelease(),
+        refundTarget: fakeTarget(),
         requestRefund,
         log: vi.fn(),
         warn: vi.fn(),
@@ -279,6 +332,7 @@ describe("applyBookingPaymentEvent", () => {
         retrieveChargeId,
         apply,
         release,
+        refundTarget: fakeTarget(),
         requestRefund,
         log,
       }),
@@ -308,6 +362,7 @@ describe("applyBookingPaymentEvent", () => {
       retrieveChargeId: fakeCharge(),
       apply: fakeApply("confirmed"),
       release,
+      refundTarget: fakeTarget(),
       requestRefund: fakeRefund(),
     });
     await expect(result).rejects.toThrow("boom");
