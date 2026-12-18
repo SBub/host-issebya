@@ -130,7 +130,6 @@ export function paymentConflictText(event: BookingEventRow): string | null {
   }
 }
 
-// One line of the booking's history.
 // The status line of a cancelled booking whose refund will not go through by itself.
 export function refundProblemText(events: BookingEventRow[]): string | null {
   const failed = events.find(
@@ -144,6 +143,7 @@ export function refundProblemText(events: BookingEventRow[]): string | null {
     : "Cancelled. The refund failed. A manual refund is needed.";
 }
 
+// One line of the booking's history.
 export function eventText(event: BookingEventRow): string {
   switch (event.type) {
     case "hold_created":
