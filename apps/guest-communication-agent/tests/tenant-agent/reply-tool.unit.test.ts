@@ -57,10 +57,26 @@ describe("parseReplyOutput", () => {
     ).toBeNull();
   });
 
-  it("rejects more than 5 claims", () => {
-    expect(
-      parseReplyOutput({ reply: "Taken.", availability_claims: Array(6).fill(claim) }),
-    ).toBeNull();
+  function distinctClaims(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      checkIn: `2027-03-${String(index + 1).padStart(2, "0")}`,
+      checkOut: `2027-03-${String(index + 2).padStart(2, "0")}`,
+      claim: "not_available" as const,
+    }));
+  }
+
+  it("accepts 10 claims", () => {
+    const claims = distinctClaims(10);
+    expect(parseReplyOutput({ reply: "Taken.", availability_claims: claims })?.claims).toEqual(
+      claims,
+    );
+  });
+
+  it("keeps the first 10 of 11 claims (issue #228)", () => {
+    const claims = distinctClaims(11);
+    expect(parseReplyOutput({ reply: "Taken.", availability_claims: claims })?.claims).toEqual(
+      claims.slice(0, 10),
+    );
   });
 
   it("rejects a value that is not an object", () => {

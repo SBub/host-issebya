@@ -8,9 +8,9 @@ import { stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 export const SEND_REPLY = "send_reply";
 
-// More claims than this is invalid, so a runaway list is held instead of fanning out into many
-// server-side checks.
-const MAX_CLAIMS = 5;
+// Only the first claims up to this limit are kept, so a runaway list never fans out into more
+// server-side checks; the ranges of dropped claims are judged like unclaimed ranges.
+const MAX_CLAIMS = 10;
 
 const availabilityClaimSchema = stayDatesSchema.extend({
   claim: z.enum(["available", "not_available"]),
@@ -18,7 +18,7 @@ const availabilityClaimSchema = stayDatesSchema.extend({
 
 const replyOutputSchema = z.object({
   reply: z.string().trim().min(1),
-  availability_claims: z.array(availabilityClaimSchema).max(MAX_CLAIMS).default([]),
+  availability_claims: z.array(availabilityClaimSchema).default([]),
 });
 
 export type AvailabilityClaim = z.infer<typeof availabilityClaimSchema>;
@@ -35,5 +35,5 @@ export function parseReplyOutput(
 ): { reply: string; claims: AvailabilityClaim[] } | null {
   const parsed = replyOutputSchema.safeParse(input);
   if (!parsed.success) return null;
-  return { reply: parsed.data.reply, claims: parsed.data.availability_claims };
+  return { reply: parsed.data.reply, claims: parsed.data.availability_claims.slice(0, MAX_CLAIMS) };
 }
