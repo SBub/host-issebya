@@ -10,7 +10,9 @@ import {
 import {
   ACCOUNT_NOT_READY_ERROR,
   type CreateTransferArgs,
+  DISPUTED,
   NOTHING_TO_PAY_OUT,
+  REFUNDED_OUTSIDE_APP,
   type TransferDeps,
   type TransferOutcome,
   type TransferSummary,
@@ -43,13 +45,21 @@ function due(overrides: Partial<DueTransfer> = {}): DueTransfer {
   };
 }
 
-function fakeDeps(existing: TransferSummary[] = [], overrides: Partial<TransferDeps> = {}) {
+function fakeDeps(
+  existing: TransferSummary[] = [],
+  overrides: Partial<TransferDeps> = {},
+  charge: { amountRefunded: number; disputed: boolean } = { amountRefunded: 0, disputed: false },
+) {
   const calls: string[] = [];
   const created: { args: CreateTransferArgs; key: string }[] = [];
   const stripe = {
     listByGroup: vi.fn(async (group: string) => {
       calls.push(`list:${group}`);
       return existing;
+    }),
+    retrieveCharge: vi.fn(async (chargeId: string) => {
+      calls.push(`charge:${chargeId}`);
+      return charge;
     }),
     create: vi.fn(async (args: CreateTransferArgs, key: string): Promise<TransferSummary> => {
       calls.push("create");
@@ -84,10 +94,10 @@ function fakeDeps(existing: TransferSummary[] = [], overrides: Partial<TransferD
 }
 
 describe("transferBooking", () => {
-  it("lists the transfer group before creating, with the claimed amount and the charge", async () => {
+  it("lists the group and checks the charge before creating, with the claimed amount", async () => {
     const { deps, calls, created } = fakeDeps();
     await expect(transferBooking(due(), deps)).resolves.toBe("transferred");
-    expect(calls).toEqual([`list:${BOOKING}`, "create"]);
+    expect(calls).toEqual([`list:${BOOKING}`, "charge:ch_test_1", "create"]);
     expect(created).toEqual([
       {
         args: {
@@ -153,12 +163,82 @@ describe("transferBooking", () => {
   it.each([
     ["transfers are not active", { transfers_active: false }],
     ["there is no account", { stripe_account_id: null }],
-  ])("releases the claim when %s, without Stripe", async (_, overrides) => {
-    const { deps, stripe } = fakeDeps();
-    await expect(transferBooking(due(overrides), deps)).resolves.toBe("account_not_ready");
-    expect(deps.release).toHaveBeenCalledWith(BOOKING, ACCOUNT_NOT_READY_ERROR);
-    expect(stripe.listByGroup).not.toHaveBeenCalled();
+  ])(
+    "releases the claim when %s and the group is empty, without a charge read",
+    async (_, overrides) => {
+      const { deps, stripe } = fakeDeps();
+      await expect(transferBooking(due(overrides), deps)).resolves.toBe("account_not_ready");
+      expect(stripe.listByGroup).toHaveBeenCalledWith(BOOKING);
+      expect(deps.release).toHaveBeenCalledWith(BOOKING, ACCOUNT_NOT_READY_ERROR);
+      expect(stripe.retrieveCharge).not.toHaveBeenCalled();
+      expect(stripe.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records a transfer already sent to the account when the account is no longer ready, never releasing", async () => {
+    const { deps, stripe } = fakeDeps([
+      { id: "tr_sent", destination: ACCOUNT, amount: 17777, reversed: false },
+    ]);
+    await expect(transferBooking(due({ transfers_active: false }), deps)).resolves.toBe(
+      "found_existing",
+    );
+    expect(deps.record).toHaveBeenCalledWith(BOOKING, "tr_sent");
+    expect(deps.release).not.toHaveBeenCalled();
     expect(stripe.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a live transfer in the group of a booking without an account", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { deps } = fakeDeps([
+      { id: "tr_sent", destination: ACCOUNT, amount: 17777, reversed: false },
+    ]);
+    await expect(
+      transferBooking(due({ stripe_account_id: null, transfers_active: false }), deps),
+    ).rejects.toBeInstanceOf(NonRetriableError);
+    expect(deps.release).not.toHaveBeenCalled();
+    expect(deps.record).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it.each([
+    [
+      "refunded outside the app",
+      { amountRefunded: 500, disputed: false },
+      REFUNDED_OUTSIDE_APP,
+      "skipped_refunded",
+    ],
+    [
+      "fully refunded and disputed",
+      { amountRefunded: 17777, disputed: true },
+      REFUNDED_OUTSIDE_APP,
+      "skipped_refunded",
+    ],
+    ["disputed", { amountRefunded: 0, disputed: true }, DISPUTED, "skipped_disputed"],
+  ] as const)(
+    "skips a charge %s: no transfer, a warning without Stripe ids",
+    async (_, charge, reason, outcome) => {
+      const warn = vi.fn();
+      const { deps, stripe } = fakeDeps([], {}, charge);
+      await expect(transferBooking(due(), deps, warn)).resolves.toBe(outcome);
+      expect(stripe.retrieveCharge).toHaveBeenCalledWith("ch_test_1");
+      expect(deps.skip).toHaveBeenCalledWith(BOOKING, reason);
+      expect(stripe.create).not.toHaveBeenCalled();
+      expect(deps.record).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        "[transfers] charge refunded or disputed outside the app, not paid out",
+        { booking_id: BOOKING, reason },
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/\b(acct|ch|pi)_/);
+    },
+  );
+
+  it("checks the intent's latest charge when the payment has none", async () => {
+    const { deps, stripe } = fakeDeps([], {}, { amountRefunded: 1, disputed: false });
+    await expect(transferBooking(due({ stripe_charge_id: null }), deps, vi.fn())).resolves.toBe(
+      "skipped_refunded",
+    );
+    expect(stripe.retrieveCharge).toHaveBeenCalledWith("ch_latest");
   });
 
   it("skips a zero amount without Stripe", async () => {
@@ -166,6 +246,7 @@ describe("transferBooking", () => {
     await expect(transferBooking(due({ amount_cents: 0 }), deps)).resolves.toBe("skipped_zero");
     expect(deps.skip).toHaveBeenCalledWith(BOOKING, NOTHING_TO_PAY_OUT);
     expect(stripe.listByGroup).not.toHaveBeenCalled();
+    expect(stripe.retrieveCharge).not.toHaveBeenCalled();
   });
 
   it("is already_transferred when the database already has the transfer", async () => {
@@ -212,7 +293,7 @@ describe("runBookingTransfers", () => {
 
   it("notes a failed booking, counts it and keeps the batch going", async () => {
     const log = vi.fn();
-    const noteError = vi.fn(async () => true);
+    const noteError = vi.fn(async () => "noted" as const);
     const runOne = vi.fn(async (row: DueTransfer): Promise<TransferOutcome> => {
       if (row.booking_id === BOOKING) {
         throw new Error(`No such destination: '${ACCOUNT}' for charge ch_test_1`);
@@ -255,6 +336,30 @@ describe("runBookingTransfers", () => {
     expect(counts).toEqual({ failed: 1, skipped_zero: 1 });
   });
 
+  it.each([
+    ["failed", 1],
+    ["noted", 0],
+    ["not_pending", 0],
+  ] as const)("logs one error when noting the failure answers %s: %i", async (note, errors) => {
+    const error = vi.fn();
+    await runBookingTransfers({
+      claim: async () => [due()],
+      runOne: async () => {
+        throw new Error("Stripe error (api_error)");
+      },
+      noteError: async () => note,
+      log: vi.fn(),
+      error,
+    });
+    expect(error).toHaveBeenCalledTimes(errors);
+    if (errors > 0) {
+      expect(error).toHaveBeenCalledWith("[transfers] payout failed for good", {
+        booking_id: BOOKING,
+        failures: 3,
+      });
+    }
+  });
+
   it("counts every outcome and logs no account or charge id", async () => {
     const log = vi.fn();
     const outcomes: TransferOutcome[] = ["transferred", "account_not_ready", "transferred"];
@@ -262,7 +367,7 @@ describe("runBookingTransfers", () => {
     const counts = await runBookingTransfers({
       claim: async () => rows,
       runOne: async (row) => outcomes[Number(row.booking_id.slice(8))]!,
-      noteError: async () => true,
+      noteError: async () => "noted" as const,
       log,
     });
     expect(counts).toEqual({ transferred: 2, account_not_ready: 1 });

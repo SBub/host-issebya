@@ -4,6 +4,10 @@
 begin;
 select plan(9);
 select tests.seed_two_tenants();
+-- Rows other suites left on other tenants (the seed tenant) must not reach this cross-tenant
+-- function's output: chat off on every unit outside tenant A. The transaction rolls it back.
+update public.property_unit set chat_enabled = false
+  where tenant_id <> '00000000-0000-0000-0000-00000000000a';
 
 -- Chat on for unit A, plus unit A9 of tenant A with chat off.
 update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a';

@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   applyConnectEvent,
   applyStripeAccountStateRpc,
+  failConnectEventRpc,
+  receiveConnectEventRpc,
   syncConnectAccount,
   type RetrievedAccount,
 } from "@/connect/stripe-connect-account";
@@ -17,7 +19,9 @@ import { localAgentStack } from "../tenant-agent/local-stack";
 
 // The Connect job and public.apply_stripe_account_state together (issue #161): a link stores the
 // account and its readiness, a redelivered event changes nothing, an event older than the API read
-// is stale, a mismatched metadata link links nothing, and a linked tenant is never relinked. Stripe
+// is stale, a mismatched metadata link links nothing, and a linked tenant is never relinked. An
+// event is recorded before the Stripe read (issue #200): received then applied, received then
+// failed (a later delivery is a duplicate without a read). Stripe
 // is a mocked retrieve, never the real API. The test owns its tenants and random acct_/evt_ ids
 // and deletes its stripe_event rows. Skips like stripe-billing-event.integration.test.ts.
 
@@ -98,11 +102,18 @@ describe.skipIf(skipReason !== null)("stripe connect account against the local s
     });
   }
 
-  function deliver(name: string, created: string, payoutsEnabled: boolean) {
+  let reads = 0;
+
+  function eventIdOf(name: string): string {
     const eventId = `evt_it_${run}_${name}`;
     if (!eventIds.includes(eventId)) {
       eventIds.push(eventId);
     }
+    return eventId;
+  }
+
+  function deliver(name: string, created: string, payoutsEnabled: boolean, unavailable = false) {
+    const eventId = eventIdOf(name);
     return applyConnectEvent({
       data: {
         event_id: eventId,
@@ -114,19 +125,39 @@ describe.skipIf(skipReason !== null)("stripe connect account against the local s
         details_submitted: true,
         disabled_reason: "requirements.past_due",
       },
-      retrieve: async (): Promise<RetrievedAccount> => ({
-        metadataTenantId: fixture.tenantId,
-        readiness: {
-          transfers_active: false,
-          payouts_enabled: payoutsEnabled,
-          details_submitted: true,
-          disabled_reason: "requirements.past_due",
-        },
-        retrievedAt: created,
-      }),
+      receive: (id, account) => receiveConnectEventRpc(admin, id, account),
+      retrieve: async () => {
+        reads += 1;
+        if (unavailable) {
+          return { unavailable: "resource_missing" };
+        }
+        return {
+          metadataTenantId: fixture.tenantId,
+          readiness: {
+            transfers_active: false,
+            payouts_enabled: payoutsEnabled,
+            details_submitted: true,
+            disabled_reason: "requirements.past_due",
+          },
+          retrievedAt: created,
+        };
+      },
       apply,
+      markFailed: (id) => failConnectEventRpc(admin, id),
       log: () => undefined,
     });
+  }
+
+  async function eventOutcome(name: string): Promise<string | null> {
+    const { data, error } = await admin
+      .from("stripe_event")
+      .select("outcome")
+      .eq("event_id", eventIdOf(name))
+      .single();
+    if (error) {
+      throw new Error(error.message);
+    }
+    return (data as { outcome: string | null }).outcome;
   }
 
   async function tenantAccount(tenantId: string): Promise<TenantAccount> {
@@ -172,7 +203,10 @@ describe.skipIf(skipReason !== null)("stripe connect account against the local s
       stripe_account_payouts_enabled: false,
       stripe_account_disabled_reason: "requirements.past_due",
     });
+    expect(await eventOutcome("newer")).toBe("applied");
+    const readsBefore = reads;
     await expect(deliver("newer", "2026-12-01T10:01:00.000Z", true)).resolves.toBe("duplicate");
+    expect(reads).toBe(readsBefore);
     expect(await tenantAccount(fixture.tenantId)).toEqual(afterEvent);
 
     // The other tenant hinting the same account: applied on the linked tenant, never relinked.
@@ -184,5 +218,23 @@ describe.skipIf(skipReason !== null)("stripe connect account against the local s
       stripe_account_id: accountId,
       stripe_account_payouts_enabled: true,
     });
+  });
+
+  it("applies an event received by an earlier attempt that did not finish", async () => {
+    await expect(receiveConnectEventRpc(admin, eventIdOf("unfinished"), accountId)).resolves.toBe(
+      "received",
+    );
+    await expect(deliver("unfinished", "2026-12-01T10:05:00.000Z", true)).resolves.toBe("applied");
+    expect(await eventOutcome("unfinished")).toBe("applied");
+  });
+
+  it("ends an event whose account Stripe will never return as failed, then a duplicate", async () => {
+    await expect(deliver("gone", "2026-12-01T10:06:00.000Z", true, true)).resolves.toBe("failed");
+    expect(await eventOutcome("gone")).toBe("failed");
+    const readsBefore = reads;
+    await expect(deliver("gone", "2026-12-01T10:06:00.000Z", true, true)).resolves.toBe(
+      "duplicate",
+    );
+    expect(reads).toBe(readsBefore);
   });
 });

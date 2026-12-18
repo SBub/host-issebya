@@ -17,14 +17,21 @@ import { agentStripe } from "@/stripe/client";
 // Express account and verifies the Connect webhook; this job reads the account from Stripe (after
 // onboarding, on "Refresh status" and on a signed account.updated), and the database
 // applies it in one transaction, idempotent and order safe (public.apply_stripe_account_state).
+// An account.updated event id is recorded before the read (public.receive_stripe_connect_event),
+// so a redelivered finished event never calls Stripe, and an account Stripe will never return
+// ends the event as failed instead of failing every redelivery.
 // Service role because Connect is a cross-tenant system job (docs/design/multi-tenant.md D4).
 
 type ApplyOutcome = "applied" | "duplicate" | "stale" | "unknown_account";
 
-// not_linked: a refresh of a tenant with no account; nothing is read or written.
-export type ConnectOutcome = ApplyOutcome | "not_linked";
+// not_linked: a refresh of a tenant with no account; nothing is read or written. failed: an event
+// whose account Stripe will never return (deleted, access revoked).
+export type ConnectOutcome = ApplyOutcome | "not_linked" | "failed";
+
+type ReceiveOutcome = "received" | "duplicate";
 
 const OUTCOMES: readonly string[] = ["applied", "duplicate", "stale", "unknown_account"];
+const RECEIVE_OUTCOMES: readonly string[] = ["received", "duplicate"];
 
 export type AccountReadiness = {
   transfers_active: boolean;
@@ -47,6 +54,11 @@ export type RetrievedAccount = {
   readiness: AccountReadiness;
   retrievedAt: string;
 };
+
+// A Stripe error that a retry never fixes: Stripe's code or raw type, never its message.
+export type AccountUnavailable = { unavailable: string };
+
+type Retrieve = (accountId: string) => Promise<RetrievedAccount | AccountUnavailable>;
 
 type Apply = (args: ApplyStripeAccountStateArgs) => Promise<ApplyOutcome>;
 type Log = (message: string, fields: Record<string, unknown>) => void;
@@ -83,7 +95,7 @@ export async function syncConnectAccount({
   data: unknown;
   kind: "link" | "refresh";
   loadAccountId: (tenantId: string) => Promise<string | null>;
-  retrieve: (accountId: string) => Promise<RetrievedAccount>;
+  retrieve: Retrieve;
   apply: Apply;
   log?: Log;
 }): Promise<ConnectOutcome> {
@@ -109,6 +121,14 @@ export async function syncConnectAccount({
   }
 
   const account = await retrieve(accountId);
+  if ("unavailable" in account) {
+    log("[connect] account unavailable", {
+      tenant_id: tenantId,
+      account_id: accountId,
+      code: account.unavailable,
+    });
+    throw new NonRetriableError("[connect] account unavailable");
+  }
   if (account.metadataTenantId !== tenantId) {
     log("[connect] account metadata mismatch", { tenant_id: tenantId, account_id: accountId });
     throw new NonRetriableError("[connect] account metadata mismatch");
@@ -126,16 +146,20 @@ export async function syncConnectAccount({
 
 // LANDMINE: the event is a signal only. The account is read from Stripe and applied with the
 // fetch time as as_of, because event.created has whole-second resolution and must never order
-// states. Never apply the payload's flags.
+// states. Never apply the payload's flags. The event id is recorded before the read.
 export async function applyConnectEvent({
   data,
+  receive,
   retrieve,
   apply,
+  markFailed,
   log = defaultLog,
 }: {
   data: unknown;
-  retrieve: (accountId: string) => Promise<RetrievedAccount>;
+  receive: (eventId: string, accountId: string) => Promise<ReceiveOutcome>;
+  retrieve: Retrieve;
   apply: Apply;
+  markFailed: (eventId: string) => Promise<unknown>;
   log?: Log;
 }): Promise<ConnectOutcome> {
   const parsed = connectAccountUpdatedDataSchema.safeParse(data);
@@ -143,8 +167,21 @@ export async function applyConnectEvent({
     throw new NonRetriableError(`[connect] invalid ${CONNECT_ACCOUNT_UPDATED} data`);
   }
   const event = parsed.data;
+  if ((await receive(event.event_id, event.account_id)) === "duplicate") {
+    return "duplicate";
+  }
   const account = await retrieve(event.account_id);
+  if ("unavailable" in account) {
+    await markFailed(event.event_id);
+    log("[connect] account unavailable", {
+      event_id: event.event_id,
+      account_id: event.account_id,
+      code: account.unavailable,
+    });
+    return "failed";
+  }
   if (event.tenant_hint !== null && account.metadataTenantId !== event.tenant_hint) {
+    await markFailed(event.event_id);
     log("[connect] account metadata mismatch", {
       event_id: event.event_id,
       account_id: event.account_id,
@@ -177,6 +214,38 @@ export async function applyStripeAccountStateRpc(
   return data as ApplyOutcome;
 }
 
+export async function receiveConnectEventRpc(
+  client: SupabaseClient,
+  eventId: string,
+  accountId: string,
+): Promise<ReceiveOutcome> {
+  const { data, error } = await client.rpc("receive_stripe_connect_event", {
+    event_id: eventId,
+    account_id: accountId,
+  });
+  if (error) {
+    throw new Error(`[connect] receive_stripe_connect_event failed: ${error.message}`);
+  }
+  if (typeof data !== "string" || !RECEIVE_OUTCOMES.includes(data)) {
+    throw new Error(`[connect] receive_stripe_connect_event returned ${JSON.stringify(data)}`);
+  }
+  return data as ReceiveOutcome;
+}
+
+export async function failConnectEventRpc(
+  client: SupabaseClient,
+  eventId: string,
+): Promise<boolean> {
+  const { data, error } = await client.rpc("fail_stripe_connect_event", { event_id: eventId });
+  if (error) {
+    throw new Error(`[connect] fail_stripe_connect_event failed: ${error.message}`);
+  }
+  if (typeof data !== "boolean") {
+    throw new Error(`[connect] fail_stripe_connect_event returned ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
 async function loadTenantAccountId(tenantId: string): Promise<string | null> {
   const { data, error } = await createAdminClient()
     .from("tenant")
@@ -189,12 +258,52 @@ async function loadTenantAccountId(tenantId: string): Promise<string | null> {
   return (data?.stripe_account_id as string | null | undefined) ?? null;
 }
 
-async function retrieveAccount(accountId: string): Promise<RetrievedAccount> {
-  const account = await agentStripe().accounts.retrieve(accountId);
+const PERMANENT_CODES: readonly string[] = ["resource_missing", "account_invalid"];
+
+// Stripe's code or raw type of an error a retry never fixes (a deleted account, revoked access);
+// null for anything else (rate limit, outage, network), which is retried.
+function permanentStripeError(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+  const { statusCode, rawType, type, code } = error as Record<string, unknown>;
+  const permanent =
+    statusCode === 403 ||
+    statusCode === 404 ||
+    rawType === "permission_error" ||
+    type === "StripePermissionError" ||
+    (typeof code === "string" && PERMANENT_CODES.includes(code));
+  if (!permanent) {
+    return null;
+  }
+  if (typeof code === "string" && code) {
+    return code;
+  }
+  return typeof rawType === "string" && rawType ? rawType : "permission_error";
+}
+
+// Classified here, inside the step, so the result survives Inngest's serialisation.
+export async function retrieveAccount(
+  accountId: string,
+): Promise<RetrievedAccount | AccountUnavailable> {
+  // LANDMINE: stamped before the call, so as_of is never later than the state it describes. The
+  // link/refresh job and the event job run on different concurrency keys; a slow older read
+  // stamped after the call would overwrite a newer state.
+  const retrievedAt = new Date().toISOString();
+  let account: Stripe.Account;
+  try {
+    account = await agentStripe().accounts.retrieve(accountId);
+  } catch (error) {
+    const unavailable = permanentStripeError(error);
+    if (unavailable) {
+      return { unavailable };
+    }
+    throw error;
+  }
   return {
     metadataTenantId: account.metadata?.tenant_id ?? null,
     readiness: accountReadiness(account),
-    retrievedAt: new Date().toISOString(),
+    retrievedAt,
   };
 }
 
@@ -224,8 +333,12 @@ export const stripeConnectEventFunction = inngest.createFunction(
   async ({ event, step }) =>
     applyConnectEvent({
       data: event.data,
+      receive: (eventId, accountId) =>
+        step.run("receive", () => receiveConnectEventRpc(createAdminClient(), eventId, accountId)),
       retrieve: (accountId) => step.run("retrieve", () => retrieveAccount(accountId)),
       apply: (args) =>
         step.run("apply", () => applyStripeAccountStateRpc(createAdminClient(), args)),
+      markFailed: (eventId) =>
+        step.run("fail", () => failConnectEventRpc(createAdminClient(), eventId)),
     }),
 );

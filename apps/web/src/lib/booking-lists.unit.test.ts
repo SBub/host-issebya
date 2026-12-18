@@ -47,12 +47,21 @@ function tripRow(patch: Record<string, unknown> = {}) {
   };
 }
 
+const NOW = new Date("2026-12-18T10:00:00.000Z");
+
 describe("bookingStatusText", () => {
   it("names every status in plain words", () => {
-    expect(bookingStatusText("hold")).toBe("Waiting for payment");
-    expect(bookingStatusText("confirmed")).toBe("Confirmed");
-    expect(bookingStatusText("expired")).toBe("Expired");
-    expect(bookingStatusText("cancelled")).toBe("Cancelled");
+    expect(bookingStatusText("hold", null, NOW)).toBe("Waiting for payment");
+    expect(bookingStatusText("confirmed", null, NOW)).toBe("Confirmed");
+    expect(bookingStatusText("expired", null, NOW)).toBe("Expired");
+    expect(bookingStatusText("cancelled", null, NOW)).toBe("Cancelled");
+  });
+
+  it("shows a hold past its time as Expired, like the trip page", () => {
+    expect(bookingStatusText("hold", "2026-12-18T09:59:59.000Z", NOW)).toBe("Expired");
+    expect(bookingStatusText("hold", "2026-12-18T10:00:00.000Z", NOW)).toBe("Expired");
+    expect(bookingStatusText("hold", "2026-12-18T10:00:01.000Z", NOW)).toBe("Waiting for payment");
+    expect(bookingStatusText("confirmed", "2026-12-18T09:00:00.000Z", NOW)).toBe("Confirmed");
   });
 });
 
@@ -73,6 +82,7 @@ describe("parseHostBookings", () => {
         guests_count: 2,
         total_cents: 40002,
         currency: "EUR",
+        hold_expires_at: null,
         unit_name: "Unit A",
         guest_name: "Guest",
         transfer_status: "none",
@@ -103,6 +113,13 @@ describe("parseHostBookings", () => {
     expect(empty).toMatchObject({ transfer_status: "none", payment_status: null });
   });
 
+  it("keeps hold_expires_at", () => {
+    const [row] = parseHostBookings([
+      hostRow(A, { status: "hold", hold_expires_at: "2026-12-18T10:30:00+00:00" }),
+    ]);
+    expect(row?.hold_expires_at).toBe("2026-12-18T10:30:00+00:00");
+  });
+
   it("merges guest names by booking id, Guest for a missing name", () => {
     const rows = parseHostBookings([hostRow(A), hostRow(B)]);
     const names = guestNamesById([
@@ -125,6 +142,7 @@ function payoutRow(patch: Partial<HostBookingRow> = {}): HostBookingRow {
     guests_count: 2,
     total_cents: 40002,
     currency: "EUR",
+    hold_expires_at: null,
     unit_name: "Unit A",
     guest_name: "Ana",
     transfer_status: "none",
@@ -168,6 +186,28 @@ describe("payoutText", () => {
 
   it("says a skipped booking has nothing to pay out", () => {
     expect(payoutText(payoutRow({ transfer_status: "skipped" }))).toBe("Nothing to pay out");
+    expect(
+      payoutText(
+        payoutRow({ transfer_status: "skipped", transfer_last_error: "Nothing to pay out." }),
+      ),
+    ).toBe("Nothing to pay out");
+  });
+
+  it("names a payout skipped for a refund or a dispute made in Stripe", () => {
+    expect(
+      payoutText(
+        payoutRow({ transfer_status: "skipped", transfer_last_error: "refunded_outside_app" }),
+      ),
+    ).toBe("Not paid out (refunded)");
+    expect(
+      payoutText(payoutRow({ transfer_status: "skipped", transfer_last_error: "disputed" })),
+    ).toBe("Not paid out (disputed)");
+  });
+
+  it("says a payout that failed for good is being looked into, not After check-out", () => {
+    expect(
+      payoutText(payoutRow({ transfer_status: "failed", transfer_last_error: "Stripe error" })),
+    ).toBe("Payout problem, we are looking into it");
   });
 
   it("asks for the Stripe setup after a blocked transfer", () => {

@@ -334,6 +334,12 @@ export function parseGuestBooking(value: unknown): GuestBooking | null {
 
 export type TripView = "waiting" | "held" | "confirmed" | "expired" | "cancelled";
 
+// The one "hold past its time" rule of the trip page and the lists: a hold the sweeper has not
+// expired yet shows as expired once hold_expires_at has passed.
+export function holdIsPast(holdExpiresAt: string | null, now: Date): boolean {
+  return holdExpiresAt !== null && Date.parse(holdExpiresAt) <= now.getTime();
+}
+
 // What the trip page shows, from guest_booking only (the return URL never changes anything):
 // waiting while a hold has an open payment and Checkout did not report a cancel, held while a hold
 // has no payment or the guest cancelled Checkout. A hold past hold_expires_at shows as expired.
@@ -351,7 +357,7 @@ export function tripView(
   if (booking.status !== "hold") {
     return "expired";
   }
-  if (booking.hold_expires_at && Date.parse(booking.hold_expires_at) <= now.getTime()) {
+  if (holdIsPast(booking.hold_expires_at, now)) {
     return "expired";
   }
   if (booking.payment_status === "open" && checkoutParam !== "cancelled") {

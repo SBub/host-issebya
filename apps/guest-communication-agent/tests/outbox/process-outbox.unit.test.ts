@@ -5,6 +5,7 @@ import type {
   BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
+  HostPaymentCheckStuckContext,
   HostPayoutBlockedContext,
   HostQuestionContext,
   HostQuotaContext,
@@ -148,6 +149,28 @@ const payoutRow: OutboxRow = {
   status: "sending",
 };
 
+const paymentStuck: HostPaymentCheckStuckContext = {
+  bookingId: "00000000-0000-0000-000b-0000000000b1",
+  recipients: ["owner@test.local"],
+  tenantName: "Tenant A",
+  unitName: "Sea View",
+  startDate: "2027-01-05",
+  endDate: "2027-01-08",
+  stillStuck: true,
+};
+
+const stuckRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-0000000000e1",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_payment_check_stuck",
+  payload: {
+    tenant_id: "00000000-0000-0000-0000-00000000000a",
+    booking_id: "00000000-0000-0000-000b-0000000000b1",
+  },
+  attempts: 1,
+  status: "sending",
+};
+
 const icalConflict: BookingConflictEmailContext = {
   bookingId: "00000000-0000-0000-000b-0000000000b1",
   booking: confirmedBooking,
@@ -195,6 +218,9 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     ),
     payoutBlockedContext: vi.fn(
       async (): Promise<HostPayoutBlockedContext | null> => payoutBlocked,
+    ),
+    paymentCheckStuckContext: vi.fn(
+      async (): Promise<HostPaymentCheckStuckContext | null> => paymentStuck,
     ),
     bookingConflictContext: vi.fn(
       async (): Promise<BookingConflictEmailContext | null> => icalConflict,
@@ -695,6 +721,49 @@ describe("processOutboxRow host_payout_blocked", () => {
     });
     await expect(processOutboxRow(payoutRow, deps)).resolves.toBe("skipped");
     expect(deps.markSkipped).toHaveBeenCalledWith(payoutRow, "no_recipients");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("processOutboxRow host_payment_check_stuck", () => {
+  it("sends the stuck payment email to the owners with the stay and a booking link", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(stuckRow, deps)).resolves.toBe("sent");
+    expect(deps.paymentCheckStuckContext).toHaveBeenCalledWith(
+      "00000000-0000-0000-000b-0000000000b1",
+    );
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["owner@test.local"],
+        subject: "A payment could not be checked",
+        idempotencyKey: stuckRow.id,
+      }),
+    );
+    const email = JSON.stringify(send.mock.calls);
+    expect(email).toContain("Sea View");
+    expect(email).toContain("Nothing was released or refunded automatically");
+    expect(email).toContain(
+      "https://app.test/dashboard/bookings/00000000-0000-0000-000b-0000000000b1",
+    );
+    expect(email).not.toMatch(/\b(cs|pi|ch|acct)_/);
+  });
+
+  it("fails a payload without booking_id", async () => {
+    const row = { ...stuckRow, payload: { tenant_id: stuckRow.tenant_id } };
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no booking_id");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, HostPaymentCheckStuckContext | null]>([
+    ["booking_gone", null],
+    ["resolved", { ...paymentStuck, stillStuck: false }],
+    ["no_recipients", { ...paymentStuck, recipients: [] }],
+  ])("skips with %s", async (reason, ctx) => {
+    const { deps, send } = fakeDeps({ paymentCheckStuckContext: vi.fn(async () => ctx) });
+    await expect(processOutboxRow(stuckRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(stuckRow, reason);
     expect(send).not.toHaveBeenCalled();
   });
 });

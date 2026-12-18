@@ -31,6 +31,7 @@ export default async function BookingsPage() {
     return failOnDbError(result.failed, "Could not load the bookings");
   }
   const bookings = result.rows;
+  const now = new Date();
 
   return (
     <main>
@@ -62,7 +63,7 @@ export default async function BookingsPage() {
                 <td>{formatStayDate(booking.end_date)}</td>
                 <td>{booking.guests_count}</td>
                 <td>{formatPrice(booking.total_cents, booking.currency)}</td>
-                <td>{bookingStatusText(booking.status)}</td>
+                <td>{bookingStatusText(booking.status, booking.hold_expires_at, now)}</td>
                 <td>{payoutText(booking)}</td>
                 <td>{booking.guest_name}</td>
               </tr>

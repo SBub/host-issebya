@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   guestNamesById,
   hasOpenConflict,
+  PAYOUT_FAILED_TEXT,
   parseHostBookings,
   withGuestNames,
   type HostBookingRow,
@@ -159,6 +160,10 @@ export function eventText(event: BookingEventRow): string {
       return "Refunded";
     case "transferred":
       return "Paid out to you";
+    case "transfer_skipped":
+      return "Not paid out: refunded or disputed in Stripe";
+    case "transfer_failed":
+      return PAYOUT_FAILED_TEXT;
     default:
       return event.type;
   }
@@ -214,7 +219,7 @@ export async function loadHostBooking(
   const booking = await supabase
     .from("booking")
     .select(
-      "id, status, start_date, end_date, guests_count, total_cents, currency, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status)",
+      "id, status, start_date, end_date, guests_count, total_cents, currency, hold_expires_at, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status)",
     )
     .eq("id", bookingId)
     .maybeSingle();

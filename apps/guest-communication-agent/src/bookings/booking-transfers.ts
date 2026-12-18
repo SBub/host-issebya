@@ -1,6 +1,7 @@
 import { NonRetriableError } from "inngest";
 import {
   type DueTransfer,
+  type NoteTransferOutcome,
   type TransferRecordOutcome,
   claimDueTransfersRpc,
   noteTransferErrorRpc,
@@ -16,13 +17,18 @@ import { agentStripe } from "@/stripe/client";
 // The host's payout after check-out (issue #165, docs/design/multi-tenant.md D5): every hour the
 // confirmed, paid bookings whose check-out day has come in the property's time zone are claimed
 // and transferred to the tenant's Stripe account, once. The amount is the claimed integer
-// (total_cents - platform_fee_cents, computed by the database); no money arithmetic here. Logs
-// carry counts and booking ids only, never an account or charge id.
+// (total_cents - platform_fee_cents, computed by the database); no money arithmetic here. Stripe,
+// not our payment row, knows about a refund made in the Stripe dashboard or a dispute: the charge
+// is read before every transfer and such a booking is skipped, never paid out. The database moves
+// a booking to the final transfer status failed after 3 failed attempts. Logs carry counts and
+// booking ids only, never an account or charge id.
 
 const CLAIM_BATCH_SIZE = 50;
 
 export const ACCOUNT_NOT_READY_ERROR = "The host has not finished Stripe setup.";
 export const NOTHING_TO_PAY_OUT = "Nothing to pay out.";
+export const REFUNDED_OUTSIDE_APP = "refunded_outside_app";
+export const DISPUTED = "disputed";
 
 export type TransferOutcome =
   | "transferred"
@@ -30,6 +36,8 @@ export type TransferOutcome =
   | "found_existing"
   | "account_not_ready"
   | "skipped_zero"
+  | "skipped_refunded"
+  | "skipped_disputed"
   | "failed";
 
 export interface TransferSummary {
@@ -49,8 +57,14 @@ export interface CreateTransferArgs {
   metadata: { booking_id: string; tenant_id: string };
 }
 
+interface ChargeState {
+  amountRefunded: number;
+  disputed: boolean;
+}
+
 interface TransferStripe {
   listByGroup: (transferGroup: string) => Promise<TransferSummary[]>;
+  retrieveCharge: (chargeId: string) => Promise<ChargeState>;
   create: (args: CreateTransferArgs, idempotencyKey: string) => Promise<TransferSummary>;
 }
 
@@ -65,6 +79,8 @@ export interface TransferDeps {
 type Log = (message: string, fields: Record<string, unknown>) => void;
 
 const defaultLog: Log = (message, fields) => console.info(message, fields);
+const defaultWarn: Log = (message, fields) => console.warn(message, fields);
+const defaultError: Log = (message, fields) => console.error(message, fields);
 
 // Stripe ids that point at an account or a payment never reach a log or the database error.
 export function redactStripeIds(text: string): string {
@@ -78,15 +94,14 @@ function transferIdempotencyKey(bookingId: string): string {
 // The list is the guard on any later day (see createOrReuseRefund's LANDMINE in
 // booking-refund.ts: Stripe keeps an idempotency key for 24 hours only); the idempotency key covers
 // a create whose response was lost and that the list may not show yet. Both are needed.
-async function createOrReuseTransfer(
-  stripe: TransferStripe,
-  row: DueTransfer & { stripe_account_id: string },
-  chargeId: () => Promise<string>,
-): Promise<{ transferId: string; existing: boolean }> {
+// A null account with any live transfer is a mismatch.
+async function findLiveTransfer(stripe: TransferStripe, row: DueTransfer): Promise<string | null> {
   const live = (await stripe.listByGroup(row.booking_id)).filter((transfer) => !transfer.reversed);
   const mismatch = live.find(
     (transfer) =>
-      transfer.destination !== row.stripe_account_id || transfer.amount !== row.amount_cents,
+      row.stripe_account_id === null ||
+      transfer.destination !== row.stripe_account_id ||
+      transfer.amount !== row.amount_cents,
   );
   if (mismatch) {
     console.error("[transfers] transfer group mismatch", {
@@ -95,61 +110,76 @@ async function createOrReuseTransfer(
     });
     throw new NonRetriableError("[transfers] transfer group mismatch");
   }
-  const existing = live[0];
-  if (existing) {
-    return { transferId: existing.id, existing: true };
+  return live[0]?.id ?? null;
+}
+
+async function recordedOutcome(
+  deps: TransferDeps,
+  bookingId: string,
+  transferId: string,
+  existing: boolean,
+): Promise<TransferOutcome> {
+  const recorded = await deps.record(bookingId, transferId);
+  if (recorded === "already_recorded") {
+    return "already_transferred";
   }
-  const created = await stripe.create(
-    {
-      amount: row.amount_cents,
-      currency: row.currency.toLowerCase(),
-      destination: row.stripe_account_id,
-      transfer_group: row.booking_id,
-      source_transaction: await chargeId(),
-      metadata: { booking_id: row.booking_id, tenant_id: row.tenant_id },
-    },
-    transferIdempotencyKey(row.booking_id),
-  );
-  return { transferId: created.id, existing: false };
+  return existing ? "found_existing" : "transferred";
 }
 
 // One claimed booking. Throws on any Stripe or database error so the step retries; the booking
-// stays pending meanwhile.
+// stays pending meanwhile. LANDMINE: the group lookup comes before the not-ready release, so a
+// transfer already sent (whose record failed) is recorded and never released back to none, where
+// a host cancel could refund the guest after the host was paid.
 export async function transferBooking(
   row: DueTransfer,
   deps: TransferDeps,
+  warn: Log = defaultWarn,
 ): Promise<TransferOutcome> {
+  if (row.amount_cents === 0) {
+    await deps.skip(row.booking_id, NOTHING_TO_PAY_OUT);
+    return "skipped_zero";
+  }
+  const existing = await findLiveTransfer(deps.stripe, row);
+  if (existing) {
+    return recordedOutcome(deps, row.booking_id, existing, true);
+  }
   const account = row.stripe_account_id;
   if (!row.transfers_active || !account) {
     await deps.release(row.booking_id, ACCOUNT_NOT_READY_ERROR);
     return "account_not_ready";
   }
-  if (row.amount_cents === 0) {
-    await deps.skip(row.booking_id, NOTHING_TO_PAY_OUT);
-    return "skipped_zero";
-  }
-  const chargeId = async (): Promise<string> => {
-    if (row.stripe_charge_id) {
-      return row.stripe_charge_id;
-    }
-    const latest = row.stripe_payment_intent_id
+  let chargeId = row.stripe_charge_id;
+  if (!chargeId) {
+    chargeId = row.stripe_payment_intent_id
       ? await deps.latestChargeId(row.stripe_payment_intent_id)
       : null;
-    if (!latest) {
+    if (!chargeId) {
       throw new Error(`[transfers] no charge yet for booking ${row.booking_id}`);
     }
-    return latest;
-  };
-  const { transferId, existing } = await createOrReuseTransfer(
-    deps.stripe,
-    { ...row, stripe_account_id: account },
-    chargeId,
-  );
-  const recorded = await deps.record(row.booking_id, transferId);
-  if (recorded === "already_recorded") {
-    return "already_transferred";
   }
-  return existing ? "found_existing" : "transferred";
+  const charge = await deps.stripe.retrieveCharge(chargeId);
+  const skipReason =
+    charge.amountRefunded > 0 ? REFUNDED_OUTSIDE_APP : charge.disputed ? DISPUTED : null;
+  if (skipReason) {
+    await deps.skip(row.booking_id, skipReason);
+    warn("[transfers] charge refunded or disputed outside the app, not paid out", {
+      booking_id: row.booking_id,
+      reason: skipReason,
+    });
+    return skipReason === REFUNDED_OUTSIDE_APP ? "skipped_refunded" : "skipped_disputed";
+  }
+  const created = await deps.stripe.create(
+    {
+      amount: row.amount_cents,
+      currency: row.currency.toLowerCase(),
+      destination: account,
+      transfer_group: row.booking_id,
+      source_transaction: chargeId,
+      metadata: { booking_id: row.booking_id, tenant_id: row.tenant_id },
+    },
+    transferIdempotencyKey(row.booking_id),
+  );
+  return recordedOutcome(deps, row.booking_id, created.id, false);
 }
 
 function errorText(error: unknown): string {
@@ -161,11 +191,13 @@ export async function runBookingTransfers({
   runOne,
   noteError,
   log = defaultLog,
+  error: logError = defaultError,
 }: {
   claim: () => Promise<DueTransfer[]>;
   runOne: (row: DueTransfer) => Promise<TransferOutcome>;
-  noteError: (bookingId: string, error: string) => Promise<unknown>;
+  noteError: (bookingId: string, error: string) => Promise<NoteTransferOutcome>;
   log?: Log;
+  error?: Log;
 }): Promise<Partial<Record<TransferOutcome, number>>> {
   const counts: Partial<Record<TransferOutcome, number>> = {};
   for (const row of await claim()) {
@@ -177,7 +209,12 @@ export async function runBookingTransfers({
       const message = errorText(error);
       log("[transfers] booking failed", { booking_id: row.booking_id, error: message });
       try {
-        await noteError(row.booking_id, message);
+        if ((await noteError(row.booking_id, message)) === "failed") {
+          logError("[transfers] payout failed for good", {
+            booking_id: row.booking_id,
+            failures: 3,
+          });
+        }
       } catch {
         log("[transfers] noting the error failed", { booking_id: row.booking_id });
       }
@@ -224,6 +261,11 @@ function liveTransferStripe(): TransferStripe {
         });
         return transfers.data.map(transferSummary);
       }),
+    retrieveCharge: (chargeId) =>
+      stripeCall(async () => {
+        const charge = await agentStripe().charges.retrieve(chargeId);
+        return { amountRefunded: charge.amount_refunded, disputed: charge.disputed };
+      }),
     create: (args, idempotencyKey) =>
       stripeCall(async () =>
         transferSummary(await agentStripe().transfers.create(args, { idempotencyKey })),
@@ -244,7 +286,8 @@ function liveTransferDeps(): TransferDeps {
 
 // LANDMINE: a step.run that still fails after its retries throws a StepError into this handler
 // (Inngest v4), so runBookingTransfers' catch notes the error and keeps the batch going. The
-// booking stays pending and is claimed again once its claim is 1 hour old.
+// booking stays pending and is claimed again once its claim is 1 hour old, until its 3rd failure
+// moves it to failed.
 export const bookingTransfersFunction = inngest.createFunction(
   {
     id: "booking-transfers",

@@ -388,11 +388,11 @@ select throws_ok(
 select set_config('role', 'service_role', true);
 select is(
   public.note_transfer_error('00000000-0000-0000-000b-0000000001a1', 'Stripe error (rate_limit)'),
-  true, 'an error is noted on a pending booking'
+  'noted', 'an error is noted on a pending booking'
 );
 select is(
   public.note_transfer_error('00000000-0000-0000-000b-000000000108', 'Stripe error'),
-  false, 'nothing is noted on a booking that is not pending'
+  'not_pending', 'nothing is noted on a booking that is not pending'
 );
 reset role;
 select results_eq(

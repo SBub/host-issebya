@@ -64,6 +64,7 @@ export default async function BookingPage({ params }: { params: Promise<{ bookin
   }
   const { booking, events, conflicts } = result;
   const guest = booking.guest_name;
+  const now = new Date();
   const openConflicts = conflicts.filter((conflict) => conflict.resolved_at === null);
   const notices = events.flatMap((event) => {
     const text = paymentConflictText(event);
@@ -92,7 +93,7 @@ export default async function BookingPage({ params }: { params: Promise<{ bookin
         <dd>
           {booking.status === "cancelled" && booking.payment_status === "refund_pending"
             ? "Cancelled. The refund is being processed."
-            : bookingStatusText(booking.status)}
+            : bookingStatusText(booking.status, booking.hold_expires_at, now)}
         </dd>
         <dt>Payout</dt>
         <dd>{payoutText(booking)}</dd>

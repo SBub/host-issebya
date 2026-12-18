@@ -29,6 +29,10 @@ function fakes(metadataTenantId: string | null = TENANT) {
     loadAccountId: vi.fn(async (_tenantId: string): Promise<string | null> => "acct_loaded"),
     retrieve: vi.fn(async (_accountId: string) => retrieved(metadataTenantId)),
     apply: vi.fn(async (_args: ApplyStripeAccountStateArgs) => "applied" as const),
+    receive: vi.fn(
+      async (_eventId: string, _accountId: string): Promise<"received" | "duplicate"> => "received",
+    ),
+    markFailed: vi.fn(async (_eventId: string) => true),
     log: vi.fn(),
   };
 }
@@ -116,6 +120,20 @@ describe("syncConnectAccount", () => {
     }
   });
 
+  it("stops a link or refresh for an account Stripe will never return", async () => {
+    const f = fakes();
+    f.retrieve.mockResolvedValueOnce({ unavailable: "account_invalid" } as never);
+    await expect(
+      syncConnectAccount({ data: { tenant_id: TENANT }, kind: "refresh", ...f }),
+    ).rejects.toBeInstanceOf(NonRetriableError);
+    expect(f.apply).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("[connect] account unavailable", {
+      tenant_id: TENANT,
+      account_id: "acct_loaded",
+      code: "account_invalid",
+    });
+  });
+
   it("refuses invalid data as non-retriable", async () => {
     const f = fakes();
     for (const data of [
@@ -160,10 +178,18 @@ describe("syncConnectAccount", () => {
   });
 });
 
-// The database rule of public.apply_stripe_account_state: dedupe on event_id, stale when
-// as_of < synced_at, else store the readiness with synced_at = as_of.
+// The database rule of public.receive_stripe_connect_event and apply_stripe_account_state: an
+// event id is duplicate once finished, stale when as_of < synced_at, else store the readiness with
+// synced_at = as_of.
 function memoryApply() {
   const seen = new Set<string>();
+  const receive = vi.fn(async (eventId: string, _accountId: string) =>
+    seen.has(eventId) ? ("duplicate" as const) : ("received" as const),
+  );
+  const markFailed = vi.fn(async (eventId: string) => {
+    seen.add(eventId);
+    return true;
+  });
   const state: { syncedAt: string | null; readiness: AccountReadiness | null } = {
     syncedAt: null,
     readiness: null,
@@ -187,7 +213,7 @@ function memoryApply() {
     };
     return "applied" as const;
   });
-  return { apply, state };
+  return { apply, receive, markFailed, state };
 }
 
 const NOT_READY: AccountReadiness = {
@@ -211,11 +237,13 @@ describe("applyConnectEvent", () => {
     });
     const outcome = await applyConnectEvent({
       data: eventData("evt_1", "2026-12-18T08:00:00.000Z"),
-      retrieve: f.retrieve,
-      apply: f.apply,
-      log: f.log,
+      ...f,
     });
     expect(outcome).toBe("applied");
+    expect(f.receive).toHaveBeenCalledWith("evt_1", "acct_1");
+    expect(f.receive.mock.invocationCallOrder[0]).toBeLessThan(
+      f.retrieve.mock.invocationCallOrder[0]!,
+    );
     expect(f.retrieve).toHaveBeenCalledWith("acct_1");
     expect(f.apply).toHaveBeenCalledWith({
       event_id: "evt_1",
@@ -247,6 +275,8 @@ describe("applyConnectEvent", () => {
         retrievedAt: "2026-12-18T10:00:00.900Z",
       }),
       apply: db.apply,
+      receive: db.receive,
+      markFailed: db.markFailed,
     });
     expect(outcome).toBe("applied");
     expect(db.state.readiness).toEqual(READINESS);
@@ -268,37 +298,77 @@ describe("applyConnectEvent", () => {
       data: eventData("evt_newer", created, READINESS),
       retrieve,
       apply: db.apply,
+      receive: db.receive,
+      markFailed: db.markFailed,
     });
     await applyConnectEvent({
       data: eventData("evt_older", created, NOT_READY),
       retrieve,
       apply: db.apply,
+      receive: db.receive,
+      markFailed: db.markFailed,
     });
     expect(db.state.readiness).toEqual(READINESS);
   });
 
-  it("returns duplicate for a redelivered event id", async () => {
+  it("returns duplicate for a redelivered event id without calling Stripe", async () => {
     const db = memoryApply();
     const f = fakes();
-    const data = eventData("evt_1", "2026-12-18T10:00:00.000Z");
-    expect(await applyConnectEvent({ data, retrieve: f.retrieve, apply: db.apply })).toBe(
-      "applied",
-    );
-    expect(await applyConnectEvent({ data, retrieve: f.retrieve, apply: db.apply })).toBe(
-      "duplicate",
-    );
-  });
-
-  it("refuses an account whose metadata names another tenant", async () => {
-    const f = fakes(OTHER);
-    await expect(
+    const run = () =>
       applyConnectEvent({
         data: eventData("evt_1", "2026-12-18T10:00:00.000Z"),
         retrieve: f.retrieve,
-        apply: f.apply,
-        log: f.log,
-      }),
+        apply: db.apply,
+        receive: db.receive,
+        markFailed: db.markFailed,
+      });
+    expect(await run()).toBe("applied");
+    expect(await run()).toBe("duplicate");
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
+    expect(db.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("never reads Stripe or applies when receive answers duplicate", async () => {
+    const f = fakes();
+    f.receive.mockResolvedValueOnce("duplicate");
+    await expect(
+      applyConnectEvent({ data: eventData("evt_1", "2026-12-18T10:00:00.000Z"), ...f }),
+    ).resolves.toBe("duplicate");
+    expect(f.retrieve).not.toHaveBeenCalled();
+    expect(f.apply).not.toHaveBeenCalled();
+    expect(f.markFailed).not.toHaveBeenCalled();
+  });
+
+  it("marks the event failed and stops when Stripe will never return the account", async () => {
+    const f = fakes();
+    f.retrieve.mockResolvedValueOnce({ unavailable: "resource_missing" } as never);
+    await expect(
+      applyConnectEvent({ data: eventData("evt_1", "2026-12-18T10:00:00.000Z"), ...f }),
+    ).resolves.toBe("failed");
+    expect(f.markFailed).toHaveBeenCalledWith("evt_1");
+    expect(f.apply).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("[connect] account unavailable", {
+      event_id: "evt_1",
+      account_id: "acct_1",
+      code: "resource_missing",
+    });
+  });
+
+  it("lets a retriable Stripe error propagate without marking the event", async () => {
+    const f = fakes();
+    f.retrieve.mockRejectedValueOnce(new Error("Stripe outage"));
+    await expect(
+      applyConnectEvent({ data: eventData("evt_1", "2026-12-18T10:00:00.000Z"), ...f }),
+    ).rejects.toThrow("Stripe outage");
+    expect(f.markFailed).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account whose metadata names another tenant and marks the event failed", async () => {
+    const f = fakes(OTHER);
+    await expect(
+      applyConnectEvent({ data: eventData("evt_1", "2026-12-18T10:00:00.000Z"), ...f }),
     ).rejects.toBeInstanceOf(NonRetriableError);
+    expect(f.markFailed).toHaveBeenCalledWith("evt_1");
     expect(f.apply).not.toHaveBeenCalled();
     expect(f.log).toHaveBeenCalledWith("[connect] account metadata mismatch", {
       event_id: "evt_1",
@@ -308,9 +378,10 @@ describe("applyConnectEvent", () => {
 
   it("refuses invalid data as non-retriable without calling Stripe", async () => {
     const f = fakes();
-    await expect(
-      applyConnectEvent({ data: { event_id: "nope" }, retrieve: f.retrieve, apply: f.apply }),
-    ).rejects.toBeInstanceOf(NonRetriableError);
+    await expect(applyConnectEvent({ data: { event_id: "nope" }, ...f })).rejects.toBeInstanceOf(
+      NonRetriableError,
+    );
+    expect(f.receive).not.toHaveBeenCalled();
     expect(f.retrieve).not.toHaveBeenCalled();
   });
 });

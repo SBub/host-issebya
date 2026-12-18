@@ -174,10 +174,12 @@ export async function recordSweeperFailureRpc(
   client: SupabaseClient,
   bookingId: string,
   errorType: string,
+  errorCode: string | null,
 ): Promise<number> {
   const data = await rpc(client, "record_sweeper_failure", {
     booking_id: bookingId,
     error_type: errorType,
+    error_code: errorCode,
   });
   if (typeof data !== "number") {
     throw new Error(`[bookings] record_sweeper_failure returned ${JSON.stringify(data)}`);
@@ -353,11 +355,18 @@ export async function skipTransferRpc(
   return transferBoolean("skip_transfer", data);
 }
 
+export type NoteTransferOutcome = "noted" | "failed" | "not_pending";
+
+const NOTE_TRANSFER_OUTCOMES: readonly string[] = ["noted", "failed", "not_pending"];
+
 export async function noteTransferErrorRpc(
   client: SupabaseClient,
   bookingId: string,
   error: string,
-): Promise<boolean> {
+): Promise<NoteTransferOutcome> {
   const data = await transferRpc(client, "note_transfer_error", { booking_id: bookingId, error });
-  return transferBoolean("note_transfer_error", data);
+  if (typeof data !== "string" || !NOTE_TRANSFER_OUTCOMES.includes(data)) {
+    throw new Error(`[transfers] note_transfer_error returned ${JSON.stringify(data)}`);
+  }
+  return data as NoteTransferOutcome;
 }

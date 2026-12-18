@@ -6,6 +6,7 @@ import {
   type Email,
   type GuestAnswerContext,
   type HostIcalFeedFailingContext,
+  type HostPaymentCheckStuckContext,
   type HostPayoutBlockedContext,
   type HostQuestionContext,
   type HostQuotaContext,
@@ -17,6 +18,7 @@ import {
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
   hostNewQuestionEmail,
+  hostPaymentCheckStuckEmail,
   hostPayoutBlockedEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
@@ -33,6 +35,7 @@ export interface OutboxDeps {
   bookingContext: (bookingId: string) => Promise<BookingEmailContext | null>;
   bookingRefundContext: (bookingId: string) => Promise<BookingRefundEmailContext | null>;
   payoutBlockedContext: (tenantId: string) => Promise<HostPayoutBlockedContext | null>;
+  paymentCheckStuckContext: (bookingId: string) => Promise<HostPaymentCheckStuckContext | null>;
   bookingConflictContext: (ref: {
     bookingId: string;
     bookingConflictId: string | null;
@@ -238,6 +241,24 @@ async function planHostPayoutBlocked(row: OutboxRow, deps: OutboxDeps): Promise<
   return { email: hostPayoutBlockedEmail(ctx, deps.webAppUrl) };
 }
 
+async function planHostPaymentCheckStuck(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const bookingId = payloadId(row, "booking_id");
+  if (!bookingId) {
+    return { fail: "payload has no booking_id" };
+  }
+  const ctx = await deps.paymentCheckStuckContext(bookingId);
+  if (!ctx) {
+    return { skip: "booking_gone" };
+  }
+  if (!ctx.stillStuck) {
+    return { skip: "resolved" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostPaymentCheckStuckEmail(ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -260,6 +281,8 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planHostBookingConflict(row, deps);
     case "host_payout_blocked":
       return planHostPayoutBlocked(row, deps);
+    case "host_payment_check_stuck":
+      return planHostPaymentCheckStuck(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

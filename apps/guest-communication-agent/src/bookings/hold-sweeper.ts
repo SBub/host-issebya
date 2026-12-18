@@ -111,24 +111,36 @@ export async function settleBooking(
   throw new Error(`[bookings] checkout session ${session.id} is still ${session.status}`);
 }
 
-// The Stripe error type (invalid_request_error, ...) when the error carries one, else its name.
-// Never the message: it can hold a session URL or a key fragment.
-export function sweeperErrorType(error: unknown): string {
-  if (typeof error === "object" && error !== null) {
-    const { type, name } = error as { type?: unknown; name?: unknown };
-    if (typeof type === "string" && type) {
-      return type;
-    }
-    if (typeof name === "string" && name) {
-      return name;
-    }
+export interface SweeperErrorType {
+  type: string;
+  code: string | null;
+}
+
+// Stripe's API error type (invalid_request_error) and code (resource_missing) when the error
+// carries them, else the error name. stripe-node sets error.type to its class name
+// (StripeInvalidRequestError); the API type is error.rawType. Never the message: it can hold a
+// session URL or a key fragment.
+export function sweeperErrorType(error: unknown): SweeperErrorType {
+  if (typeof error !== "object" || error === null) {
+    return { type: "unknown", code: null };
   }
-  return "unknown";
+  const { rawType, name, code } = error as { rawType?: unknown; name?: unknown; code?: unknown };
+  const type =
+    typeof rawType === "string" && rawType
+      ? rawType
+      : typeof name === "string" && name
+        ? name
+        : "unknown";
+  return { type, code: typeof code === "string" && code ? code : null };
 }
 
 export interface CheckDeps {
   settle: (booking: ClaimedBooking) => Promise<SettleOutcome>;
-  recordFailure: (bookingId: string, errorType: string) => Promise<number>;
+  recordFailure: (
+    bookingId: string,
+    errorType: string,
+    errorCode: string | null,
+  ) => Promise<number>;
   clearFailure: (bookingId: string) => Promise<void>;
   warn: Log;
 }
@@ -144,11 +156,12 @@ export async function checkBooking(
   try {
     outcome = await deps.settle(booking);
   } catch (error) {
-    const errorType = sweeperErrorType(error);
-    const failures = await deps.recordFailure(booking.bookingId, errorType);
+    const { type, code } = sweeperErrorType(error);
+    const failures = await deps.recordFailure(booking.bookingId, type, code);
     deps.warn("[bookings] hold sweeper check failed", {
       booking_id: booking.bookingId,
-      error_type: errorType,
+      error_type: type,
+      error_code: code,
       failures,
     });
     return "error";
@@ -198,9 +211,11 @@ export async function sweepHolds({
       }
     } catch (error) {
       outcome = "error";
+      const { type, code } = sweeperErrorType(error);
       warn("[bookings] hold sweeper check failed", {
         booking_id: booking.bookingId,
-        error_type: sweeperErrorType(error),
+        error_type: type,
+        error_code: code,
       });
     }
     counts[outcome] = (counts[outcome] ?? 0) + 1;
@@ -257,8 +272,8 @@ function liveSettleDeps(): SettleDeps {
 function liveCheckDeps(): CheckDeps {
   return {
     settle: (booking) => settleBooking(booking, liveSettleDeps()),
-    recordFailure: (bookingId, errorType) =>
-      recordSweeperFailureRpc(createAdminClient(), bookingId, errorType),
+    recordFailure: (bookingId, errorType, errorCode) =>
+      recordSweeperFailureRpc(createAdminClient(), bookingId, errorType, errorCode),
     clearFailure: (bookingId) => clearSweeperFailureRpc(createAdminClient(), bookingId),
     warn: (message, fields) => console.warn(message, fields),
   };
