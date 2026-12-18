@@ -9,8 +9,10 @@ import {
   conflictText,
   eventText,
   isPaidOut,
+  isRefundedOutsideApp,
   loadHostBooking,
   paymentConflictText,
+  REFUNDED_OUTSIDE_APP_TEXT,
   sourceLabel,
 } from "@/lib/booking-detail";
 import { bookingStatusText, payoutText } from "@/lib/booking-lists";
@@ -136,6 +138,7 @@ export default async function BookingPage({ params }: { params: Promise<{ bookin
       {isPaidOut(booking) ? (
         <p>This booking was already paid out to you. To cancel it, contact support.</p>
       ) : null}
+      {isRefundedOutsideApp(booking) ? <p>{REFUNDED_OUTSIDE_APP_TEXT}</p> : null}
       {openConflicts.length === 0 && canCancel(booking) ? (
         <BookingActionForm action={cancelAction} label={cancelLabel} />
       ) : null}

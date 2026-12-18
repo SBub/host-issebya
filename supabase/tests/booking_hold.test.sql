@@ -481,18 +481,20 @@ select results_eq(
   $$values ('00000000-0000-0000-0009-00000000000a'::uuid, 'airbnb'::text)$$,
   'the refresh returns one row per feed of the unit'
 );
+-- The unit's refresh of this minute is used; clear the stamp so the next call returns the row.
+select tests.clear_authentication();
+update public.ical_feed set booking_refresh_requested_at = null
+  where id = '00000000-0000-0000-0009-00000000000a';
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select is(
   (select pg_catalog.to_jsonb(r) ? 'url'
     from public.request_booking_calendar_refresh('00000000-0000-0000-0002-00000000000a') r),
   false,
   'the refresh never returns the feed URL'
 );
-select results_eq(
-  $$select slot from public.request_booking_calendar_refresh(
-    '00000000-0000-0000-0002-00000000000a')$$,
-  $$select slot from public.request_booking_calendar_refresh(
-    '00000000-0000-0000-0002-00000000000a')$$,
-  'two refreshes in one minute return the same slot'
+select is_empty(
+  $$select * from public.request_booking_calendar_refresh('00000000-0000-0000-0002-00000000000a')$$,
+  'a second refresh in the same minute returns no rows'
 );
 select throws_ok(
   $$select * from public.request_booking_calendar_refresh('00000000-0000-0000-0002-0000000000ff')$$,

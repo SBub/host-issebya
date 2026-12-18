@@ -143,7 +143,8 @@ The conflict and cancellation kinds (issue #166, see `supabase/app_docs/booking-
   late hold whose booking was cancelled since) as `conflict_resolved`, no member email as
   `no_recipients`.
 - `guest_booking_refunded` (`guestBookingRefundedEmail`, issues #164, #205): to the guest's login
-  email, subject `Your booking for <unit> could not be kept`. Its context reader
+  email, subject `Your refund for <unit> has been sent` when the reason is `host_cancelled`,
+  otherwise `Your booking for <unit> could not be kept` (issue #213). Its context reader
   `outbox_booking_refund_email` (read by `bookingRefundContext`) returns the amount and currency
   Stripe refunded (the latest `refunded` event, else the payment) and the `reason` of the refund.
   The first sentence follows the reason: `nights_taken` and `blocked_date_overlap` "the nights were

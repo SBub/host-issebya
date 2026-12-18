@@ -199,7 +199,10 @@ payment waiting for or past its refund, null without one; the caller then sends
 Checks: `22004` without `booking_id`; `42501` for an unknown booking or one of another tenant (they
 look the same); `P0001 booking_not_confirmed` for a hold or an expired booking; `P0001
 booking_transferred` when the payout was claimed or sent (`transfer_status` `pending` or
-`transferred`: a refund after a transfer needs a transfer reversal, out of scope). Idempotent: a
+`transferred`: a refund after a transfer needs a transfer reversal, out of scope); `P0001
+refunded_outside_app` when the payout was skipped as `refunded_outside_app` or `disputed` (the
+charge was already refunded or disputed in Stripe, so a second refund is never asked; issue #217,
+`20261218105855_booking_switch_follow_ups.sql`). Idempotent: a
 cancelled booking returns the same row and changes or queues nothing.
 
 ## `public.keep_booking_despite_conflict(conflict_id)`

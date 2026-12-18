@@ -38,8 +38,9 @@ sees it on `/dashboard/bookings` and the guest on `/trips`. The whole flow is be
   itself redirects a visitor without a user to `/login?next=<bookPath(unitId, stay)>`, so the
   whole query survives the login. It then runs `ensure_guest` so the user has a guest row.
 - Refresh on open: the page calls `request_booking_calendar_refresh(unit_id)` and sends one
-  `notifyIcalSync` event per returned feed (feed id, source, slot, sync version). Two opens in one
-  minute return the same slots, so a guest causes at most one sync per feed per minute. A failure
+  `notifyIcalSync` event per returned feed (feed id, source, slot, sync version). It returns no
+  rows while bookings are off, and at most one refresh per unit per minute gets rows, whoever the
+  caller is (issue #217); an empty result sends no event. A failure
   is logged and never breaks the page; the scheduler syncs anyway.
 - Then `booking_page(unit_id, check_in, check_out, guests)` (42501 is a 404) and
   `parseBookingPage`. A bookable page without a readable quote is treated as not bookable.

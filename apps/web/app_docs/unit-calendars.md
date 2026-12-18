@@ -85,7 +85,11 @@ M4.1 (D7 export, issue #160). The other direction: other platforms read our book
   `property_unit.ical_export_last_fetched_at` on every known token, the echo rule's evidence
   (`supabase/app_docs/booking-conflict.md`). `property_unit_set_updated_at` does not fire when only
   that stamp moves, so a platform's fetch never moves `updated_at` (the unit form's optimistic
-  lock).
+  lock). Since issue #213 the route passes `record_fetch: false` when the trimmed User-Agent is
+  exactly `host-issebya-ical-sync` (our own sync agent fetching a sibling unit's export), so only
+  external platforms' fetches stamp `ical_export_last_fetched_at`. `OWN_ICAL_SYNC_USER_AGENT` in
+  `src/lib/ical-export.ts` must equal the User-Agent in
+  `apps/guest-communication-agent/src/ical/fetch-feed.ts`.
 - Handler and writer: `src/lib/ical-export.ts`. `parseExportParam` accepts only
   `<token>.ics` with a token matching `^[0-9a-f]{48}$` (the `encode(gen_random_bytes(24), 'hex')`
   of the column default and `rotate_ical_export_token`, marked LANDMINE: change both together).
