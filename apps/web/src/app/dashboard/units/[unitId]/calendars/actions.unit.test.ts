@@ -12,7 +12,8 @@ const FEED_ID = "00000000-0000-0000-0009-00000000000a";
 const state = vi.hoisted(() => ({ client: null as unknown, sent: [] as unknown[] }));
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+const revalidatePath = vi.hoisted(() => vi.fn());
+vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/ical-events", () => ({
   notifyIcalSync: vi.fn(async (request: unknown) => {
@@ -28,8 +29,12 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { addIcalFeedAction, removeIcalFeedAction, syncIcalFeedNowAction } =
-  await import("@/app/dashboard/units/[unitId]/calendars/actions");
+const {
+  addIcalFeedAction,
+  removeIcalFeedAction,
+  rotateIcalExportTokenAction,
+  syncIcalFeedNowAction,
+} = await import("@/app/dashboard/units/[unitId]/calendars/actions");
 
 function use(handler: FakeHandler): FakeCall[] {
   const fake = fakeSupabase(handler);
@@ -153,5 +158,48 @@ describe("calendar actions", () => {
     });
     use(() => ok([]));
     await expect(removeIcalFeedAction(UNIT_ID, FEED_ID)).rejects.toThrow("NOT_FOUND");
+  });
+
+  describe("rotateIcalExportTokenAction", () => {
+    const NEW_TOKEN = "f".repeat(48);
+
+    it("calls the rpc with the unit id and revalidates the unit page", async () => {
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      revalidatePath.mockClear();
+      const calls = use(() => ok(NEW_TOKEN));
+      await expect(rotateIcalExportTokenAction(UNIT_ID)).resolves.toBeUndefined();
+      expect(calls).toEqual([
+        {
+          table: "rpc:rotate_ical_export_token",
+          op: "select",
+          payload: { unit_id: UNIT_ID },
+          filters: [],
+        },
+      ]);
+      expect(revalidatePath).toHaveBeenCalledWith(`/dashboard/units/${UNIT_ID}`);
+      const logged = [...info.mock.calls, ...error.mock.calls].flat().join(" ");
+      expect(logged).not.toContain(NEW_TOKEN);
+      info.mockRestore();
+      error.mockRestore();
+    });
+
+    it("is a 404 for an invalid id before any query", async () => {
+      const calls = use(() => ok(NEW_TOKEN));
+      await expect(rotateIcalExportTokenAction("nope")).rejects.toThrow("NOT_FOUND");
+      expect(calls).toHaveLength(0);
+    });
+
+    it("is a 404 when the database refuses (not a member)", async () => {
+      use(() => ({ data: null, error: { code: "42501", message: "not allowed" } }));
+      await expect(rotateIcalExportTokenAction(UNIT_ID)).rejects.toThrow("NOT_FOUND");
+    });
+
+    it("throws on any other database error", async () => {
+      use(() => ({ data: null, error: { code: "XX000", message: "boom" } }));
+      await expect(rotateIcalExportTokenAction(UNIT_ID)).rejects.toThrow(
+        "Could not make a new export link: boom",
+      );
+    });
   });
 });

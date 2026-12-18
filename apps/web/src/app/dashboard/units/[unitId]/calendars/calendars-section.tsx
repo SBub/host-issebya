@@ -8,8 +8,10 @@ import { ICAL_SOURCE_LABELS } from "@/lib/ical-sources";
 import {
   addIcalFeedAction,
   removeIcalFeedAction,
+  rotateIcalExportTokenAction,
   syncIcalFeedNowAction,
 } from "@/app/dashboard/units/[unitId]/calendars/actions";
+import { ExportLink } from "@/app/dashboard/units/[unitId]/calendars/export-link";
 import { IcalFeedForm } from "@/app/dashboard/units/[unitId]/calendars/ical-feed-form";
 
 function formatTime(value: string | null, timeZone: string): string {
@@ -28,17 +30,20 @@ function sourceLabel(source: BlockedRange["source"]): string {
 }
 
 // The unit's linked external calendars and the next 90 days of dates they block. The feed URL
-// is never shown: it may carry a private token of the other platform, so only its host is.
+// is never shown: it may carry a private token of the other platform, so only its host is. Then
+// the unit's own export link (our bookings, for the other platforms) and its rotation.
 export function CalendarsSection({
   unitId,
   feeds,
   blocked,
   timeZone,
+  exportUrl,
 }: {
   unitId: string;
   feeds: IcalFeedRow[];
   blocked: BlockedRange[];
   timeZone: string;
+  exportUrl: string;
 }) {
   return (
     <section aria-labelledby="calendars-heading">
@@ -82,6 +87,15 @@ export function CalendarsSection({
           ))}
         </ul>
       )}
+      <h3>Export</h3>
+      <ExportLink url={exportUrl} />
+      <details>
+        <summary>Make a new link</summary>
+        <p>The current link stops working right away. Update it on every platform that uses it.</p>
+        <form action={rotateIcalExportTokenAction.bind(null, unitId)}>
+          <button type="submit">Yes, make a new link</button>
+        </form>
+      </details>
     </section>
   );
 }

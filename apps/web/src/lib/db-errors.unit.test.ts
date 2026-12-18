@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { dbErrorText, isDuplicateUnitName, isSeasonalCurrencyLocked } from "@/lib/db-errors";
+import {
+  dbErrorText,
+  isDuplicateUnitName,
+  isSeasonalCurrencyLocked,
+  isUnitWithBookings,
+} from "@/lib/db-errors";
 
 describe("isDuplicateUnitName", () => {
   it("matches 23505 on property_unit_property_id_name_key", () => {
@@ -59,5 +64,26 @@ describe("dbErrorText", () => {
     expect(dbErrorText({ code: "23514", message: "bad zone" })).toContain("bad zone");
     expect(dbErrorText({ code: "42501", message: "rls" })).toBe("You are not allowed to do this.");
     expect(dbErrorText({ code: "XX000", message: "boom" })).toBe("Could not save: boom");
+  });
+});
+
+describe("isUnitWithBookings", () => {
+  const message =
+    'update or delete on table "property_unit" violates foreign key constraint "booking_unit_fkey" on table "booking"';
+
+  it("matches 23503 on booking_unit_fkey", () => {
+    expect(isUnitWithBookings({ code: "23503", message })).toBe(true);
+  });
+
+  it("does not match another code or another foreign key", () => {
+    expect(isUnitWithBookings({ code: "23505", message })).toBe(false);
+    expect(
+      isUnitWithBookings({
+        code: "23503",
+        message:
+          'update or delete on table "property_unit" violates foreign key constraint "price_period_unit_currency_fkey"',
+      }),
+    ).toBe(false);
+    expect(isUnitWithBookings(null)).toBe(false);
   });
 });

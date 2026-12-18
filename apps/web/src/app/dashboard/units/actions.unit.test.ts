@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DUPLICATE_UNIT_NAME_TEXT } from "@/lib/db-errors";
+import { DUPLICATE_UNIT_NAME_TEXT, UNIT_HAS_BOOKINGS_TEXT } from "@/lib/db-errors";
 import { INITIAL_FORM_STATE } from "@/lib/form-state";
 import { CONFLICT_TEXT, STALE_FORM_TEXT } from "@/lib/optimistic-update";
 import { seasonalCurrencyText } from "@/lib/host-content";
@@ -242,19 +242,43 @@ describe("unit actions", () => {
 
   it("reports not found when a delete removes no row", async () => {
     use(() => ok([]));
-    await expect(deleteUnitAction(UNIT_ID)).rejects.toThrow("NOT_FOUND");
+    await expect(deleteUnitAction(UNIT_ID, INITIAL_FORM_STATE, new FormData())).rejects.toThrow(
+      "NOT_FOUND",
+    );
   });
 
   it("redirects to the property after a delete", async () => {
     use(() => ok([{ id: UNIT_ID, property_id: PROPERTY_ID }]));
-    await expect(deleteUnitAction(UNIT_ID)).rejects.toThrow(
+    await expect(deleteUnitAction(UNIT_ID, INITIAL_FORM_STATE, new FormData())).rejects.toThrow(
       `REDIRECT:/dashboard/properties/${PROPERTY_ID}`,
+    );
+  });
+
+  it("says a unit with bookings cannot be deleted, without throwing or redirecting", async () => {
+    use(() => ({
+      data: null,
+      error: {
+        code: "23503",
+        message:
+          'update or delete on table "property_unit" violates foreign key constraint "booking_unit_fkey" on table "booking"',
+      },
+    }));
+    const result = await deleteUnitAction(UNIT_ID, INITIAL_FORM_STATE, new FormData());
+    expect(result).toMatchObject({ status: "error", message: UNIT_HAS_BOOKINGS_TEXT });
+  });
+
+  it("throws on any other delete error", async () => {
+    use(() => ({ data: null, error: { code: "XX000", message: "boom" } }));
+    await expect(deleteUnitAction(UNIT_ID, INITIAL_FORM_STATE, new FormData())).rejects.toThrow(
+      "Could not delete the unit: boom",
     );
   });
 
   it("refuses an invalid id before any query", async () => {
     const calls = use(() => ok(null));
-    await expect(deleteUnitAction("nope")).rejects.toThrow("NOT_FOUND");
+    await expect(deleteUnitAction("nope", INITIAL_FORM_STATE, new FormData())).rejects.toThrow(
+      "NOT_FOUND",
+    );
     expect(calls).toHaveLength(0);
   });
 

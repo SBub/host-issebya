@@ -17,6 +17,7 @@ vi.mock("@/app/dashboard/units/actions", () => ({
 vi.mock("@/app/dashboard/units/[unitId]/calendars/actions", () => ({
   addIcalFeedAction: vi.fn(),
   removeIcalFeedAction: vi.fn(),
+  rotateIcalExportTokenAction: vi.fn(),
   syncIcalFeedNowAction: vi.fn(),
 }));
 vi.mock("@/app/dashboard/units/[unitId]/prices/actions", () => ({
@@ -34,6 +35,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 const { default: UnitPage } = await import("@/app/dashboard/units/[unitId]/page");
+
+const EXPORT_TOKEN = "ab12".repeat(12);
 
 const FEED_ID = "00000000-0000-0000-0009-00000000000a";
 
@@ -74,6 +77,9 @@ async function render(
     if (call.table === "blocked_date") return ok(calendars.blocked);
     if (call.table === "price_period") return ok(periods);
     if (call.table === "tenant_member") return ok([{ tenant_id: TENANT_ID, role }]);
+    if (call.table === "property_unit" && call.columns === "ical_export_token") {
+      return ok({ ical_export_token: EXPORT_TOKEN });
+    }
     if (call.table === "property_unit") {
       return ok({
         id: UNIT_ID,
@@ -176,6 +182,34 @@ describe("/dashboard/units/[unitId]", () => {
   it("says when there is no seasonal price", async () => {
     const html = await render("owner", UNIT_ID, { feeds: [], blocked: [] }, []);
     expect(html).toContain("No seasonal prices yet.");
+  });
+
+  it("shows members the export link and the rotate confirmation", async () => {
+    vi.stubEnv("WEB_APP_URL", "https://app.test/");
+    try {
+      for (const role of ["owner", "staff"] as const) {
+        const html = await render(role);
+        expect(html).toContain("Export link for other platforms");
+        expect(html).toContain(`value="https://app.test/ical/${EXPORT_TOKEN}.ics"`);
+        expect(html).toContain("Copy");
+        expect(html).toContain("Make a new link");
+        expect(html).toContain(
+          "The current link stops working right away. Update it on every platform that uses it.",
+        );
+        expect(html).toContain("Yes, make a new link");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("shows a relative export link when WEB_APP_URL is unset", async () => {
+    vi.stubEnv("WEB_APP_URL", "");
+    try {
+      expect(await render("owner")).toContain(`value="/ical/${EXPORT_TOKEN}.ics"`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("is a 404 for an invalid id", async () => {

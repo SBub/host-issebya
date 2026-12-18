@@ -36,6 +36,15 @@ export function isSeasonalCurrencyLocked(error: DbError | null | undefined): boo
   return error?.code === "23503" && error.message.includes(`"${SEASONAL_CURRENCY_CONSTRAINT}"`);
 }
 
+const BOOKING_UNIT_CONSTRAINT = "booking_unit_fkey";
+export const UNIT_HAS_BOOKINGS_TEXT = "This unit has bookings, so it cannot be deleted.";
+
+// A unit delete refused (23503, ON DELETE RESTRICT) because the unit has bookings, which are never
+// deleted (D5). supabase/tests/booking.test.sql pins the constraint name.
+export function isUnitWithBookings(error: DbError | null | undefined): boolean {
+  return error?.code === "23503" && error.message.includes(`"${BOOKING_UNIT_CONSTRAINT}"`);
+}
+
 // A generic form message for any other database error.
 export function dbErrorText(error: DbError): string {
   if (error.code === "23514") {

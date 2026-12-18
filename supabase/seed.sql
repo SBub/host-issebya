@@ -12,6 +12,11 @@
 --   unit with chat    5eed0000-0000-4000-8000-000000000023  "Loft", chat_enabled
 --   unit without chat 5eed0000-0000-4000-8000-000000000024  "Garden Room"
 -- One knowledge base entry per tenant (whole property) for manual edit checks.
+-- A booked guest and one confirmed booking for availability and iCal export checks (issue #160):
+--   booked guest user 5eed0000-0000-4000-8000-0000000000c1  booked-guest@test.local
+--   guest             5eed0000-0000-4000-8000-000000000031
+--   booking           5eed0000-0000-4000-8000-000000000041  confirmed, Sea View Apartment, 3 nights
+--                     starting 10 days after the reset day in Lisbon
 -- guest@test.local is not seeded: the OTP login creates it.
 
 -- The token columns must be '' (not null), or GoTrue fails to load the user.
@@ -29,6 +34,11 @@ insert into auth.users (
   'authenticated', 'authenticated', 'host-b@test.local', '', now(),
   '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, now(), now(),
   '', '', '', ''
+), (
+  '00000000-0000-0000-0000-000000000000', '5eed0000-0000-4000-8000-0000000000c1',
+  'authenticated', 'authenticated', 'booked-guest@test.local', '', now(),
+  '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, now(), now(),
+  '', '', '', ''
 );
 
 insert into auth.identities (
@@ -42,6 +52,11 @@ insert into auth.identities (
   '5eed0000-0000-4000-8000-0000000000b1', '5eed0000-0000-4000-8000-0000000000b1', 'email',
   '5eed0000-0000-4000-8000-0000000000b1',
   '{"sub":"5eed0000-0000-4000-8000-0000000000b1","email":"host-b@test.local","email_verified":true}'::jsonb,
+  now(), now(), now()
+), (
+  '5eed0000-0000-4000-8000-0000000000c1', '5eed0000-0000-4000-8000-0000000000c1', 'email',
+  '5eed0000-0000-4000-8000-0000000000c1',
+  '{"sub":"5eed0000-0000-4000-8000-0000000000c1","email":"booked-guest@test.local","email_verified":true}'::jsonb,
   now(), now(), now()
 );
 
@@ -85,3 +100,24 @@ insert into public.kb_document (tenant_id, property_id, property_unit_id, title,
     'Parking', 'Free street parking in front of the house.'),
   ('5eed0000-0000-4000-8000-000000000002', '5eed0000-0000-4000-8000-000000000012', null,
     'Parking', 'Public garage two streets away.');
+
+insert into public.guest (id, user_id, name) values
+  ('5eed0000-0000-4000-8000-000000000031', '5eed0000-0000-4000-8000-0000000000c1', 'Booked Guest');
+
+-- One confirmed 3-night stay on the Sea View Apartment, 10 days after the reset day in Lisbon.
+insert into public.booking (
+  id, tenant_id, property_unit_id, guest_id, start_date, end_date, guests_count, status,
+  confirmed_at, nightly, total_cents, currency, client_request_id
+)
+select
+  '5eed0000-0000-4000-8000-000000000041', '5eed0000-0000-4000-8000-000000000001',
+  '5eed0000-0000-4000-8000-000000000021', '5eed0000-0000-4000-8000-000000000031',
+  s.start_date, s.start_date + 3, 2, 'confirmed', now(),
+  (
+    select jsonb_agg(
+      jsonb_build_object('date', d::date, 'price_cents', 12000, 'period', null) order by d
+    )
+    from generate_series(s.start_date, s.start_date + 2, interval '1 day') as d
+  ),
+  36000, 'EUR', '5eed0000-0000-4000-8000-000000000051'
+from (select (now() at time zone 'Europe/Lisbon')::date + 10 as start_date) as s;
