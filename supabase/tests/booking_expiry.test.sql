@@ -361,12 +361,11 @@ select is(
 );
 reset role;
 select results_eq(
-  $$select booking_id, data from public.booking_event
+  $$select booking_id, data ? 'booking_conflict_id', data ? 'reason' from public.booking_event
     where type = 'conflict' and booking_id in ('00000000-0000-0000-000e-0000000000b1',
       '00000000-0000-0000-000e-0000000000b2')$$,
-  $$values ('00000000-0000-0000-000e-0000000000b1'::uuid,
-    '{"reason": "blocked_date_overlap", "late_hold": true}'::jsonb)$$,
-  'only the late hold over a blocked date gets one conflict event'
+  $$values ('00000000-0000-0000-000e-0000000000b1'::uuid, true, false)$$,
+  'only the late hold over a blocked date gets one conflict event: an iCal conflict, no late_hold reason (#210)'
 );
 select is(
   (select count(*)::integer from public.outbox
@@ -781,9 +780,10 @@ select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
-  array['apply_booking_payment', 'confirm_booking_payment', 'expire_stale_unit_holds',
+  array['apply_booking_payment', 'blocked_date_is_echo', 'confirm_booking_payment',
+    'expire_stale_unit_holds', 'is_own_unit_export_uid', 'open_booking_conflicts',
     'settle_late_payment', 'tenant_can_take_bookings', 'unit_local_today']::text[],
-  'the service role may execute only these six private functions (unit_local_today since #165, expire_stale_unit_holds since #205)'
+  'the service role may execute only these nine private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210)'
 );
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');

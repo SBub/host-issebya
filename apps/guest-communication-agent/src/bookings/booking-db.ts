@@ -137,13 +137,26 @@ export function claimUnsettledBookingsRpc(
 
 // Bookings whose refund has waited in refund_pending for more than 10 minutes (the refund event was
 // lost); the sweeper sends booking/refund.requested for them again.
+export interface StaleRefund {
+  bookingId: string;
+  resends: number;
+}
+
+// Each claimed row has counted one more re-send (payment.refund_resends); malformed rows are
+// dropped.
 export async function claimStaleRefundsRpc(
   client: SupabaseClient,
   batchSize: number,
-): Promise<string[]> {
+): Promise<StaleRefund[]> {
   const data = (await rpc(client, "claim_stale_refunds", { batch_size: batchSize })) as
-    { booking_id: string }[] | null;
-  return (data ?? []).map((row) => row.booking_id);
+    { booking_id?: unknown; resends?: unknown }[] | null;
+  return (data ?? []).flatMap((row) =>
+    typeof row.booking_id === "string" &&
+    typeof row.resends === "number" &&
+    Number.isSafeInteger(row.resends)
+      ? [{ bookingId: row.booking_id, resends: row.resends }]
+      : [],
+  );
 }
 
 export async function pendingBookingRefundRpc(

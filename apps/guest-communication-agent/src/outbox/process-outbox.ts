@@ -169,11 +169,14 @@ async function planHostNewBooking(row: OutboxRow, deps: OutboxDeps): Promise<Pla
   return { email: hostNewBookingEmail(booking.ctx, deps.webAppUrl) };
 }
 
-// Both refund emails go out only once the refund is recorded (payment refunded).
+// The refund email goes out only once the refund is recorded (payment refunded); the host cancel
+// email goes out at once, whatever the payment status, so the guest learns of the cancel even when
+// Stripe is down or the refund fails for good (issue #210).
 async function planRefundEmail(
   row: OutboxRow,
   deps: OutboxDeps,
   build: typeof guestBookingRefundedEmail,
+  waitForRefund: boolean,
 ): Promise<Plan> {
   const bookingId = payloadId(row, "booking_id");
   if (!bookingId) {
@@ -183,7 +186,7 @@ async function planRefundEmail(
   if (!ctx) {
     return { skip: "booking_gone" };
   }
-  if (ctx.paymentStatus !== "refunded") {
+  if (waitForRefund && ctx.paymentStatus !== "refunded") {
     return { skip: "not_refunded" };
   }
   if (!ctx.guestEmail) {
@@ -250,9 +253,9 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
     case "host_new_booking":
       return planHostNewBooking(row, deps);
     case "guest_booking_refunded":
-      return planRefundEmail(row, deps, guestBookingRefundedEmail);
+      return planRefundEmail(row, deps, guestBookingRefundedEmail, true);
     case "guest_booking_cancelled":
-      return planRefundEmail(row, deps, guestBookingCancelledEmail);
+      return planRefundEmail(row, deps, guestBookingCancelledEmail, false);
     case "host_booking_conflict":
       return planHostBookingConflict(row, deps);
     case "host_payout_blocked":

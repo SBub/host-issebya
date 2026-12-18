@@ -176,9 +176,9 @@ describe("settleBooking", () => {
 });
 
 describe("sweepHolds", () => {
-  function refundEvent(bookingId: string): BookingRefundEvent {
+  function refundEvent(bookingId: string, id = `booking-refund-${bookingId}`): BookingRefundEvent {
     return {
-      id: `booking-refund-${bookingId}`,
+      id,
       name: "booking/refund.requested",
       data: { booking_id: bookingId },
     };
@@ -188,7 +188,7 @@ describe("sweepHolds", () => {
     holds: ClaimedBooking[],
     unsettled: ClaimedBooking[],
     outcomes: Record<string, SettleOutcome | Error>,
-    stale: string[] = [],
+    stale: { bookingId: string; resends: number }[] = [],
   ) {
     const check = vi.fn(async (booking: ClaimedBooking) => {
       const outcome = outcomes[booking.bookingId]!;
@@ -280,7 +280,11 @@ describe("sweepHolds", () => {
       [hold],
       [{ bookingId: BOOKING_2, checkoutSessionId: "cs_2", sweeperFailures: 0 }],
       { [BOOKING]: "confirmed", [BOOKING_2]: "refund_required" },
-      [BOOKING_2, BOOKING_3, BOOKING_3],
+      [
+        { bookingId: BOOKING_2, resends: 1 },
+        { bookingId: BOOKING_3, resends: 1 },
+        { bookingId: BOOKING_3, resends: 1 },
+      ],
     );
     await expect(result).resolves.toEqual({
       confirmed: 1,
@@ -290,7 +294,10 @@ describe("sweepHolds", () => {
     expect(requestRefund).toHaveBeenCalledTimes(1);
     expect(requestRefund).toHaveBeenCalledWith(refundEvent(BOOKING_2));
     expect(resendRefunds).toHaveBeenCalledTimes(1);
-    expect(resendRefunds).toHaveBeenCalledWith([refundEvent(BOOKING_3)]);
+    // A new id per re-send: Inngest drops the first request's id for 24 hours (issue #210).
+    expect(resendRefunds).toHaveBeenCalledWith([
+      refundEvent(BOOKING_3, `booking-refund-${BOOKING_3}-resend-1`),
+    ]);
     expect(log).toHaveBeenCalledWith("[bookings] hold sweeper", {
       confirmed: 1,
       refund_required: 1,

@@ -1,8 +1,9 @@
 import { Inngest } from "inngest";
 
-// LANDMINE: apps/guest-communication-agent/src/bookings/events.ts receives this event (name, id
-// rule `booking-refund-<booking_id>` and data shape) in its booking-refund job; the hold sweeper
-// sends the same id, so Inngest drops a duplicate. Change both together.
+// LANDMINE: apps/guest-communication-agent/src/bookings/events.ts receives this event (name,
+// first-send id rule `booking-refund-<booking_id>` and data shape) in its booking-refund job, so
+// Inngest drops a duplicate first request. Change both together. The hold sweeper's re-sends of a
+// stale refund add `-resend-<n>` there; this app only sends the first request.
 export const BOOKING_REFUND_EVENT = "booking/refund.requested";
 
 export type BookingRefundEvent = {

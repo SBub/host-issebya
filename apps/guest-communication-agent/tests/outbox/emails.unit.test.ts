@@ -386,6 +386,7 @@ describe("guestBookingRefundedEmail", () => {
     ["booking_cancelled", `Your booking for ${stay} was cancelled.`],
     ["check_in_passed", `Your payment for ${stay} arrived after the check-in day.`],
     ["bookings_off", `Your host can no longer take bookings for ${stay}.`],
+    ["host_cancelled", `Your host cancelled your stay at ${stay}.`],
     [null, `We could not keep your booking for ${stay}.`],
     ["something_new", `We could not keep your booking for ${stay}.`],
   ])("explains the refund reason %s", (reason, sentence) => {
@@ -463,14 +464,19 @@ describe("guestBookingCancelledEmail", () => {
     reason: "nights_taken",
   };
 
-  it("tells the guest the host cancelled and the payment was refunded in full", () => {
-    const email = guestBookingCancelledEmail(cancelCtx, "https://app.test/");
+  it("tells the guest the host cancelled and the refund is on its way, never that it arrived", () => {
+    const email = guestBookingCancelledEmail(
+      { ...cancelCtx, paymentStatus: "refund_pending" },
+      "https://app.test/",
+    );
     expect(email.to).toEqual(["guest@test.local"]);
     expect(email.subject).toBe("Your stay at Unit <A> was cancelled");
     expect(email.text).toContain(
       "Your host had to cancel your stay at Unit <A>, Tue, 5 Jan 2027 to Thu, 7 Jan 2027. " +
-        "Your payment of €200.00 has been refunded in full.",
+        "Your refund of €200.00 is on its way.",
     );
+    expect(email.text).not.toContain("has been refunded");
+    expect(email.text).toContain("5 to 10 days");
     expect(email.text).toContain(
       "Pick other dates: https://app.test/stay/00000000-0000-0000-0002-00000000000a",
     );

@@ -14,11 +14,13 @@ import {
 } from "../tenant-agent/fixture-tenant";
 import { localAgentStack } from "../tenant-agent/local-stack";
 
-// The conflict chain down to the database (issue #166): a parsed feed with an event over a
+// The conflict chain down to the database (issues #166, #210): a parsed feed with an event over a
 // confirmed booking applied through sync_blocked_dates (one conflict, one alert, none more on a
-// re-apply, block_removed once the event is gone), then the owner's cancel_booking_by_host and the
-// refund job with an in-memory Stripe mock (never the Stripe API): payment refunded and exactly one
-// guest_booking_cancelled outbox row. Skips like booking-transfers.integration.test.ts.
+// re-apply, block_removed once the event is gone, a new conflict when it comes back; the unit's
+// own export UID is parsed but never stored), then the owner's cancel_booking_by_host (the
+// guest_booking_cancelled outbox row at once) and the refund job with an in-memory Stripe mock
+// (never the Stripe API): payment refunded and one guest_booking_refunded outbox row. Skips like
+// booking-transfers.integration.test.ts.
 
 const stack = await localAgentStack();
 const service = await localServiceStack();
@@ -223,7 +225,7 @@ describe.skipIf(skipReason !== null)(
 
     it("records one conflict and one alert, none more on a re-apply, block_removed when gone", async () => {
       const first = await apply(calendar([over(), own(), other()]));
-      expect(first.parsed.skipped.own).toBe(1);
+      expect(first.parsed.events.map((event) => event.uid)).toContain(own().uid);
       expect(first.result).toEqual(expect.objectContaining({ conflicts: 1, echoes: 0 }));
 
       const conflicts = await rows("booking_conflict", "id, ical_uid, resolution", {
@@ -253,8 +255,9 @@ describe.skipIf(skipReason !== null)(
       ]);
     });
 
-    it("cancels as the owner and refunds once with the cancellation email", async () => {
-      await apply(calendar([over(), other()]));
+    it("reopens the returning block, cancels as the owner with the email at once, refunds once", async () => {
+      const back = await apply(calendar([over(), other()]));
+      expect(back.result).toEqual(expect.objectContaining({ conflicts: 1 }));
       const owner = await signedInClient(ready, fixture.host);
       const cancelled = await owner.rpc("cancel_booking_by_host", {
         booking_id: bookingId,
@@ -266,6 +269,14 @@ describe.skipIf(skipReason !== null)(
       )[0];
       expect(row?.cancelled_booking_id).toBe(bookingId);
       expect(row?.payment_id).toEqual(expect.any(String));
+      const guestKinds = async () =>
+        (await rows("outbox", "kind, dedupe_key", { tenant_id: fixture.tenantId })).filter(
+          (email) => String(email.kind).startsWith("guest_"),
+        );
+      // The cancel email is queued with the cancel, before any refund.
+      expect(await guestKinds()).toEqual([
+        { kind: "guest_booking_cancelled", dedupe_key: `booking-cancelled-${bookingId}` },
+      ]);
 
       const stripe = new MockStripe();
       const refund = () =>
@@ -288,14 +299,19 @@ describe.skipIf(skipReason !== null)(
         { status: "refunded" },
       ]);
       expect(await rows("booking", "status", { id: bookingId })).toEqual([{ status: "cancelled" }]);
-      const guestEmails = await rows("outbox", "kind, dedupe_key", { tenant_id: fixture.tenantId });
-      expect(guestEmails.filter((email) => String(email.kind).startsWith("guest_"))).toEqual([
+      expect(
+        (await guestKinds()).sort((a, b) => String(a.kind).localeCompare(String(b.kind))),
+      ).toEqual([
         { kind: "guest_booking_cancelled", dedupe_key: `booking-cancelled-${bookingId}` },
+        { kind: "guest_booking_refunded", dedupe_key: `booking-refunded-${bookingId}` },
       ]);
-      // The conflict was resolved earlier (block_removed); a later cancel never rewrites it.
-      expect(await rows("booking_conflict", "resolution", { booking_id: bookingId })).toEqual([
-        { resolution: "block_removed" },
-      ]);
+      // The first conflict was resolved earlier (block_removed) and the cancel never rewrites it;
+      // the reopened one is cancelled_and_refunded.
+      expect(
+        (await rows("booking_conflict", "resolution", { booking_id: bookingId }))
+          .map((conflict) => conflict.resolution)
+          .sort(),
+      ).toEqual(["block_removed", "cancelled_and_refunded"]);
     });
   },
 );

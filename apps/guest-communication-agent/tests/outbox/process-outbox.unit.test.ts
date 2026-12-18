@@ -540,15 +540,27 @@ describe("processOutboxRow guest_booking_cancelled", () => {
     );
   });
 
-  it("skips a payment that is not refunded yet", async () => {
+  it("sends at cancel time while the refund is still pending (issue #210)", async () => {
     const { deps, send } = fakeDeps({
       bookingRefundContext: vi.fn(async () => ({
         ...refundedBooking,
         paymentStatus: "refund_pending",
       })),
     });
+    await expect(processOutboxRow(cancelledRow, deps)).resolves.toBe("sent");
+    expect(deps.markSkipped).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("is on its way") }),
+    );
+    expect(send).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("has been refunded") }),
+    );
+  });
+
+  it("skips a booking that is gone", async () => {
+    const { deps, send } = fakeDeps({ bookingRefundContext: vi.fn(async () => null) });
     await expect(processOutboxRow(cancelledRow, deps)).resolves.toBe("skipped");
-    expect(deps.markSkipped).toHaveBeenCalledWith(cancelledRow, "not_refunded");
+    expect(deps.markSkipped).toHaveBeenCalledWith(cancelledRow, "booking_gone");
     expect(send).not.toHaveBeenCalled();
   });
 

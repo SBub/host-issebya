@@ -10,6 +10,7 @@ import {
   confirmBookingFromSweeperRpc,
   recordSweeperFailureRpc,
   releaseBookingHoldSystemRpc,
+  type StaleRefund,
 } from "@/bookings/booking-db";
 import { type BookingRefundEvent, bookingRefundEvent } from "@/bookings/events";
 import { retrieveLatestChargeId } from "@/bookings/stripe-booking-event";
@@ -170,7 +171,7 @@ export async function sweepHolds({
 }: {
   claimHolds: () => Promise<ClaimedBooking[]>;
   claimUnsettled: () => Promise<ClaimedBooking[]>;
-  claimStaleRefunds: () => Promise<string[]>;
+  claimStaleRefunds: () => Promise<StaleRefund[]>;
   check: (booking: ClaimedBooking) => Promise<SettleOutcome>;
   requestRefund: (event: BookingRefundEvent) => Promise<unknown>;
   resendRefunds: (events: BookingRefundEvent[]) => Promise<unknown>;
@@ -204,14 +205,15 @@ export async function sweepHolds({
     }
     counts[outcome] = (counts[outcome] ?? 0) + 1;
   }
-  // Same event id as the first request (booking-refund-<booking_id>).
+  // A new event id per re-send (booking-refund-<booking_id>-resend-<n>): the first request's id is
+  // dropped by Inngest for 24 hours.
   const stale: BookingRefundEvent[] = [];
-  for (const bookingId of await claimStaleRefunds()) {
+  for (const { bookingId, resends } of await claimStaleRefunds()) {
     if (requested.has(bookingId)) {
       continue;
     }
     requested.add(bookingId);
-    stale.push(bookingRefundEvent(bookingId));
+    stale.push(bookingRefundEvent(bookingId, resends));
     counts.refund_resent = (counts.refund_resent ?? 0) + 1;
   }
   if (stale.length > 0) {

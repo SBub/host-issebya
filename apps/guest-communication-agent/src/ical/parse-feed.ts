@@ -9,10 +9,9 @@ const OLD_EVENT_DAYS = 30;
 const PARSE_ERROR = "The calendar file could not be read.";
 // Used when the unit has no check_in_time.
 const DEFAULT_CHECK_IN_SECONDS = 15 * 3600;
-// The UID suffix of our own export (apps/web/src/lib/ical-export.ts writes it). A host who links
-// our export back into the unit would otherwise block every booking's nights with itself;
-// sync_blocked_dates refuses these UIDs too.
-export const OWN_EXPORT_UID_SUFFIX = "@host-issebya";
+// LANDMINE: our own export's UIDs (booking-<id>@host-issebya) are not dropped here.
+// sync_blocked_dates skips only those of the feed's own unit (private.is_own_unit_export_uid); a
+// sibling unit's export (a room and its whole house) is a real calendar and must be imported.
 
 export interface ParsedEvent {
   uid: string;
@@ -26,7 +25,6 @@ export interface SkipCounts {
   cancelled: number;
   noUid: number;
   invalid: number;
-  own: number;
 }
 
 export type ParseResult =
@@ -261,7 +259,6 @@ export function parseFeed(
     cancelled: 0,
     noUid: 0,
     invalid: 0,
-    own: 0,
   };
   const byUid = new Map<string, ParsedEvent>();
   const invalid = new Set<string>();
@@ -296,10 +293,6 @@ export function parseFeed(
       missingUid = uidText.length === 0 || uidText.length > 1000;
       if (!missingUid) {
         uid = uidText;
-      }
-      if (uidText.endsWith(OWN_EXPORT_UID_SUFFIX)) {
-        skipped.own += 1;
-        continue;
       }
       const dtstart = propertyTime(event, "dtstart");
       if (!dtstart) {

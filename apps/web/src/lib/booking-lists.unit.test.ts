@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bookingStatusText,
   guestNamesById,
+  hasOpenConflict,
   loadHostBookings,
   parseGuestTrips,
   parseHostBookings,
@@ -198,6 +199,30 @@ describe("parseGuestTrips", () => {
   });
 });
 
+describe("hasOpenConflict", () => {
+  const paymentConflict = { type: "conflict", data: { reason: "payment_mismatch" } };
+
+  it("shows an open iCal conflict whatever the status", () => {
+    expect(hasOpenConflict("confirmed", [{ resolved_at: null }], [])).toBe(true);
+    expect(hasOpenConflict("cancelled", { resolved_at: null }, [])).toBe(true);
+    expect(hasOpenConflict("confirmed", [{ resolved_at: "2027-01-01T00:00:00Z" }], [])).toBe(false);
+  });
+
+  it("shows a payment conflict event only while the booking is confirmed", () => {
+    expect(hasOpenConflict("confirmed", [], [paymentConflict])).toBe(true);
+    expect(hasOpenConflict("cancelled", [], [paymentConflict])).toBe(false);
+    expect(hasOpenConflict("expired", [], [paymentConflict])).toBe(false);
+  });
+
+  it("ignores iCal conflict events and other event types", () => {
+    expect(
+      hasOpenConflict("confirmed", [], [{ type: "conflict", data: { source: "airbnb" } }]),
+    ).toBe(false);
+    expect(hasOpenConflict("confirmed", [], [{ type: "paid", data: { reason: "x" } }])).toBe(false);
+    expect(hasOpenConflict("confirmed", null, null)).toBe(false);
+  });
+});
+
 describe("loadHostBookings", () => {
   it("asks for the names of the loaded bookings only", async () => {
     const fake = fakeSupabase((call) => {
@@ -217,21 +242,24 @@ describe("loadHostBookings", () => {
     expect(fake.calls[0]?.columns).toContain("payment!payment_booking_fkey(status)");
   });
 
-  it("flags an open iCal conflict and a payment conflict event, not a resolved conflict", async () => {
+  it("flags an open iCal conflict and a confirmed booking's payment conflict event only", async () => {
     const C = "00000000-0000-0000-000b-0000000000a3";
+    const D = "00000000-0000-0000-000b-0000000000a4";
     const fake = fakeSupabase((call) => {
       if (call.table === "booking") {
         return ok([
           hostRow(A, { booking_conflict: [{ resolved_at: null }] }),
           hostRow(B, { booking_conflict: [{ resolved_at: "2027-01-01T00:00:00Z" }] }),
           hostRow(C, { booking_conflict: [] }),
+          hostRow(D, { status: "cancelled", booking_conflict: [] }),
         ]);
       }
       if (call.table === "rpc:booking_guest_names") return ok([]);
       if (call.table === "booking_event") {
         return ok([
-          { booking_id: C, data: { reason: "payment_mismatch" } },
-          { booking_id: B, data: { source: "airbnb" } },
+          { booking_id: C, type: "conflict", data: { reason: "payment_mismatch" } },
+          { booking_id: B, type: "conflict", data: { source: "airbnb" } },
+          { booking_id: D, type: "conflict", data: { reason: "booking_cancelled" } },
         ]);
       }
       throw new Error(`unexpected ${call.table}`);
@@ -241,11 +269,12 @@ describe("loadHostBookings", () => {
       [A, true],
       [B, false],
       [C, true],
+      [D, false],
     ]);
     const events = fake.calls.find((call) => call.table === "booking_event");
     expect(events?.filters).toEqual([
       ["type", "conflict"],
-      ["booking_id", [A, B, C]],
+      ["booking_id", [A, B, C, D]],
     ]);
     expect(fake.calls[0]?.columns).toContain(
       "booking_conflict!booking_conflict_booking_fkey(resolved_at)",

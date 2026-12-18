@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   guestNamesById,
+  hasOpenConflict,
   parseHostBookings,
   withGuestNames,
   type HostBookingRow,
@@ -252,7 +253,7 @@ export async function loadHostBooking(
   return {
     booking: {
       ...withGuestNames([row], guestNamesById(names.data))[0]!,
-      has_conflict: parsedConflicts.some((conflict) => conflict.resolved_at === null),
+      has_conflict: hasOpenConflict(row.status, conflicts.data, events.data),
     },
     events: parseBookingEvents(events.data),
     conflicts: parsedConflicts,
