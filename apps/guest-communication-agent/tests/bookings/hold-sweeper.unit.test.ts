@@ -7,11 +7,14 @@ import type {
 } from "@/bookings/booking-db";
 import type { BookingRefundEvent } from "@/bookings/events";
 import {
+  type CheckDeps,
   type CheckoutSessionState,
   type SettleDeps,
   type SettleOutcome,
+  checkBooking,
   settleBooking,
   sweepHolds,
+  sweeperErrorType,
 } from "@/bookings/hold-sweeper";
 
 vi.mock("@/lib/supabase.js", () => ({ createAdminClient: vi.fn() }));
@@ -63,13 +66,17 @@ function fakeDeps(states: CheckoutSessionState[], overrides: Partial<SettleDeps>
   return deps;
 }
 
-const hold: ClaimedBooking = { bookingId: BOOKING, checkoutSessionId: "cs_test_1" };
+const hold: ClaimedBooking = {
+  bookingId: BOOKING,
+  checkoutSessionId: "cs_test_1",
+  sweeperFailures: 0,
+};
 
 describe("settleBooking", () => {
   it("releases a hold whose Checkout was never created, without Stripe", async () => {
     const deps = fakeDeps([]);
     await expect(
-      settleBooking({ bookingId: BOOKING, checkoutSessionId: null }, deps),
+      settleBooking({ bookingId: BOOKING, checkoutSessionId: null, sweeperFailures: 0 }, deps),
     ).resolves.toBe("released");
     expect(deps.release).toHaveBeenCalledWith(BOOKING, "checkout_never_created");
     expect(deps.retrieveSession).not.toHaveBeenCalled();
@@ -159,39 +166,63 @@ describe("settleBooking", () => {
       confirm: vi.fn(async (): Promise<ConfirmOutcome> => "reconfirmed"),
     });
     await expect(
-      settleBooking({ bookingId: BOOKING_2, checkoutSessionId: "cs_test_1" }, deps),
+      settleBooking(
+        { bookingId: BOOKING_2, checkoutSessionId: "cs_test_1", sweeperFailures: 0 },
+        deps,
+      ),
     ).resolves.toBe("reconfirmed");
     expect(deps.confirm).toHaveBeenCalledWith(expect.objectContaining({ booking_id: BOOKING_2 }));
   });
 });
 
 describe("sweepHolds", () => {
+  function refundEvent(bookingId: string): BookingRefundEvent {
+    return {
+      id: `booking-refund-${bookingId}`,
+      name: "booking/refund.requested",
+      data: { booking_id: bookingId },
+    };
+  }
+
   function run(
     holds: ClaimedBooking[],
     unsettled: ClaimedBooking[],
-    outcomes: Record<string, SettleOutcome>,
+    outcomes: Record<string, SettleOutcome | Error>,
     stale: string[] = [],
   ) {
-    const check = vi.fn(async (booking: ClaimedBooking) => outcomes[booking.bookingId]!);
-    const requestRefunds = vi.fn(async (events: BookingRefundEvent[]) => {
+    const check = vi.fn(async (booking: ClaimedBooking) => {
+      const outcome = outcomes[booking.bookingId]!;
+      if (outcome instanceof Error) {
+        throw outcome;
+      }
+      return outcome;
+    });
+    const requestRefund = vi.fn(async (event: BookingRefundEvent) => {
+      void event;
+      return undefined;
+    });
+    const resendRefunds = vi.fn(async (events: BookingRefundEvent[]) => {
       void events;
       return undefined;
     });
     const log = vi.fn();
+    const warn = vi.fn();
     const result = sweepHolds({
       claimHolds: async () => holds,
       claimUnsettled: async () => unsettled,
       claimStaleRefunds: async () => stale,
       check,
-      requestRefunds,
+      requestRefund,
+      resendRefunds,
       log,
+      warn,
     });
-    return { result, check, requestRefunds, log };
+    return { result, check, requestRefund, resendRefunds, log, warn };
   }
 
   it("checks each claimed booking once and counts the outcomes", async () => {
     const { result, check, log } = run(
-      [hold, { bookingId: BOOKING_2, checkoutSessionId: null }],
+      [hold, { bookingId: BOOKING_2, checkoutSessionId: null, sweeperFailures: 0 }],
       [hold],
       { [BOOKING]: "confirmed", [BOOKING_2]: "released" },
     );
@@ -200,11 +231,54 @@ describe("sweepHolds", () => {
     expect(log).toHaveBeenCalledWith("[bookings] hold sweeper", { confirmed: 1, released: 1 });
   });
 
+  it("a failing first booking does not stop the second", async () => {
+    const { result, check, warn } = run(
+      [hold, { bookingId: BOOKING_2, checkoutSessionId: "cs_2", sweeperFailures: 0 }],
+      [],
+      { [BOOKING]: new Error("No such checkout.session: cs_test_1"), [BOOKING_2]: "released" },
+    );
+    await expect(result).resolves.toEqual({ error: 1, released: 1 });
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith("[bookings] hold sweeper check failed", {
+      booking_id: BOOKING,
+      error_type: "Error",
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/cs_|No such/);
+  });
+
+  it("a refund_required check's event is sent although a later check rejects", async () => {
+    const { result, requestRefund } = run(
+      [
+        { bookingId: BOOKING_2, checkoutSessionId: "cs_2", sweeperFailures: 0 },
+        { ...hold, bookingId: BOOKING },
+      ],
+      [],
+      { [BOOKING_2]: "refund_required", [BOOKING]: new Error("stripe down") },
+    );
+    await expect(result).resolves.toEqual({ refund_required: 1, error: 1 });
+    expect(requestRefund).toHaveBeenCalledTimes(1);
+    expect(requestRefund).toHaveBeenCalledWith(refundEvent(BOOKING_2));
+  });
+
+  it("counts a failed refund send as error and goes on", async () => {
+    const { result, requestRefund, check } = run(
+      [
+        { bookingId: BOOKING_2, checkoutSessionId: "cs_2", sweeperFailures: 0 },
+        { ...hold, bookingId: BOOKING },
+      ],
+      [],
+      { [BOOKING_2]: "refund_required", [BOOKING]: "released" },
+    );
+    requestRefund.mockRejectedValueOnce(new Error("inngest down"));
+    await expect(result).resolves.toEqual({ error: 1, released: 1 });
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
   it("sends the refund event again for stale refunds, once per booking", async () => {
     const BOOKING_3 = "00000000-0000-0000-000b-0000000000b3";
-    const { result, requestRefunds, log } = run(
+    const { result, requestRefund, resendRefunds, log } = run(
       [hold],
-      [{ bookingId: BOOKING_2, checkoutSessionId: "cs_2" }],
+      [{ bookingId: BOOKING_2, checkoutSessionId: "cs_2", sweeperFailures: 0 }],
       { [BOOKING]: "confirmed", [BOOKING_2]: "refund_required" },
       [BOOKING_2, BOOKING_3, BOOKING_3],
     );
@@ -213,19 +287,10 @@ describe("sweepHolds", () => {
       refund_required: 1,
       refund_resent: 1,
     });
-    expect(requestRefunds).toHaveBeenCalledTimes(1);
-    expect(requestRefunds).toHaveBeenCalledWith([
-      {
-        id: `booking-refund-${BOOKING_2}`,
-        name: "booking/refund.requested",
-        data: { booking_id: BOOKING_2 },
-      },
-      {
-        id: `booking-refund-${BOOKING_3}`,
-        name: "booking/refund.requested",
-        data: { booking_id: BOOKING_3 },
-      },
-    ]);
+    expect(requestRefund).toHaveBeenCalledTimes(1);
+    expect(requestRefund).toHaveBeenCalledWith(refundEvent(BOOKING_2));
+    expect(resendRefunds).toHaveBeenCalledTimes(1);
+    expect(resendRefunds).toHaveBeenCalledWith([refundEvent(BOOKING_3)]);
     expect(log).toHaveBeenCalledWith("[bookings] hold sweeper", {
       confirmed: 1,
       refund_required: 1,
@@ -234,51 +299,98 @@ describe("sweepHolds", () => {
   });
 
   it("requests a refund only for refund_required bookings", async () => {
-    const { result, requestRefunds } = run(
+    const { result, requestRefund, resendRefunds } = run(
       [hold],
-      [{ bookingId: BOOKING_2, checkoutSessionId: "cs_2" }],
+      [{ bookingId: BOOKING_2, checkoutSessionId: "cs_2", sweeperFailures: 0 }],
       {
         [BOOKING]: "confirmed",
         [BOOKING_2]: "refund_required",
       },
     );
     await result;
-    expect(requestRefunds).toHaveBeenCalledTimes(1);
-    expect(requestRefunds).toHaveBeenCalledWith([
-      {
-        id: `booking-refund-${BOOKING_2}`,
-        name: "booking/refund.requested",
-        data: { booking_id: BOOKING_2 },
-      },
-    ]);
+    expect(requestRefund).toHaveBeenCalledTimes(1);
+    expect(requestRefund).toHaveBeenCalledWith(refundEvent(BOOKING_2));
+    expect(resendRefunds).not.toHaveBeenCalled();
   });
 
   it("sends no event when nothing needs a refund", async () => {
-    const { result, requestRefunds } = run([hold], [], { [BOOKING]: "released" });
+    const { result, requestRefund, resendRefunds } = run([hold], [], { [BOOKING]: "released" });
     await result;
-    expect(requestRefunds).not.toHaveBeenCalled();
-  });
-
-  it("propagates a failing check so the step retries", async () => {
-    const check = vi.fn(async (): Promise<SettleOutcome> => {
-      throw new Error("stripe down");
-    });
-    const requestRefunds = vi.fn(async () => undefined);
-    await expect(
-      sweepHolds({
-        claimHolds: async () => [hold],
-        claimUnsettled: async () => [],
-        claimStaleRefunds: async () => [],
-        check,
-        requestRefunds,
-        log: vi.fn(),
-      }),
-    ).rejects.toThrow("stripe down");
+    expect(requestRefund).not.toHaveBeenCalled();
+    expect(resendRefunds).not.toHaveBeenCalled();
   });
 
   it("logs counts only, never a session id or URL", async () => {
     const { result, log } = run([hold], [], { [BOOKING]: "released" });
     await result;
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/cs_|https?:/);
+  });
+});
+
+describe("sweeperErrorType", () => {
+  it("prefers the Stripe error type, then the error name", () => {
+    const stripeError = Object.assign(new Error("No such checkout.session"), {
+      type: "invalid_request_error",
+    });
+    expect(sweeperErrorType(stripeError)).toBe("invalid_request_error");
+    expect(sweeperErrorType(new TypeError("boom"))).toBe("TypeError");
+    expect(sweeperErrorType("boom")).toBe("unknown");
+    expect(sweeperErrorType(null)).toBe("unknown");
+  });
+});
+
+describe("checkBooking", () => {
+  function checkDeps(settle: CheckDeps["settle"]) {
+    return {
+      settle: vi.fn(settle),
+      recordFailure: vi.fn(async (bookingId: string, errorType: string) => {
+        void bookingId;
+        void errorType;
+        return 3;
+      }),
+      clearFailure: vi.fn(async (bookingId: string) => {
+        void bookingId;
+      }),
+      warn: vi.fn(),
+    };
+  }
+
+  it("records a failure with the Stripe error type and returns error", async () => {
+    const deps = checkDeps(async () => {
+      throw Object.assign(new Error("No such checkout.session: cs_test_1; sk_test_secret"), {
+        type: "invalid_request_error",
+      });
+    });
+    await expect(checkBooking(hold, deps)).resolves.toBe("error");
+    expect(deps.recordFailure).toHaveBeenCalledWith(BOOKING, "invalid_request_error");
+    expect(deps.clearFailure).not.toHaveBeenCalled();
+    expect(deps.warn).toHaveBeenCalledWith("[bookings] hold sweeper check failed", {
+      booking_id: BOOKING,
+      error_type: "invalid_request_error",
+      failures: 3,
+    });
+    expect(JSON.stringify(deps.warn.mock.calls)).not.toMatch(/cs_|sk_|No such/);
+  });
+
+  it("clears the failures of a booking that had some once its check succeeds", async () => {
+    const deps = checkDeps(async () => "released");
+    await expect(checkBooking({ ...hold, sweeperFailures: 2 }, deps)).resolves.toBe("released");
+    expect(deps.clearFailure).toHaveBeenCalledWith(BOOKING);
+    expect(deps.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it("does not touch the failure table for a booking without failures", async () => {
+    const deps = checkDeps(async () => "confirmed");
+    await expect(checkBooking(hold, deps)).resolves.toBe("confirmed");
+    expect(deps.clearFailure).not.toHaveBeenCalled();
+    expect(deps.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it("lets a failure to record the failure throw (the sweep counts it as error)", async () => {
+    const deps = checkDeps(async () => {
+      throw new Error("stripe down");
+    });
+    deps.recordFailure.mockRejectedValueOnce(new Error("database down"));
+    await expect(checkBooking(hold, deps)).rejects.toThrow("database down");
   });
 });

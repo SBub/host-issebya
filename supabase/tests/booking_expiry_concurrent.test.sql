@@ -63,14 +63,17 @@ select extensions.dblink_exec(
   delete from auth.users where id in ('00000000-0000-0000-0000-0000000ca001',
     '00000000-0000-0000-0000-0000000ca002')$$
 );
--- A tenant, one unit, two guests. Guest 1's bookings, each with an open payment:
+-- A tenant that can take bookings, two units, two guests. Guest 1's bookings, each with an open
+-- payment (a2, c1 and c2 on unit 2, so a late payment's stale hold expiry on unit 1 leaves them):
 --   a1 hold due 5 min ago [day 10, day 12)   a2 hold due 5 min ago [day 14, day 16)
 --   b1 expired [day 20, day 22)              b2 expired [day 30, day 32)
 --   c1, c2 holds due 5 min ago [day 40, 42), [day 44, 46) for the claim race
 select extensions.dblink_exec(
   'setup',
-  $$insert into public.tenant (id, name)
-    values ('00000000-0000-0000-0000-0000000000ca', 'Expiry race test');
+  $$insert into public.tenant (
+    id, name, stripe_account_id, stripe_account_transfers_active, stripe_account_payouts_enabled
+  ) values ('00000000-0000-0000-0000-0000000000ca', 'Expiry race test', 'acct_test_ca', true,
+    true);
   insert into public.property (id, tenant_id, name, timezone) values
     ('00000000-0000-0000-0001-0000000000ca', '00000000-0000-0000-0000-0000000000ca',
       'Expiry race property', 'Europe/Lisbon');
@@ -78,7 +81,9 @@ select extensions.dblink_exec(
     id, tenant_id, property_id, type, name, max_guests, nightly_price_cents, currency
   ) values
     ('00000000-0000-0000-0002-0000000000ca', '00000000-0000-0000-0000-0000000000ca',
-      '00000000-0000-0000-0001-0000000000ca', 'room', 'Expiry race unit', 2, 10000, 'EUR');
+      '00000000-0000-0000-0001-0000000000ca', 'room', 'Expiry race unit', 2, 10000, 'EUR'),
+    ('00000000-0000-0000-0002-0000000001ca', '00000000-0000-0000-0000-0000000000ca',
+      '00000000-0000-0000-0001-0000000000ca', 'room', 'Expiry race unit 2', 2, 10000, 'EUR');
   select tests.create_user('00000000-0000-0000-0000-0000000ca001', 'expiry-race-1@test.local');
   select tests.create_user('00000000-0000-0000-0000-0000000ca002', 'expiry-race-2@test.local');
   insert into public.guest (id, user_id, name) values
@@ -89,14 +94,20 @@ select extensions.dblink_exec(
     hold_expires_at, nightly, total_cents, currency, client_request_id
   )
   select ('00000000-0000-0000-000b-0000000ca' || v.suffix)::uuid,
-    '00000000-0000-0000-0000-0000000000ca', '00000000-0000-0000-0002-0000000000ca',
+    '00000000-0000-0000-0000-0000000000ca', v.unit_id::uuid,
     '00000000-0000-0000-0003-0000000ca001',
     (now() at time zone 'Europe/Lisbon')::date + v.day,
     (now() at time zone 'Europe/Lisbon')::date + v.day + 2,
     2, v.status, case when v.status = 'hold' then now() - interval '5 minutes' end,
     '[{}, {}]', 20000, 'EUR', gen_random_uuid()
-  from (values ('0a1', 10, 'hold'), ('0a2', 14, 'hold'), ('0b1', 20, 'expired'),
-    ('0b2', 30, 'expired'), ('0c1', 40, 'hold'), ('0c2', 44, 'hold')) as v (suffix, day, status);
+  from (values
+    ('0a1', 10, 'hold', '00000000-0000-0000-0002-0000000000ca'),
+    ('0a2', 14, 'hold', '00000000-0000-0000-0002-0000000001ca'),
+    ('0b1', 20, 'expired', '00000000-0000-0000-0002-0000000000ca'),
+    ('0b2', 30, 'expired', '00000000-0000-0000-0002-0000000000ca'),
+    ('0c1', 40, 'hold', '00000000-0000-0000-0002-0000000001ca'),
+    ('0c2', 44, 'hold', '00000000-0000-0000-0002-0000000001ca')
+  ) as v (suffix, day, status, unit_id);
   insert into public.payment (
     tenant_id, booking_id, stripe_checkout_session_id, amount_cents, currency
   )

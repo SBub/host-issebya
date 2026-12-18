@@ -38,6 +38,16 @@ export interface ConfirmFromSweeperArgs {
 export interface ClaimedBooking {
   bookingId: string;
   checkoutSessionId: string | null;
+  // Failed sweeper checks in a row (public.booking_sweeper_failure).
+  sweeperFailures: number;
+}
+
+// What Stripe refunded, as public.record_booking_refund stores it.
+export interface RecordedRefund {
+  id: string;
+  amountCents: number;
+  // Uppercase, as payment.currency stores it.
+  currency: string;
 }
 
 export interface PendingRefund {
@@ -102,10 +112,12 @@ async function claim(
   batchSize: number,
 ): Promise<ClaimedBooking[]> {
   const data = (await rpc(client, name, { batch_size: batchSize })) as
-    { booking_id: string; checkout_session_id: string | null }[] | null;
+    | { booking_id: string; checkout_session_id: string | null; sweeper_failures?: number | null }[]
+    | null;
   return (data ?? []).map((row) => ({
     bookingId: row.booking_id,
     checkoutSessionId: row.checkout_session_id,
+    sweeperFailures: row.sweeper_failures ?? 0,
   }));
 }
 
@@ -144,14 +156,53 @@ export async function pendingBookingRefundRpc(
   return row ? { paymentId: row.payment_id, paymentIntentId: row.payment_intent_id } : null;
 }
 
+// Counts one failed sweeper check; returns the failures in a row (0 for an unknown booking).
+export async function recordSweeperFailureRpc(
+  client: SupabaseClient,
+  bookingId: string,
+  errorType: string,
+): Promise<number> {
+  const data = await rpc(client, "record_sweeper_failure", {
+    booking_id: bookingId,
+    error_type: errorType,
+  });
+  if (typeof data !== "number") {
+    throw new Error(`[bookings] record_sweeper_failure returned ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+export async function clearSweeperFailureRpc(
+  client: SupabaseClient,
+  bookingId: string,
+): Promise<void> {
+  await rpc(client, "clear_sweeper_failure", { booking_id: bookingId });
+}
+
+// The booking whose payment has the session; it can differ from the session's metadata booking.
+export async function bookingOfCheckoutSessionRpc(
+  client: SupabaseClient,
+  checkoutSessionId: string,
+): Promise<string | null> {
+  const data = await rpc(client, "booking_of_checkout_session", {
+    checkout_session_id: checkoutSessionId,
+  });
+  if (data !== null && typeof data !== "string") {
+    throw new Error(`[bookings] booking_of_checkout_session returned ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
 export async function recordBookingRefundRpc(
   client: SupabaseClient,
   paymentId: string,
-  refundId: string,
+  refund: RecordedRefund,
 ): Promise<RefundRecordOutcome> {
   const data = await rpc(client, "record_booking_refund", {
     payment_id: paymentId,
-    refund_id: refundId,
+    refund_id: refund.id,
+    amount_cents: refund.amountCents,
+    currency: refund.currency,
   });
   return oneOf<RefundRecordOutcome>("record_booking_refund", data, [
     "refunded",

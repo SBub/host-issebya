@@ -6,7 +6,9 @@ import {
   claimExpiredHoldsRpc,
   claimStaleRefundsRpc,
   claimUnsettledBookingsRpc,
+  clearSweeperFailureRpc,
   confirmBookingFromSweeperRpc,
+  recordSweeperFailureRpc,
   releaseBookingHoldSystemRpc,
 } from "@/bookings/booking-db";
 import { type BookingRefundEvent, bookingRefundEvent } from "@/bookings/events";
@@ -19,8 +21,11 @@ import { agentStripe } from "@/stripe/client";
 // or cancelled bookings with an unsettled payment, and refunds waiting for more than 10 minutes
 // (issue #166), whose refund event is sent again. Stripe is asked about each Checkout session
 // before anything is released: a paid session is confirmed (or reconfirmed, or refunded), an open
-// one is expired first, an expired one is released. No guest message on expiry. Ids and counts
-// only in logs, never a session URL.
+// one is expired first, an expired one is released. No guest message on expiry. Each booking is
+// isolated (issue #205): a failing check counts as error and the loop goes on; after 5 failures in
+// a row the claims skip the booking for 1 hour (public.record_sweeper_failure). The refund event of
+// a refund_required booking is sent right after its check. Ids, counts and error types only in
+// logs, never a session URL or an error message.
 
 const CLAIM_BATCH_SIZE = 50;
 
@@ -34,7 +39,7 @@ export interface CheckoutSessionState {
   currency: string | null;
 }
 
-export type SettleOutcome = ConfirmOutcome | ReleaseOutcome | "skipped";
+export type SettleOutcome = ConfirmOutcome | ReleaseOutcome | "skipped" | "error";
 type SweepCounts = Partial<Record<SettleOutcome | "refund_resent", number>>;
 
 type Log = (message: string, fields: Record<string, unknown>) => void;
@@ -67,7 +72,7 @@ async function openSessionSettled(
   }
 }
 
-// Throws on any Stripe or database error so the step retries; the hold stays held meanwhile.
+// Throws on any Stripe or database error (checkBooking records it); the hold stays held meanwhile.
 export async function settleBooking(
   booking: ClaimedBooking,
   deps: SettleDeps,
@@ -105,48 +110,112 @@ export async function settleBooking(
   throw new Error(`[bookings] checkout session ${session.id} is still ${session.status}`);
 }
 
+// The Stripe error type (invalid_request_error, ...) when the error carries one, else its name.
+// Never the message: it can hold a session URL or a key fragment.
+export function sweeperErrorType(error: unknown): string {
+  if (typeof error === "object" && error !== null) {
+    const { type, name } = error as { type?: unknown; name?: unknown };
+    if (typeof type === "string" && type) {
+      return type;
+    }
+    if (typeof name === "string" && name) {
+      return name;
+    }
+  }
+  return "unknown";
+}
+
+export interface CheckDeps {
+  settle: (booking: ClaimedBooking) => Promise<SettleOutcome>;
+  recordFailure: (bookingId: string, errorType: string) => Promise<number>;
+  clearFailure: (bookingId: string) => Promise<void>;
+  warn: Log;
+}
+
+// The body of one check step. It catches its own error: a step that throws is retried with
+// backoff before the run sees it, which would stall the one-at-a-time cron on one bad booking.
+// The next minute's run is the retry.
+export async function checkBooking(
+  booking: ClaimedBooking,
+  deps: CheckDeps,
+): Promise<SettleOutcome> {
+  let outcome: SettleOutcome;
+  try {
+    outcome = await deps.settle(booking);
+  } catch (error) {
+    const errorType = sweeperErrorType(error);
+    const failures = await deps.recordFailure(booking.bookingId, errorType);
+    deps.warn("[bookings] hold sweeper check failed", {
+      booking_id: booking.bookingId,
+      error_type: errorType,
+      failures,
+    });
+    return "error";
+  }
+  if (booking.sweeperFailures > 0) {
+    await deps.clearFailure(booking.bookingId);
+  }
+  return outcome;
+}
+
 export async function sweepHolds({
   claimHolds,
   claimUnsettled,
   claimStaleRefunds,
   check,
-  requestRefunds,
+  requestRefund,
+  resendRefunds,
   log = (message, fields) => console.info(message, fields),
+  warn = (message, fields) => console.warn(message, fields),
 }: {
   claimHolds: () => Promise<ClaimedBooking[]>;
   claimUnsettled: () => Promise<ClaimedBooking[]>;
   claimStaleRefunds: () => Promise<string[]>;
   check: (booking: ClaimedBooking) => Promise<SettleOutcome>;
-  requestRefunds: (events: BookingRefundEvent[]) => Promise<unknown>;
+  requestRefund: (event: BookingRefundEvent) => Promise<unknown>;
+  resendRefunds: (events: BookingRefundEvent[]) => Promise<unknown>;
   log?: Log;
+  warn?: Log;
 }): Promise<SweepCounts> {
   const claimed = [...(await claimHolds()), ...(await claimUnsettled())];
   const seen = new Set<string>();
   const counts: SweepCounts = {};
-  const refunds: BookingRefundEvent[] = [];
+  const requested = new Set<string>();
   for (const booking of claimed) {
     if (seen.has(booking.bookingId)) {
       continue;
     }
     seen.add(booking.bookingId);
-    const outcome = await check(booking);
-    counts[outcome] = (counts[outcome] ?? 0) + 1;
-    if (outcome === "refund_required") {
-      refunds.push(bookingRefundEvent(booking.bookingId));
+    let outcome: SettleOutcome;
+    try {
+      outcome = await check(booking);
+      if (outcome === "refund_required") {
+        // Sent now: the check's database work is committed, so a later failure must not lose it.
+        // A failed send leaves the payment refund_pending; claim_stale_refunds re-sends it.
+        await requestRefund(bookingRefundEvent(booking.bookingId));
+        requested.add(booking.bookingId);
+      }
+    } catch (error) {
+      outcome = "error";
+      warn("[bookings] hold sweeper check failed", {
+        booking_id: booking.bookingId,
+        error_type: sweeperErrorType(error),
+      });
     }
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
   }
   // Same event id as the first request (booking-refund-<booking_id>).
-  const requested = new Set(refunds.map((event) => event.data.booking_id));
+  const stale: BookingRefundEvent[] = [];
   for (const bookingId of await claimStaleRefunds()) {
     if (requested.has(bookingId)) {
       continue;
     }
     requested.add(bookingId);
-    refunds.push(bookingRefundEvent(bookingId));
+    stale.push(bookingRefundEvent(bookingId));
     counts.refund_resent = (counts.refund_resent ?? 0) + 1;
   }
-  if (refunds.length > 0) {
-    await requestRefunds(refunds);
+  if (stale.length > 0) {
+    await resendRefunds(stale);
   }
   log("[bookings] hold sweeper", counts);
   return counts;
@@ -183,6 +252,16 @@ function liveSettleDeps(): SettleDeps {
   };
 }
 
+function liveCheckDeps(): CheckDeps {
+  return {
+    settle: (booking) => settleBooking(booking, liveSettleDeps()),
+    recordFailure: (bookingId, errorType) =>
+      recordSweeperFailureRpc(createAdminClient(), bookingId, errorType),
+    clearFailure: (bookingId) => clearSweeperFailureRpc(createAdminClient(), bookingId),
+    warn: (message, fields) => console.warn(message, fields),
+  };
+}
+
 export const bookingHoldSweeperFunction = inngest.createFunction(
   { id: "booking-hold-sweeper", triggers: [{ cron: "* * * * *" }], concurrency: { limit: 1 } },
   async ({ step }) =>
@@ -198,7 +277,8 @@ export const bookingHoldSweeperFunction = inngest.createFunction(
           claimStaleRefundsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
         ),
       check: (booking) =>
-        step.run(`check-${booking.bookingId}`, () => settleBooking(booking, liveSettleDeps())),
-      requestRefunds: (events) => step.sendEvent("request-refunds", events),
+        step.run(`check-${booking.bookingId}`, () => checkBooking(booking, liveCheckDeps())),
+      requestRefund: (event) => step.sendEvent(`request-refund-${event.data.booking_id}`, event),
+      resendRefunds: (events) => step.sendEvent("resend-refunds", events),
     }),
 );

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PendingRefund, RefundRecordOutcome } from "@/bookings/booking-db";
+import type { PendingRefund, RecordedRefund, RefundRecordOutcome } from "@/bookings/booking-db";
 import {
   BOOKING_REFUND_CONCURRENCY,
   type RefundStripe,
@@ -27,16 +27,18 @@ function fakeStripe(existing: RefundSummary[] = []) {
     }),
     create: vi.fn(async (args: Parameters<RefundStripe["create"]>[0]) => {
       void args;
-      return "re_new";
+      return { id: "re_new", amount: 19000, currency: "eur" };
     }),
   };
   return stripe;
 }
 
+const NEW_REFUND: RecordedRefund = { id: "re_new", amountCents: 19000, currency: "EUR" };
+
 describe("createOrReuseRefund", () => {
   it("creates a refund with the idempotency key, reason and booking id", async () => {
     const stripe = fakeStripe();
-    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toBe("re_new");
+    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toEqual(NEW_REFUND);
     expect(stripe.list).toHaveBeenCalledWith("pi_1");
     expect(stripe.create).toHaveBeenCalledWith({
       paymentIntentId: "pi_1",
@@ -46,25 +48,41 @@ describe("createOrReuseRefund", () => {
   });
 
   it("reuses an existing refund of this booking without creating one", async () => {
-    const stripe = fakeStripe([{ id: "re_old", status: "succeeded", bookingId: BOOKING }]);
-    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toBe("re_old");
+    const stripe = fakeStripe([
+      { id: "re_old", status: "succeeded", bookingId: BOOKING, amount: 20000, currency: "eur" },
+    ]);
+    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toEqual({
+      id: "re_old",
+      amountCents: 20000,
+      currency: "EUR",
+    });
     expect(stripe.create).not.toHaveBeenCalled();
   });
 
   it("reuses a pending refund too", async () => {
-    const stripe = fakeStripe([{ id: "re_pending", status: "pending", bookingId: BOOKING }]);
-    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toBe("re_pending");
+    const stripe = fakeStripe([
+      { id: "re_pending", status: "pending", bookingId: BOOKING, amount: 20000, currency: "eur" },
+    ]);
+    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toEqual({
+      id: "re_pending",
+      amountCents: 20000,
+      currency: "EUR",
+    });
   });
 
   it.each(["failed", "canceled"])("never reuses a %s refund", async (status) => {
-    const stripe = fakeStripe([{ id: "re_dead", status, bookingId: BOOKING }]);
-    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toBe("re_new");
+    const stripe = fakeStripe([
+      { id: "re_dead", status, bookingId: BOOKING, amount: 20000, currency: "eur" },
+    ]);
+    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toEqual(NEW_REFUND);
     expect(stripe.create).toHaveBeenCalledTimes(1);
   });
 
   it("never reuses another booking's refund", async () => {
-    const stripe = fakeStripe([{ id: "re_other", status: "succeeded", bookingId: "other" }]);
-    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toBe("re_new");
+    const stripe = fakeStripe([
+      { id: "re_other", status: "succeeded", bookingId: "other", amount: 20000, currency: "eur" },
+    ]);
+    await expect(createOrReuseRefund(stripe, BOOKING, TARGET)).resolves.toEqual(NEW_REFUND);
   });
 
   it("lets a Stripe error propagate", async () => {
@@ -76,7 +94,7 @@ describe("createOrReuseRefund", () => {
 
 describe("refundBooking", () => {
   it("returns nothing_to_refund and calls no Stripe when nothing is pending", async () => {
-    const refund = vi.fn(async () => "re_1");
+    const refund = vi.fn(async (): Promise<RecordedRefund> => NEW_REFUND);
     const record = vi.fn(async (): Promise<RefundRecordOutcome> => "refunded");
     await expect(
       refundBooking({
@@ -91,14 +109,15 @@ describe("refundBooking", () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it("refunds, then records the refund id on the payment", async () => {
+  it("refunds, then records Stripe's refund id, amount and currency on the payment", async () => {
+    const refunded: RecordedRefund = { id: "re_1", amountCents: 19000, currency: "EUR" };
     const refund = vi.fn(async (target: PendingRefund) => {
       void target;
-      return "re_1";
+      return refunded;
     });
-    const record = vi.fn(async (paymentId: string, refundId: string) => {
+    const record = vi.fn(async (paymentId: string, recorded: RecordedRefund) => {
       void paymentId;
-      void refundId;
+      void recorded;
       return "refunded" as const;
     });
     const log = vi.fn();
@@ -106,7 +125,7 @@ describe("refundBooking", () => {
       refundBooking({ bookingId: BOOKING, findPending: async () => TARGET, refund, record, log }),
     ).resolves.toEqual({ status: "refunded", refund_id: "re_1" });
     expect(refund).toHaveBeenCalledWith(TARGET);
-    expect(record).toHaveBeenCalledWith(TARGET.paymentId, "re_1");
+    expect(record).toHaveBeenCalledWith(TARGET.paymentId, refunded);
     expect(log).toHaveBeenCalledWith("[bookings] refund refunded", {
       booking_id: BOOKING,
       payment_id: TARGET.paymentId,

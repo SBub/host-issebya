@@ -163,6 +163,7 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
       retrieveChargeId: async () => `ch_it_${run}`,
       apply: (args) => applyBookingPaymentEventRpc(admin, args),
       release: (args) => releaseBookingHoldSystemRpc(admin, args),
+      refundTarget: async () => null,
       requestRefund: async () => undefined,
       log: () => undefined,
       warn: () => undefined,

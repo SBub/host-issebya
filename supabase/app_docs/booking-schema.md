@@ -44,7 +44,9 @@ booking:
 
 The web side (the booking page, Checkout, the trip page) is in
 `apps/web/app_docs/guest-booking.md`. The webhook that confirms a booking is M4.4; the hold sweeper
-and refunds are M4.5. Bookings are never deleted (D5).
+and refunds are built in M4.5 (`20261218042318_booking_hold_expiry_refund.sql`, issue #164) and
+hardened in issue #205 (`20261218064328_booking_money_fixes.sql`, see "Sweeper failures and refund
+fixes" below). Bookings are never deleted (D5).
 
 Milestone M4.6 (issue #165), D2, D5 and D6. The migration
 `supabase/migrations/20261218045805_booking_transfers.sql` adds the host's payout after
@@ -552,6 +554,46 @@ total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amoun
   queues one guest email: `guest_booking_cancelled` (dedupe key `booking-cancelled-<booking_id>`)
   when the booking has a `cancelled {by: host}` event, otherwise `guest_booking_refunded`
   (`booking-refunded-<booking_id>`) as before. Service role only.
+
+### Sweeper failures and refund fixes (issue #205)
+
+The migration `supabase/migrations/20261218064328_booking_money_fixes.sql`:
+
+- `public.booking_sweeper_failure` (`booking_id` primary key, `tenant_id`, `failures`, `retry_at`,
+  `last_error_type`, `updated_at`; foreign key `(tenant_id, booking_id)` to `booking`, cascade):
+  the hold sweeper's failed checks in a row. RLS on, no policy, no grant to `anon` or
+  `authenticated`: service role only. A separate table so failure bookkeeping never rewrites
+  `booking.updated_at` (the order of `claim_unsettled_bookings`) or fires booking triggers. pgTAP:
+  `supabase/tests/booking_sweeper_failure.test.sql`.
+- `public.record_sweeper_failure(booking_id, error_type)` returns the new count (0 and no row for
+  an unknown booking; 22004 without `booking_id`); from 5 failures `retry_at = now() + 1 hour`.
+  `error_type` is cut to 100 characters (a Stripe error type or an error name, never a message).
+  `public.clear_sweeper_failure(booking_id)` deletes the row after a successful check.
+- `public.claim_expired_holds(batch_size)` and `public.claim_unsettled_bookings(batch_size)`
+  (dropped and re-created): one more result column `sweeper_failures`; they skip a booking whose
+  `retry_at` is in the future and order by `retry_at nulls first`, then `hold_expires_at` /
+  `updated_at` as before.
+- `private.expire_stale_unit_holds(unit_id)`: the stale hold expiry of `create_booking_hold`
+  (one `expired {reason: hold_expired}` event each), called under the unit lock.
+- `private.settle_late_payment` (same signature): refund reasons in order `booking_cancelled`,
+  `check_in_passed` (start date before the property's local today), `bookings_off`
+  (`private.tenant_can_take_bookings` is false); otherwise the unit's stale holds are expired,
+  then `blocked_date_overlap` or the reconfirm (`nights_taken` when `booking_no_overlap` refuses).
+  `refund_requested` events of the late payment and of the mismatch branch of
+  `private.apply_booking_payment` carry `reason` (`payment_mismatch` there). The two new conflict
+  reasons alert the host like the others (`private.booking_event_conflict_alert`).
+- `public.booking_of_checkout_session(checkout_session_id)`: the booking whose payment has the
+  session, null for none. The webhook job sends a refund to it (it can differ from the session's
+  metadata booking on a mismatch, issue #203).
+- `public.record_booking_refund(payment_id, refund_id, amount_cents default null, currency default
+null)` (dropped and re-created; two-argument callers still work): the `refunded` event stores the
+  amount and currency Stripe refunded (the payment's when null, currency uppercased); 22023 for a
+  negative amount or a currency that is not three letters. Same email choice as before.
+- `public.outbox_booking_refund_email(booking_id)` (dropped and re-created): `amount_cents` and
+  `currency` from the latest `refunded` event (else the payment), and a new column `reason` (the
+  latest `refund_requested` reason, else the latest `conflict` reason, else null).
+
+All of them are service role only. pgTAP: `supabase/tests/booking_money_fixes.test.sql`.
 
 ## The hold transaction
 

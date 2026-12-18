@@ -6,6 +6,7 @@ import {
   confirmBookingFromSweeperRpc,
   pendingBookingRefundRpc,
   recordBookingRefundRpc,
+  recordSweeperFailureRpc,
   releaseBookingHoldSystemRpc,
 } from "@/bookings/booking-db";
 import { createOrReuseRefund, refundBooking } from "@/bookings/booking-refund";
@@ -25,7 +26,8 @@ import { localAgentStack } from "../tenant-agent/local-stack";
 // The two lanes down to the database (issue #164): Lane A (webhook expiry) releases a hold; Lane B
 // (sweeper) releases a due hold whose session expired and confirms one whose session is paid;
 // Lane C (late payment) refunds a booking whose nights another hold took, records the refund once
-// and queues one refund email. Stripe is mocked through the injected functions (never the Stripe
+// and queues one refund email with Stripe's amount and the reason; a hold that failed 5 sweeper
+// checks in a row is not claimed (issue #205). Stripe is mocked through the injected functions (never the Stripe
 // API). The test owns its tenant, guest and Stripe ids and deletes its stripe_event rows. Skips
 // like stripe-booking-event.integration.test.ts.
 
@@ -50,6 +52,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
   const laneBPaid = randomUUID();
   const laneC = randomUUID();
   const laneCOther = randomUUID();
+  const failing = randomUUID();
   const guestEmail = `expiry-guest-${run}@test.local`;
   let admin: SupabaseClient;
   let fixture: FixtureTenant;
@@ -112,6 +115,20 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
       auth: { persistSession: false, autoRefreshToken: false },
     });
     fixture = await createFixtureTenant(admin, ready);
+    // The tenant can take bookings, so a late payment is refused only for its nights.
+    check(
+      (
+        await admin
+          .from("tenant")
+          .update({
+            stripe_account_id: `acct_it_exp_${run}`,
+            stripe_account_transfers_active: true,
+            stripe_account_payouts_enabled: true,
+          })
+          .eq("id", fixture.tenantId)
+      ).error,
+      "making the tenant bookable",
+    );
     const created = await admin.auth.admin.createUser({
       email: guestEmail,
       password: randomUUID(),
@@ -132,6 +149,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     sessions[laneC] = await insertBooking(laneC, 52, "expired", 0);
     // Another hold over Lane C's nights: the late payment cannot be kept.
     await insertBooking(laneCOther, 53, "hold", 30);
+    sessions[failing] = await insertBooking(failing, 60, "hold", -5);
   });
 
   afterAll(async () => {
@@ -192,6 +210,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
         retrieveChargeId: async () => null,
         apply: (args) => applyBookingPaymentEventRpc(admin, args),
         release: (args) => releaseBookingHoldSystemRpc(admin, args),
+        refundTarget: async () => null,
         requestRefund: async () => undefined,
         log: () => undefined,
         warn: () => undefined,
@@ -209,7 +228,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     const expiredSession = sessions[laneBExpired]!;
     await expect(
       settleBooking(
-        { bookingId: laneBExpired, checkoutSessionId: expiredSession },
+        { bookingId: laneBExpired, checkoutSessionId: expiredSession, sweeperFailures: 0 },
         settleDeps({
           id: expiredSession,
           status: "expired",
@@ -225,7 +244,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     const paidSession = sessions[laneBPaid]!;
     await expect(
       settleBooking(
-        { bookingId: laneBPaid, checkoutSessionId: paidSession },
+        { bookingId: laneBPaid, checkoutSessionId: paidSession, sweeperFailures: 0 },
         settleDeps({
           id: paidSession,
           status: "complete",
@@ -249,6 +268,24 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     ]);
   });
 
+  it("the sweeper claims skip a hold after five failed checks in a row", async () => {
+    const before = await claimExpiredHoldsRpc(admin, 200);
+    expect(before.find((row) => row.bookingId === failing)).toMatchObject({
+      checkoutSessionId: sessions[failing],
+      sweeperFailures: 0,
+    });
+    for (let n = 1; n <= 4; n += 1) {
+      await expect(recordSweeperFailureRpc(admin, failing, "invalid_request_error")).resolves.toBe(
+        n,
+      );
+    }
+    const afterFour = await claimExpiredHoldsRpc(admin, 200);
+    expect(afterFour.find((row) => row.bookingId === failing)?.sweeperFailures).toBe(4);
+    await expect(recordSweeperFailureRpc(admin, failing, "invalid_request_error")).resolves.toBe(5);
+    const afterFive = await claimExpiredHoldsRpc(admin, 200);
+    expect(afterFive.map((row) => row.bookingId)).not.toContain(failing);
+  });
+
   it("Lane C: a late payment whose nights are taken is refunded once, with one email", async () => {
     const eventId = `evt_it_exp_${run}_c`;
     eventIds.push(eventId);
@@ -268,6 +305,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
         retrieveChargeId: async () => null,
         apply: (args) => applyBookingPaymentEventRpc(admin, args),
         release: (args) => releaseBookingHoldSystemRpc(admin, args),
+        refundTarget: async () => null,
         requestRefund: async (event) => {
           refunds.push(event.data.booking_id);
         },
@@ -282,11 +320,17 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     const created: string[] = [];
     const stripe = {
       list: async () =>
-        created.map((id) => ({ id, status: "succeeded", bookingId: laneC as string | null })),
+        created.map((id) => ({
+          id,
+          status: "succeeded",
+          bookingId: laneC as string | null,
+          amount: 19000,
+          currency: "eur",
+        })),
       create: async () => {
         const id = `re_it_exp_${run}`;
         created.push(id);
-        return id;
+        return { id, amount: 19000, currency: "eur" };
       },
     };
     const refund = () =>
@@ -294,7 +338,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
         bookingId: laneC,
         findPending: (bookingId) => pendingBookingRefundRpc(admin, bookingId),
         refund: (target) => createOrReuseRefund(stripe, laneC, target),
-        record: (paymentId, refundId) => recordBookingRefundRpc(admin, paymentId, refundId),
+        record: (paymentId, refunded) => recordBookingRefundRpc(admin, paymentId, refunded),
         log: () => undefined,
       });
     await expect(refund()).resolves.toEqual({ status: "refunded", refund_id: `re_it_exp_${run}` });
@@ -315,9 +359,10 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
     expect(email.data?.[0]).toMatchObject({
       payment_status: "refunded",
       guest_email: guestEmail,
-      amount_cents: 20000,
+      amount_cents: 19000,
       currency: "EUR",
       stay_path: `/stay/${fixture.unitId}`,
+      reason: "nights_taken",
     });
   });
 });

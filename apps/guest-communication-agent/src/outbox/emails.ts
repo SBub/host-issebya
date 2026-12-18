@@ -69,9 +69,12 @@ export interface BookingRefundEmailContext {
   unitName: string;
   startDate: string;
   endDate: string;
+  // What Stripe refunded (the payment's amount until the refund is recorded).
   amountCents: number;
   currency: string;
   stayPath: string;
+  // Why the payment is refunded: the refund_requested or conflict reason, null when unknown.
+  reason: string | null;
 }
 
 // What the host_booking_conflict email needs: the booking email context plus the conflict. An iCal
@@ -280,14 +283,35 @@ export function hostNewBookingEmail(ctx: BookingEmailContext, webAppUrl: string)
   };
 }
 
+// One sentence per refund reason; never a Stripe id.
+function refundIntro(ctx: BookingRefundEmailContext): string {
+  const stay = `${ctx.unitName}, ${stayDate(ctx.startDate)} to ${stayDate(ctx.endDate)}`;
+  switch (ctx.reason) {
+    case "nights_taken":
+    case "blocked_date_overlap":
+      return (
+        `We could not keep your booking for ${stay}: the nights were taken while your payment ` +
+        "was being confirmed."
+      );
+    case "payment_mismatch":
+      return `We could not confirm your payment for ${stay}.`;
+    case "booking_cancelled":
+      return `Your booking for ${stay} was cancelled.`;
+    case "check_in_passed":
+      return `Your payment for ${stay} arrived after the check-in day.`;
+    case "bookings_off":
+      return `Your host can no longer take bookings for ${stay}.`;
+    default:
+      return `We could not keep your booking for ${stay}.`;
+  }
+}
+
 export function guestBookingRefundedEmail(
   ctx: BookingRefundEmailContext & { guestEmail: string },
   webAppUrl: string,
 ): Email {
   const link = `${baseUrl(webAppUrl)}${ctx.stayPath}`;
-  const intro =
-    `We could not keep your booking for ${ctx.unitName}, ${stayDate(ctx.startDate)} to ` +
-    `${stayDate(ctx.endDate)}: the nights were taken while your payment was being confirmed.`;
+  const intro = refundIntro(ctx);
   const refund =
     `Your payment of ${formatPrice(ctx.amountCents, ctx.currency)} has been refunded in full. ` +
     "It can take 5 to 10 days to show on your statement.";
@@ -367,6 +391,16 @@ function conflictIntro(ctx: BookingConflictEmailContext): string {
       return (
         `${booking.guestName ?? "A guest"} paid for ${booking.unitName}, ${stay} after the hold ` +
         "ended and the nights were no longer free. The payment is being refunded in full."
+      );
+    case "check_in_passed":
+      return (
+        `${booking.guestName ?? "A guest"} paid for ${booking.unitName}, ${stay} after the ` +
+        "check-in day had passed. The payment is being refunded in full."
+      );
+    case "bookings_off":
+      return (
+        `${booking.guestName ?? "A guest"} paid for ${booking.unitName}, ${stay} after the hold ` +
+        "ended, while your account could not take bookings. The payment is being refunded in full."
       );
     default:
       return `There is a problem with ${guestPossessive} booking at ${booking.unitName}, ${stay}.`;

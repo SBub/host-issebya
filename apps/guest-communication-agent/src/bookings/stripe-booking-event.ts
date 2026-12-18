@@ -3,6 +3,7 @@ import { NonRetriableError } from "inngest";
 import {
   type ReleaseArgs,
   type ReleaseOutcome,
+  bookingOfCheckoutSessionRpc,
   releaseBookingHoldSystemRpc,
 } from "@/bookings/booking-db";
 import {
@@ -18,8 +19,9 @@ import { agentStripe } from "@/stripe/client";
 // The booking's Checkout events (issues #163, #164, docs/design/multi-tenant.md D4, D5). apps/web
 // verifies the webhook (mode payment) and hands the event over. A paid completion: this job reads
 // the charge id from Stripe and the database applies the event in one transaction, idempotent on
-// the Stripe event id (public.apply_booking_payment_event); refund_required starts the refund. An
-// expiry releases the hold (public.release_booking_hold_system). Service role because Stripe-driven
+// the Stripe event id (public.apply_booking_payment_event); refund_required starts the refund of
+// the booking that owns the session's payment (public.booking_of_checkout_session), which can
+// differ from the session's metadata booking (issue #205). An expiry releases the hold (public.release_booking_hold_system). Service role because Stripe-driven
 // writes are cross-tenant system jobs (D4), as stripe-billing-event.ts.
 
 export type BookingPaymentOutcome =
@@ -68,6 +70,7 @@ export async function applyBookingPaymentEvent({
   retrieveChargeId,
   apply,
   release,
+  refundTarget,
   requestRefund,
   log = defaultLog,
   warn = defaultWarn,
@@ -76,6 +79,7 @@ export async function applyBookingPaymentEvent({
   retrieveChargeId: (paymentIntentId: string) => Promise<string | null>;
   apply: (args: ApplyBookingPaymentEventArgs) => Promise<BookingPaymentOutcome>;
   release: (args: ReleaseArgs) => Promise<ReleaseOutcome>;
+  refundTarget: (checkoutSessionId: string) => Promise<string | null>;
   requestRefund: (event: BookingRefundEvent) => Promise<unknown>;
   log?: Log;
   warn?: Log;
@@ -113,7 +117,8 @@ export async function applyBookingPaymentEvent({
       currency: event.currency,
     });
     if (outcome === "refund_required") {
-      await requestRefund(bookingRefundEvent(event.booking_id));
+      const target = (await refundTarget(event.checkout_session_id)) ?? event.booking_id;
+      await requestRefund(bookingRefundEvent(target));
     }
   }
 
@@ -167,6 +172,8 @@ export const stripeBookingEventFunction = inngest.createFunction(
         step.run("apply", () => applyBookingPaymentEventRpc(createAdminClient(), args)),
       release: (args) =>
         step.run("release", () => releaseBookingHoldSystemRpc(createAdminClient(), args)),
+      refundTarget: (id) =>
+        step.run("refund-target", () => bookingOfCheckoutSessionRpc(createAdminClient(), id)),
       requestRefund: (refund) => step.sendEvent("request-refund", refund),
     }),
 );

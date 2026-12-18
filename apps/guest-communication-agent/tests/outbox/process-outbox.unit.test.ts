@@ -120,6 +120,7 @@ const refundedBooking: BookingRefundEmailContext = {
   amountCents: 40002,
   currency: "EUR",
   stayPath: "/stay/00000000-0000-0000-0002-00000000000a",
+  reason: "nights_taken",
 };
 
 const refundRow: OutboxRow = {

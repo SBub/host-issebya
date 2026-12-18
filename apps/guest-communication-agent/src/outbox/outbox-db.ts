@@ -269,6 +269,7 @@ export async function bookingRefundContext(
           amount_cents: number;
           currency: string;
           stay_path: string;
+          reason: string | null;
         }[]
       | null
   )?.[0];
@@ -285,6 +286,7 @@ export async function bookingRefundContext(
     amountCents: row.amount_cents,
     currency: row.currency,
     stayPath: row.stay_path,
+    reason: row.reason ?? null,
   };
 }
 

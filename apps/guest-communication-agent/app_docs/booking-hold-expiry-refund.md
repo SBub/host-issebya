@@ -4,6 +4,7 @@
 
 - specs/issue-164-adw-6ee6091c-sdlc_planner-hold-expiry-sweeper-late-payment-refund.md
 - specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md
+- specs/issue-205-adw-ccd634bd-sdlc_planner-harden-hold-sweeper-refunds.md
 
 ## Overview
 
@@ -22,6 +23,15 @@ Unpaid booking holds free their nights within about a minute of `hold_expires_at
 
 Refund re-send (issue #166): each sweep also calls `claim_stale_refunds(50)` (`claimStaleRefundsRpc` in `src/bookings/booking-db.ts`, step `claim-stale-refunds`): the bookings whose payment has waited in `refund_pending` for more than 10 minutes, oldest first, for example after a host cancel (`cancel_booking_by_host`) whose `booking/refund.requested` event from the web app was lost. The sweeper sends that event again with the same event id, `booking-refund-<booking_id>` (`bookingRefundEvent`, the id the web app and the late payment path use, so Inngest drops a duplicate), once per booking per sweep, skipping a booking it already requests a refund for in this sweep, and counts them as `refund_resent`. `booking-refund` then lists Stripe refunds first and creates one with the idempotency key `booking-refund-<payment_id>`, so a re-send never refunds twice. A refund that failed for good (`payment_failed {reason: refund_failed}`, recorded by `record_booking_refund_failure`) is never re-sent: it needs a manual refund. See `supabase/app_docs/booking-conflict.md`.
 
+Hardening (issue #205):
+
+- One bad booking no longer stalls the sweep. `checkBooking` (`src/bookings/hold-sweeper.ts`) wraps `settleBooking` and catches its error: it calls `record_sweeper_failure(booking_id, error_type)` (`recordSweeperFailureRpc`), logs a warning with the booking id, the error type (`sweeperErrorType`: the Stripe `type`, else the error name, never the message) and the failure count, and returns `error`. `sweepHolds` also catches a throwing check, so the loop goes on and the sweep counts `error`. A success clears the failure row (`clear_sweeper_failure`) when the claim reported `sweeperFailures > 0`.
+- After 5 failures in a row the claims (`claim_expired_holds`, `claim_unsettled_bookings`) skip the booking for 1 hour (`booking_sweeper_failure` table), then try it again.
+- The refund event of a `refund_required` booking is sent right after its check (step `request-refund-<booking_id>`), not at the end of the sweep, so a later failure cannot lose it. If the send fails, the payment stays `refund_pending` and `claim_stale_refunds` re-sends it. The stale re-send stays one batched event (`resend-refunds`).
+- `stripe-booking-event` resolves the refund target with `booking_of_checkout_session` (step `refund-target`): the booking that owns the session's payment, falling back to the metadata booking.
+- `booking-refund` passes the refund's amount and currency (from Stripe's refund, currency upper-cased) to `record_booking_refund`, so the `guest_booking_refunded` email states the amount actually refunded.
+- Database side (migration `20261218064328_booking_money_fixes.sql`, `settle_late_payment`, `expire_stale_unit_holds`): see `supabase/app_docs/booking-schema.md`.
+
 Late payment rules: an expired or cancelled booking with a paid payment is reconfirmed if the exclusion constraint and `blocked_date` allow it (a `blocked_date` overlap on an otherwise late confirmation is confirmed with a `conflict` event); otherwise the payment becomes `refund_pending` and is refunded. Legacy `payment_after_expiry` rows are settled by the sweeper the same way. An amount or currency mismatch on a paid session is refunded and flagged with `conflict {reason: payment_mismatch}`.
 
 ## How to Use
@@ -38,7 +48,8 @@ No new environment variables. Uses the agent's existing Stripe key and Supabase 
 
 - `yarn turbo run test --filter=./apps/guest-communication-agent --filter=./apps/web` (unit: `hold-sweeper`, `booking-refund`, `stripe-booking-event`, `emails`, `process-outbox`).
 - `booking-expiry.integration.test.ts` against local Supabase.
-- `hold-sweeper.unit.test.ts` (issue #166): stale refunds get the refund event again, once per booking.
+- `hold-sweeper.unit.test.ts` (issues #166, #205): stale refunds get the refund event again, once per booking; a failing check is isolated and counted as `error`; the refund event is sent right after the check.
+- `booking_sweeper_failure.test.sql`, `booking_money_fixes.test.sql` (issue #205).
 - `yarn supabase test db`: `booking_expiry.test.sql`, `booking_expiry_concurrent.test.sql`, `booking_payment.test.sql`.
 
 ## Notes

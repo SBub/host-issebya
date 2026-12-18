@@ -136,9 +136,9 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
 (`normalizeStripeEvent`, see `host-billing.md`). An event billing does not handle goes to
 `normalizeBookingPaymentEvent`:
 
-- Only `checkout.session.completed` with `mode: "payment"` and a UUID `metadata.booking_id`.
-  Anything else (`checkout.session.expired` in payment mode included, in this slice) is 200
-  `ignored`.
+- Only `checkout.session.completed` and `checkout.session.expired` with `mode: "payment"` and a
+  UUID `metadata.booking_id`. Anything else is 200 `ignored`. An expired session is forwarded and
+  the agent job releases the hold (`release_booking_hold_system`, reason `session_expired`).
 - `payment_status` other than `paid` is 200 `ignored` with a warning log (event and session ids
   only).
 - A session without a payment intent id, an integer `amount_total` or a currency is 200 `ignored`.
@@ -159,16 +159,22 @@ The agent job `stripe-booking-event`
 - Step `apply`: calls `apply_booking_payment_event` (see `supabase/app_docs/booking-schema.md`); a
   database error or an unknown result throws so Inngest retries.
 - Concurrency 1 per `event.data.booking_id`: one run per booking at a time.
+- On `refund_required`, step `refund-target` reads the booking that owns the session's payment
+  (`booking_of_checkout_session`; it can differ from `metadata.booking_id` on a mismatch) and the
+  job sends `booking/refund.requested` for that booking, falling back to the metadata booking when
+  no payment has the session (issue #205).
 - Logs the outcome with event, booking and session ids only; `unknown_booking` and
-  `payment_after_expiry` are warnings.
+  `refund_required` are warnings.
 
-| Outcome                | What it writes                                                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `duplicate`            | Nothing (the Stripe event id was seen before).                                                                                                                                                |
-| `confirmed`            | Booking `hold` to `confirmed`, payment `paid` (payment intent, charge, `paid_at`), one `booking_event` `paid`, two outbox rows (`guest_booking_confirmed`, `host_new_booking`).               |
-| `already_confirmed`    | Nothing new (the booking was already confirmed).                                                                                                                                              |
-| `payment_after_expiry` | The open payment becomes `paid`, the booking status (expired or cancelled) is unchanged, one `payment_after_expiry` event the first time. Refund and compensation are M4.5.                   |
-| `unknown_booking`      | Only the `stripe_event` row. When a payment has the session but its booking, amount or currency differ, also one `payment_failed` `{reason: mismatch}` event on that booking. Never confirms. |
+| Outcome             | What it writes                                                                                                                                                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `duplicate`         | Nothing (the Stripe event id was seen before).                                                                                                                                                                                                                                                          |
+| `confirmed`         | Booking `hold` to `confirmed`, payment `paid` (payment intent, charge, `paid_at`), one `booking_event` `paid`, two outbox rows (`guest_booking_confirmed`, `host_new_booking`).                                                                                                                         |
+| `already_confirmed` | Nothing new (the booking was already confirmed).                                                                                                                                                                                                                                                        |
+| `reconfirmed`       | A late payment of an expired booking whose nights are still free (the unit's stale holds are expired first): booking `confirmed`, payment `paid`, one `paid {late: true}` event and the two confirmation outbox rows.                                                                                   |
+| `refund_required`   | The payment becomes `refund_pending` with `conflict {reason}` and `refund_requested {reason}` events (reasons: `booking_cancelled`, `check_in_passed`, `bookings_off`, `blocked_date_overlap`, `nights_taken`, `payment_mismatch`); the job sends `booking/refund.requested` for the payment's booking. |
+| `already_refunded`  | Nothing new (the payment was already refunded).                                                                                                                                                                                                                                                         |
+| `unknown_booking`   | Only the `stripe_event` row. When a payment has the session but it is neither open nor expired, also one `payment_failed` `{reason: mismatch}` event on that booking. Never confirms.                                                                                                                   |
 
 ## Booking lists
 
@@ -327,10 +333,16 @@ Payment webhook (test mode only):
 
 ## Known limits
 
-- A payment after the hold expired or was cancelled is recorded as `payment_after_expiry` only;
-  refund and compensation are M4.5. `checkout.session.expired` is ignored until then.
-- No hold sweeper and no refunds until M4.5: a stale hold is expired only by the next hold of the
-  same unit; until then it stops being busy at `hold_expires_at`.
+- A payment after the hold expired or was cancelled is reconfirmed when the nights are free, else
+  refunded in full (M4.5, issue #164). `payment_after_expiry` stays only on rows stored before
+  M4.5.
+- The hold sweeper (`apps/guest-communication-agent/src/bookings/hold-sweeper.ts`, every minute)
+  isolates each booking: a failing check counts as `error` and the others go on; after 5 failures
+  in a row the booking is skipped for 1 hour (`booking_sweeper_failure`). The refund event of a
+  `refund_required` booking is sent right after its check, so a later failure never loses it
+  (#202). The refund event of a mismatched session names the booking that owns the payment (#203).
+- The sweeper re-sends a stale refund with the same event id `booking-refund-<booking_id>`, which
+  Inngest drops within its 24-hour dedupe window.
 - Bookings open 90 days ahead (`too_far_ahead_for_booking`); quotes keep the 365 day window.
 - The platform fee snapshot is 0 (`private.platform_fee_bps`) until the fee is decided.
 - Test mode keys only.

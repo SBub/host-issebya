@@ -100,6 +100,13 @@ grant execute on function tests.apply_paid(text, text, uuid, bigint, text) to se
 grant execute on function tests.local_day(integer) to service_role;
 
 -- Fixture -------------------------------------------------------------------------------------
+-- Tenant A can take bookings (a late payment is reconfirmed only then, issue #205).
+update public.tenant
+  set stripe_account_id = 'acct_test_a',
+    stripe_account_transfers_active = true,
+    stripe_account_payouts_enabled = true
+  where id = '00000000-0000-0000-0000-00000000000a';
+
 -- Unit A, guest X unless noted. Every payment is 20000 EUR.
 --   e1 hold due 10 min ago, open cs_e1        e2 hold due 5 min ago, no payment
 --   e3 live hold, open cs_e3                  e4 confirmed, paid cs_e4
@@ -342,6 +349,64 @@ select is(
   0, 'already_done and unknown_booking write no booking event'
 );
 
+-- a late hold over a blocked date -----------------------------------------------------------------
+select set_config('role', 'service_role', true);
+select is(
+  tests.apply_paid('evt_bkexp_h1', 'cs_h1', '00000000-0000-0000-000e-0000000000b1'),
+  'confirmed', 'a hold past its expiry with a blocked date overlap is confirmed'
+);
+select is(
+  tests.apply_paid('evt_bkexp_h2', 'cs_h2', '00000000-0000-0000-000e-0000000000b2'),
+  'confirmed', 'a hold past its expiry without overlap is confirmed'
+);
+reset role;
+select results_eq(
+  $$select booking_id, data from public.booking_event
+    where type = 'conflict' and booking_id in ('00000000-0000-0000-000e-0000000000b1',
+      '00000000-0000-0000-000e-0000000000b2')$$,
+  $$values ('00000000-0000-0000-000e-0000000000b1'::uuid,
+    '{"reason": "blocked_date_overlap", "late_hold": true}'::jsonb)$$,
+  'only the late hold over a blocked date gets one conflict event'
+);
+select is(
+  (select count(*)::integer from public.outbox
+    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000b1'
+      and kind <> 'host_booking_conflict'),
+  2, 'the late hold over a blocked date still gets its two confirmation emails'
+);
+
+-- confirm_booking_from_sweeper on a due hold ---------------------------------------------------
+select set_config('role', 'service_role', true);
+select is(
+  public.confirm_booking_from_sweeper('00000000-0000-0000-000e-0000000000d1', 'cs_wrong', 'pi_s1',
+    'ch_s1', 20000, 'EUR'),
+  'unknown_booking', 'the sweeper confirm with another session is unknown_booking'
+);
+select is(
+  public.confirm_booking_from_sweeper('00000000-0000-0000-000e-0000000000d1', 'cs_s1', 'pi_s1',
+    null, 20000, 'EUR'),
+  'confirmed', 'the sweeper confirms a due hold whose session is paid'
+);
+select is(
+  tests.apply_paid('evt_bkexp_s1', 'cs_s1', '00000000-0000-0000-000e-0000000000d1'),
+  'already_confirmed', 'the webhook event afterwards is already_confirmed'
+);
+select throws_ok(
+  $$select public.confirm_booking_from_sweeper('00000000-0000-0000-000e-0000000000d1', 'cs_s1',
+    null, null, 20000, 'EUR')$$,
+  '22004', null, 'confirm_booking_from_sweeper without a payment intent raises 22004'
+);
+reset role;
+select is(
+  (select count(*)::integer from public.stripe_event where stripe_object_id = 'cs_s1'),
+  1, 'the sweeper confirm writes no stripe_event row'
+);
+select is(
+  (select count(*)::integer from public.booking_event
+    where booking_id = '00000000-0000-0000-000e-0000000000d1' and type = 'paid'),
+  1, 'the sweeper confirm writes one paid event'
+);
+
 -- late payment, nights free -------------------------------------------------------------------
 select set_config('role', 'service_role', true);
 select is(
@@ -416,7 +481,7 @@ select results_eq(
     where booking_id = '00000000-0000-0000-000e-0000000000f2' order by id$$,
   $$values ('conflict'::text, '{"reason": "nights_taken"}'::jsonb),
     ('refund_requested', '{"payment_intent_id": "pi_evt_bkexp_f2_a", "amount_cents": 20000,
-      "currency": "EUR"}'::jsonb)$$,
+      "currency": "EUR", "reason": "nights_taken"}'::jsonb)$$,
   'nights taken: conflict {reason: nights_taken} then refund_requested'
 );
 select is(
@@ -518,32 +583,6 @@ select is_empty(
   'settled bookings are not claimed again'
 );
 
--- a late hold over a blocked date -----------------------------------------------------------------
-select set_config('role', 'service_role', true);
-select is(
-  tests.apply_paid('evt_bkexp_h1', 'cs_h1', '00000000-0000-0000-000e-0000000000b1'),
-  'confirmed', 'a hold past its expiry with a blocked date overlap is confirmed'
-);
-select is(
-  tests.apply_paid('evt_bkexp_h2', 'cs_h2', '00000000-0000-0000-000e-0000000000b2'),
-  'confirmed', 'a hold past its expiry without overlap is confirmed'
-);
-reset role;
-select results_eq(
-  $$select booking_id, data from public.booking_event
-    where type = 'conflict' and booking_id in ('00000000-0000-0000-000e-0000000000b1',
-      '00000000-0000-0000-000e-0000000000b2')$$,
-  $$values ('00000000-0000-0000-000e-0000000000b1'::uuid,
-    '{"reason": "blocked_date_overlap", "late_hold": true}'::jsonb)$$,
-  'only the late hold over a blocked date gets one conflict event'
-);
-select is(
-  (select count(*)::integer from public.outbox
-    where payload->>'booking_id' = '00000000-0000-0000-000e-0000000000b1'
-      and kind <> 'host_booking_conflict'),
-  2, 'the late hold over a blocked date still gets its two confirmation emails'
-);
-
 -- mismatch --------------------------------------------------------------------------------------
 select set_config('role', 'service_role', true);
 select is(
@@ -572,7 +611,7 @@ select results_eq(
     ('payment_failed'::text, '{"reason": "mismatch", "checkout_session_id": "cs_m1"}'::jsonb),
     ('conflict', '{"reason": "payment_mismatch"}'::jsonb),
     ('refund_requested', '{"payment_intent_id": "pi_evt_bkexp_m1", "amount_cents": 19999,
-      "currency": "EUR"}'::jsonb),
+      "currency": "EUR", "reason": "payment_mismatch"}'::jsonb),
     ('expired', '{"reason": "payment_mismatch"}'::jsonb)$$,
   'mismatch: payment_failed, conflict, refund_requested and expired events'
 );
@@ -585,38 +624,6 @@ select results_eq(
 select is(
   (select status from public.booking where id = '00000000-0000-0000-000e-0000000000e4'),
   'confirmed', 'a mismatch on a confirmed booking keeps it confirmed'
-);
-
--- confirm_booking_from_sweeper on a due hold ---------------------------------------------------
-select set_config('role', 'service_role', true);
-select is(
-  public.confirm_booking_from_sweeper('00000000-0000-0000-000e-0000000000d1', 'cs_wrong', 'pi_s1',
-    'ch_s1', 20000, 'EUR'),
-  'unknown_booking', 'the sweeper confirm with another session is unknown_booking'
-);
-select is(
-  public.confirm_booking_from_sweeper('00000000-0000-0000-000e-0000000000d1', 'cs_s1', 'pi_s1',
-    null, 20000, 'EUR'),
-  'confirmed', 'the sweeper confirms a due hold whose session is paid'
-);
-select is(
-  tests.apply_paid('evt_bkexp_s1', 'cs_s1', '00000000-0000-0000-000e-0000000000d1'),
-  'already_confirmed', 'the webhook event afterwards is already_confirmed'
-);
-select throws_ok(
-  $$select public.confirm_booking_from_sweeper('00000000-0000-0000-000e-0000000000d1', 'cs_s1',
-    null, null, 20000, 'EUR')$$,
-  '22004', null, 'confirm_booking_from_sweeper without a payment intent raises 22004'
-);
-reset role;
-select is(
-  (select count(*)::integer from public.stripe_event where stripe_object_id = 'cs_s1'),
-  1, 'the sweeper confirm writes no stripe_event row'
-);
-select is(
-  (select count(*)::integer from public.booking_event
-    where booking_id = '00000000-0000-0000-000e-0000000000d1' and type = 'paid'),
-  1, 'the sweeper confirm writes one paid event'
 );
 
 -- pending_booking_refund --------------------------------------------------------------------------
@@ -753,7 +760,7 @@ insert into new_functions values
   ('public.release_booking_hold_system(uuid, text, text, text)'),
   ('public.confirm_booking_from_sweeper(uuid, text, text, text, bigint, text)'),
   ('public.pending_booking_refund(uuid)'),
-  ('public.record_booking_refund(uuid, text)'),
+  ('public.record_booking_refund(uuid, text, bigint, text)'),
   ('public.record_booking_refund_failure(uuid)'),
   ('public.outbox_booking_refund_email(uuid)'),
   ('private.apply_booking_payment(text, uuid, text, text, bigint, text)'),
@@ -774,9 +781,9 @@ select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
-  array['apply_booking_payment', 'confirm_booking_payment', 'settle_late_payment',
-    'tenant_can_take_bookings', 'unit_local_today']::text[],
-  'the service role may execute only these five private functions (unit_local_today since #165)'
+  array['apply_booking_payment', 'confirm_booking_payment', 'expire_stale_unit_holds',
+    'settle_late_payment', 'tenant_can_take_bookings', 'unit_local_today']::text[],
+  'the service role may execute only these six private functions (unit_local_today since #165, expire_stale_unit_holds since #205)'
 );
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
