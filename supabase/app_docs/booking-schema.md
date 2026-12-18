@@ -17,6 +17,7 @@
 - `specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md`
 - `specs/patch/patch-adw-9e0fc7ce-document-m4-follow-up-hardening.md`
 - `specs/issue-217-adw-2159bb3e-sdlc_planner-booking-switch-follow-ups.md`
+- `specs/issue-224-adw-829fe7c0-sdlc_planner-guest-hold-cap-serialization-test.md`
 
 ## Overview
 
