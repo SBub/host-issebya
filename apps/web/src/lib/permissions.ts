@@ -31,6 +31,11 @@ export function canManageBilling(role: MemberRole): boolean {
   return role === "owner";
 }
 
+// Stripe Connect onboarding and the Payouts page (issue #161).
+export function canManagePayouts(role: MemberRole): boolean {
+  return role === "owner";
+}
+
 // The caller's role in one tenant, or null when they are not a member of it.
 export function roleFor(memberships: readonly Membership[], tenantId: string): MemberRole | null {
   return memberships.find((membership) => membership.tenant_id === tenantId)?.role ?? null;

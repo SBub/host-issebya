@@ -6,6 +6,7 @@ import {
   canDelete,
   canEdit,
   canManageBilling,
+  canManagePayouts,
   roleFor,
 } from "@/lib/permissions";
 
@@ -17,6 +18,7 @@ describe("permissions", () => {
     expect(canCreateUnit("owner")).toBe(true);
     expect(canCreateKb("owner")).toBe(true);
     expect(canManageBilling("owner")).toBe(true);
+    expect(canManagePayouts("owner")).toBe(true);
   });
 
   it("lets staff edit and add kb entries, but not delete or create properties and units", () => {
@@ -26,6 +28,7 @@ describe("permissions", () => {
     expect(canCreateProperty("staff")).toBe(false);
     expect(canCreateUnit("staff")).toBe(false);
     expect(canManageBilling("staff")).toBe(false);
+    expect(canManagePayouts("staff")).toBe(false);
   });
 
   it("resolves the role per tenant", () => {

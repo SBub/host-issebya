@@ -84,6 +84,12 @@ export function planReturnPath(result: PlanReturnResult): string {
   return `${planPath}/return?result=${result}`;
 }
 
+// The owner's Payouts page (Stripe Connect, issue #161), the page Stripe onboarding returns to,
+// and the page an expired onboarding link sends the owner back to.
+export const payoutsPath = "/dashboard/payouts";
+export const payoutsReturnPath = "/dashboard/payouts/return";
+export const payoutsRefreshPath = "/dashboard/payouts?refresh=1";
+
 // The proxy answers this path (no page exists): it signs the session out and redirects to login.
 export const SESSION_EXPIRED_PATH = "/auth/session-expired";
 

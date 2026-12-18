@@ -54,3 +54,37 @@ export function subscriptionEvent(
 export function sign(payload: string, secret = TEST_WEBHOOK_SECRET): string {
   return Stripe.webhooks.generateTestHeaderString({ payload, secret });
 }
+
+export function accountUpdated(
+  overrides: {
+    id?: string;
+    type?: string;
+    metadata?: Record<string, string>;
+    transfers?: string;
+    payouts_enabled?: boolean;
+    details_submitted?: boolean;
+    disabled_reason?: string | null;
+  } = {},
+): string {
+  return JSON.stringify({
+    id: overrides.id ?? "evt_account_1",
+    object: "event",
+    type: overrides.type ?? "account.updated",
+    created: 1_796_000_200,
+    account: "acct_test_1",
+    data: {
+      object: {
+        id: "acct_test_1",
+        object: "account",
+        capabilities: { transfers: overrides.transfers ?? "active" },
+        payouts_enabled: overrides.payouts_enabled ?? true,
+        details_submitted: overrides.details_submitted ?? true,
+        requirements: {
+          disabled_reason:
+            overrides.disabled_reason === undefined ? null : overrides.disabled_reason,
+        },
+        metadata: overrides.metadata ?? { tenant_id: TEST_TENANT },
+      },
+    },
+  });
+}
