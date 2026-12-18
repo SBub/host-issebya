@@ -13,15 +13,17 @@ import { normalizeText, parseStays } from "@/tenant-agent/stay-text";
 // available:", "cannot_check" needs the in the past or too far ahead result. Every range the reply
 // names whose result in this run is not "Available:" must be claimed, whatever the wording. The
 // word list only decides whether a named range with no result needs a server-side check; claims
-// and quoted stays without a result are checked too. On the first pass a missing or wrong claim gets
+// other than the guest's own stays and quoted stays without a result are checked too, and a claim on
+// the guest's own stay with no result holds. On the first pass a missing or wrong claim gets
 // one regeneration whose reminder states each stay's result and asks the text to agree; the guard
 // still reads claims, never the text against the results. A mismatched claim on the guest's own
 // stay is never regenerated and holds. After the guard's check, every range it checked or asked to
 // claim that the reply names must be claimed and match. A missing or invalid structured reply holds.
 
-// stays: ranges with no result in this run, checked server-side. unclaimed: named ranges whose
-// result is not "Available:" and that have no claim, plus, on the first pass, claims other than the
-// guest's own stays whose value does not match their result; never re-checked.
+// stays: ranges with no result in this run, checked server-side; never a claim on the guest's own
+// stay. unclaimed: named ranges whose result is not "Available:" and that have no claim, plus, on
+// the first pass, claims other than the guest's own stays whose value does not match their result;
+// never re-checked.
 export type GuardDecision =
   | { action: "send" }
   | { action: "check"; stays: StayDates[]; unclaimed: StayDates[] }
@@ -121,9 +123,16 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
   });
 
   const toVerify = new Map<string, StayDates>();
-  for (const stay of [...claims, ...(input.quoted ? input.requested : [])]) {
-    if (!results.has(stayKey(stay))) {
-      toVerify.set(stayKey(stay), { checkIn: stay.checkIn, checkOut: stay.checkOut });
+  for (const claim of claims) {
+    const key = stayKey(claim);
+    if (!results.has(key) && !ownKeys.has(key)) {
+      toVerify.set(key, { checkIn: claim.checkIn, checkOut: claim.checkOut });
+    }
+  }
+  for (const stay of input.quoted ? input.requested : []) {
+    const key = stayKey(stay);
+    if (!results.has(key)) {
+      toVerify.set(key, { checkIn: stay.checkIn, checkOut: stay.checkOut });
     }
   }
   for (const stay of unbacked) {

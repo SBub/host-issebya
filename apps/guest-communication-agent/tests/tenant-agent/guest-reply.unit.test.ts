@@ -1306,6 +1306,38 @@ describe("availability and quote tools", () => {
         expect.anything(),
       );
     });
+
+    it("holds a yes on the booked guest's own stay with no check round and no reminder (issue #238)", async () => {
+      h = harness({
+        ...happyState(),
+        availability: notAvailable,
+        guestStays: [{ check_in: stay.checkIn, check_out: stay.checkOut }],
+      });
+      h.generateReply.mockResolvedValueOnce(yes);
+      const { step, memo } = memoizingStep();
+
+      await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps });
+
+      expect([...memo.keys()].filter((id) => id.startsWith("availability-guard-"))).toEqual([]);
+      expect(memo.has("model-call-guard")).toBe(false);
+      expect(h.checkAvailability).not.toHaveBeenCalled();
+      expect(h.generateReply).toHaveBeenCalledTimes(1);
+      const reminded = h.generateReply.mock.calls.some(([, messages]) =>
+        (messages as ModelMessage[]).some(
+          (message) =>
+            message.role === "system" &&
+            typeof message.content === "string" &&
+            message.content.startsWith("Your reply names these stays"),
+        ),
+      );
+      expect(reminded).toBe(false);
+      expect(h.escalate).toHaveBeenCalledTimes(1);
+      expect(h.saveReply).toHaveBeenCalledWith(
+        IDS.messageId,
+        HOLDING_REPLY_TEXT,
+        expect.anything(),
+      );
+    });
   });
 
   describe("issue #183", () => {
