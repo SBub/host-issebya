@@ -496,10 +496,22 @@ Agent job stripe-booking-event (one run per booking at a time):
 Stripe webhook checkout.session.expired, or sweeper every minute:
   booking hold ──► expired (dates free again); in-app message to the guest
 
-Daily payout job (after check-out):
-  for confirmed bookings checked out and not yet transferred:
-    Stripe Transfer to tenant.stripe_account_id (amount = total minus platform fee),
-    idempotency key = booking_id   ◄── UNIQUE booking.stripe_transfer_id
+Hourly payout job (Inngest booking-transfers, cron 17 * * * *, concurrency 1):
+  claim_due_transfers ──► confirmed, payment paid, end_date on or before the unit's local today,
+    transfer_status none, or pending with transfer_claimed_at older than 1 hour
+    (for update skip locked); moves them to pending and writes
+    transfer_amount_cents = total_cents - platform_fee_cents
+  per claimed booking:
+    account not ready: release_transfer_claim (back to none with an error,
+      host_payout_blocked email)
+    zero amount: skip_transfer
+    list transfers by transfer_group = <booking_id>; an existing one to the same destination
+      is recorded, else transfers.create: destination = tenant.stripe_account_id,
+      transfer_group = booking id, source_transaction = the charge (latest charge of the
+      payment intent when stripe_charge_id is null),
+      idempotency key booking-transfer-<booking_id>
+    record_transfer   ◄── UNIQUE booking_stripe_transfer_id_key
+    Stripe error after retries: note_transfer_error (stays pending, claimed again after 1 hour)
   Stripe pays out to the tenant's bank on its own schedule.
 ```
 
@@ -514,8 +526,26 @@ Rules:
 - Overlap with iCal blocks cannot be fully prevented (iCal delay); conflicts found by the sync job
   alert the tenant.
 - Connect type: separate charges and transfers (platform charges the guest, transfers the
-  tenant's share after check-out). Check Stripe's limits on how long funds may be held before the
-  transfer.
+  tenant's share after check-out). Stripe facts checked for M4.6 (issue #165), on 2026-12-18:
+  - `source_transaction`: "When you specify the associated charge as the transfer's
+    source_transaction, the transfer request automatically succeeds. However, we don't execute
+    the transfer until the funds from that charge are available in the platform account." The
+    transfer "takes on the pending status of the associated charge" (Stripe docs, "Separate
+    charges and transfers", sections "Transfer options" and "Transfer availability",
+    `docs.stripe.com/connect/separate-charges-and-transfers`).
+  - `transfer_group`: the transfers list takes `transfer_group`, "Only return transfers with the
+    specified transfer group" (Stripe API reference, "List all transfers",
+    `docs.stripe.com/api/transfers/list`).
+  - Holding limit: not confirmed. The pages read ("Separate charges and transfers", "Charge types"
+    at `docs.stripe.com/connect/charges`, "Manage payout schedule") state no limit on how long the
+    platform may hold a charge's funds before the transfer, nor a region it depends on. To check:
+    Stripe's Connect docs on account balances and the platform's region terms, or Stripe support,
+    before the first live booking.
+  - Fit: `create_booking_hold` refuses a check-out more than 90 days ahead and the job transfers
+    on the check-out day (local time) or in the next hourly runs, so a transfer happens at most
+    about 90 days after its charge. That fits any limit of 90 days or more. A booking past a limit
+    Stripe enforces would fail at `transfers.create`, stay `pending` with `transfer_last_error`
+    and be claimed again every hour until someone acts.
 - As built in M4.2 (issue #161): hosts use Stripe Express accounts with only the `transfers`
   capability requested. A tenant can take paid bookings only when
   `private.tenant_can_take_bookings(tenant_id)` is true (account linked, transfers active, payouts
@@ -542,6 +572,16 @@ Rules:
   shared with the M4.5 sweeper. Lock order of the payment path: `stripe_event` insert, then the
   booking row, then the payment row. Hosts see bookings on `/dashboard/bookings`, guests on
   `/trips`.
+- As built in M4.6 (issue #165), deviations from the issue text:
+  - A stale claim is dated by `transfer_claimed_at`, not `updated_at`: moddatetime rewrites
+    `updated_at` on every booking update, and pgTAP cannot backdate it.
+  - `skip_transfer` acts on `none` or `pending`, and only for a zero amount (23514 otherwise).
+  - `claim_due_transfers` also returns `stripe_payment_intent_id`, so the job can read the latest
+    charge when `stripe_charge_id` is null; its `only_tenant` argument is for tests only.
+  - A fifth function, `note_transfer_error`, stores a Stripe error on a `pending` booking.
+  - `pending -> none` is allowed only with a non-null `transfer_last_error`.
+  - Follow-up: refunding a confirmed booking after its transfer needs `transfers.createReversal`.
+  - See `supabase/app_docs/booking-schema.md` and `apps/web/app_docs/host-payouts-connect.md`.
 
 Additions after review:
 
