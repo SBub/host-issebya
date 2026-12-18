@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
   BookingEmailContext,
+  BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
   HostQuestionContext,
@@ -107,6 +108,27 @@ const confirmedBooking: BookingEmailContext = {
   bookingPath: "/trips/00000000-0000-0000-000b-0000000000b1",
 };
 
+const refundedBooking: BookingRefundEmailContext = {
+  paymentStatus: "refunded",
+  guestEmail: "guest@test.local",
+  guestName: "Guest X",
+  unitName: "Unit A",
+  startDate: "2027-01-05",
+  endDate: "2027-01-07",
+  amountCents: 40002,
+  currency: "EUR",
+  stayPath: "/stay/00000000-0000-0000-0002-00000000000a",
+};
+
+const refundRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-0000000000b3",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "guest_booking_refunded",
+  payload: { booking_id: "00000000-0000-0000-000b-0000000000b1" },
+  attempts: 1,
+  status: "sending",
+};
+
 function bookingRow(kind: "guest_booking_confirmed" | "host_new_booking"): OutboxRow {
   return {
     id: `00000000-0000-0000-000c-0000000000${kind === "host_new_booking" ? "b2" : "b1"}`,
@@ -126,6 +148,9 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     quotaContext: vi.fn(async (): Promise<HostQuotaContext | null> => quotaWarning),
     icalFailingContext: vi.fn(async (): Promise<HostIcalFeedFailingContext | null> => failingFeed),
     bookingContext: vi.fn(async (): Promise<BookingEmailContext | null> => confirmedBooking),
+    bookingRefundContext: vi.fn(
+      async (): Promise<BookingRefundEmailContext | null> => refundedBooking,
+    ),
     provider: { send },
     webAppUrl: "https://app.test",
     markSent: vi.fn(async () => undefined),
@@ -395,6 +420,58 @@ describe.each([
     await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
     expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no booking_id");
     expect(deps.bookingContext).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("processOutboxRow guest_booking_refunded", () => {
+  it("sends the refund email to the guest once refunded", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(refundRow, deps)).resolves.toBe("sent");
+    expect(deps.bookingRefundContext).toHaveBeenCalledWith("00000000-0000-0000-000b-0000000000b1");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["guest@test.local"],
+        subject: "Your booking for Unit A could not be kept",
+        idempotencyKey: refundRow.id,
+      }),
+    );
+  });
+
+  it("fails a payload without booking_id", async () => {
+    const row = { ...refundRow, payload: {} };
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no booking_id");
+    expect(deps.bookingRefundContext).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a booking that is gone", async () => {
+    const { deps, send } = fakeDeps({ bookingRefundContext: vi.fn(async () => null) });
+    await expect(processOutboxRow(refundRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(refundRow, "booking_gone");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a payment that is not refunded yet", async () => {
+    const { deps, send } = fakeDeps({
+      bookingRefundContext: vi.fn(async () => ({
+        ...refundedBooking,
+        paymentStatus: "refund_pending",
+      })),
+    });
+    await expect(processOutboxRow(refundRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(refundRow, "not_refunded");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a guest without an email", async () => {
+    const { deps, send } = fakeDeps({
+      bookingRefundContext: vi.fn(async () => ({ ...refundedBooking, guestEmail: null })),
+    });
+    await expect(processOutboxRow(refundRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(refundRow, "no_recipients");
     expect(send).not.toHaveBeenCalled();
   });
 });

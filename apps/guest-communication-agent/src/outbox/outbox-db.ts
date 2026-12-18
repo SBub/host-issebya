@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase";
 import type {
   BookingEmailContext,
+  BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
   HostQuestionContext,
@@ -17,7 +18,8 @@ type OutboxKind =
   | "host_quota_warning"
   | "host_ical_feed_failing"
   | "guest_booking_confirmed"
-  | "host_new_booking";
+  | "host_new_booking"
+  | "guest_booking_refunded";
 
 export interface OutboxRow {
   id: string;
@@ -238,6 +240,46 @@ export async function bookingEmailContext(bookingId: string): Promise<BookingEma
     totalCents: row.total_cents,
     currency: row.currency,
     bookingPath: row.booking_path,
+  };
+}
+
+export async function bookingRefundContext(
+  bookingId: string,
+): Promise<BookingRefundEmailContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_booking_refund_email", {
+    booking_id: bookingId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_booking_refund_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          payment_status: string;
+          guest_email: string | null;
+          guest_name: string | null;
+          unit_name: string;
+          start_date: string;
+          end_date: string;
+          amount_cents: number;
+          currency: string;
+          stay_path: string;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    paymentStatus: row.payment_status,
+    guestEmail: row.guest_email,
+    guestName: row.guest_name,
+    unitName: row.unit_name,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    amountCents: row.amount_cents,
+    currency: row.currency,
+    stayPath: row.stay_path,
   };
 }
 

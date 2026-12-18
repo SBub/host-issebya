@@ -212,7 +212,10 @@ describe("handleStripeWebhook booking hand-off", () => {
     const { sendBooking } = await postBooking(
       paymentCompleted({ payment_intent: { id: "pi_expanded_1", object: "payment_intent" } }),
     );
-    expect(sendBooking.mock.calls[0]?.[0].data.payment_intent_id).toBe("pi_expanded_1");
+    const data = sendBooking.mock.calls[0]?.[0].data;
+    expect(data && "payment_intent_id" in data ? data.payment_intent_id : null).toBe(
+      "pi_expanded_1",
+    );
   });
 
   it("never sends a subscription checkout to the booking job", async () => {
@@ -249,12 +252,59 @@ describe("handleStripeWebhook booking hand-off", () => {
     warnings.mockRestore();
   });
 
-  it("ignores an expired booking checkout", async () => {
+  it("sends an expired booking checkout to the booking job, without amount or intent", async () => {
+    const { result, send, sendBooking } = await postBooking(
+      paymentCompleted({
+        id: "evt_expired_1",
+        type: "checkout.session.expired",
+        payment_status: "unpaid",
+        payment_intent: null,
+        amount_total: null,
+      }),
+    );
+    expect(result).toEqual({ status: 200, body: { received: true } });
+    expect(send).not.toHaveBeenCalled();
+    expect(sendBooking).toHaveBeenCalledTimes(1);
+    expect(sendBooking).toHaveBeenCalledWith({
+      id: "stripe-booking-evt_expired_1",
+      name: "booking/stripe-event.received",
+      data: {
+        event_id: "evt_expired_1",
+        type: "checkout.session.expired",
+        created: new Date(1_796_000_300 * 1000).toISOString(),
+        checkout_session_id: "cs_test_booking_1",
+        booking_id: TEST_BOOKING,
+      },
+    });
+  });
+
+  it.each([
+    ["in subscription mode", { mode: "subscription" }],
+    ["without a booking_id", { booking_id: null }],
+    ["with a booking_id that is not a uuid", { booking_id: "not-a-uuid" }],
+  ])("ignores an expired session %s", async (_label, overrides) => {
     const { result, sendBooking } = await postBooking(
-      paymentCompleted({ type: "checkout.session.expired", payment_status: "unpaid" }),
+      paymentCompleted({
+        type: "checkout.session.expired",
+        payment_status: "unpaid",
+        ...overrides,
+      }),
     );
     expect(result).toEqual({ status: 200, body: { received: true, message: "ignored" } });
     expect(sendBooking).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 when the expired booking send fails, so Stripe retries", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const sendBooking = vi.fn(async () => {
+      throw new Error("inngest down");
+    });
+    const { result } = await postBooking(
+      paymentCompleted({ type: "checkout.session.expired", payment_status: "unpaid" }),
+      sendBooking,
+    );
+    expect(result).toEqual({ status: 500, body: { received: false, message: "retry" } });
+    errors.mockRestore();
   });
 
   it("answers 500 when the booking send fails, so Stripe retries", async () => {
@@ -287,7 +337,8 @@ describe("normalizeBookingPaymentEvent", () => {
 
   it("uppercases the currency", () => {
     const result = normalizeBookingPaymentEvent(parse(paymentCompleted({ currency: "usd" })));
-    expect(result && "data" in result ? result.data.currency : null).toBe("USD");
+    const data = result && "data" in result ? result.data : null;
+    expect(data && "currency" in data ? data.currency : null).toBe("USD");
   });
 
   it("returns null for a subscription checkout", () => {

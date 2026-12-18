@@ -1,6 +1,7 @@
 import { inngest } from "@/lib/inngest";
 import {
   bookingEmailContext,
+  bookingRefundContext,
   claimOutbox,
   guestAnswerEmailContext,
   hostIcalFeedFailingEmailContext,
@@ -24,6 +25,7 @@ function liveOutboxDeps(): OutboxDeps {
     quotaContext: hostQuotaEmailContext,
     icalFailingContext: hostIcalFeedFailingEmailContext,
     bookingContext: bookingEmailContext,
+    bookingRefundContext,
     provider: emailProviderFromEnv(),
     webAppUrl: webAppUrlFromEnv(),
     markSent,

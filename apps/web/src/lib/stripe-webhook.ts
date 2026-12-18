@@ -85,13 +85,13 @@ export function normalizeStripeEvent(event: Stripe.Event): BillingStripeEventDat
   }
 }
 
-// A booking's Checkout (mode payment) completion as the record the booking job applies; an
-// unpaid one is ignored with a log line; anything else, or a session without our booking id, is
-// null.
+// A booking's Checkout (mode payment) as the record the booking job applies: a paid completion
+// (the job confirms) or an expiry (the job releases the hold). An unpaid completion is ignored
+// with a log line; anything else, or a session without our booking id, is null.
 export function normalizeBookingPaymentEvent(
   event: Stripe.Event,
 ): { data: BookingStripeEventData } | { ignore: "unpaid" } | null {
-  if (event.type !== "checkout.session.completed") {
+  if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.expired") {
     return null;
   }
   const session = event.data.object;
@@ -101,6 +101,18 @@ export function normalizeBookingPaymentEvent(
   const bookingId = uuidOrNull(session.metadata?.booking_id);
   if (!bookingId) {
     return null;
+  }
+  const created = new Date(event.created * 1000).toISOString();
+  if (event.type === "checkout.session.expired") {
+    return {
+      data: {
+        event_id: event.id,
+        type: event.type,
+        created,
+        checkout_session_id: session.id,
+        booking_id: bookingId,
+      },
+    };
   }
   if (session.payment_status !== "paid") {
     return { ignore: "unpaid" };
@@ -119,7 +131,7 @@ export function normalizeBookingPaymentEvent(
     data: {
       event_id: event.id,
       type: event.type,
-      created: new Date(event.created * 1000).toISOString(),
+      created,
       checkout_session_id: session.id,
       booking_id: bookingId,
       payment_intent_id: paymentIntentId,
@@ -133,8 +145,8 @@ export function normalizeBookingPaymentEvent(
 export type WebhookResult = { status: number; body: { received: boolean; message?: string } };
 
 // Verifies the signature over the raw body, then hands the event to the billing job or, for a
-// booking's paid Checkout, to the booking job. Stripe retries anything but a 2xx, so a missing
-// secret or a failed send answers 500.
+// booking's paid or expired Checkout, to the booking job. Stripe retries anything but a 2xx, so a
+// missing secret or a failed send answers 500.
 export async function handleStripeWebhook({
   body,
   signature,

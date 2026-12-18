@@ -34,6 +34,7 @@ export function paymentCompleted(
   overrides: {
     id?: string;
     type?: string;
+    mode?: string;
     payment_status?: string;
     booking_id?: string | null;
     payment_intent?: string | { id: string; object: string } | null;
@@ -53,7 +54,7 @@ export function paymentCompleted(
       object: {
         id: "cs_test_booking_1",
         object: "checkout.session",
-        mode: "payment",
+        mode: overrides.mode ?? "payment",
         payment_status: overrides.payment_status ?? "paid",
         payment_intent: pick(overrides.payment_intent, "pi_test_1"),
         amount_total: pick(overrides.amount_total, 40002),
