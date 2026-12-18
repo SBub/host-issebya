@@ -1,12 +1,13 @@
--- iCal conflict alert and host cancel with a full refund (issue #166, D5, D7): booking_conflict
--- (UNIQUE booking_conflict_booking_id_ical_feed_id_ical_uid_key, RLS, final resolutions), the
--- conflict step of sync_blocked_dates (overlap '[)', confirmed bookings only, echoes of our export,
--- own-export UIDs never imported, block_removed, one alert per booking and imported event), the
--- payment conflict alert trigger, cancel_booking_by_host, keep_booking_despite_conflict,
--- record_booking_refund's email choice, claim_stale_refunds, outbox_booking_conflict_email, grants
--- and tenant isolation.
+-- iCal conflict alert and host cancel with a full refund (issues #166, #210, D5, D7):
+-- booking_conflict (partial unique index booking_conflict_open_or_kept_key, RLS, final
+-- resolutions), the conflict step of sync_blocked_dates (overlap '[)', confirmed bookings only,
+-- echoes of our export only with an export fetch between booking and block, this unit's own-export
+-- UIDs never imported, block_removed, a returning block reopens), the payment conflict alert
+-- trigger, cancel_booking_by_host (cancel email at cancel time), keep_booking_despite_conflict,
+-- record_booking_refund's email, claim_stale_refunds, outbox_booking_conflict_email, grants and
+-- tenant isolation.
 begin;
-select plan(83);
+select plan(84);
 select tests.seed_two_tenants();
 
 -- Applies events to a feed at its current sync_version.
@@ -27,11 +28,11 @@ grant execute on function tests.sync_feed(uuid, jsonb) to service_role;
 
 -- Structure ---------------------------------------------------------------------------------------
 select has_table('public', 'booking_conflict', 'table booking_conflict exists');
-select is(
-  (select contype::text from pg_constraint
-    where conname = 'booking_conflict_booking_id_ical_feed_id_ical_uid_key'
-      and conrelid = 'public.booking_conflict'::regclass),
-  'u', 'booking_conflict_booking_id_ical_feed_id_ical_uid_key is a UNIQUE constraint'
+select ok(
+  (select i.indisunique and i.indpred is not null from pg_index i
+    where i.indexrelid = 'public.booking_conflict_open_or_kept_key'::regclass
+      and i.indrelid = 'public.booking_conflict'::regclass),
+  'booking_conflict_open_or_kept_key is a partial unique index'
 );
 select ok(
   (select relrowsecurity from pg_class where oid = 'public.booking_conflict'::regclass),
@@ -96,7 +97,12 @@ insert into public.payment (
 -- Detection ---------------------------------------------------------------------------------------
 -- c-over overlaps k1 in part; c-before ends on k1's check-in day and c-after starts on its
 -- check-out day; c-hold overlaps the live hold k2; c-echo has exactly k3's dates and is first seen
--- after k3 was created; the own-export UID has k1's dates.
+-- after unit A's export was fetched, which was after k3 was created; the own-export UID has k1's
+-- dates. now() is constant in this transaction, so the order is set explicitly.
+update public.booking set created_at = now() - interval '2 hours'
+  where id = '00000000-0000-0000-000c-000000000003';
+update public.property_unit set ical_export_last_fetched_at = now() - interval '1 hour'
+  where id = '00000000-0000-0000-0002-00000000000a';
 create temporary table feed_a_events on commit drop as
   select '[{"uid":"c-over","start":"2030-03-12","end":"2030-03-17"},
     {"uid":"c-before","start":"2030-03-08","end":"2030-03-10"},
@@ -170,9 +176,10 @@ select is(
   're-apply: still one outbox row'
 );
 
--- Exact dates first seen before the booking was created: a real conflict, not an echo.
+-- Exact dates, but the last export fetch before the block was first seen predates the booking:
+-- the other platform cannot have imported it, so a real conflict, not an echo.
 update public.blocked_date
-  set first_seen_at = (select created_at from public.booking
+  set export_fetched_at = (select created_at from public.booking
     where id = '00000000-0000-0000-000c-000000000003') - interval '1 hour'
   where ical_uid = 'c-echo';
 -- A row of our own export stored before: deleted by the next apply.
@@ -188,7 +195,7 @@ select results_eq(
   $$select * from tests.sync_feed('00000000-0000-0000-0009-00000000000a',
     (select events from feed_a_events))$$,
   $$values ('applied'::text, 0, 1, 1, 0)$$,
-  'exact dates first seen before the booking are a conflict; the stored own-export row is deleted'
+  'exact dates with no export fetch after the booking are a conflict; the stored own-export row is deleted'
 );
 reset role;
 select is(
@@ -235,22 +242,31 @@ set local role service_role;
 select results_eq(
   $$select status, conflicts from tests.sync_feed('00000000-0000-0000-0009-00000000000a',
     (select events from feed_a_events))$$,
+  $$values ('applied'::text, 1)$$,
+  're-adding c-over opens a new conflict (#210)'
+);
+select results_eq(
+  $$select status, conflicts from tests.sync_feed('00000000-0000-0000-0009-00000000000a',
+    (select events from feed_a_events))$$,
   $$values ('applied'::text, 0)$$,
-  're-adding c-over finds no new conflict'
+  'a re-apply with c-over still present opens nothing more'
 );
 reset role;
-select is(
-  (select count(*)::integer from public.booking_conflict where ical_uid = 'c-over'), 1,
-  'a re-added UID does not open a second conflict'
-);
-select is(
-  (select resolution from public.booking_conflict where ical_uid = 'c-over'), 'block_removed',
-  'the re-added UID''s conflict stays block_removed'
+select results_eq(
+  $$select resolution from public.booking_conflict where ical_uid = 'c-over'
+    order by detected_at, resolution nulls last$$,
+  $$values ('block_removed'::text), (null::text)$$,
+  'the old conflict stays block_removed and a second, open one exists'
 );
 select is(
   (select count(*)::integer from public.outbox
     where kind = 'host_booking_conflict' and payload->>'booking_id' = '00000000-0000-0000-000c-000000000001'),
-  1, 'a re-added UID does not alert twice'
+  2, 'the returning block alerts once more'
+);
+select is(
+  (select count(*)::integer from public.booking_event
+    where type = 'conflict' and booking_id = '00000000-0000-0000-000c-000000000001'),
+  2, 'the returning block logs one more conflict event'
 );
 select throws_ok(
   $$insert into public.booking_conflict (
@@ -258,8 +274,8 @@ select throws_ok(
     ) values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-000c-000000000001',
       '00000000-0000-0000-0009-00000000000a', 'c-over', '2030-03-12', '2030-03-17')$$,
   '23505',
-  'duplicate key value violates unique constraint "booking_conflict_booking_id_ical_feed_id_ical_uid_key"',
-  'the UNIQUE refuses a second conflict for one booking, feed and UID'
+  'duplicate key value violates unique constraint "booking_conflict_open_or_kept_key"',
+  'the partial unique index refuses a second open conflict for one booking, feed and UID'
 );
 
 -- Payment conflict alerts -------------------------------------------------------------------------
@@ -287,7 +303,8 @@ select results_eq(
 );
 select results_eq(
   $$select * from public.outbox_booking_conflict_email('00000000-0000-0000-000c-000000000001',
-    (select id from public.booking_conflict where ical_uid = 'c-over'))$$,
+    (select id from public.booking_conflict
+      where ical_uid = 'c-over' and resolution = 'block_removed'))$$,
   $$values ('confirmed'::text, false, 'airbnb'::text, '2030-03-12'::date, '2030-03-17'::date,
     null::text, false)$$,
   'a resolved conflict is not open'
@@ -328,8 +345,8 @@ select results_eq(
   $$values ('cancelled'::text, '{"by": "host", "user_id": "00000000-0000-0000-0000-0000000000a2",
       "reason": "no"}'::jsonb),
     ('refund_requested', '{"payment_intent_id": "pi_c3", "amount_cents": 20000,
-      "currency": "EUR", "by": "host"}'::jsonb)$$,
-  'k3 logs cancelled {by: host} and refund_requested {by: host}'
+      "currency": "EUR", "by": "host", "reason": "host_cancelled"}'::jsonb)$$,
+  'k3 logs cancelled {by: host} and refund_requested {by: host, reason: host_cancelled}'
 );
 select is(
   (select resolution from public.booking_conflict where ical_uid = 'c-echo'),
@@ -448,8 +465,8 @@ insert into public.booking_event (tenant_id, booking_id, type, data) values
     'payment_failed', '{"reason": "refund_failed"}');
 set local role service_role;
 select results_eq(
-  $$select booking_id from public.claim_stale_refunds(200)$$,
-  $$values ('00000000-0000-0000-000c-000000000003'::uuid)$$,
+  $$select booking_id, resends from public.claim_stale_refunds(200)$$,
+  $$values ('00000000-0000-0000-000c-000000000003'::uuid, 1)$$,
   'a refund_pending payment older than 10 minutes is re-sent; one that failed for good is not'
 );
 reset role;
@@ -459,7 +476,7 @@ select is(
   1, 'exactly one refund_requested event for k3'
 );
 
--- record_booking_refund's email choice ------------------------------------------------------------
+-- record_booking_refund's email -------------------------------------------------------------------
 set local role service_role;
 select is(
   public.record_booking_refund('00000000-0000-0000-000d-000000000003', 're_c3'), 'refunded',
@@ -477,10 +494,11 @@ reset role;
 select results_eq(
   $$select kind, dedupe_key from public.outbox
     where payload->>'booking_id' = '00000000-0000-0000-000c-000000000003'
-      and kind like 'guest_%'$$,
+      and kind like 'guest_%' order by kind$$,
   $$values ('guest_booking_cancelled'::text,
-    'booking-cancelled-00000000-0000-0000-000c-000000000003'::text)$$,
-  'a host cancellation queues one guest_booking_cancelled and no guest_booking_refunded'
+    'booking-cancelled-00000000-0000-0000-000c-000000000003'::text),
+    ('guest_booking_refunded', 'booking-refunded-00000000-0000-0000-000c-000000000003')$$,
+  'a host cancellation queued guest_booking_cancelled at cancel time; the refund queues guest_booking_refunded (#210)'
 );
 select results_eq(
   $$select kind from public.outbox
@@ -562,7 +580,7 @@ select ok(
 );
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a2');
 select is(
-  (select count(*)::integer from public.booking_conflict), 3, 'staff of A sees A''s conflicts'
+  (select count(*)::integer from public.booking_conflict), 4, 'staff of A sees A''s conflicts'
 );
 select throws_ok(
   $$insert into public.booking_conflict (

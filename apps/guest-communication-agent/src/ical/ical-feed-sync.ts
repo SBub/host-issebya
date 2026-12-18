@@ -51,7 +51,6 @@ const NO_SKIPS: SkipCounts = {
   cancelled: 0,
   noUid: 0,
   invalid: 0,
-  own: 0,
 };
 
 // Numbers only: this is a step's output.
@@ -172,7 +171,7 @@ export async function runFeedSync(
   const action = outcome === "stale" ? "stale" : decision.action;
   const events = decision.action === "apply" && outcome !== "stale" ? decision.events.length : 0;
   deps.log(
-    `[ical] ${feedLabel} ${action} events=${events} recurring_ignored=${skipped.recurring} old_ignored=${skipped.old} invalid=${skipped.invalid} cancelled=${skipped.cancelled} no_uid=${skipped.noUid} own_ignored=${skipped.own} conflicts=${conflicts} echo=${echoes}`,
+    `[ical] ${feedLabel} ${action} events=${events} recurring_ignored=${skipped.recurring} old_ignored=${skipped.old} invalid=${skipped.invalid} cancelled=${skipped.cancelled} no_uid=${skipped.noUid} conflicts=${conflicts} echo=${echoes}`,
   );
   return { status: "done", action, events };
 }

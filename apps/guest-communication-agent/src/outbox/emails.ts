@@ -301,6 +301,8 @@ function refundIntro(ctx: BookingRefundEmailContext): string {
       return `Your payment for ${stay} arrived after the check-in day.`;
     case "bookings_off":
       return `Your host can no longer take bookings for ${stay}.`;
+    case "host_cancelled":
+      return `Your host cancelled your stay at ${stay}.`;
     default:
       return `We could not keep your booking for ${stay}.`;
   }
@@ -424,7 +426,8 @@ export function hostBookingConflictEmail(
   };
 }
 
-// The host cancelled a paid booking (cancel_booking_by_host); sent once the refund is recorded.
+// The host cancelled a paid booking (cancel_booking_by_host); sent at cancel time, before the refund
+// is recorded, so it never says the money has arrived.
 export function guestBookingCancelledEmail(
   ctx: BookingRefundEmailContext & { guestEmail: string },
   webAppUrl: string,
@@ -432,8 +435,8 @@ export function guestBookingCancelledEmail(
   const link = `${baseUrl(webAppUrl)}${ctx.stayPath}`;
   const intro =
     `Your host had to cancel your stay at ${ctx.unitName}, ${stayDate(ctx.startDate)} to ` +
-    `${stayDate(ctx.endDate)}. Your payment of ${formatPrice(ctx.amountCents, ctx.currency)} ` +
-    "has been refunded in full.";
+    `${stayDate(ctx.endDate)}. Your refund of ${formatPrice(ctx.amountCents, ctx.currency)} ` +
+    "is on its way.";
   const timing = "It can take 5 to 10 days to show on your statement.";
   const lines = [intro, timing];
   return {

@@ -205,6 +205,39 @@ describe("loadHostBooking", () => {
     expect(conflictCall?.columns).not.toContain("url");
   });
 
+  it.each([
+    ["confirmed", true],
+    ["cancelled", false],
+  ])(
+    "a payment conflict event on a %s booking: badge %s, as on the list",
+    async (status, badge) => {
+      const fake = fakeSupabase((call) => {
+        if (call.table === "booking") {
+          return ok({
+            id: ID,
+            status,
+            start_date: "2027-01-05",
+            end_date: "2027-01-07",
+            guests_count: 2,
+            total_cents: 40002,
+            currency: "EUR",
+            property_unit: { name: "Unit A" },
+            payment: { status: "refund_pending" },
+          });
+        }
+        if (call.table === "booking_event") {
+          return ok([event("conflict", { reason: "payment_mismatch" })]);
+        }
+        if (call.table === "booking_conflict") return ok([]);
+        if (call.table === "rpc:booking_guest_names") return ok([]);
+        throw new Error(`unexpected ${call.table}`);
+      });
+      await expect(loadHostBooking(fake.client, ID)).resolves.toMatchObject({
+        booking: { has_conflict: badge },
+      });
+    },
+  );
+
   it("returns a failed load instead of throwing", async () => {
     const fake = fakeSupabase(() => ({ data: null, error: { message: "boom" } }));
     await expect(loadHostBooking(fake.client, ID)).resolves.toMatchObject({

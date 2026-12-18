@@ -152,7 +152,7 @@ describe("runFeedSync", () => {
     expect(steps).toEqual(["fetch-and-parse", "record-apply"]);
     expect(lines).toEqual([
       expect.stringMatching(
-        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0 invalid=0 cancelled=0 no_uid=0 own_ignored=0 conflicts=0 echo=0$/,
+        /^\[ical\] www\.airbnb\.com #[0-9a-f]{8} apply events=1 recurring_ignored=0 old_ignored=0 invalid=0 cancelled=0 no_uid=0 conflicts=0 echo=0$/,
       ),
     ]);
   });
@@ -171,7 +171,7 @@ describe("runFeedSync", () => {
     );
     expect(lines).toEqual([
       expect.stringMatching(
-        / apply events=1 recurring_ignored=0 old_ignored=0 invalid=1 cancelled=1 no_uid=1 own_ignored=0 conflicts=0 echo=0$/,
+        / apply events=1 recurring_ignored=0 old_ignored=0 invalid=1 cancelled=1 no_uid=1 conflicts=0 echo=0$/,
       ),
     ]);
     for (const line of lines) {
@@ -180,7 +180,7 @@ describe("runFeedSync", () => {
     }
   });
 
-  it("logs own-export events and the conflict and echo counts of the apply", async () => {
+  it("passes own-export events to the database and logs the conflict and echo counts", async () => {
     const own = CALENDAR.replace(
       "END:VCALENDAR",
       [
@@ -205,8 +205,13 @@ describe("runFeedSync", () => {
     await runFeedSync(FEED_ID, RUN_ID, deps);
     expect(vi.mocked(deps.syncBlockedDates).mock.calls[0]?.[1]).toEqual([
       { uid: "u1@airbnb.com", start: "2027-01-02", end: "2027-01-05" },
+      {
+        uid: "booking-00000000-0000-0000-000c-000000000001@host-issebya",
+        start: "2027-01-02",
+        end: "2027-01-05",
+      },
     ]);
-    expect(lines).toEqual([expect.stringMatching(/ no_uid=0 own_ignored=1 conflicts=1 echo=2$/)]);
+    expect(lines).toEqual([expect.stringMatching(/ events=2 .* no_uid=0 conflicts=1 echo=2$/)]);
   });
 
   it("reports a stale apply without failing", async () => {

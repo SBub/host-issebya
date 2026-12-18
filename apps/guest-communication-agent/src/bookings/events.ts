@@ -32,8 +32,9 @@ export const bookingStripeEventDataSchema = z.discriminatedUnion("type", [
 ]);
 
 // Sent by the webhook job and the hold sweeper when a payment became refund_pending, and by
-// apps/web/src/lib/booking-refund-events.ts after a host cancel (LANDMINE: same name, id rule and
-// data shape there; change both together).
+// apps/web/src/lib/booking-refund-events.ts after a host cancel (LANDMINE: same name, first-send id
+// rule booking-refund-<booking_id> and data shape there; change both together). Only the sweeper's
+// re-sends add -resend-<n>.
 export const BOOKING_REFUND_EVENT = "booking/refund.requested";
 
 export const bookingRefundEventDataSchema = z.object({ booking_id: z.guid() });
@@ -44,10 +45,15 @@ export interface BookingRefundEvent {
   data: { booking_id: string };
 }
 
-// One refund request per booking: Inngest drops a second event with the same id.
-export function bookingRefundEvent(bookingId: string): BookingRefundEvent {
+// One first refund request per booking: Inngest drops a second event with the same id for 24
+// hours. A re-send (claim_stale_refunds counts them in payment.refund_resends) gets its own id
+// booking-refund-<booking_id>-resend-<n>, or Inngest would drop it too.
+export function bookingRefundEvent(bookingId: string, resend?: number): BookingRefundEvent {
   return {
-    id: `booking-refund-${bookingId}`,
+    id:
+      resend === undefined
+        ? `booking-refund-${bookingId}`
+        : `booking-refund-${bookingId}-resend-${resend}`,
     name: BOOKING_REFUND_EVENT,
     data: { booking_id: bookingId },
   };

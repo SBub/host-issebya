@@ -82,7 +82,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing `ical_feed` or `blocked_date`, their RLS or their column privileges
     - When changing `request_ical_sync`, `claim_due_ical_feeds`, `sync_blocked_dates`, `mark_ical_unchanged`, `record_ical_empty_hold`, `record_ical_fetch_failure`, `record_ical_sync_run`, `ical_sync_run_version`, `private.ical_sync_slot`, the `host_ical_feed_failing` outbox kind, `private.reset_ical_feed_cache`, the `property_timezone_resets_ical_cache` trigger, `private.reset_unit_ical_feed_cache`, the `property_unit_check_in_resets_ical_cache` trigger, `degraded_since`, `public_calendar_degraded` or `private.unit_calendar_degraded`
     - When adding a pgTAP test for the iCal tables or functions
-    - When changing the own-UID skip (`@host-issebya`), the conflict step of `sync_blocked_dates` or its `conflicts` and `echoes` result columns
+    - When changing the conflict step of `sync_blocked_dates` or its `conflicts` and `echoes` result columns
+    - When changing the own-UID skip (`private.is_own_unit_export_uid`), `blocked_date.export_fetched_at` or the feed lock of `sync_blocked_dates`
 - `supabase/app_docs/seasonal-prices.md`
   - Conditions:
     - When changing `price_period`, its `price_period_no_overlap` constraint, RLS or column privileges
@@ -104,13 +105,15 @@ procedures, not code documentation) and anything gitignored.
     - When changing the lock order or `sync_blocked_dates`, `quote_stay_raw` or `platform_fee_bps`
     - When changing `apply_booking_payment_event`, `private.confirm_booking_payment`, `booking_guest_names`, `guest_trips` or `outbox_booking_email`
     - When changing the booking transfer columns, `booking_transfer_move` or the transfer functions (`claim_due_transfers`, `record_transfer`, `release_transfer_claim`, `skip_transfer`, `note_transfer_error`)
-    - When changing `cancel_booking_by_host` or which guest email `record_booking_refund` queues (`guest_booking_cancelled` or `guest_booking_refunded`)
+    - When changing `cancel_booking_by_host` (the cancel email at cancel time) or `record_booking_refund`'s `guest_booking_refunded`
     - When changing `booking_sweeper_failure`, `record_sweeper_failure`, `clear_sweeper_failure` or the sweeper claims (`claim_expired_holds`, `claim_unsettled_bookings`)
     - When changing `settle_late_payment`, `expire_stale_unit_holds`, `booking_of_checkout_session`, the refund `reason` or the amount `record_booking_refund` and `outbox_booking_refund_email` carry
 - `supabase/app_docs/booking-conflict.md`
   - Conditions:
-    - When changing `booking_conflict`, its RLS, column privileges, UNIQUE or resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)
-    - When changing `private.record_booking_conflicts`, the echo rule, the payment conflict alert trigger, `cancel_booking_by_host`, `keep_booking_despite_conflict`, `claim_stale_refunds` (the refund re-send claim) or `outbox_booking_conflict_email`
+    - When changing `booking_conflict`, its RLS, column privileges, partial unique index `booking_conflict_open_or_kept_key` or reopening after `block_removed`, or its resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)
+    - When changing `private.record_booking_conflicts`, the payment conflict alert trigger, `cancel_booking_by_host`, `keep_booking_despite_conflict`, `claim_stale_refunds` and `refund_resends` (the refund re-send claim) or `outbox_booking_conflict_email`
+    - When changing `private.open_booking_conflicts` or the conflict check at confirm
+    - When changing the echo rule (`private.blocked_date_is_echo`), `ical_export_last_fetched_at` or `export_fetched_at`
     - When writing pgTAP tests for booking conflicts or the host cancel
 
 ## apps/web
@@ -177,6 +180,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing Sync now (`notifyIcalSync`) or the duplicate calendar message
     - When using or changing the development iCal fixture route (`/dev/ical/<file>.ics`)
     - When changing the iCal export route `/ical/<token>.ics`, `src/lib/ical-export.ts` or the export link and its rotation
+    - When changing `public.ical_export` or the `ical_export_last_fetched_at` stamp
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:
@@ -272,7 +276,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the backoff, the empty-feed hold or the failing-feed email
     - When debugging a calendar feed that does not sync
     - When changing how `onFailure` fences a failed run
-    - When changing `own_ignored=`, `conflicts=` or `echo=` in the sync log line, or testing a conflict by hand with `conflict-sample.ics`
+    - When changing `conflicts=` or `echo=` in the sync log line, or testing a conflict by hand with `conflict-sample.ics`
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:

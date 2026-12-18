@@ -36,7 +36,7 @@ export type HostBookingRow = {
   transferred_at: string | null;
   transfer_last_error: string | null;
   payment_status: string | null;
-  // An open iCal conflict or a payment conflict event (issue #166): the list shows a badge.
+  // hasOpenConflict (issues #166, #210): the list and the booking page show a badge.
   has_conflict: boolean;
 };
 
@@ -105,10 +105,28 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-// The embedded booking_conflict rows: open while resolved_at is null.
-function hasOpenConflict(value: unknown): boolean {
-  const rows = Array.isArray(value) ? value : value ? [value] : [];
-  return rows.some((row) => isRecord(row) && row.resolved_at === null);
+function asRows(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : value ? [value] : [];
+}
+
+// The one badge rule of the booking list and the booking page (issue #210): an iCal conflict
+// (booking_conflict row) open while resolved_at is null, or a payment conflict (a booking_event
+// conflict with a reason) while the booking is still confirmed. A cancelled or expired booking's
+// payment conflict was settled by its refund, so it shows no badge.
+export function hasOpenConflict(status: string, conflicts: unknown, events: unknown): boolean {
+  if (asRows(conflicts).some((row) => isRecord(row) && row.resolved_at === null)) {
+    return true;
+  }
+  return (
+    status === "confirmed" &&
+    asRows(events).some(
+      (row) =>
+        isRecord(row) &&
+        row.type === "conflict" &&
+        isRecord(row.data) &&
+        typeof row.data.reason === "string",
+    )
+  );
 }
 
 // The embedded payment (one per booking) comes back as an object or a one-element array.
@@ -151,7 +169,8 @@ export function parseHostBookings(data: unknown): HostBookingRow[] {
       transferred_at: stringOrNull(row.transferred_at),
       transfer_last_error: stringOrNull(row.transfer_last_error),
       payment_status: embeddedPaymentStatus(row.payment),
-      has_conflict: hasOpenConflict(row.booking_conflict),
+      // The iCal half; loadHostBookings adds the payment conflict events.
+      has_conflict: hasOpenConflict(row.status as string, row.booking_conflict, []),
     });
   }
   return rows;
@@ -171,23 +190,15 @@ export function guestNamesById(data: unknown): Map<string, string> {
   return names;
 }
 
-// The booking ids with a payment conflict event (a conflict event with a reason, issue #166).
-function paymentConflictIds(data: unknown): Set<string> {
-  const ids = new Set<string>();
-  if (!Array.isArray(data)) {
-    return ids;
-  }
-  for (const row of data) {
-    if (
-      isRecord(row) &&
-      typeof row.booking_id === "string" &&
-      isRecord(row.data) &&
-      typeof row.data.reason === "string"
-    ) {
-      ids.add(row.booking_id);
+// booking_event rows grouped by booking id.
+function eventsByBooking(data: unknown): Map<string, unknown[]> {
+  const byBooking = new Map<string, unknown[]>();
+  for (const row of asRows(data)) {
+    if (isRecord(row) && typeof row.booking_id === "string") {
+      byBooking.set(row.booking_id, [...(byBooking.get(row.booking_id) ?? []), row]);
     }
   }
-  return ids;
+  return byBooking;
 }
 
 export function withGuestNames(
@@ -262,7 +273,7 @@ export async function loadHostBookings(
   }
   const conflicts = await supabase
     .from("booking_event")
-    .select("booking_id, data")
+    .select("booking_id, type, data")
     .eq("type", "conflict")
     .in(
       "booking_id",
@@ -271,11 +282,12 @@ export async function loadHostBookings(
   if (conflicts.error) {
     return { failed: { status: conflicts.status, error: conflicts.error } };
   }
-  const flagged = paymentConflictIds(conflicts.data);
+  const events = eventsByBooking(conflicts.data);
   return {
-    rows: withGuestNames(rows, guestNamesById(names.data)).map((row) =>
-      flagged.has(row.id) ? { ...row, has_conflict: true } : row,
-    ),
+    rows: withGuestNames(rows, guestNamesById(names.data)).map((row) => ({
+      ...row,
+      has_conflict: row.has_conflict || hasOpenConflict(row.status, [], events.get(row.id) ?? []),
+    })),
   };
 }
 
