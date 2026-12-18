@@ -37,3 +37,10 @@ export function parseReplyOutput(
   if (!parsed.success || parsed.data.availability_claims.length > MAX_CLAIMS) return null;
   return { reply: parsed.data.reply, claims: parsed.data.availability_claims };
 }
+
+// The claim count of a send_reply input rejected only for listing more than MAX_CLAIMS claims.
+export function tooManyClaimsCount(input: unknown): number | null {
+  const parsed = replyOutputSchema.safeParse(input);
+  if (!parsed.success || parsed.data.availability_claims.length <= MAX_CLAIMS) return null;
+  return parsed.data.availability_claims.length;
+}

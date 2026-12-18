@@ -90,13 +90,14 @@ describe("decideAvailabilityGuard", () => {
     });
 
     it("fault 3: holds a wrong no against an Available result", () => {
-      expect(
-        decide("Sorry, 3 to 6 February is not available.", {
-          claims: [claimOf(stay, "not_available")],
-          checked: [stay],
-          checkedResults: [AVAILABLE],
-        }),
-      ).toEqual({ action: "escalate" });
+      const options = {
+        claims: [claimOf(stay, "not_available")],
+        checked: [stay],
+        checkedResults: [AVAILABLE],
+      };
+      const text = "Sorry, 3 to 6 February is not available.";
+      expect(decide(text, options)).toEqual({ action: "check", stays: [], unclaimed: [stay] });
+      expect(decide(text, { ...options, guardChecked: [stay] })).toEqual({ action: "escalate" });
     });
   });
 
@@ -107,6 +108,13 @@ describe("decideAvailabilityGuard", () => {
         decide("Yes, 3 to 6 February is available!", {
           ...options,
           claims: [claimOf(stay, "available")],
+        }),
+      ).toEqual({ action: "check", stays: [], unclaimed: [stay] });
+      expect(
+        decide("Yes, 3 to 6 February is available!", {
+          ...options,
+          claims: [claimOf(stay, "available")],
+          guardChecked: [stay],
         }),
       ).toEqual({ action: "escalate" });
       expect(
@@ -120,18 +128,20 @@ describe("decideAvailabilityGuard", () => {
     it("holds a yes after a too far ahead result", () => {
       const far = { checkIn: "2028-02-18", checkOut: "2028-02-21" };
       const options = { checked: [far], checkedResults: [stayErrorText("too_far_ahead")] };
-      expect(
-        decide("Yes, 18 to 21 February 2028 is available!", {
-          ...options,
-          claims: [claimOf(far, "available")],
-        }),
-      ).toEqual({ action: "escalate" });
-      expect(
-        decide("18 to 21 February 2028 is not available.", {
-          ...options,
-          claims: [claimOf(far, "not_available")],
-        }),
-      ).toEqual({ action: "escalate" });
+      for (const [text, claim] of [
+        ["Yes, 18 to 21 February 2028 is available!", "available"],
+        ["18 to 21 February 2028 is not available.", "not_available"],
+      ] as const) {
+        const claims = [claimOf(far, claim)];
+        expect(decide(text, { ...options, claims })).toEqual({
+          action: "check",
+          stays: [],
+          unclaimed: [far],
+        });
+        expect(decide(text, { ...options, claims, guardChecked: [far] })).toEqual({
+          action: "escalate",
+        });
+      }
     });
 
     it("sends the too far ahead answer with no claims through the backstop check", () => {
@@ -464,12 +474,17 @@ describe("decideAvailabilityGuard", () => {
         const options = { checked: [stay], checkedResults: [stayErrorText(reason)] };
         const text = "Sorry, 3 to 6 February 2027 is not available.";
         expect(decide(text, options)).toEqual({ action: "check", stays: [], unclaimed: [stay] });
-        expect(decide(text, { ...options, claims: [claimOf(stay, "not_available")] })).toEqual({
-          action: "escalate",
-        });
-        expect(decide(text, { ...options, claims: [claimOf(stay, "available")] })).toEqual({
-          action: "escalate",
-        });
+        for (const claim of ["not_available", "available"] as const) {
+          const claims = [claimOf(stay, claim)];
+          expect(decide(text, { ...options, claims })).toEqual({
+            action: "check",
+            stays: [],
+            unclaimed: [stay],
+          });
+          expect(decide(text, { ...options, claims, guardChecked: [stay] })).toEqual({
+            action: "escalate",
+          });
+        }
       },
     );
 
@@ -541,8 +556,17 @@ describe("decideAvailabilityGuard", () => {
         unclaimed: [stay],
       });
       expect(decide(works, { ...notAvailable, claims: [claimOf(stay, "available")] })).toEqual({
-        action: "escalate",
+        action: "check",
+        stays: [],
+        unclaimed: [stay],
       });
+      expect(
+        decide(works, {
+          ...notAvailable,
+          claims: [claimOf(stay, "available")],
+          guardChecked: [stay],
+        }),
+      ).toEqual({ action: "escalate" });
       expect(decide(works, { ...notAvailable, claims: [claimOf(stay, "not_available")] })).toEqual({
         action: "send",
       });
@@ -587,14 +611,15 @@ describe("decideAvailabilityGuard", () => {
     it.each([
       ["an Available", AVAILABLE],
       ["a Not available", NOT_AVAILABLE],
-    ])("escalates over %s result", (_label, result) => {
-      expect(
-        decide("Sorry, I cannot check 3 to 6 February 2027.", {
-          claims: [claimOf(stay, "cannot_check")],
-          checked: [stay],
-          checkedResults: [result],
-        }),
-      ).toEqual({ action: "escalate" });
+    ])("regenerates once and then escalates over %s result", (_label, result) => {
+      const options = {
+        claims: [claimOf(stay, "cannot_check")],
+        checked: [stay],
+        checkedResults: [result],
+      };
+      const text = "Sorry, I cannot check 3 to 6 February 2027.";
+      expect(decide(text, options)).toEqual({ action: "check", stays: [], unclaimed: [stay] });
+      expect(decide(text, { ...options, guardChecked: [stay] })).toEqual({ action: "escalate" });
     });
 
     it("checks a cannot_check claim with no result", () => {
@@ -606,9 +631,41 @@ describe("decideAvailabilityGuard", () => {
     });
   });
 
-  it("claimsReminder names each stay to claim", () => {
-    expect(claimsReminder([stay, { checkIn: "2027-01-06", checkOut: "2027-01-09" }])).toBe(
-      "In availability_claims, list these stays with the value from their check: 2027-02-03 to 2027-02-06, 2027-01-06 to 2027-01-09.",
-    );
+  it("regenerates once on a first-pass claim that does not match its result (issue #233)", () => {
+    const far = { checkIn: "2028-02-18", checkOut: "2028-02-21" };
+    const options = {
+      claims: [claimOf(far, "not_available")],
+      checked: [far],
+      checkedResults: [stayErrorText("too_far_ahead")],
+    };
+    const text =
+      "I can only check availability up to 365 days ahead, so 18 to 21 February 2028 is not available.";
+    expect(decide(text, options)).toEqual({ action: "check", stays: [], unclaimed: [far] });
+    expect(decide(text, { ...options, guardChecked: [far] })).toEqual({ action: "escalate" });
+  });
+
+  describe("claimsReminder states each stay's result (issue #233)", () => {
+    const tail =
+      ". The reply text must say the same, and list each one in availability_claims with that value (cannot_check for in the past or too far ahead).";
+
+    it.each([
+      ["a Not available", NOT_AVAILABLE, "not available"],
+      ["an Available", AVAILABLE, "available"],
+      ["a too far ahead", stayErrorText("too_far_ahead"), "too far ahead"],
+      ["an in the past", stayErrorText("in_the_past"), "in the past"],
+    ])("labels %s result", (_label, result, label) => {
+      expect(claimsReminder([stay], [stay], [result])).toBe(
+        `Your reply names these stays. Their check results: 2027-02-03 to 2027-02-06: ${label}${tail}`,
+      );
+    });
+
+    it("joins two stays with a semicolon", () => {
+      const january = { checkIn: "2027-01-06", checkOut: "2027-01-09" };
+      expect(
+        claimsReminder([stay, january], [january, stay], [stayErrorText("in_the_past"), AVAILABLE]),
+      ).toBe(
+        `Your reply names these stays. Their check results: 2027-02-03 to 2027-02-06: available; 2027-01-06 to 2027-01-09: in the past${tail}`,
+      );
+    });
   });
 });

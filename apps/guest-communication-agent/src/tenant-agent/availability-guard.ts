@@ -13,12 +13,15 @@ import { normalizeText, parseStays } from "@/tenant-agent/stay-text";
 // available:", "cannot_check" needs the in the past or too far ahead result. Every range the reply
 // names whose result in this run is not "Available:" must be claimed, whatever the wording. The
 // word list only decides whether a named range with no result needs a server-side check; claims
-// and quoted stays without a result are checked too. After the guard's check, every range it
-// checked or asked to claim that the reply names must be claimed. A missing or invalid structured
-// reply holds.
+// and quoted stays without a result are checked too. On the first pass a missing or wrong claim gets
+// one regeneration whose reminder states each stay's result and asks the text to agree; the guard
+// still reads claims, never the text against the results. After the guard's check, every range it
+// checked or asked to claim that the reply names must be claimed and match. A missing or invalid
+// structured reply holds.
 
 // stays: ranges with no result in this run, checked server-side. unclaimed: named ranges whose
-// result is not "Available:" and that have no claim; never re-checked.
+// result is not "Available:" and that have no claim, plus, on the first pass, claims whose value
+// does not match their result; never re-checked.
 export type GuardDecision =
   | { action: "send" }
   | { action: "check"; stays: StayDates[]; unclaimed: StayDates[] }
@@ -54,6 +57,25 @@ function stayKey(stay: StayDates): string {
   return `${stay.checkIn}|${stay.checkOut}`;
 }
 
+function resultsByStay(checked: StayDates[], checkedResults: string[]): Map<string, string> {
+  const results = new Map<string, string>();
+  for (const [index, stay] of checked.entries()) {
+    results.set(stayKey(stay), checkedResults[index] ?? "");
+  }
+  return results;
+}
+
+function claimMatches(claim: AvailabilityClaim, result: string): boolean {
+  switch (claim.claim) {
+    case "available":
+      return result.startsWith(AVAILABLE_PREFIX);
+    case "not_available":
+      return result.startsWith(NOT_AVAILABLE_PREFIX);
+    case "cannot_check":
+      return result === stayErrorText("in_the_past") || result === stayErrorText("too_far_ahead");
+  }
+}
+
 function backstopStays(replyText: string, today: string): StayDates[] {
   return AVAILABILITY_WORD_PATTERN.test(normalizeText(replyText))
     ? parseStays(replyText, today)
@@ -66,10 +88,7 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
     return { action: "escalate" };
   }
 
-  const results = new Map<string, string>();
-  for (const [index, stay] of input.checked.entries()) {
-    results.set(stayKey(stay), input.checkedResults[index] ?? "");
-  }
+  const results = resultsByStay(input.checked, input.checkedResults);
   const claimKeys = new Set(claims.map(stayKey));
   const ownKeys = new Set(input.ownStays.map(stayKey));
   const named = parseStays(input.replyText, input.today);
@@ -84,6 +103,14 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
       !ownKeys.has(key)
     ) {
       unclaimedByKey.set(key, { checkIn: stay.checkIn, checkOut: stay.checkOut });
+    }
+  }
+  if (input.guardChecked === undefined) {
+    for (const claim of claims) {
+      const result = results.get(stayKey(claim));
+      if (result !== undefined && !claimMatches(claim, result)) {
+        unclaimedByKey.set(stayKey(claim), { checkIn: claim.checkIn, checkOut: claim.checkOut });
+      }
     }
   }
   const unclaimed = [...unclaimedByKey.values()];
@@ -113,22 +140,29 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
     return { action: "escalate" };
   }
 
-  const matches = claims.every((claim) => {
-    const result = results.get(stayKey(claim)) ?? "";
-    switch (claim.claim) {
-      case "available":
-        return result.startsWith(AVAILABLE_PREFIX);
-      case "not_available":
-        return result.startsWith(NOT_AVAILABLE_PREFIX);
-      case "cannot_check":
-        return result === stayErrorText("in_the_past") || result === stayErrorText("too_far_ahead");
-    }
-  });
+  const matches = claims.every((claim) => claimMatches(claim, results.get(stayKey(claim)) ?? ""));
   return matches ? { action: "send" } : { action: "escalate" };
 }
 
-export function claimsReminder(stays: StayDates[]): string {
-  return `In availability_claims, list these stays with the value from their check: ${stays
-    .map((stay) => `${stay.checkIn} to ${stay.checkOut}`)
-    .join(", ")}.`;
+function resultLabel(result: string): string {
+  if (result.startsWith(AVAILABLE_PREFIX)) return "available";
+  if (result.startsWith(NOT_AVAILABLE_PREFIX)) return "not available";
+  if (result === stayErrorText("in_the_past")) return "in the past";
+  if (result === stayErrorText("too_far_ahead")) return "too far ahead";
+  return "cannot be confirmed";
+}
+
+export function claimsReminder(
+  stays: StayDates[],
+  checked: StayDates[],
+  checkedResults: string[],
+): string {
+  const results = resultsByStay(checked, checkedResults);
+  const entries = stays
+    .map(
+      (stay) =>
+        `${stay.checkIn} to ${stay.checkOut}: ${resultLabel(results.get(stayKey(stay)) ?? "")}`,
+    )
+    .join("; ");
+  return `Your reply names these stays. Their check results: ${entries}. The reply text must say the same, and list each one in availability_claims with that value (cannot_check for in the past or too far ahead).`;
 }

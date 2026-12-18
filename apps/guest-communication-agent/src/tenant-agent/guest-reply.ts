@@ -71,6 +71,9 @@ export const PRIVATE_ENTRY_LOG =
 // cut or malformed object. Logged with the run id and model only, never the reply text.
 export const UNSTRUCTURED_REPLY_LOG = "[guest-reply] reply without structured data";
 
+// A send_reply call held only for listing more availability claims than reply-tool.ts allows.
+export const TOO_MANY_CLAIMS_LOG = "[guest-reply] reply with too many availability claims";
+
 // escalate_to_host's question limit.
 const MAX_QUESTION_LENGTH = 1000;
 const DEFAULT_WITHHELD_QUESTION = "A guest asked about another unit's access details.";
@@ -305,6 +308,14 @@ export async function runGuestReply({
     return `Unknown tool: ${call.toolName}`;
   }
 
+  function warnInvalidStructured(reply: GeneratedReply): void {
+    if (reply.tooManyClaims !== undefined) {
+      console.warn(TOO_MANY_CLAIMS_LOG, { runId, model: reply.model, count: reply.tooManyClaims });
+    } else {
+      console.warn(UNSTRUCTURED_REPLY_LOG, { runId, model: reply.model });
+    }
+  }
+
   // warnUnstructured: the guard's regeneration, which no later step inspects, logs a reply without
   // structured data and sets its span's gca.availability_guard inside its own step, so an Inngest
   // replay does not log it again.
@@ -338,7 +349,7 @@ export async function runGuestReply({
         reply.availabilityClaims === null &&
         (lastAttempt || !reply.truncated)
       ) {
-        console.warn(UNSTRUCTURED_REPLY_LOG, { runId, model: reply.model });
+        warnInvalidStructured(reply);
         span.setAttribute("gca.availability_guard", "invalid_structured");
       }
       return reply;
@@ -421,7 +432,7 @@ export async function runGuestReply({
       ownStays,
     });
     if (loopClaims === null) {
-      console.warn(UNSTRUCTURED_REPLY_LOG, { runId, model: last.model });
+      warnInvalidStructured(last);
     }
     span.setAttribute("gca.availability_guard", guardSpanValue(loopClaims, decision));
     return { decision, today, ownStays };
@@ -496,12 +507,15 @@ export async function runGuestReply({
     if (values.every(isDefiniteAvailability)) {
       const required = [...guard.decision.stays, ...guard.decision.unclaimed];
       // An instruction for this call only, never part of the saved conversation.
-      messages.push({ role: "system", content: claimsReminder(required) });
+      checkedStays.push(...guard.decision.stays);
+      checkedResults.push(...values);
+      messages.push({
+        role: "system",
+        content: claimsReminder(required, checkedStays, checkedResults),
+      });
       const regenerated = await modelCall("model-call-guard", "reply", true);
       rounds.push(regenerated);
       last = regenerated;
-      checkedStays.push(...guard.decision.stays);
-      checkedResults.push(...values);
       // Pure and built from memoized values only, so a replay decides the same way without a step.
       const recheck = decideAvailabilityGuard({
         claims: regenerated.availabilityClaims ?? null,
