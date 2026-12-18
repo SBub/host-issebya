@@ -117,8 +117,10 @@ RLS is enabled on both tables; every policy is `to authenticated` with the membe
 - Two readers read `blocked_date` directly: the host's calendar list in the dashboard
   (`apps/web/src/lib/ical-feeds.ts`, `loadUpcomingBlockedDates`, under the member's session and
   RLS) and the agent's `loadFeedForSync` (`apps/guest-communication-agent/src/ical/ical-db.ts`,
-  service role, whether the feed has rows at all). M4 bookings will therefore not appear in the
-  host's iCal list, which reads `blocked_date` only.
+  service role, whether the feed has rows at all). Bookings therefore do not appear in the host's
+  imported calendar list, which reads `blocked_date` only. They are busy through
+  `private.unit_busy_rows` and exported through `/ical/<token>.ics` (issue #160, see
+  `supabase/app_docs/booking-schema.md`).
 - There is no agent token policy: the sync job uses the service role.
 
 ## Functions

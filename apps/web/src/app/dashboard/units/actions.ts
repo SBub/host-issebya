@@ -2,7 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
-import { DUPLICATE_UNIT_NAME_TEXT, dbErrorText, isDuplicateUnitName } from "@/lib/db-errors";
+import {
+  DUPLICATE_UNIT_NAME_TEXT,
+  UNIT_HAS_BOOKINGS_TEXT,
+  dbErrorText,
+  isDuplicateUnitName,
+  isUnitWithBookings,
+} from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parseUnitForm } from "@/lib/form-values";
 import { createUnit, deleteUnit, seasonalCurrencyText, updateUnit } from "@/lib/host-content";
@@ -130,13 +136,21 @@ export async function updateUnitAction(
   }
 }
 
-// Owner only (RLS): a staff delete removes 0 rows and is reported as not found.
-export async function deleteUnitAction(unitId: string): Promise<void> {
+// Owner only (RLS): a staff delete removes 0 rows and is reported as not found. A unit with
+// bookings cannot be deleted (booking_unit_fkey, restrict): that is a plain form message.
+export async function deleteUnitAction(
+  unitId: string,
+  prev: FormState,
+  _formData: FormData,
+): Promise<FormState> {
   if (!isUuid(unitId)) {
     notFound();
   }
   const supabase = await createClient();
   const result = await deleteUnit(supabase, unitId);
+  if (result.status === "error" && isUnitWithBookings(result.error)) {
+    return nextFormState(prev, { status: "error", message: UNIT_HAS_BOOKINGS_TEXT });
+  }
   if (result.status === "error") {
     return failOnDbError({ error: result.error }, "Could not delete the unit");
   }

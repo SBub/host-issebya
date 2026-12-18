@@ -10645,6 +10645,7 @@ __metadata:
     eslint-config-prettier: "npm:^10.1.8"
     eslint-plugin-no-secrets: "npm:^2.3.3"
     eslint-plugin-security: "npm:^4.0.0"
+    ical.js: "npm:^2.2.1"
     inngest: "npm:^4.15.0"
     jsdom: "npm:^31.3.0"
     next: "npm:^16.2.1"

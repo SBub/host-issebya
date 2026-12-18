@@ -92,8 +92,13 @@ procedures, not code documentation) and anything gitignored.
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:
     - When changing `check_availability`, `quote_stay`, `unit_busy_ranges`, `public_busy_days`, `public_calendar_synced_at`, `calendar_degraded`, `public_calendar_degraded`, `private.unit_calendar_degraded`, `private.unit_busy_rows`, `private.unit_busy_runs` or `private.unit_busy_ranges_raw` (access rule, error codes, `'[)'` ranges)
-    - When adding M4 `booking` rows to the busy ranges, or anything else that makes a date busy
+    - When changing how `booking` rows count as busy, or anything else that makes a date busy
     - When writing pgTAP tests for availability or quotes (`check_availability`, `quote_stay`, `availability_isolation`, `public_busy_days`)
+- `supabase/app_docs/booking-schema.md`
+  - Conditions:
+    - When changing `booking`, `booking_event`, their constraints, triggers or RLS
+    - When handling `23P01` `booking_no_overlap` or `23503` `booking_unit_fkey`
+    - When writing a booking or a status move in M4.3 and later
 
 ## apps/web
 
@@ -151,6 +156,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the Calendars section of the unit page or its actions
     - When changing Sync now (`notifyIcalSync`) or the duplicate calendar message
     - When using or changing the development iCal fixture route (`/dev/ical/<file>.ics`)
+    - When changing the iCal export route `/ical/<token>.ics`, `src/lib/ical-export.ts` or the export link and its rotation
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`
   - Conditions:

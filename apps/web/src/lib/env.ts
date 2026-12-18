@@ -10,3 +10,10 @@ export function supabaseEnv(): { url: string; anonKey: string } {
   }
   return { url, anonKey };
 }
+
+// The public base URL of this app without trailing slashes, or null when WEB_APP_URL is unset.
+// Server only (never NEXT_PUBLIC_), read at call time.
+export function webAppUrl(): string | null {
+  const url = process.env.WEB_APP_URL?.replace(/\/+$/, "");
+  return url ? url : null;
+}

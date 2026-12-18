@@ -93,3 +93,20 @@ export async function syncIcalFeedNowAction(unitId: string, feedId: string): Pro
   });
   revalidatePath(unitPath(unitId));
 }
+
+// Makes a new export link for the unit (members only, checked by the database). The old link
+// stops working at once. The new token is never logged; the page reloads and reads it.
+export async function rotateIcalExportTokenAction(unitId: string): Promise<void> {
+  if (!isUuid(unitId)) {
+    notFound();
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("rotate_ical_export_token", { unit_id: unitId });
+  if (error?.code === "42501") {
+    notFound();
+  }
+  if (error) {
+    return failOnDbError({ error }, "Could not make a new export link");
+  }
+  revalidatePath(unitPath(unitId));
+}

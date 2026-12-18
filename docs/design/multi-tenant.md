@@ -261,7 +261,8 @@ Tables:
 | `message_turn`        | `message_id` (primary key), `tenant_id`, `conversation_id`, `turn_messages` (agent tool calls and results; read by members and the agent, never by guests), `created_at`                                                                                                                                                                                                                                                         |
 | `memory_fold`         | per-conversation summaries, as today                                                                                                                                                                                                                                                                                                                                                                                             |
 | `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at`                                                                                                                                                                                                                                                                            |
-| `booking`             | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `check_in_date`, `check_out_date`, `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly_price_cents`, `total_cents`, `currency`                                                                                                                                                                                                        |
+| `booking`             | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `start_date`, `end_date` (exclusive, the check-out day), `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly` (snapshot of the `quote_stay` rows, one per night), `total_cents`, `platform_fee_cents`, `currency`, `client_request_id`, `confirmed_at`, `cancelled_at`, `created_at`, `updated_at`                                    |
+| `booking_event`       | `id`, `tenant_id`, `booking_id`, `type`, `data` (ids and amounts only), `created_at` (append only)                                                                                                                                                                                                                                                                                                                               |
 | `payment`             | `id`, `tenant_id`, `booking_id`, `stripe_checkout_session_id`, `amount_cents`, `currency`, `status`                                                                                                                                                                                                                                                                                                                              |
 | `stripe_event`        | `event_id` (primary key), `type`, `stripe_object_id`, `received_at`, `processed_at`, `outcome` (applied, stale, unknown_customer, ignored)                                                                                                                                                                                                                                                                                       |
 | `review`              | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `booking_id`, `rating`, `body`, `created_at`                                                                                                                                                                                                                                                                                                                                  |
@@ -269,34 +270,37 @@ Tables:
 
 **UNIQUE constraints and what each one prevents:**
 
-| UNIQUE on                                       | Prevents                                            |
-| ----------------------------------------------- | --------------------------------------------------- |
-| `message (conversation_id, client_message_id)`  | a retried send creating two guest messages          |
-| `conversation (guest_id, property_unit_id)`     | more than one thread per guest per unit             |
-| `message.reply_to_message_id` (assistant rows)  | two AI replies to one guest message after a retry   |
-| `usage_event.message_id`                        | charging a tenant twice for one reply               |
-| `payment.stripe_checkout_session_id`            | recording one payment twice                         |
-| `stripe_event.event_id`                         | processing a redelivered Stripe webhook twice       |
-| `tenant.stripe_customer_id`                     | two tenants billed to one Stripe customer           |
-| `tenant_subscription.stripe_subscription_id`    | one subscription granting a plan to two tenants     |
-| `review (property_unit_id, guest_id)`           | more than one review per guest per unit             |
-| `tenant_member (tenant_id, user_id)`            | duplicate memberships                               |
-| `tenant_member (user_id) where role = 'owner'`  | a login owning more than one tenant                 |
-| `guest.user_id`                                 | two guest profiles for one login                    |
-| `ical_feed (property_unit_id, url)`             | importing the same calendar twice                   |
-| `blocked_date (ical_feed_id, ical_uid)`         | duplicate blocks; a re-sync upserts by the iCal UID |
-| `unanswered_question.message_id`                | two open questions for one guest message            |
-| `property_unit.ical_export_token`               | two units sharing one export URL                    |
-| `kb_document.source_unanswered_question_id`     | one knowledge base entry per answered question      |
-| `eval_score (message_id, judge, judge_version)` | scoring one reply twice with the same judge version |
-| `eval_candidate.unanswered_question_id`         | two candidate cases for one answered question       |
-| `booking (id, guest_id, property_unit_id)`      | needed so `review` can reference all three together |
+| UNIQUE on                                       | Prevents                                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `message (conversation_id, client_message_id)`  | a retried send creating two guest messages                                          |
+| `conversation (guest_id, property_unit_id)`     | more than one thread per guest per unit                                             |
+| `message.reply_to_message_id` (assistant rows)  | two AI replies to one guest message after a retry                                   |
+| `usage_event.message_id`                        | charging a tenant twice for one reply                                               |
+| `payment.stripe_checkout_session_id`            | recording one payment twice                                                         |
+| `stripe_event.event_id`                         | processing a redelivered Stripe webhook twice                                       |
+| `tenant.stripe_customer_id`                     | two tenants billed to one Stripe customer                                           |
+| `tenant_subscription.stripe_subscription_id`    | one subscription granting a plan to two tenants                                     |
+| `review (property_unit_id, guest_id)`           | more than one review per guest per unit                                             |
+| `tenant_member (tenant_id, user_id)`            | duplicate memberships                                                               |
+| `tenant_member (user_id) where role = 'owner'`  | a login owning more than one tenant                                                 |
+| `guest.user_id`                                 | two guest profiles for one login                                                    |
+| `ical_feed (property_unit_id, url)`             | importing the same calendar twice                                                   |
+| `blocked_date (ical_feed_id, ical_uid)`         | duplicate blocks; a re-sync upserts by the iCal UID                                 |
+| `unanswered_question.message_id`                | two open questions for one guest message                                            |
+| `property_unit.ical_export_token`               | two units sharing one export URL                                                    |
+| `kb_document.source_unanswered_question_id`     | one knowledge base entry per answered question                                      |
+| `eval_score (message_id, judge, judge_version)` | scoring one reply twice with the same judge version                                 |
+| `eval_candidate.unanswered_question_id`         | two candidate cases for one answered question                                       |
+| `booking (id, guest_id, property_unit_id)`      | needed so `review` can reference all three together                                 |
+| `booking (guest_id, client_request_id)`         | a double-pressed Pay creating two bookings                                          |
+| `booking (tenant_id, id)`                       | target of `payment` and `booking_event`, so their rows stay in the booking's tenant |
 
 Other database rules:
 
-- **No overlapping bookings:** an exclusion constraint on `booking` over (`property_unit_id`, date
-  range) for status hold or confirmed. The database refuses a double booking inside our system
-  (DDIA ch 7, phantoms).
+- **No overlapping bookings:** the exclusion constraint `booking_no_overlap` on `booking` over
+  `property_unit_id` and the `[start_date, end_date)` range, only where status is hold or
+  confirmed. The database refuses a double booking inside our system, also under concurrent
+  inserts (DDIA ch 7, phantoms); back-to-back stays are allowed (issue #160).
 - **No overlapping seasonal prices:** `price_period_no_overlap EXCLUDE USING gist
 (property_unit_id WITH =, daterange(start_date, end_date, '[)') WITH &&)` on `price_period`
   (`btree_gist`). Every night of a unit has at most one seasonal price, also under concurrent saves;
@@ -468,7 +472,7 @@ Guest opens the booking page and presses "Pay"  ──► server:
        expire stale holds for this unit (hold_expires_at < now())
        check blocked_date overlap
        INSERT booking (status = hold, hold_expires_at = now() + 30 min, price copied)
-         ◄── exclusion constraint: no overlapping hold/confirmed booking for the unit
+         ◄── booking_no_overlap: no overlapping hold/confirmed booking for the unit
   4. create Stripe Checkout session, idempotency key = booking_id, metadata booking_id,
      expires_at = hold expiry   ◄── Stripe returns the same session on a retry
   5. INSERT payment (booking_id, stripe_checkout_session_id)   ◄── UNIQUE stripe_checkout_session_id
@@ -493,7 +497,7 @@ Daily payout job (after check-out):
 Rules:
 
 - No overlap inside our system is enforced by the database:
-  `EXCLUDE USING gist (property_unit_id WITH =, daterange(check_in_date, check_out_date, '[)') WITH &&) WHERE (status IN ('hold', 'confirmed'))`
+  `booking_no_overlap EXCLUDE USING gist (property_unit_id WITH =, daterange(start_date, end_date, '[)') WITH &&) WHERE (status IN ('hold', 'confirmed'))`
   (needs the `btree_gist` extension; `'[)'` leaves the check-out day free for the next guest).
 - A hold is created only when the guest presses "Pay", not when the agent mentions dates.
 - Hold length matches the Checkout session expiry (Stripe's minimum is 30 minutes).
@@ -510,9 +514,12 @@ Additions after review:
   and inside the "Pay" transaction for that unit (an expired hold would otherwise still block the
   exclusion constraint until the sweeper runs).
 - Bookings are never deleted. Status changes are also written as rows in `booking_event`
-  (`booking_id`, `tenant_id`, `type`, `data`, `created_at`) in the same transaction: link_sent,
-  hold_created, checkout_opened, paid, payment_failed, expired, cancelled, conflict, refunded.
-  This answers "how many holds were never paid, and at which step". Page views and clicks go to
+  (`booking_id`, `tenant_id`, `type`, `data`, `created_at`) in the same transaction. The types,
+  as built in `booking_event_type_check` (M4.1, issue #160): hold_created, checkout_opened, paid,
+  payment_after_expiry, payment_failed, expired, cancelled, conflict, refund_requested, refunded,
+  transferred. `link_sent` is left out: a link sent by the agent has no booking row yet, so there
+  is no `booking_id` to log it under. `booking_event` is append only (no update or delete; a
+  tenant delete cascades). This answers "how many holds were never paid, and at which step". Page views and clicks go to
   product analytics (PostHog), not the database.
 
 ### D6. Outbox for side effects (proposed)
@@ -545,9 +552,13 @@ Two directions:
   feeds. Our own bookings are never copied into it.
 - **Availability** = `blocked_date` (external) plus `booking` with status hold or confirmed (ours).
   Two sources, read together (a view), no copying and no CDC.
-- **Export:** `/ical/<ical_export_token>.ics` is built on request from our `booking` rows (confirmed
-  and hold) for the unit. Never re-export imported dates. Export is built in M4.1, together with
-  `booking`. M3 builds import only.
+- **Export:** `/ical/<ical_export_token>.ics` is built on request from our `booking` rows of the
+  unit (built in M4.1 together with `booking`, issue #160; M3 built import only). It contains
+  confirmed bookings and holds whose `hold_expires_at` has not passed, that ended at most 30 days
+  ago in the property's time zone. Each event has UID `booking-<booking_id>@host-issebya` and
+  `SUMMARY: Reserved`, with no guest, price or status. It never contains imported dates
+  (`public.ical_export` does not read `blocked_date`), so no loop is possible. A member makes a new
+  link with `rotate_ical_export_token`; the old one stops working at once.
 
 Job:
 

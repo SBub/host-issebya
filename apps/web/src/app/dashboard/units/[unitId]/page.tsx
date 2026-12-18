@@ -8,6 +8,8 @@ import {
   loadUpcomingBlockedDates,
   localToday,
 } from "@/lib/ical-feeds";
+import { icalExportUrl, loadIcalExportToken } from "@/lib/ical-export";
+import { webAppUrl } from "@/lib/env";
 import { canDelete, roleFor } from "@/lib/permissions";
 import { loadPricePeriods } from "@/lib/price-periods";
 import { propertyPath, unitPath } from "@/lib/routes";
@@ -15,6 +17,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { UnitForm } from "@/app/dashboard/unit-form";
 import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/actions";
+import { DeleteUnitForm } from "@/app/dashboard/units/delete-unit-form";
 import { CalendarsSection } from "@/app/dashboard/units/[unitId]/calendars/calendars-section";
 import { SeasonalPricesSection } from "@/app/dashboard/units/[unitId]/prices/seasonal-prices-section";
 
@@ -49,6 +52,10 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
     localToday(timeZone, new Date()),
     feeds,
   );
+  const exportToken = await loadIcalExportToken(supabase, unit.id);
+  if (!exportToken) {
+    notFound();
+  }
 
   return (
     <main>
@@ -66,15 +73,19 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
         submitLabel="Save unit"
       />
       <SeasonalPricesSection unitId={unit.id} currency={unit.currency} periods={periods} />
-      <CalendarsSection unitId={unit.id} feeds={feeds} blocked={blocked} timeZone={timeZone} />
+      <CalendarsSection
+        unitId={unit.id}
+        feeds={feeds}
+        blocked={blocked}
+        timeZone={timeZone}
+        exportUrl={icalExportUrl(webAppUrl(), exportToken)}
+      />
       {canDelete(role) ? (
         <details>
           <summary>Delete unit</summary>
           <p>{UNIT_DELETE_CONFIRM_TEXT}</p>
           <p>Its knowledge base entries are deleted too.</p>
-          <form action={deleteUnitAction.bind(null, unit.id)}>
-            <button type="submit">Yes, delete this unit</button>
-          </form>
+          <DeleteUnitForm action={deleteUnitAction.bind(null, unit.id)} />
         </details>
       ) : null}
     </main>
