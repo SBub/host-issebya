@@ -209,6 +209,11 @@ RLS is enabled on both tables. Policies, all `for select to authenticated`:
 - The service role keeps insert and select on both tables and update on `booking` (M4.3 and
   later); `update`, `delete` and `truncate` on `booking_event` are revoked from it.
 - A guest never reads `booking_event`.
+- `grant usage on schema private to service_role` (issue #163): `apply_booking_payment_event` is
+  security invoker, so the service role itself must be able to name `private` to call
+  `private.confirm_booking_payment`. Usage only lets it name the schema; execute stays per function
+  (the service role may execute only `private.tenant_can_take_bookings` and
+  `private.confirm_booking_payment`).
 
 ## Busy rows
 
@@ -350,6 +355,63 @@ name, property_name, timezone, cancellation_policy_text, max_guests}}`. `hold_mi
   `payment_status` (null without a payment). Never a Stripe id. No row for anyone but the
   booking's guest.
 
+### `public.apply_booking_payment_event(event_id, event_type, event_created, checkout_session_id, booking_id, payment_intent_id, charge_id, amount_total, currency)`
+
+Issue #163 (M4.4), migration `20261218025442_booking_payment_confirm.sql`. Security invoker,
+executable by `service_role` only; the agent's `stripe-booking-event` job calls it. One verified,
+paid `checkout.session.completed` (mode payment) in one transaction:
+
+1. Every argument but `charge_id` is required (22004 otherwise). `event_created` is validated, not
+   stored.
+2. Insert `stripe_event` (`event_id`, `type`, `stripe_object_id` = the session id); on conflict
+   with its primary key return `duplicate` and change nothing.
+3. Find the payment by `stripe_checkout_session_id`. None: `unknown_booking`. Its `booking_id`,
+   `amount_cents` or `currency` differ from the event: `unknown_booking` and one `payment_failed`
+   `{reason: mismatch, checkout_session_id}` event on that payment's booking. Never confirms.
+4. Otherwise `private.confirm_booking_payment(booking_id, payment_intent_id, charge_id)`.
+5. Set `stripe_event.outcome` and `processed_at` and return the outcome.
+
+Outcomes: `duplicate`, `confirmed`, `already_confirmed`, `payment_after_expiry`,
+`unknown_booking` (the last four are added to `stripe_event_outcome_check`).
+
+### `private.confirm_booking_payment(p_booking_id, p_payment_intent_id, p_charge_id)`
+
+The shared confirm, executable by `service_role` only, reused by the M4.5 sweeper:
+
+- Locks the booking row (P0002 when it is gone), then moves its `open` payment to `paid` with the
+  payment intent, the charge and `paid_at` (a payment intent already on another payment raises
+  23505 `payment_stripe_payment_intent_id_key`).
+- `hold`: `confirmed`, `confirmed_at = now()`, `hold_expires_at = null`, only where still `hold`
+  (a hold past `hold_expires_at` still owns its nights, so it confirms). Then one `booking_event`
+  `paid` `{payment_intent_id, amount_cents, currency}` and two outbox rows,
+  `guest_booking_confirmed` (`booking-confirmed-<booking_id>`) and `host_new_booking`
+  (`booking-host-new-<booking_id>`), each `on conflict do nothing`. Returns `confirmed`.
+- `confirmed`: returns `already_confirmed`, nothing new.
+- `expired` or `cancelled`: the status never changes; when this call moved the payment to `paid`,
+  one `payment_after_expiry` `{payment_intent_id}` event. Returns `payment_after_expiry`.
+  Re-confirming or refunding is M4.5.
+
+### `public.booking_guest_names(booking_ids uuid[])`
+
+- Security definer, executable by `authenticated`. Returns `(booking_id, guest_name)` for the given
+  bookings of the caller's tenants only (`private.member_tenant_ids()`): names, never an email. No
+  row for another tenant's booking or an unknown id. Used by `/dashboard/bookings`.
+
+### `public.guest_trips()`
+
+- Security definer, executable by `authenticated`. The caller's own bookings
+  (`private.current_guest_id()`), newest stay first, at most 200, with unit name, status, dates,
+  nights, guests, total, currency, `hold_expires_at` and `payment_status`. Never a Stripe id. No
+  rows for a caller without a guest row. Used by `/trips`.
+
+### `public.outbox_booking_email(booking_id)`
+
+- Security definer (it reads `auth.users`), executable by `service_role` only. What the two
+  confirmation emails need: booking status, guest email and name, every tenant member's email,
+  tenant, unit, property address, dates, check-in and check-out times, guests, total, currency
+  and `/trips/<id>`. Never a Stripe id. No row when the booking is gone. See
+  `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+
 ### `public.sync_blocked_dates` (replaced)
 
 - Same signature, result and behaviour as before (issues #94 to #155), plus one line: right after
@@ -392,6 +454,13 @@ So no cycle exists and the two writers cannot deadlock; an import and a hold of 
 serialise on the unit row, and a concurrent overlapping hold of another guest waits on the unit
 lock and then fails with 23P01. Without the unit lock in `sync_blocked_dates`, an import that only
 moves an existing blocked date (an update takes no foreign key lock on the unit) would not wait.
+
+The payment path (issue #163) takes the `stripe_event` row (insert), then the `booking` row, then
+the `payment` row. A concurrent redelivery of the same event waits on the `stripe_event` primary
+key and then returns `duplicate`; two different events of one session serialise on the booking
+row, and the second is `already_confirmed`. `create_booking_hold` locks the unit row and then booking rows
+and never a payment row, and no function locks a payment row before a booking row, so no cycle
+exists.
 
 The unit `for update` also briefly blocks inserts of rows that reference the unit by foreign key
 (`blocked_date`, `booking`, and the like) until the transaction ends.
@@ -456,3 +525,12 @@ shows the has-bookings message.
   expired by one session while another holds overlapping nights (no deadlock, one live booking per
   night, exactly one `expired` event); a hold and a `sync_blocked_dates` import of one unit
   serialise on the unit row in both orders.
+- `supabase/tests/booking_payment.test.sql` (issue #163): `apply_booking_payment_event`'s
+  outcomes (confirmed, duplicate, already confirmed, payment after expiry, unknown and mismatched
+  bookings), the payment, event log and outbox rows each writes, `booking_guest_names`,
+  `guest_trips` and `outbox_booking_email` isolation, and the grants.
+- `supabase/tests/booking_payment.test.sql` also covers a hold past its expiry (confirms), the
+  sweeper path through `private.confirm_booking_payment`, the outbox `dedupe_key` UNIQUE and 22004.
+- `supabase/tests/booking_payment_concurrent.test.sql` (issue #163, `dblink`): two different event
+  ids for one paid session at once. The second waits on the first one's booking row lock and is
+  `already_confirmed`; one `paid` event, two outbox rows, the first payment intent kept.

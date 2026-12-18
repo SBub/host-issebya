@@ -101,6 +101,7 @@ procedures, not code documentation) and anything gitignored.
     - When writing a booking or a status move in M4.3 and later
     - When changing `payment`, `create_booking_hold`, `record_booking_checkout`, `release_booking_hold`, `booking_page` or `guest_booking`
     - When changing the lock order or `sync_blocked_dates`, `quote_stay_raw` or `platform_fee_bps`
+    - When changing `apply_booking_payment_event`, `private.confirm_booking_payment`, `booking_guest_names`, `guest_trips` or `outbox_booking_email`
 
 ## apps/web
 
@@ -152,6 +153,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `apply_stripe_event`, `tenant_subscription`, `stripe_event` or who writes `tenant.plan`
     - When running `admin:set-plan` on a subscribed tenant
     - When changing the `tenant_plan_follow_quota` trigger or the `stripe-billing-event` Inngest function (`src/billing/` in the agent)
+    - When changing how `/api/stripe/webhook` dispatches between billing and booking events
 - `apps/web/app_docs/host-payouts-connect.md`
   - Conditions:
     - When changing `/dashboard/payouts`, Connect onboarding or `/api/stripe/connect-webhook`
@@ -175,6 +177,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing `/book/[unitId]`, `/trips/[bookingId]` or the Pay and Pay now actions
     - When changing the Checkout session (`booking-checkout.ts`, its timing or idempotency key) or `BOOKINGS_ENABLED`
     - When testing the booking flow by hand in Stripe test mode
+    - When changing the payment branch of `/api/stripe/webhook` or the agent's `stripe-booking-event` job
+    - When changing `/dashboard/bookings`, `/trips` or the My trips menu item
 
 ## apps/guest-communication-agent
 
@@ -232,6 +236,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the claim's lease or attempts limit, or the production email provider requirement
     - When setting up a Vercel preview or production environment for the agent
     - When writing a test that calls `claim_outbox` while a local worker may be running (`only_tenant`, `as_of`)
+    - When changing the booking confirmation emails (`guest_booking_confirmed`, `host_new_booking`)
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
