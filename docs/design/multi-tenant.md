@@ -554,9 +554,10 @@ Rules:
   `private.tenant_can_take_bookings(tenant_id)` is true (account linked, transfers active, payouts
   enabled). See `apps/web/app_docs/host-payouts-connect.md`.
 - As built in M4.3 (issue #162):
-  - The hold lasts 36 minutes; the Checkout session expires 31 minutes after the hold's creation.
-    Stripe's minimum is 30 minutes from now, so a hold older than 60 seconds never opens a session,
-    and the hold outlives the session so a payment finished at the last second lands inside it.
+  - The hold lasts 36 minutes; the Checkout session expires 33 minutes after the hold's creation
+    (issue #197). Stripe's minimum is 30 minutes from now, so a hold older than 90 seconds never
+    opens a session (at least 31 min 29 s ahead, 89 s of slack), and the hold outlives the session
+    by 3 minutes so a payment finished at the last second lands inside it.
     The idempotency key is `booking-checkout-<booking_id>`.
   - Card payments only (`payment_method_types: ["card"]`).
   - Calendar freshness replaces the inline 3 s fetch of step 2: a booking is refused with
@@ -570,6 +571,20 @@ Rules:
     `blocked_date` rows; `sync_blocked_dates` now locks the unit row after the feed row, and
     `create_booking_hold` never locks a feed row.
   - See `apps/web/app_docs/guest-booking.md` and `supabase/app_docs/booking-schema.md`.
+- As built in issue #197:
+  - The database switch `platform_setting.bookings_enabled` (one platform-wide row, default off,
+    service role only): while off, `booking_refusal` returns `bookings_disabled` first and
+    `unit_bookable` is false, whatever the apps' `BOOKINGS_ENABLED` says.
+  - A guest has at most 2 live holds across all units (`too_many_holds`). `create_booking_hold`
+    locks the guest row after the unit row, so the lock order is unit, guest, then booking rows.
+  - `booking_checkout_snapshot` stores the Checkout line item name and the guest's email at hold
+    time, so Pay now replays the same Checkout params under the same idempotency key.
+  - `booking_page` returns `own_hold_id` (the guest's own live hold of the stay), and the page
+    links to it; Pay now shows only while at least 45 seconds of the session remain.
+  - `unit_booking_horizon` (local today + 90, the single rule `private.booking_last_check_out`)
+    decides whether the agent's quote gets a booking link.
+  - Members update `property_unit` only through column grants, so they cannot write
+    `ical_export_last_fetched_at` or `ical_export_token`.
 - As built in M4.4 (issue #163): the webhook route only verifies and hands off; the agent job
   calls `apply_booking_payment_event`, whose confirm step `private.confirm_booking_payment` is
   shared with the M4.5 sweeper. Lock order of the payment path: `stripe_event` insert, then the

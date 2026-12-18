@@ -12,6 +12,8 @@
 - `specs/patch/patch-adw-c209992a-transfer-docs.md`
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
 - `specs/issue-210-adw-a56171c3-sdlc_planner-booking-conflict-follow-ups.md`
+- `specs/issue-197-adw-bef39617-sdlc_planner-booking-db-switch-hold-cap.md`
+- `specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md`
 
 ## Overview
 
@@ -64,6 +66,28 @@ service_role`.
    `public.outbox_payout_blocked_email`.
 
 The hourly job that calls them is `booking-transfers` in `apps/guest-communication-agent`.
+
+Issue #197 (`20261218083608_booking_switch_hold_cap.sql`,
+`20261218083610_property_unit_column_update_grants.sql`), D5. The first migration adds:
+
+1. `public.platform_setting` and `private.bookings_enabled()`: the database switch every booking
+   RPC obeys, default off.
+2. `private.booking_last_check_out(unit_id)`: the single 90-day horizon rule.
+3. `private.booking_refusal` (same signature and result): `bookings_disabled` first and
+   `too_many_holds` (at most 2 live holds per guest) among the codes.
+4. `public.booking_checkout_snapshot` and `private.booking_checkout_item_name`: the Checkout line
+   item name and customer email, written once by the hold; backfilled for every booking on hold.
+5. `public.create_booking_hold` (same signature and result): also locks the caller's guest row
+   and writes the snapshot.
+6. `public.guest_booking`: recreated with `checkout_item_name` and `checkout_customer_email`.
+7. `public.booking_page` (same signature): adds `own_hold_id`.
+8. `public.unit_bookable`: also false while the switch is off.
+9. `public.unit_booking_horizon(unit_id)`: the last check-out date a booking accepts, for the
+   agent's booking link.
+
+The second migration replaces the table-wide `update` of `authenticated` on `property_unit` with
+column grants (see `supabase/app_docs/tenant-core-schema.md`), so a member can no longer write
+`ical_export_last_fetched_at` or `ical_export_token`.
 
 ## `booking`
 
@@ -243,6 +267,27 @@ ids (M4.3, issue #162).
   A guest never reads `payment` directly; `guest_booking` returns only its status, never a Stripe
   id.
 
+## The database switch: `public.platform_setting`
+
+| Column             | Type          | Notes                                                                     |
+| ------------------ | ------------- | ------------------------------------------------------------------------- |
+| `id`               | `boolean`     | primary key, default `true`; `platform_setting_one_row_check` `(id)`      |
+| `bookings_enabled` | `boolean`     | not null, default `false`                                                 |
+| `updated_at`       | `timestamptz` | default `now()`, moved by `platform_setting_set_updated_at` (moddatetime) |
+
+- Exactly one row, seeded by the migration with the switch off. No `tenant_id` on purpose: it is
+  platform-wide, not tenant data.
+- RLS on, no policies. No privilege for `anon` or `authenticated`; `service_role` may only
+  `select` and `update (bookings_enabled)` (no insert, delete or truncate), so the row always
+  exists.
+- `private.bookings_enabled()`: security definer, the column's value, false when the row is
+  missing. Not executable by `anon`, `authenticated` or `service_role`.
+- While off: `create_booking_hold` raises P0001 `bookings_disabled`, `booking_page` returns reason
+  `bookings_disabled`, and `unit_bookable` is false, whatever the apps' `BOOKINGS_ENABLED` says.
+- Flip it locally (every `yarn supabase db reset` turns it off again):
+  `psql postgresql://postgres:postgres@127.0.0.1:54532/postgres -c "update public.platform_setting set bookings_enabled = true"`,
+  or the Studio SQL editor on 54533. Never on a hosted project from this repository.
+
 ## RLS and privileges
 
 RLS is enabled on both tables. Policies, all `for select to authenticated`:
@@ -350,26 +395,46 @@ The function has no access check and stays revoked from `public`, `anon` and `au
 ### `private.booking_refusal(p_unit_id, p_check_in, p_check_out, p_guests)`
 
 - Returns `(reason, quote)`: the ordered refusal checks shared by `booking_page` and
-  `create_booking_hold`, so the page and the hold never disagree. In order:
-  `bookings_off_for_unit` (`private.tenant_can_take_bookings` is false), the `quote_stay_raw` error
-  code, `too_far_ahead_for_booking` (check-out more than 90 days after today in the property's time
-  zone), `calendar_not_confirmed`; null when bookable. `quote` is the quote when it has no error.
+  `create_booking_hold`, so the page and the hold never disagree. In order (issue #197):
+  `bookings_disabled` (`private.bookings_enabled()` is false), `bookings_off_for_unit`
+  (`private.tenant_can_take_bookings` is false), the `quote_stay_raw` error code,
+  `too_far_ahead_for_booking` (check-out after `private.booking_last_check_out(unit)`),
+  `too_many_holds` (the caller's guest, `private.current_guest_id()`, already has 2 bookings with
+  `status = 'hold'` and `hold_expires_at > now()`, across all units; an expired hold still in
+  `hold` does not count), `calendar_not_confirmed`; null when bookable. `quote` is the quote when
+  it has no error.
 - `own_unit` and `unavailable` are the callers' checks. Internal only.
+
+### `private.booking_last_check_out(p_unit_id)`
+
+- The single horizon rule (issue #197): `private.unit_local_today(unit) + 90`, the last check-out
+  date a booking accepts. Used by `private.booking_refusal` and `public.unit_booking_horizon`.
+  Internal only.
+
+### `public.unit_booking_horizon(unit_id)`
+
+- Returns `private.booking_last_check_out(unit_id)` (issue #197). Same access rule as
+  `unit_bookable` (`assert_unit_calendar_access`, 42501 otherwise); `execute` granted to
+  `authenticated` only. The agent uses it to decide whether a quote gets the booking link.
 
 ### `public.unit_bookable(unit_id)`
 
-- Whether the unit's tenant can take bookings (`private.tenant_can_take_bookings`), so the agent
-  adds a booking link to a quote. Members of the unit's tenant and the agent token of a
+- Whether the unit can take bookings, so the agent adds a booking link to a quote: since issue
+  #197 `private.bookings_enabled() and private.tenant_can_take_bookings(...)`. Members of the unit's tenant and the agent token of a
   conversation on the unit (`assert_unit_calendar_access`); 42501 for anyone else and for an
   unknown unit. `execute` granted to `authenticated`.
 
 ### `public.booking_page(unit_id, check_in, check_out, guests)`
 
-- What the booking page shows: `{bookable, reason, quote, calendar_fresh, hold_minutes, unit {id,
-name, property_name, timezone, cancellation_policy_text, max_guests}}`. `hold_minutes` is 36.
+- What the booking page shows: `{bookable, reason, quote, calendar_fresh, hold_minutes,
+own_hold_id, unit {id, name, property_name, timezone, cancellation_policy_text, max_guests}}`.
+  `hold_minutes` is 36.
 - `reason`, in order: `own_unit` (the caller is a member of the unit's tenant), the
-  `private.booking_refusal` codes, `unavailable` (a blocked date, a confirmed booking or a live hold
-  overlaps, from `private.unit_busy_rows`).
+  `private.booking_refusal` codes (`bookings_disabled` first, `too_many_holds` among them),
+  `unavailable` (a blocked date, a confirmed booking or a live hold overlaps, from
+  `private.unit_busy_rows`).
+- `own_hold_id` (issue #197): the caller's own live hold of this unit overlapping
+  `[check_in, check_out)`, else null. The page links to it instead of saying `unavailable`.
 - Any logged-in user; 42501 without a user and for an unknown unit. Writes nothing.
 
 ### `public.request_booking_calendar_refresh(unit_id)`
@@ -386,10 +451,34 @@ name, property_name, timezone, cancellation_policy_text, max_guests}}`. `hold_mi
 - Returns `(booking_id, status, hold_expires_at, total_cents, currency, created, created_at)`.
   See "The hold transaction" below for the steps.
 - Errors: 42501 without a guest row and for an unknown unit; P0001 `own_unit`; 22004 without
-  `client_request_id`; P0001 with a refusal code as the message (`bookings_off_for_unit`, a quote
-  error code, `too_far_ahead_for_booking`, `calendar_not_confirmed`, `unavailable` for a blocked
-  date); 23P01 `booking_no_overlap` for an overlapping live hold or booking.
+  `client_request_id`; P0001 with a refusal code as the message (`bookings_disabled`,
+  `bookings_off_for_unit`, a quote error code, `too_far_ahead_for_booking`, `too_many_holds`,
+  `calendar_not_confirmed`, `unavailable` for a blocked date); 23P01 `booking_no_overlap` for an
+  overlapping live hold or booking.
+- Since issue #197 it also locks the caller's guest row and writes the Checkout snapshot.
 - `execute` granted to `authenticated`.
+
+### `public.booking_checkout_snapshot` and `private.booking_checkout_item_name(...)`
+
+| Column           | Type          | Notes                                      |
+| ---------------- | ------------- | ------------------------------------------ |
+| `booking_id`     | `uuid`        | primary key                                |
+| `tenant_id`      | `uuid`        | references `tenant (id)` on delete cascade |
+| `item_name`      | `text`        | the Checkout line item name                |
+| `customer_email` | `text`        | nullable: the caller's login email         |
+| `created_at`     | `timestamptz` | not null, default `now()`                  |
+
+- Issue #197. Composite foreign key `(tenant_id, booking_id)` to `booking (tenant_id, id)` on
+  delete cascade; `tenant_id` is immutable. RLS on, no policies, no privilege for `anon` or
+  `authenticated`; the guest reads it only through `guest_booking`.
+- Not a `booking` column nor `hold_created` event data: members read `booking` and
+  `booking_event`, and a host never sees a guest's email.
+- `item_name` is `<unit name>, <N night|N nights>, <YYYY-MM-DD> to <YYYY-MM-DD>`
+  (`private.booking_checkout_item_name`, internal only); `customer_email` is the caller's
+  `auth.users.email`. Written once by the hold, so Pay now replays byte-identical Checkout
+  parameters under the same idempotency key, even after a unit rename or a login email change.
+- The migration backfilled a snapshot for every booking still on hold (current unit name and
+  email).
 
 ### `public.record_booking_checkout(booking_id, checkout_session_id)`
 
@@ -415,6 +504,9 @@ name, property_name, timezone, cancellation_policy_text, max_guests}}`. `hold_mi
   `nights`, `guests_count`, `total_cents`, `currency`, `created_at`, `hold_expires_at` and
   `payment_status` (null without a payment). Never a Stripe id. No row for anyone but the
   booking's guest.
+- Since issue #197 also `checkout_item_name` and `checkout_customer_email` (a left join of
+  `booking_checkout_snapshot`; null without one). Recreated with drop and create (the result type
+  changed), with the same access rule and grants.
 
 ### `public.apply_booking_payment_event(event_id, event_type, event_created, checkout_session_id, booking_id, payment_intent_id, charge_id, amount_total, currency)`
 
@@ -625,8 +717,10 @@ Details in `supabase/app_docs/booking-conflict.md`. pgTAP:
    `client_request_id`.
 2. Idempotency: a booking of this `(guest_id, client_request_id)` is returned as is (`created`
    false), whatever unit or dates it names.
-3. Otherwise lock the unit row (`select ... for update`), then look for that booking again: under
-   READ COMMITTED a double press that waited on the lock now sees the committed one.
+3. Otherwise lock the unit row (`select ... for update`), then the caller's guest row (issue
+   #197, so two concurrent holds of one guest on different units cannot both pass the cap), then
+   look for that booking again: under READ COMMITTED a double press that waited on the lock now
+   sees the committed one.
 4. Refusals: `private.booking_refusal` (P0001 with the code).
 5. Expire stale holds of the unit (`status = 'hold'` and `hold_expires_at < now()`) to `expired`,
    one `expired` event `{reason: hold_expired}` each, so they stop blocking `booking_no_overlap`.
@@ -634,7 +728,8 @@ Details in `supabase/app_docs/booking-conflict.md`. pgTAP:
 7. Insert the booking with `status = 'hold'`, `hold_expires_at = now() + 36 minutes`, `nightly`,
    `total_cents` and `currency` copied from the `quote_stay_raw` quote, `platform_fee_cents` from
    `platform_fee_bps`, and `client_request_id`.
-8. Write `hold_created` `{total_cents, currency}` and return the row (`created` true).
+8. Write `hold_created` `{total_cents, currency}` and the `booking_checkout_snapshot` row (issue
+   #197), and return the row (`created` true).
 
 `booking_no_overlap` is the last guard: an overlapping live hold or confirmed booking makes the
 insert fail with 23P01, which is never caught in the function.
@@ -645,7 +740,8 @@ Everywhere: the `ical_feed` row (iCal import only), then the `property_unit` row
 and `blocked_date` rows.
 
 - `sync_blocked_dates` takes the feed row, then the unit row, then writes `blocked_date` rows.
-- `create_booking_hold` takes the unit row, then booking rows, and never a feed row.
+- `create_booking_hold` takes the unit row, then the caller's guest row (issue #197), then booking
+  rows, and never a feed row. No function locks a guest row and then a unit row, so no cycle.
 - `request_booking_calendar_refresh` locks feed rows only, never the unit row.
 
 So no cycle exists and the two writers cannot deadlock; an import and a hold of one unit
@@ -692,9 +788,9 @@ shows the has-bookings message.
   some of these nights. Please pick other dates." `supabase/tests/booking_hold.test.sql` pins the
   constraint name.
 - `P0001` from `create_booking_hold` carries the refusal code as the message (`own_unit`,
-  `bookings_off_for_unit`, `invalid_dates`, `check_out_not_after_check_in`, `in_the_past`,
+  `bookings_disabled`, `bookings_off_for_unit`, `invalid_dates`, `check_out_not_after_check_in`, `in_the_past`,
   `too_far_ahead`, `invalid_guests`, `too_many_guests`, `too_far_ahead_for_booking`,
-  `calendar_not_confirmed`, `unavailable`); `holdErrorText` in `apps/web/src/lib/bookings.ts` maps
+  `too_many_holds`, `calendar_not_confirmed`, `unavailable`); `holdErrorText` in `apps/web/src/lib/bookings.ts` maps
   it to a sentence. `booking_page` returns the same codes as `reason`.
 - `record_booking_checkout` raises 23505 (`payment_booking_id_key`), 22023 and P0001
   `booking_not_on_hold`; the web shows "Payment could not start. Please try again." and keeps the
@@ -746,3 +842,11 @@ shows the has-bookings message.
   `outbox_payout_blocked_email`, the grants and tenant isolation.
 - `supabase/tests/booking_transfer_concurrent.test.sql` (issue #165, `dblink`): two claims at once
   never take the same booking; the second skips the rows the first holds and claims the rest.
+- `supabase/tests/booking_switch_hold_cap.test.sql` (issue #197): the refusals while the switch is
+  off (`create_booking_hold`, `booking_page`, `unit_bookable`), the cap of 2 live holds and expired
+  holds not counting, `own_hold_id`, the snapshot surviving a unit rename, `unit_booking_horizon`
+  access, and the privileges and RLS of `platform_setting` and `booking_checkout_snapshot`.
+- `supabase/tests/property_unit_column_grants.test.sql` (issue #197): members update only the
+  granted `property_unit` columns.
+- `supabase/tests/booking_hold.test.sql` and `supabase/tests/booking_hold_concurrent.test.sql` turn
+  the switch on first (issue #197).

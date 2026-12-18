@@ -128,6 +128,11 @@ was first seen) is never an echo, so the same exact dates on a platform that nev
 are a real conflict. Rows stored before migration `20261218071851` have a null stamp, so an existing
 echo alerts once.
 
+Since issue #197 (`20261218083610_property_unit_column_update_grants.sql`) `property_unit` has
+column update grants for members, and `ical_export_last_fetched_at` is not one of them: only
+`public.ical_export` (security definer) stamps it, so a member cannot forge the echo evidence.
+`supabase/tests/property_unit_column_grants.test.sql` asserts it.
+
 Limits (from the spec):
 
 - Exact dates only: a platform that merges adjacent bookings into one block raises an alert for

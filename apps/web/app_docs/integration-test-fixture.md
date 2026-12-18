@@ -16,7 +16,7 @@ leaves the local database as it found it.
 under `apps/web/tests/` that uses the service role key. It reads the key from
 `yarn supabase status -o env` (never from an env file or `process.env`), refuses a non-local API
 URL, never logs the key, and is never imported from `src/`. The service client only sets up and
-tears down; the code under test keeps using the anon key and the user's session.
+tears down, and sets the local database switch for bookings (issue #197); the code under test keeps using the anon key and the user's session.
 
 Exports:
 
@@ -43,6 +43,10 @@ Exports:
   users found by email (`userIdsByEmail`), so a failure to list the users never leaves the fixture
   tenants behind. One failing phase does not skip the other; any error is rethrown at the end.
   Returns the merged leftover counts.
+- `setBookingsEnabled(service, enabled)` (issue #197): reads `platform_setting.bookings_enabled`,
+  sets it to `enabled` and returns the previous value. `booking.integration.test.ts` sets it true
+  in `beforeAll` and restores the returned value in `afterAll`. Local-only like the rest, never
+  imported from `src/`.
 
 ## Cascades it relies on
 

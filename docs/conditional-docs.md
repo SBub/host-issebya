@@ -108,6 +108,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `cancel_booking_by_host` (the cancel email at cancel time) or `record_booking_refund`'s `guest_booking_refunded`
     - When changing `booking_sweeper_failure`, `record_sweeper_failure`, `clear_sweeper_failure` or the sweeper claims (`claim_expired_holds`, `claim_unsettled_bookings`)
     - When changing `settle_late_payment`, `expire_stale_unit_holds`, `booking_of_checkout_session`, the refund `reason` or the amount `record_booking_refund` and `outbox_booking_refund_email` carry
+    - When changing `platform_setting`, `private.bookings_enabled`, the per-guest hold cap or `booking_checkout_snapshot`
 - `supabase/app_docs/booking-conflict.md`
   - Conditions:
     - When changing `booking_conflict`, its RLS, column privileges, partial unique index `booking_conflict_open_or_kept_key` or reopening after `block_removed`, or its resolutions (`cancelled_and_refunded`, `kept`, `block_removed`)
