@@ -12,6 +12,8 @@
 - specs/issue-175-adw-8b22b6b3-sdlc_planner-kb-split-never-copy-unnamed-codes.md
 - specs/issue-180-adw-5da71b43-sdlc_planner-kb-split-never-prefill-codes.md
 - specs/issue-185-adw-bd287073-sdlc_planner-kb-split-keep-codes-safe.md
+- specs/issue-160-adw-4e21d490-sdlc_planner-booking-table-busy-nights-ical-export.md
+- specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md
 
 ## Overview
 
@@ -25,7 +27,12 @@ real guard; the UI only hides what RLS would refuse.
 - Property: the owner creates, the owner and staff edit name, address and time zone.
 - Unit: the owner creates and deletes (after a confirmation), the owner and staff edit name, type,
   description, max guests, nightly price and currency, check-in and check-out times, amenities, house
-  rules and `chat_enabled`.
+  rules and `chat_enabled`. A unit with bookings cannot be deleted: the database refuses it
+  (`23503` from `booking_unit_fkey`, `on delete restrict`, issue #160) and the delete form
+  (`src/app/dashboard/units/delete-unit-form.tsx`, a `useActionState` form) shows the plain message
+  "This unit has bookings, so it cannot be deleted." (`UNIT_HAS_BOOKINGS_TEXT` in
+  `src/lib/db-errors.ts`) instead of an error page. The dashboard has no property delete, so the
+  same rule for a property (its units' bookings restrict it) has no message of its own yet.
 - Knowledge base (`kb_document`): title and body for a whole property (`property_unit_id` null) or one
   unit. The owner and staff add and edit, the owner deletes. No embeddings or `content_hash` yet (M1.4).
 - Optimistic locking: each form carries the row's `updated_at` exactly as Postgres returned it. The save

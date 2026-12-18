@@ -8,6 +8,8 @@
 - `specs/patch/patch-adw-3708e250-add-ical-import-docs.md`
 - `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
+- `specs/issue-160-adw-4e21d490-sdlc_planner-booking-table-busy-nights-ical-export.md`
+- `specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md`
 
 ## Overview
 
@@ -70,6 +72,38 @@ A failed send is logged with the feed id only (never the URL) and swallowed:
 `request_ical_sync` already made the feed due, so the scheduler sends the same event within a
 minute.
 
+## Export link
+
+M4.1 (D7 export, issue #160). The other direction: other platforms read our bookings of the unit.
+
+- Route: `src/app/ical/[token]/route.ts` serves `/ical/<token>.ics` (Node runtime,
+  `force-dynamic`). A calendar platform has no session, so it reads through the anon client and
+  `public.ical_export` checks the token (`supabase/app_docs/booking-schema.md`). `/ical` is not a
+  protected prefix.
+- Handler and writer: `src/lib/ical-export.ts`. `parseExportParam` accepts only
+  `<token>.ics` with a token matching `^[0-9a-f]{48}$` (the `encode(gen_random_bytes(24), 'hex')`
+  of the column default and `rotate_ical_export_token`, marked LANDMINE: change both together).
+  A malformed param is a 404 without a database call, an unknown token a 404, a database error a
+  503 (the platform keeps its last copy and retries). `buildIcs` writes the calendar with
+  `ical.js`: one all-day `VEVENT` per booking, `[DTSTART, DTEND)` with the check-out day as the
+  exclusive end, UID `booking-<booking_id>@host-issebya` (stable, so a platform updates its block),
+  `SUMMARY: Reserved`, `DTSTAMP` from the booking's `updated_at`, no guest, price or status. It
+  folds lines at 74 octets so a continuation line stays within RFC 5545's 75.
+- Logging: every outcome writes one access line with the redacted path
+  (`redactedExportPath`, `/ical/` plus the first 6 characters and `...`); never the token, never the
+  Supabase error message.
+- Every response carries `Cache-Control: no-store`; a calendar is `text/calendar; charset=utf-8`.
+- Calendars section: under an "Export" heading, `calendars/export-link.tsx` (`ExportLink`) shows
+  the link read-only with a Copy button ("Copied", or "Copy failed, select the link and copy it").
+  The page reads the token with `loadIcalExportToken` (kept out of `UNIT_COLUMNS`, so no other page
+  loads it) and builds the URL with `icalExportUrl`.
+- Rotation: a "Make a new link" confirmation ("The current link stops working right away. Update it
+  on every platform that uses it.") submits `rotateIcalExportTokenAction`, which calls
+  `rotate_ical_export_token` (members only, 42501 is a 404) and revalidates the page. The new token
+  is never logged.
+- `WEB_APP_URL`: `webAppUrl()` in `src/lib/env.ts` (server only, read at call time, trailing
+  slashes removed). When it is unset the link is relative (`/ical/<token>.ics`).
+
 ## Development fixture route
 
 `src/app/dev/ical/[file]/route.ts` serves `dev-fixtures/ical/<file>.ics` at
@@ -86,4 +120,15 @@ the fixtures and the scenarios to try.
 - `src/lib/ical-events.unit.test.ts`: the event shape and id, the swallowed failed send.
 - `src/app/dev/ical/[file]/route.unit.test.ts`: 404 outside development, the name guard, ETag and 304.
 - `page.unit.test.ts`: the unit page renders the Calendars section, and a degraded feed shows the
-  sentence that guests are told the host will confirm dates (issue #155).
+  sentence that guests are told the host will confirm dates (issue #155). Issue #160: members see
+  the export link and the rotate confirmation; the link is relative when `WEB_APP_URL` is unset.
+- Issue #160, `calendars/actions.unit.test.ts` `rotateIcalExportTokenAction`: the RPC with the unit
+  id and a revalidate, a 404 for an invalid id before any query and when the database refuses, a
+  throw on any other error.
+- `src/lib/ical-export.unit.test.ts`: the token pattern, the redacted path, the `.ics` document
+  (UID, `SUMMARY: Reserved`, all-day dates, escaping, line folding, no price, guest or status),
+  the export URL and `handleIcalExport` (404, 503, the calendar with `Cache-Control: no-store`).
+- `src/app/ical/[token]/route.unit.test.ts`: 404 for an unknown or malformed token (no database
+  call for a malformed one), a calendar for a known token with `Cache-Control: no-store`, and a 503
+  on a database error that never logs the token or the error message.
+- `calendars/export-link.dom.test.tsx`: the read-only link, Copy and its failure message.
