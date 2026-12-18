@@ -1,4 +1,8 @@
-import { AVAILABLE_PREFIX, NOT_AVAILABLE_PREFIX } from "@/tenant-agent/availability-tool";
+import {
+  AVAILABLE_PREFIX,
+  NOT_AVAILABLE_PREFIX,
+  stayErrorText,
+} from "@/tenant-agent/availability-tool";
 import type { AvailabilityClaim } from "@/tenant-agent/reply-tool";
 import type { StayDates } from "@/tenant-agent/stay-dates";
 import { normalizeText, parseStays } from "@/tenant-agent/stay-text";
@@ -6,14 +10,19 @@ import { normalizeText, parseStays } from "@/tenant-agent/stay-text";
 // Every reply's full date ranges are compared with its availability_claims, the definite
 // check_availability results of this run and the guest's own confirmed stays. A claim must match
 // the result for exactly its dates: "available" needs "Available:", "not_available" needs "Not
-// available:". An unclaimed range named next to an availability word is fine only with an
-// "Available:" result; a claim, a quoted stay or any other such range is checked server-side
-// first. After the guard's own check, every checked range the reply names must be claimed. The
-// word list is the only gate on the reply's unclaimed ranges. A missing or invalid structured
+// available:", "cannot_check" needs the in the past or too far ahead result. Every range the reply
+// names whose result in this run is not "Available:" must be claimed, whatever the wording. The
+// word list only decides whether a named range with no result needs a server-side check; claims
+// and quoted stays without a result are checked too. After the guard's check, every range it
+// checked or asked to claim that the reply names must be claimed. A missing or invalid structured
 // reply holds.
 
+// stays: ranges with no result in this run, checked server-side. unclaimed: named ranges whose
+// result is not "Available:" and that have no claim; never re-checked.
 export type GuardDecision =
-  { action: "send" } | { action: "check"; stays: StayDates[] } | { action: "escalate" };
+  | { action: "send" }
+  | { action: "check"; stays: StayDates[]; unclaimed: StayDates[] }
+  | { action: "escalate" };
 
 interface GuardInput {
   // The final reply's structured claims; null when the object was missing or invalid.
@@ -63,13 +72,24 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
   }
   const claimKeys = new Set(claims.map(stayKey));
   const ownKeys = new Set(input.ownStays.map(stayKey));
+  const named = parseStays(input.replyText, input.today);
+  const unclaimedByKey = new Map<string, StayDates>();
+  for (const stay of named) {
+    const key = stayKey(stay);
+    const result = results.get(key);
+    if (
+      result !== undefined &&
+      !result.startsWith(AVAILABLE_PREFIX) &&
+      !claimKeys.has(key) &&
+      !ownKeys.has(key)
+    ) {
+      unclaimedByKey.set(key, { checkIn: stay.checkIn, checkOut: stay.checkOut });
+    }
+  }
+  const unclaimed = [...unclaimedByKey.values()];
   const unbacked = backstopStays(input.replyText, input.today).filter((stay) => {
     const key = stayKey(stay);
-    return (
-      !claimKeys.has(key) &&
-      !ownKeys.has(key) &&
-      !(results.get(key) ?? "").startsWith(AVAILABLE_PREFIX)
-    );
+    return !claimKeys.has(key) && !ownKeys.has(key) && !results.has(key);
   });
 
   const toVerify = new Map<string, StayDates>();
@@ -81,12 +101,11 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
   for (const stay of unbacked) {
     toVerify.set(stayKey(stay), { checkIn: stay.checkIn, checkOut: stay.checkOut });
   }
-  const missing = [...toVerify.values()];
-  if (missing.length > 0) {
-    return { action: "check", stays: missing };
+  if (toVerify.size > 0 || unclaimed.length > 0) {
+    return { action: "check", stays: [...toVerify.values()], unclaimed };
   }
 
-  const namedKeys = new Set(parseStays(input.replyText, input.today).map(stayKey));
+  const namedKeys = new Set(named.map(stayKey));
   const guardCheckedUnclaimed = (input.guardChecked ?? []).some(
     (stay) => namedKeys.has(stayKey(stay)) && !claimKeys.has(stayKey(stay)),
   );
@@ -96,9 +115,20 @@ export function decideAvailabilityGuard(input: GuardInput): GuardDecision {
 
   const matches = claims.every((claim) => {
     const result = results.get(stayKey(claim)) ?? "";
-    return claim.claim === "available"
-      ? result.startsWith(AVAILABLE_PREFIX)
-      : result.startsWith(NOT_AVAILABLE_PREFIX);
+    switch (claim.claim) {
+      case "available":
+        return result.startsWith(AVAILABLE_PREFIX);
+      case "not_available":
+        return result.startsWith(NOT_AVAILABLE_PREFIX);
+      case "cannot_check":
+        return result === stayErrorText("in_the_past") || result === stayErrorText("too_far_ahead");
+    }
   });
   return matches ? { action: "send" } : { action: "escalate" };
+}
+
+export function claimsReminder(stays: StayDates[]): string {
+  return `In availability_claims, list these stays with the value from their check: ${stays
+    .map((stay) => `${stay.checkIn} to ${stay.checkOut}`)
+    .join(", ")}.`;
 }
