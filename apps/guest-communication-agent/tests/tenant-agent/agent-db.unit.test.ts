@@ -482,6 +482,38 @@ describe("createAgentStore availability and quote", () => {
       );
     },
   );
+
+  it("reads the guest's confirmed stays through conversation_guest_stays", async () => {
+    const h = recording({
+      ...happyState(),
+      guestStays: [
+        { check_in: "2027-03-10", check_out: "2027-03-14" },
+        { check_in: "2027-05-01", check_out: "2027-05-03" },
+      ],
+    });
+    expect(await h.store.guestStays()).toEqual([
+      { checkIn: "2027-03-10", checkOut: "2027-03-14" },
+      { checkIn: "2027-05-01", checkOut: "2027-05-03" },
+    ]);
+    expect(h.queries.at(-1)?.table).toBe("rpc:conversation_guest_stays");
+  });
+
+  it("throws on an error of conversation_guest_stays, so the step retries", async () => {
+    await expect(
+      recording({ ...happyState(), guestStaysError: "boom" }).store.guestStays(),
+    ).rejects.toThrow(/guest's stays/);
+  });
+
+  it.each([
+    [null],
+    [{ check_in: "2027-03-10" }],
+    [[{ check_in: "2027-03-10", check_out: "14/03/2027" }]],
+    [[null]],
+  ])("throws on the guest stays %j, so the step retries", async (guestStays) => {
+    await expect(recording({ ...happyState(), guestStays }).store.guestStays()).rejects.toThrow(
+      /conversation_guest_stays returned an unexpected result/,
+    );
+  });
 });
 
 describe("createAgentStore searchKnowledgeBase", () => {

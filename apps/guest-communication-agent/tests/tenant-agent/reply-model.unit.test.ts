@@ -15,11 +15,11 @@ vi.mock("@/lib/openrouter", () => ({
 
 const generateTextMock = vi.mocked(generateText);
 
-function modelResult(text: string, toolCalls: unknown[] = []) {
+function modelResult(text: string, toolCalls: unknown[] = [], finishReason = "stop") {
   return {
     text,
     toolCalls,
-    finishReason: "stop",
+    finishReason,
     usage: { inputTokens: 120, outputTokens: 3 },
     response: { body: { usage: { cost: 0.0042 } } },
   } as unknown as Awaited<ReturnType<typeof generateText>>;
@@ -60,9 +60,31 @@ describe("generateReply", () => {
     expect(generateTextMock).toHaveBeenCalledWith(
       expect.objectContaining({
         maxRetries: 0,
+        maxOutputTokens: 2000,
         toolChoice: { type: "tool", toolName: "send_reply" },
       }),
     );
+  });
+
+  it("marks a reply cut by the output limit as truncated, without throwing when it is empty", async () => {
+    generateTextMock.mockResolvedValue(modelResult("", [], "length"));
+    const empty = await generateReply("system", [], { toolChoice: "reply" });
+    expect(empty).toMatchObject({
+      text: "",
+      toolCalls: [],
+      availabilityClaims: null,
+      truncated: true,
+    });
+
+    generateTextMock.mockResolvedValue(
+      modelResult("", [sendReply({ reply: "Check-in is at 15:00." })], "length"),
+    );
+    expect((await generateReply("system", [], { toolChoice: "reply" })).truncated).toBe(true);
+  });
+
+  it("marks a completed reply as not truncated", async () => {
+    generateTextMock.mockResolvedValue(modelResult("Check-in is at 15:00."));
+    expect((await generateReply("system", [], { toolChoice: "any" })).truncated).toBe(false);
   });
 
   it("returns the text and the mapped usage", async () => {

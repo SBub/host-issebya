@@ -83,6 +83,7 @@ function reply(
     text,
     toolCalls,
     availabilityClaims,
+    truncated: false,
     model: "scripted/model",
     inputTokens: 100,
     outputTokens: 10,

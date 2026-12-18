@@ -9,9 +9,21 @@ function injected(body: Record<string, unknown>): Record<string, unknown> {
 describe("injectProviderExclusions", () => {
   it("keeps the StreamLake exclusion and requests usage accounting", () => {
     const body = injected({ model: "m", provider: { ignore: ["other"] }, usage: { foo: 1 } });
-    expect(body.provider).toEqual({ ignore: ["other", "streamlake"] });
+    expect(body.provider).toEqual({ ignore: ["other", "streamlake"], require_parameters: true });
     expect(body.usage).toEqual({ foo: 1, include: true });
     expect(body.model).toBe("m");
+  });
+
+  it("requires every request parameter and keeps the other provider fields", () => {
+    expect(injected({ model: "m" }).provider).toEqual({
+      ignore: ["streamlake"],
+      require_parameters: true,
+    });
+    expect(injected({ model: "m", provider: { order: ["a", "b"] } }).provider).toEqual({
+      order: ["a", "b"],
+      ignore: ["streamlake"],
+      require_parameters: true,
+    });
   });
 
   it("adds usage accounting to a body without one", () => {

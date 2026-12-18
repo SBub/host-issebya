@@ -13,8 +13,9 @@ import {
 } from "@/tenant-agent/reply-tool";
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
-// A reasoning model spends thinking tokens from the same budget (see run-model.ts).
-const MAX_OUTPUT_TOKENS = 1000;
+// Fits the send_reply JSON together with the reasoning tokens a reasoning model spends from the
+// same budget (see run-model.ts).
+const MAX_OUTPUT_TOKENS = 2000;
 
 export const REPLY_MODEL = MODEL;
 
@@ -29,6 +30,8 @@ export interface GeneratedReply {
   toolCalls: ReplyToolCall[];
   // The claims of a valid send_reply call; null when the structured reply was missing or invalid.
   availabilityClaims: AvailabilityClaim[] | null;
+  // The output limit cut the completion (finish reason "length"); guest-reply.ts retries it once.
+  truncated: boolean;
   model: string;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -44,9 +47,8 @@ export interface GenerateReplyOptions {
 }
 
 // LANDMINE: a forced tool call, not JSON schema output. OpenRouter lists tool_choice for every
-// provider of the reply model but structured_outputs for only some, and @ai-sdk/openai cannot send
-// require_parameters (see openrouter.ts), so JSON schema mode would silently fall back to free text
-// on some endpoints.
+// provider of the reply model but structured_outputs for only some. openrouter.ts sends
+// provider.require_parameters, so OpenRouter routes only to providers that honour tool_choice.
 function sdkToolChoice(toolChoice: GenerateReplyOptions["toolChoice"]) {
   return toolChoice === "reply"
     ? ({ type: "tool", toolName: SEND_REPLY } as const)
@@ -99,7 +101,8 @@ function mapReply(
 
 // One model call. The tools have no execute, so the SDK stops after this call and returns the tool
 // calls for the guest-reply loop to run in their own steps. A completion without text and without
-// any tool call throws a PaidCallError (its llm_call row keeps the cost) so the Inngest step retries it.
+// any tool call throws a PaidCallError (its llm_call row keeps the cost) so the Inngest step retries it,
+// unless the output limit cut it: a truncated reply is returned for guest-reply.ts to retry.
 export function createGenerateReply(
   model: string,
 ): (
@@ -135,12 +138,14 @@ export function createGenerateReply(
       outputTokens: result.usage.outputTokens ?? null,
       costUsd: openRouterCostUsd(result.response.body),
     };
-    if (text.length === 0 && calls.length === 0) {
+    const truncated = result.finishReason === "length";
+    if (text.length === 0 && calls.length === 0 && !truncated) {
       console.warn(`[tenant-agent] empty model reply (finishReason ${result.finishReason})`);
       throw new PaidCallError("empty reply", usage);
     }
     return {
       ...mapReply(text, calls),
+      truncated,
       ...usage,
       startedAt,
       finishedAt: new Date().toISOString(),
