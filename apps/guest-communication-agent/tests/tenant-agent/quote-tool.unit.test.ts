@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentStore, AvailabilityResult, QuoteResult } from "@/tenant-agent/agent-db";
 import { STALE_CALENDAR_TEXT, stayErrorText } from "@/tenant-agent/availability-tool";
+import { BOOKING_LINK_NOTE } from "@/tenant-agent/booking-link";
 import {
   formatQuote,
   INVALID_QUOTE_INPUT_TEXT,
@@ -37,10 +38,18 @@ function quote(priceCents: number, currency = "EUR"): QuoteResult {
   return { ok: true, nights: 3, nightly, totalCents: priceCents * 3, currency };
 }
 
-function harness(result: QuoteResult = quote(10000), availability: AvailabilityResult = FREE) {
+const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
+const LINK_BASE = "https://book.example.test";
+
+function harness(
+  result: QuoteResult = quote(10000),
+  availability: AvailabilityResult = FREE,
+  booking: { base: string | null; bookable: boolean } = { base: null, bookable: true },
+) {
   const quoteStay = vi.fn(async () => result);
   const checkAvailability = vi.fn(async () => availability);
-  const store = { quoteStay, checkAvailability } as unknown as AgentStore;
+  const unitBookable = vi.fn(async () => ({ unitId: UNIT_ID, bookable: booking.bookable }));
+  const store = { quoteStay, checkAvailability, unitBookable } as unknown as AgentStore;
   const run = (input: unknown) =>
     runGetQuote({
       input,
@@ -49,9 +58,9 @@ function harness(result: QuoteResult = quote(10000), availability: AvailabilityR
       traceAnchor,
       attributes: {},
       now: NOW,
-      deps: { store },
+      deps: { store, bookingLinkBase: booking.base },
     });
-  return { run, quoteStay, checkAvailability };
+  return { run, quoteStay, checkAvailability, unitBookable };
 }
 
 describe("runGetQuote", () => {
@@ -106,6 +115,42 @@ describe("runGetQuote", () => {
     expect(await h.run(input)).toBe(INVALID_QUOTE_INPUT_TEXT);
     expect(h.quoteStay).not.toHaveBeenCalled();
     expect(h.checkAvailability).not.toHaveBeenCalled();
+  });
+});
+
+describe("runGetQuote booking link", () => {
+  const LINK = `${LINK_BASE}/book/${UNIT_ID}?from=2027-02-03&to=2027-02-06&guests=2`;
+
+  it("ends the quote with the link and the note when bookings are on and the unit is bookable", async () => {
+    const h = harness(quote(10000), FREE, { base: LINK_BASE, bookable: true });
+    const text = await h.run(INPUT);
+    expect(text.split("\n").slice(-2)).toEqual([`Book: ${LINK}`, BOOKING_LINK_NOTE]);
+    expect(text).not.toContain(NOT_A_BOOKING_TEXT);
+  });
+
+  it("never asks unit_bookable while bookings are off", async () => {
+    const h = harness(quote(10000), FREE, { base: null, bookable: true });
+    const text = await h.run(INPUT);
+    expect(h.unitBookable).not.toHaveBeenCalled();
+    expect(text).toContain(NOT_A_BOOKING_TEXT);
+    expect(text).not.toContain("/book/");
+  });
+
+  it("gives no link when the unit is not bookable", async () => {
+    const h = harness(quote(10000), FREE, { base: LINK_BASE, bookable: false });
+    const text = await h.run(INPUT);
+    expect(text).toContain(NOT_A_BOOKING_TEXT);
+    expect(text).not.toContain("/book/");
+  });
+
+  it.each([
+    ["a quote error", { ok: false, error: "too_many_guests" } as QuoteResult, FREE],
+    ["busy dates", quote(10000), { ...FREE, available: false }],
+    ["a stale calendar", quote(10000), { ...FREE, calendarSyncedAt: null }],
+  ])("gives no link and never asks unit_bookable on %s", async (_label, result, availability) => {
+    const h = harness(result, availability, { base: LINK_BASE, bookable: true });
+    expect(await h.run(INPUT)).not.toContain("/book/");
+    expect(h.unitBookable).not.toHaveBeenCalled();
   });
 });
 

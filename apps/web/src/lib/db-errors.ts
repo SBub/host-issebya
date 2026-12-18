@@ -45,6 +45,16 @@ export function isUnitWithBookings(error: DbError | null | undefined): boolean {
   return error?.code === "23503" && error.message.includes(`"${BOOKING_UNIT_CONSTRAINT}"`);
 }
 
+const BOOKING_OVERLAP_CONSTRAINT = "booking_no_overlap";
+export const BOOKING_OVERLAP_TEXT =
+  "Someone has just reserved some of these nights. Please pick other dates.";
+
+// An exclusion violation (23P01) of the booking constraint: another guest holds or booked some of
+// the nights. supabase/tests/booking_hold.test.sql pins the constraint name.
+export function isBookingOverlap(error: DbError | null | undefined): boolean {
+  return error?.code === "23P01" && error.message.includes(`"${BOOKING_OVERLAP_CONSTRAINT}"`);
+}
+
 // A generic form message for any other database error.
 export function dbErrorText(error: DbError): string {
   if (error.code === "23514") {

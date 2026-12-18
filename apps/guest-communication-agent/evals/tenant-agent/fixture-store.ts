@@ -237,6 +237,12 @@ export function createFixtureStore({
         currency: unit.facts.currency,
       };
     },
+    async unitBookable() {
+      return {
+        unitId: `eval-${tenant.id}-${property.key}-${unit.key}`,
+        bookable: unit.bookable ?? false,
+      };
+    },
     // One unanswered_question per guest message, like record_unanswered_question: a repeat
     // (the output check after the model escalated) returns the stored one.
     async escalate(_messageId, escalated) {

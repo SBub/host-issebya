@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accountMenuItems,
+  bookPath,
   hostHomePath,
   inboxPath,
   kbPath,
@@ -15,6 +16,8 @@ import {
   planReturnPath,
   propertyPath,
   sessionExpiredPath,
+  tripPath,
+  tripReturnPath,
   unitPath,
 } from "@/lib/routes";
 
@@ -26,6 +29,16 @@ describe("loginRedirectFor", () => {
     ["/host/start", "", "/host/start"],
     ["/chats", "", "/chats"],
     ["/dashboard", "?tab=units", "/dashboard?tab=units"],
+    [
+      "/book/00000000-0000-0000-0002-00000000000a",
+      "?from=2027-01-05&to=2027-01-08&guests=2",
+      "/book/00000000-0000-0000-0002-00000000000a?from=2027-01-05&to=2027-01-08&guests=2",
+    ],
+    [
+      "/trips/00000000-0000-0000-000b-0000000000a1",
+      "",
+      "/trips/00000000-0000-0000-000b-0000000000a1",
+    ],
   ])("sends a visitor without a session on %s%s to login", (pathname, search, next) => {
     const redirect = loginRedirectFor(pathname, search, false);
     expect(redirect).toBe(`/login?next=${encodeURIComponent(next)}`);
@@ -123,6 +136,34 @@ describe("dashboard content paths", () => {
     for (const path of paths) {
       expect(loginRedirectFor(path, "", false)).not.toBeNull();
     }
+  });
+});
+
+describe("booking paths", () => {
+  const UNIT = "00000000-0000-0000-0002-00000000000a";
+  const BOOKING = "00000000-0000-0000-000b-0000000000a1";
+
+  it("builds the booking page, trip page and Checkout return paths, all behind the login", () => {
+    const paths = [
+      bookPath(UNIT, { from: "2027-01-05", to: "2027-01-08", guests: 2 }),
+      tripPath(BOOKING),
+      tripReturnPath(BOOKING, "success"),
+      tripReturnPath(BOOKING, "cancelled"),
+    ];
+    expect(paths).toEqual([
+      `/book/${UNIT}?from=2027-01-05&to=2027-01-08&guests=2`,
+      `/trips/${BOOKING}`,
+      `/trips/${BOOKING}?checkout=success`,
+      `/trips/${BOOKING}?checkout=cancelled`,
+    ]);
+    for (const path of paths) {
+      expect(loginRedirectFor(path.split("?")[0] ?? "", "", false)).not.toBeNull();
+    }
+  });
+
+  it("leaves /bookings and /tripsx public", () => {
+    expect(loginRedirectFor("/bookings", "", false)).toBeNull();
+    expect(loginRedirectFor("/tripsx", "", false)).toBeNull();
   });
 });
 

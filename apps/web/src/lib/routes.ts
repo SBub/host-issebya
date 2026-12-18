@@ -3,7 +3,7 @@
 
 import { safeNextPath } from "@/lib/safe-next";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/host", "/chats"] as const;
+const PROTECTED_PREFIXES = ["/dashboard", "/host", "/chats", "/book", "/trips"] as const;
 
 function isProtected(pathname: string): boolean {
   return PROTECTED_PREFIXES.some(
@@ -89,6 +89,27 @@ export function planReturnPath(result: PlanReturnResult): string {
 export const payoutsPath = "/dashboard/payouts";
 export const payoutsReturnPath = "/dashboard/payouts/return";
 export const payoutsRefreshPath = "/dashboard/payouts?refresh=1";
+
+// The guest's booking page of a stay (issue #162), behind the login: the proxy sends a visitor
+// without a session to login and back with the whole query.
+export function bookPath(
+  unitId: string,
+  stay: { from: string; to: string; guests: number },
+): string {
+  const query = new URLSearchParams({ from: stay.from, to: stay.to, guests: String(stay.guests) });
+  return `/book/${unitId}?${query.toString()}`;
+}
+
+// The guest's trip page of one booking, and the page Stripe Checkout returns to.
+export function tripPath(bookingId: string): string {
+  return `/trips/${bookingId}`;
+}
+
+export type TripReturnResult = "success" | "cancelled";
+
+export function tripReturnPath(bookingId: string, result: TripReturnResult): string {
+  return `${tripPath(bookingId)}?checkout=${result}`;
+}
 
 // The proxy answers this path (no page exists): it signs the session out and redirects to login.
 export const SESSION_EXPIRED_PATH = "/auth/session-expired";

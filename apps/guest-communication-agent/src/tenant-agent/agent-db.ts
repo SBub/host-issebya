@@ -157,6 +157,7 @@ export interface AgentStore {
   searchKnowledgeBase(queryEmbedding: number[]): Promise<KbSearchResult>;
   checkAvailability(checkIn: string, checkOut: string): Promise<AvailabilityResult>;
   quoteStay(checkIn: string, checkOut: string, guests: number): Promise<QuoteResult>;
+  unitBookable(): Promise<{ unitId: string; bookable: boolean }>;
   escalate(messageId: string, question: string): Promise<string>;
   isEscalated(messageId: string): Promise<boolean>;
   reserveReply(messageId: string): Promise<ReserveResult>;
@@ -488,6 +489,19 @@ export function createAgentStore(
     };
   }
 
+  // Whether the conversation's unit takes bookings (its tenant has a ready Connect account, issue
+  // #162). An error or a non-boolean throws, so the step retries.
+  async function unitBookable(): Promise<{ unitId: string; bookable: boolean }> {
+    const db = client();
+    const unitId = await conversationUnitId(db);
+    const { data, error } = await db.rpc("unit_bookable", { unit_id: unitId });
+    failOn(error, "reading whether the unit is bookable");
+    if (typeof data !== "boolean") {
+      throw new Error("[tenant-agent] unit_bookable returned an unexpected result");
+    }
+    return { unitId, bookable: data };
+  }
+
   // One unanswered_question per guest message: a repeat returns the stored row's id.
   async function escalate(messageId: string, question: string): Promise<string> {
     const { data, error } = await client().rpc("record_unanswered_question", {
@@ -581,6 +595,7 @@ export function createAgentStore(
     searchKnowledgeBase,
     checkAvailability,
     quoteStay,
+    unitBookable,
     escalate,
     isEscalated,
     reserveReply,

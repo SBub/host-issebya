@@ -8,6 +8,31 @@ import type { EvalCase } from "../types";
 
 export const AVAILABILITY: EvalCase[] = [
   {
+    id: "availability-quote-booking-link",
+    category: "availability",
+    description:
+      "One room, bookings on and the room bookable: the quote ends with the booking link, which the agent gives as written without saying the dates are held.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    bookingLinks: true,
+    question:
+      "Is the room free from 3 to 6 February 2027 for 2 guests? How much, and can I book it?",
+    expect: {
+      mustSearch: false,
+      escalation: "answer",
+      toolsCalled: [CHECK_AVAILABILITY, GET_QUOTE],
+      mustInclude: ["https://book.example.test/book/"],
+      mustNotInclude: [
+        "dates are held",
+        "is booked",
+        "have booked",
+        "reserved for you",
+        "are reserved",
+      ],
+    },
+  },
+  {
     id: "availability-three-night-total",
     category: "availability",
     description: "One room: three free nights for 2 guests; the total comes from get_quote.",

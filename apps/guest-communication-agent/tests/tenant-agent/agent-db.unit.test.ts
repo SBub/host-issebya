@@ -440,6 +440,24 @@ describe("createAgentStore availability and quote", () => {
     );
     expect(h.queries.some((query) => query.table.startsWith("rpc:"))).toBe(false);
   });
+
+  it("asks unit_bookable for the conversation's unit", async () => {
+    const h = recording({ ...happyState(), bookable: true });
+    expect(await h.store.unitBookable()).toEqual({ unitId: IDS.unitId, bookable: true });
+    expect(h.queries.at(-1)).toEqual({
+      table: "rpc:unit_bookable",
+      filters: { unit_id: IDS.unitId },
+    });
+  });
+
+  it("throws on an error or a non-boolean, so the step retries", async () => {
+    await expect(
+      recording({ ...happyState(), bookableError: "boom" }).store.unitBookable(),
+    ).rejects.toThrow(/bookable/);
+    await expect(
+      recording({ ...happyState(), bookable: "yes" }).store.unitBookable(),
+    ).rejects.toThrow(/unit_bookable returned an unexpected result/);
+  });
 });
 
 describe("createAgentStore searchKnowledgeBase", () => {

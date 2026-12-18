@@ -102,6 +102,9 @@ export interface FakeState {
   // The raw jsonb of check_availability and quote_stay; defaults below.
   availability?: unknown;
   quote?: unknown;
+  // The raw result of unit_bookable (false by default) and an error for it.
+  bookable?: unknown;
+  bookableError?: string;
   // The rows readSecretSources reads: the tenant's units and its secret entries; empty by default.
   secretUnits?: { id: string; property_id: string; name: string }[];
   secretEntries?: {
@@ -201,6 +204,10 @@ export function resolverFor(state: FakeState) {
         return ok(state.availability ?? FRESH_AVAILABILITY);
       case "rpc:quote_stay":
         return ok(state.quote ?? THREE_NIGHT_QUOTE);
+      case "rpc:unit_bookable":
+        return state.bookableError
+          ? { data: null, error: { message: state.bookableError } }
+          : ok(state.bookable ?? false);
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
       case "rpc:record_unanswered_question":

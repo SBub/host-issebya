@@ -151,6 +151,7 @@ function harness(state: FakeState = happyState()): Harness {
     searchKnowledgeBase,
     checkAvailability,
     quoteStay,
+    unitBookable: real.unitBookable,
     escalate,
     isEscalated,
     reserveReply,

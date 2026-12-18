@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOOKING_OVERLAP_TEXT,
   dbErrorText,
+  isBookingOverlap,
   isDuplicateUnitName,
   isSeasonalCurrencyLocked,
   isUnitWithBookings,
@@ -85,5 +87,33 @@ describe("isUnitWithBookings", () => {
       }),
     ).toBe(false);
     expect(isUnitWithBookings(null)).toBe(false);
+  });
+});
+
+describe("isBookingOverlap", () => {
+  it("matches 23P01 on booking_no_overlap", () => {
+    expect(
+      isBookingOverlap({
+        code: "23P01",
+        message: 'conflicting key value violates exclusion constraint "booking_no_overlap"',
+      }),
+    ).toBe(true);
+  });
+
+  it("does not match another constraint, another code or no error", () => {
+    expect(
+      isBookingOverlap({
+        code: "23P01",
+        message: 'conflicting key value violates exclusion constraint "price_period_no_overlap"',
+      }),
+    ).toBe(false);
+    expect(isBookingOverlap({ code: "23505", message: '"booking_no_overlap"' })).toBe(false);
+    expect(isBookingOverlap(null)).toBe(false);
+  });
+
+  it("has a plain sentence", () => {
+    expect(BOOKING_OVERLAP_TEXT).toBe(
+      "Someone has just reserved some of these nights. Please pick other dates.",
+    );
   });
 });
