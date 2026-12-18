@@ -96,6 +96,17 @@ Enforced by the database, independently of any application code:
   raises 23505 "this login already owns a tenant"; under a race the index raises the same errcode
   and the whole call rolls back, so no orphan tenant is left (migration
   `20261214081135_host_profiles_chat_opt_in.sql`).
+- Members update `property_unit` only through column grants (issue #197,
+  `20261218083610_property_unit_column_update_grants.sql`): `name`, `type`, `description`,
+  `max_guests`, `nightly_price_cents`, `currency`, `check_in_time`, `check_out_time`, `amenities`,
+  `house_rules`, `chat_enabled`, `cancellation_policy_type`, `cancellation_policy_text`,
+  `tenant_id`, `property_id`. Not `id`, `ical_export_token` (only `rotate_ical_export_token`),
+  `ical_export_last_fetched_at` (only `ical_export`), `created_at` or `updated_at` (set by the
+  moddatetime trigger). `tenant_id` and `property_id` stay granted so the immutability trigger and
+  the composite foreign key refuse a move with their own errors (42501 `tenant_id is immutable`)
+  instead of a bare permission error. The row policy `property_unit_update_member` still decides
+  which rows. A new member-editable column of `property_unit` needs its own
+  `grant update (<column>)`.
 
 ## Adding a new tenant table
 

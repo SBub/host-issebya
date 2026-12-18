@@ -42,6 +42,8 @@ insert into public.property_unit (
     '00000000-0000-0000-0001-00000000000a', 'room', 'Unit A2', 2, 5000, 'EUR');
 insert into public.guest (id, user_id, name) values
   ('00000000-0000-0000-0003-0000000000a1', '00000000-0000-0000-0000-0000000000a1', 'Owner A');
+-- The database switch is on for this file (issue #197; rolled back with the transaction).
+update public.platform_setting set bookings_enabled = true;
 
 -- Refusals of create_booking_hold (guest X) -----------------------------------------------------
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
@@ -146,6 +148,12 @@ select throws_ok(
   '42501', 'not allowed', 'a user without a guest row is 42501'
 );
 
+-- The per-guest cap (issue #197): the two holds accepted above stop being live, so guest X stays
+-- within 2 live holds below.
+select tests.clear_authentication();
+update public.booking set hold_expires_at = now() - interval '1 second'
+  where guest_id = '00000000-0000-0000-0003-0000000000d1' and status = 'hold';
+
 -- Idempotency (guest X, request R1, [day 40, day 42)) -------------------------------------------
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select is(
@@ -231,6 +239,10 @@ select is(
   'the platform fee is 0 while platform_fee_bps is 0'
 );
 
+-- The per-guest cap (issue #197): R2 stops being live, so R1 and R3 are guest X's two live holds.
+update public.booking set hold_expires_at = now() - interval '1 second'
+  where client_request_id = '00000000-0000-0000-000c-0000000000e2';
+
 -- Fee snapshot: platform_fee_bps replaced inside this transaction (R3, two Summer nights).
 create or replace function private.platform_fee_bps()
 returns integer
@@ -276,7 +288,8 @@ insert into public.booking (
     '00000000-0000-0000-0002-0000000000a2', '00000000-0000-0000-0003-0000000000d2',
     tests.local_day(60), tests.local_day(62), 2, 'hold', now() - interval '1 minute',
     '[{}, {}]', 10000, 'EUR', gen_random_uuid());
-select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
+-- Guest Y holds here: guest X already has two live holds (R1, R3), the per-guest cap (issue #197).
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000d2');
 select is(
   (select created from public.create_booking_hold('00000000-0000-0000-0002-00000000000a',
     tests.local_day(60), tests.local_day(62), 2, '00000000-0000-0000-000c-0000000000e4')),
@@ -740,7 +753,8 @@ select is_empty(
       'public.create_booking_hold(uuid, date, date, integer, uuid)',
       'public.record_booking_checkout(uuid, text)',
       'public.release_booking_hold(uuid)',
-      'public.guest_booking(uuid)'
+      'public.guest_booking(uuid)',
+      'public.unit_booking_horizon(uuid)'
     ]) f
     where pg_catalog.has_function_privilege('anon', f, 'execute')
       or not pg_catalog.has_function_privilege('authenticated', f, 'execute')$$,
@@ -752,7 +766,10 @@ select is_empty(
       'private.platform_fee_bps()',
       'private.unit_calendar_fresh_for_booking(uuid)',
       'private.current_guest_id()',
-      'private.booking_refusal(uuid, date, date, integer)'
+      'private.booking_refusal(uuid, date, date, integer)',
+      'private.bookings_enabled()',
+      'private.booking_last_check_out(uuid)',
+      'private.booking_checkout_item_name(text, date, date)'
     ]) f
     cross join unnest(array['anon', 'authenticated', 'service_role']) r
     where pg_catalog.has_function_privilege(r, f, 'execute')$$,

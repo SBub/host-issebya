@@ -50,7 +50,6 @@ export async function payForStay(
   const outcome = await holdAndCheckout({
     supabase,
     stripe: bookingStripe,
-    guestEmail: user.email ?? null,
     now: () => new Date(),
     unitId,
     stay,

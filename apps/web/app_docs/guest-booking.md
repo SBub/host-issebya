@@ -7,6 +7,8 @@
 - specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md
 - specs/patch/patch-adw-0cc7c2cc-booking-payment-docs.md
 - specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md
+- specs/issue-197-adw-bef39617-sdlc_planner-booking-db-switch-hold-cap.md
+- specs/patch/patch-adw-bef39617-booking-switch-hold-cap-docs.md
 
 Issues #162 (M4.3) and #163 (M4.4). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
 `supabase/app_docs/booking-schema.md`.
@@ -49,21 +51,27 @@ sees it on `/dashboard/bookings` and the guest on `/trips`. The whole flow is be
   while pending).
 - Not bookable: the sentence of `bookingReasonText(reason)` (`BOOKING_REASON_TEXT`):
 
-| Reason                         | Sentence                                                         |
-| ------------------------------ | ---------------------------------------------------------------- |
-| `bookings_off_for_unit`        | This host cannot take bookings online yet. Message them instead. |
-| `own_unit`                     | This is your property, so you cannot book it.                    |
-| `unavailable`                  | These dates are not available.                                   |
-| `calendar_not_confirmed`       | We are checking the host's calendars. This takes up to a minute. |
-| `too_far_ahead_for_booking`    | Bookings open 90 days ahead. Please pick an earlier stay.        |
-| `too_far_ahead`                | These dates are too far ahead. Please pick an earlier stay.      |
-| `in_the_past`                  | These dates are in the past. Please pick other dates.            |
-| `invalid_dates`                | These dates are not valid. Please pick other dates.              |
-| `check_out_not_after_check_in` | The check-out date must be after the check-in date.              |
-| `invalid_guests`               | Please choose at least one guest.                                |
-| `too_many_guests`              | This place does not take that many guests.                       |
-| any other                      | These dates cannot be booked.                                    |
+| Reason                         | Sentence                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `bookings_disabled`            | Online booking is not open yet. Message the host instead.                      |
+| `bookings_off_for_unit`        | This host cannot take bookings online yet. Message them instead.               |
+| `own_unit`                     | This is your property, so you cannot book it.                                  |
+| `unavailable`                  | These dates are not available.                                                 |
+| `calendar_not_confirmed`       | We are checking the host's calendars. This takes up to a minute.               |
+| `too_far_ahead_for_booking`    | Bookings open 90 days ahead. Please pick an earlier stay.                      |
+| `too_far_ahead`                | These dates are too far ahead. Please pick an earlier stay.                    |
+| `in_the_past`                  | These dates are in the past. Please pick other dates.                          |
+| `invalid_dates`                | These dates are not valid. Please pick other dates.                            |
+| `check_out_not_after_check_in` | The check-out date must be after the check-in date.                            |
+| `invalid_guests`               | Please choose at least one guest.                                              |
+| `too_many_guests`              | This place does not take that many guests.                                     |
+| `too_many_holds`               | You already have dates on hold. Finish paying or wait until they are released. |
+| any other                      | These dates cannot be booked.                                                  |
 
+- Own hold (issue #197): when `booking_page` returns `own_hold_id` (the guest's own live hold of
+  this unit overlapping the stay), the page shows "You already hold these dates." (`OWN_HOLD_TEXT`)
+  and a link "Go to your booking" (`OWN_HOLD_LINK_TEXT`) to `/trips/<own_hold_id>` (`tripPath`)
+  instead of the Pay form or the reason.
 - `calendar_not_confirmed` also mounts `CalendarRecheck` (`calendar-recheck.tsx`): it reloads the
   server page every 10 seconds (`RECHECK_INTERVAL_MS`) and after 12 reloads (2 minutes,
   `RECHECK_LIMIT`) gives up with "We could not confirm the host's calendars. Please try again
@@ -84,17 +92,25 @@ sees it on `/dashboard/bookings` and the guest on `/trips`. The whole flow is be
 5. `openBookingCheckout` (`src/lib/booking-checkout.ts`) creates the Checkout session from that row
    only, so the browser never sets a price:
    - `mode: "payment"`, one line item: the total in the booking's currency (lower case), named
-     `<unit name>, <n> nights, <start> to <end>`;
+     `checkout_item_name` from `guest_booking` (`<unit name>, <N night|N nights>, <start> to
+<end>`, the snapshot written by the hold, issue #197);
    - `payment_method_types: ["card"]` (cards only);
-   - `customer_email` = the user's email when known;
+   - `customer_email` = `checkout_customer_email` from `guest_booking` (the snapshot), omitted
+     when null;
    - `client_reference_id` = the booking id, `metadata` `{booking_id, tenant_id}`,
      `payment_intent_data` `{transfer_group: booking_id, metadata: {booking_id}}`;
-   - `expires_at` = the hold's `created_at` + 31 minutes (`CHECKOUT_MINUTES_AFTER_HOLD`);
+   - `expires_at` = the floor of the hold's `created_at` in seconds + 33 minutes
+     (`CHECKOUT_MINUTES_AFTER_HOLD`, `checkoutExpiresAt`);
    - `success_url` `<WEB_APP_URL>/trips/<id>?checkout=success`, `cancel_url`
      `<WEB_APP_URL>/trips/<id>?checkout=cancelled` (`tripReturnPath`);
    - idempotency key `booking-checkout-<booking_id>` (`bookingCheckoutIdempotencyKey`): a double
      press, a browser retry and Pay now all get the same session.
    - A session without a URL is an error. The URL is never logged or stored.
+   - A hold without a snapshot cannot open Checkout (`openBookingCheckout` throws, the guest sees
+     "Payment could not start. Please try again.").
+   - The params depend only on the stored booking and its snapshot, so a renamed unit or a changed
+     login email never changes them under the same idempotency key (Stripe refuses other params
+     for a key it has seen).
 6. `record_booking_checkout(booking_id, checkout_session_id)` stores the `cs_` id as an open
    `payment` and writes `checkout_opened`.
 7. Redirect to the Checkout URL.
@@ -109,12 +125,12 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
   `booking_no_overlap`; `isBookingOverlap` (`src/lib/db-errors.ts`) maps it to "Someone has just
   reserved some of these nights. Please pick other dates."
 - Refusal codes: `create_booking_hold` raises P0001 with the code as the message (`own_unit`,
-  `bookings_off_for_unit`, a quote error, `too_far_ahead_for_booking`, `calendar_not_confirmed`,
-  `unavailable`); `holdErrorText` shows the sentence from the table above. Any other error is
+  `bookings_disabled`, `bookings_off_for_unit`, a quote error, `too_far_ahead_for_booking`,
+  `too_many_holds`, `calendar_not_confirmed`, `unavailable`); `holdErrorText` shows the sentence from the table above. Any other error is
   "Payment could not start. Please try again."
-- The 60 second rule: Stripe needs `expires_at` at least 30 minutes ahead, and `expires_at` is the
-  hold's creation + 31 minutes. A hold without a payment that is older than 60 seconds
-  (`isHoldTooOld`) never opens a session: it is released and the guest sees "This took too long.
+- The 90 second rule: Stripe needs `expires_at` at least 30 minutes ahead, and `expires_at` is the
+  hold's creation + 33 minutes. A hold without a payment that is older than 90 seconds
+  (`isHoldTooOld`, `HOLD_MAX_AGE_SECONDS = 90`) never opens a session: it is released and the guest sees "This took too long.
   Please press Pay again."
 - Stripe error: a fresh hold (created by this press) without a payment is released with
   `release_booking_hold` (`cancelled`, reason `checkout_not_started`), so its nights are free again
@@ -237,11 +253,12 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
 ## Timing
 
 - Hold: 36 minutes from `create_booking_hold` (`hold_expires_at`).
-- Checkout session: expires 31 minutes after the hold's creation.
-- Why: Stripe's minimum `expires_at` is 30 minutes from now, so a session opened within 60 seconds
-  of the hold, expiring at hold creation + 31 minutes, is always valid. The hold outlives the
-  session by 5 minutes, so a payment finished at the last second of Checkout still lands inside
-  the hold.
+- Checkout session: expires 33 minutes after the hold's creation (issue #197).
+- Why: Stripe's minimum `expires_at` is 30 minutes from now. At the latest open (90 seconds after
+  the hold) `expires_at` is at least 33 min - 90 s - 1 s (the floor) = 31 min 29 s ahead, 89
+  seconds of slack above Stripe's minimum. The hold outlives the session by 3 minutes, so a
+  payment finished at the last second of Checkout still lands inside the hold.
+- Pay now window: `isPayNowOpen` is true only while at least 45 seconds of the session remain.
 - Stripe keeps an idempotency key for 24 hours, far longer than a hold, so the same key always
   returns the same session.
 
@@ -256,7 +273,9 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
   from it):
   - held (a live hold without a payment, or the guest cancelled Checkout): "Your dates are held
     until <HH:MM>" in the property's time zone (`formatHoldUntil`, UTC fallback) and the Pay now
-    form ("Pay now <total>");
+    form ("Pay now <total>") while `isPayNowOpen`; after that "Your payment window has closed. The
+    dates are released at <HH:MM>." (`paymentWindowClosedText` with `formatHoldUntil` of
+    `hold_expires_at`, issue #197);
   - "Waiting for payment confirmation": a live hold with an open payment, unless the return said
     `checkout=cancelled`;
   - "Confirmed", "Cancelled", or "Expired" (also a hold past `hold_expires_at`).
@@ -267,6 +286,8 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
 - Pay now (`payNow` in `actions.ts`, `checkoutExistingHold`): the same Checkout session of a hold
   that is still held or waiting (same idempotency key), recorded once. A hold that ended shows "This
   hold has ended. Please start a new booking." Pay now never releases a hold that has a payment.
+  A page loaded early and pressed after the window closed gets the payment window sentence from
+  `checkoutExistingHold`, without calling Stripe.
 
 ## The flag `BOOKINGS_ENABLED`
 
@@ -277,6 +298,8 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
 - The agent has its own `BOOKINGS_ENABLED` for the booking link in `get_quote`
   (`apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`).
 - Off also hides `/dashboard/bookings`, `/trips` and their links.
+- The database switch `platform_setting.bookings_enabled` (issue #197, default off, see
+  `supabase/app_docs/booking-schema.md`) also gates every hold: both must be on for a booking.
 
 ## Tests
 
@@ -302,21 +325,28 @@ Issue #166, `src/app/dashboard/bookings/[bookingId]/` (`page.tsx`, `actions.ts`,
 - pgTAP: `supabase/tests/booking_hold.test.sql`, `supabase/tests/booking_hold_concurrent.test.sql`,
   `supabase/tests/booking_payment.test.sql` and `supabase/tests/booking_payment_concurrent.test.sql`
   (see `supabase/app_docs/booking-schema.md`).
+- Issue #197: the timing invariant and the snapshot replay (`booking-checkout.unit.test.ts`), the
+  Pay now window, `isHoldTooOld`, `own_hold_id` and the `too_many_holds` and `bookings_disabled`
+  sentences (`bookings.unit.test.ts`, `src/app/trips/[bookingId]/page.unit.test.ts`), the own-hold
+  link (`src/app/book/[unitId]/page.unit.test.ts`), and `booking.integration.test.ts`, which turns the database switch on in
+  `beforeAll` and restores it in `afterAll`. pgTAP: `supabase/tests/booking_switch_hold_cap.test.sql`.
 
 ## Manual test steps (local, Stripe test mode)
 
 1. `yarn supabase start`; root `yarn dev`. A human runs it, never ADW.
-2. In `apps/web/.env.development` set `BOOKINGS_ENABLED=true`, a test mode `STRIPE_SECRET_KEY` and
+2. Turn the database switch on (again after every `yarn supabase db reset`):
+   `psql postgresql://postgres:postgres@127.0.0.1:54532/postgres -c "update public.platform_setting set bookings_enabled = true"`.
+3. In `apps/web/.env.development` set `BOOKINGS_ENABLED=true`, a test mode `STRIPE_SECRET_KEY` and
    `WEB_APP_URL=http://localhost:3011`; restart web. Run the Stripe CLI (`stripe listen`, as in
    `apps/web/app_docs/host-payouts-connect.md`) to watch the events.
-3. As a host, finish a test Connect account on `/dashboard/payouts` until it shows "Ready to
+4. As a host, finish a test Connect account on `/dashboard/payouts` until it shows "Ready to
    receive payouts" (see `host-payouts-connect.md`).
-4. Log in as another user (a guest) and open
+5. Log in as another user (a guest) and open
    `/book/<unitId>?from=<date>&to=<date>&guests=2` with dates inside the next 90 days. If the unit
    has calendar feeds, wait until the page stops saying it is checking the calendars.
-5. Press Pay, pay with card `4242 4242 4242 4242`, any future date and any CVC.
-6. Back on `/trips/<bookingId>`: "Waiting for payment confirmation" until the webhook lands.
-7. Open `/stay/<unitId>` as another guest: the held nights show as busy until the hold expires.
+6. Press Pay, pay with card `4242 4242 4242 4242`, any future date and any CVC.
+7. Back on `/trips/<bookingId>`: "Waiting for payment confirmation" until the webhook lands.
+8. Open `/stay/<unitId>` as another guest: the held nights show as busy until the hold expires.
 
 Payment webhook (test mode only):
 

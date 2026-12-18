@@ -24,7 +24,6 @@ export async function payNow(bookingId: string, prev: PayFormState): Promise<Pay
   const outcome = await checkoutExistingHold({
     supabase,
     stripe: bookingStripe,
-    guestEmail: user.email ?? null,
     now: () => new Date(),
     bookingId,
   });

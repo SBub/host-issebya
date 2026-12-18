@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   bookingCheckoutIdempotencyKey,
   bookingCheckoutParams,
+  checkoutExpiresAt,
   openBookingCheckout,
   type BookingStripe,
 } from "@/lib/booking-checkout";
@@ -24,6 +25,8 @@ const BOOKING: GuestBooking = {
   created_at: "2027-01-01T10:00:00.123+00:00",
   hold_expires_at: "2027-01-01T10:36:00.123+00:00",
   payment_status: null,
+  checkout_item_name: "Unit A, 3 nights, 2027-01-05 to 2027-01-08",
+  checkout_customer_email: "guest@test.local",
 };
 
 const BASE = "http://localhost:3011";
@@ -35,8 +38,8 @@ function fakeStripe(result: { id: string; url: string | null }) {
 }
 
 describe("bookingCheckoutParams", () => {
-  it("builds the parameters from the booking row, the email and the base URL only", () => {
-    expect(bookingCheckoutParams(BOOKING, "guest@test.local", BASE)).toEqual({
+  it("builds the parameters from the booking row, its snapshot and the base URL only", () => {
+    expect(bookingCheckoutParams(BOOKING, BASE)).toEqual({
       mode: "payment",
       line_items: [
         {
@@ -56,36 +59,49 @@ describe("bookingCheckoutParams", () => {
         transfer_group: BOOKING.booking_id,
         metadata: { booking_id: BOOKING.booking_id },
       },
-      expires_at: Math.floor(Date.parse(BOOKING.created_at) / 1000) + 1860,
+      expires_at: Math.floor(Date.parse(BOOKING.created_at) / 1000) + 1980,
       success_url: `${BASE}/trips/${BOOKING.booking_id}?checkout=success`,
       cancel_url: `${BASE}/trips/${BOOKING.booking_id}?checkout=cancelled`,
     });
   });
 
-  it("expires 31 minutes (1860 s) after the hold was created, in whole seconds", () => {
-    const params = bookingCheckoutParams(BOOKING, null, BASE);
-    expect(params.expires_at).toBe(Date.UTC(2027, 0, 1, 10, 31, 0) / 1000);
+  it("expires 33 minutes (1980 s) after the hold was created, in whole seconds", () => {
+    const params = bookingCheckoutParams(BOOKING, BASE);
+    expect(params.expires_at).toBe(Date.UTC(2027, 0, 1, 10, 33, 0) / 1000);
+    expect(params.expires_at).toBe(checkoutExpiresAt(BOOKING));
     expect(Number.isInteger(params.expires_at)).toBe(true);
   });
 
-  it("omits the email when there is none and says 1 night for one night", () => {
-    const params = bookingCheckoutParams(
-      { ...BOOKING, nights: 1, end_date: "2027-01-06" },
-      null,
-      BASE,
-    );
-    expect(params).not.toHaveProperty("customer_email");
-    expect(params.line_items[0]?.price_data.product_data.name).toBe(
-      "Unit A, 1 night, 2027-01-05 to 2027-01-06",
+  it("leaves at least a minute above Stripe's 30 minutes for a hold opened at the 90 s cutoff", () => {
+    // created_at with a fractional second (the floor costs up to 1 s), opened 90 s later.
+    const booking = { ...BOOKING, created_at: "2027-01-01T10:00:00.999+00:00" };
+    const nowSeconds = (Date.parse(booking.created_at) + 90_000) / 1000;
+    expect(bookingCheckoutParams(booking, BASE).expires_at - nowSeconds).toBeGreaterThanOrEqual(
+      1800 + 60,
     );
   });
 
-  it("gives byte-identical parameters and key for the same booking", () => {
-    expect(JSON.stringify(bookingCheckoutParams(BOOKING, "g@test.local", BASE))).toBe(
-      JSON.stringify(bookingCheckoutParams({ ...BOOKING }, "g@test.local", BASE)),
+  it("omits the email when the snapshot has none", () => {
+    const params = bookingCheckoutParams({ ...BOOKING, checkout_customer_email: null }, BASE);
+    expect(params).not.toHaveProperty("customer_email");
+  });
+
+  it("gives byte-identical parameters after a unit rename or an email change", () => {
+    const renamed = { ...BOOKING, unit_name: "Unit A renamed" };
+    expect(JSON.stringify(bookingCheckoutParams(renamed, BASE))).toBe(
+      JSON.stringify(bookingCheckoutParams(BOOKING, BASE)),
+    );
+    expect(bookingCheckoutParams(renamed, BASE).line_items[0]?.price_data.product_data.name).toBe(
+      "Unit A, 3 nights, 2027-01-05 to 2027-01-08",
     );
     expect(bookingCheckoutIdempotencyKey(BOOKING.booking_id)).toBe(
       `booking-checkout-${BOOKING.booking_id}`,
+    );
+  });
+
+  it("throws for a hold without a Checkout snapshot", () => {
+    expect(() => bookingCheckoutParams({ ...BOOKING, checkout_item_name: null }, BASE)).toThrow(
+      /no Checkout snapshot/,
     );
   });
 });
@@ -96,18 +112,33 @@ describe("openBookingCheckout", () => {
       id: "cs_test_1",
       url: "https://checkout.stripe.test/1",
     });
-    await expect(
-      openBookingCheckout({ stripe, booking: BOOKING, guestEmail: null, baseUrl: BASE }),
-    ).resolves.toEqual({ sessionId: "cs_test_1", url: "https://checkout.stripe.test/1" });
-    expect(create).toHaveBeenCalledWith(bookingCheckoutParams(BOOKING, null, BASE), {
+    await expect(openBookingCheckout({ stripe, booking: BOOKING, baseUrl: BASE })).resolves.toEqual(
+      { sessionId: "cs_test_1", url: "https://checkout.stripe.test/1" },
+    );
+    expect(create).toHaveBeenCalledWith(bookingCheckoutParams(BOOKING, BASE), {
       idempotencyKey: `booking-checkout-${BOOKING.booking_id}`,
     });
   });
 
   it("throws when Stripe returns no URL", async () => {
     const { stripe } = fakeStripe({ id: "cs_test_1", url: null });
+    await expect(openBookingCheckout({ stripe, booking: BOOKING, baseUrl: BASE })).rejects.toThrow(
+      /without a URL/,
+    );
+  });
+
+  it("throws without calling Stripe for a hold without a Checkout snapshot", async () => {
+    const { stripe, create } = fakeStripe({
+      id: "cs_test_1",
+      url: "https://checkout.stripe.test/1",
+    });
     await expect(
-      openBookingCheckout({ stripe, booking: BOOKING, guestEmail: null, baseUrl: BASE }),
-    ).rejects.toThrow(/without a URL/);
+      openBookingCheckout({
+        stripe,
+        booking: { ...BOOKING, checkout_item_name: null },
+        baseUrl: BASE,
+      }),
+    ).rejects.toThrow(/no Checkout snapshot/);
+    expect(create).not.toHaveBeenCalled();
   });
 });

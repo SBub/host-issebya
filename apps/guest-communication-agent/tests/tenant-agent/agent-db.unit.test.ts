@@ -458,6 +458,30 @@ describe("createAgentStore availability and quote", () => {
       recording({ ...happyState(), bookable: "yes" }).store.unitBookable(),
     ).rejects.toThrow(/unit_bookable returned an unexpected result/);
   });
+
+  it("asks unit_booking_horizon for the conversation's unit", async () => {
+    const h = recording({ ...happyState(), horizon: "2027-03-16" });
+    expect(await h.store.bookingHorizon()).toBe("2027-03-16");
+    expect(h.queries.at(-1)).toEqual({
+      table: "rpc:unit_booking_horizon",
+      filters: { unit_id: IDS.unitId },
+    });
+  });
+
+  it("throws on an error of unit_booking_horizon, so the step retries", async () => {
+    await expect(
+      recording({ ...happyState(), horizonError: "boom" }).store.bookingHorizon(),
+    ).rejects.toThrow(/booking horizon/);
+  });
+
+  it.each([[null], [42], ["2027-02-30"], ["16/03/2027"]])(
+    "throws on the horizon %j, so the step retries",
+    async (horizon) => {
+      await expect(recording({ ...happyState(), horizon }).store.bookingHorizon()).rejects.toThrow(
+        /unit_booking_horizon returned an unexpected result/,
+      );
+    },
+  );
 });
 
 describe("createAgentStore searchKnowledgeBase", () => {

@@ -105,6 +105,9 @@ export interface FakeState {
   // The raw result of unit_bookable (false by default) and an error for it.
   bookable?: unknown;
   bookableError?: string;
+  // The raw result of unit_booking_horizon ("2027-03-16" by default) and an error for it.
+  horizon?: unknown;
+  horizonError?: string;
   // The rows readSecretSources reads: the tenant's units and its secret entries; empty by default.
   secretUnits?: { id: string; property_id: string; name: string }[];
   secretEntries?: {
@@ -208,6 +211,10 @@ export function resolverFor(state: FakeState) {
         return state.bookableError
           ? { data: null, error: { message: state.bookableError } }
           : ok(state.bookable ?? false);
+      case "rpc:unit_booking_horizon":
+        return state.horizonError
+          ? { data: null, error: { message: state.horizonError } }
+          : ok("horizon" in state ? state.horizon : "2027-03-16");
       case "rpc:save_assistant_reply":
         return ok({ id: IDS.replyId });
       case "rpc:record_unanswered_question":

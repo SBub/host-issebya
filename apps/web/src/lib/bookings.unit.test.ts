@@ -11,10 +11,12 @@ import {
   formatStayDate,
   holdErrorText,
   isHoldTooOld,
+  isPayNowOpen,
   parseBookingPage,
   parseGuestBooking,
   parseHoldResult,
   parseStayQuery,
+  paymentWindowClosedText,
   tripView,
   type GuestBooking,
 } from "@/lib/bookings";
@@ -39,11 +41,15 @@ const BOOKING: GuestBooking = {
   created_at: "2027-01-01T10:00:00+00:00",
   hold_expires_at: "2027-01-01T10:36:00+00:00",
   payment_status: null,
+  checkout_item_name: "Unit A, 3 nights, 2027-01-05 to 2027-01-08",
+  checkout_customer_email: "guest-x@test.local",
 };
 
 describe("reason sentences", () => {
   it("has a plain sentence for every refusal code", () => {
     for (const code of [
+      "bookings_disabled",
+      "too_many_holds",
       "bookings_off_for_unit",
       "own_unit",
       "unavailable",
@@ -81,6 +87,12 @@ describe("holdErrorText", () => {
     expect(holdErrorText({ code: "P0001", message: "unavailable" })).toBe(
       BOOKING_REASON_TEXT.unavailable,
     );
+    expect(holdErrorText({ code: "P0001", message: "too_many_holds" })).toBe(
+      "You already have dates on hold. Finish paying or wait until they are released.",
+    );
+    expect(holdErrorText({ code: "P0001", message: "bookings_disabled" })).toBe(
+      "Online booking is not open yet. Message the host instead.",
+    );
     expect(holdErrorText({ code: "P0001", message: "who knows" })).toBe(PAYMENT_START_FAILED_TEXT);
     expect(holdErrorText({ code: "42501", message: "not allowed" })).toBe(
       PAYMENT_START_FAILED_TEXT,
@@ -89,9 +101,17 @@ describe("holdErrorText", () => {
 });
 
 describe("isHoldTooOld", () => {
-  it("is false up to 60 seconds and true after", () => {
-    expect(isHoldTooOld("2027-01-01T10:00:00Z", new Date("2027-01-01T10:01:00Z"))).toBe(false);
-    expect(isHoldTooOld("2027-01-01T10:00:00Z", new Date("2027-01-01T10:01:01Z"))).toBe(true);
+  it("is false up to 90 seconds and true after", () => {
+    expect(isHoldTooOld("2027-01-01T10:00:00Z", new Date("2027-01-01T10:01:30Z"))).toBe(false);
+    expect(isHoldTooOld("2027-01-01T10:00:00Z", new Date("2027-01-01T10:01:31Z"))).toBe(true);
+  });
+});
+
+describe("isPayNowOpen", () => {
+  // The session of BOOKING expires at 10:33:00 (created_at + 33 minutes).
+  it("is open while the session has at least 45 seconds left", () => {
+    expect(isPayNowOpen(BOOKING, new Date("2027-01-01T10:32:15Z"))).toBe(true);
+    expect(isPayNowOpen(BOOKING, new Date("2027-01-01T10:32:16Z"))).toBe(false);
   });
 });
 
@@ -165,8 +185,18 @@ describe("parsers", () => {
       quote,
       calendar_fresh: true,
       hold_minutes: 36,
+      own_hold_id: null,
       unit,
     });
+    expect(
+      parseBookingPage({
+        bookable: false,
+        reason: "unavailable",
+        quote,
+        own_hold_id: "00000000-0000-0000-000b-0000000000a1",
+        unit,
+      })?.own_hold_id,
+    ).toBe("00000000-0000-0000-000b-0000000000a1");
     expect(parseBookingPage({ bookable: true, reason: null, quote: null, unit })?.bookable).toBe(
       false,
     );
@@ -186,6 +216,9 @@ describe("parsers", () => {
     expect(parseHoldResult([hold])).toEqual(hold);
     expect(parseHoldResult([])).toBeNull();
     expect(parseGuestBooking([BOOKING])).toEqual(BOOKING);
+    expect(
+      parseGuestBooking([{ ...BOOKING, checkout_item_name: null, checkout_customer_email: null }]),
+    ).toMatchObject({ checkout_item_name: null, checkout_customer_email: null });
     expect(parseGuestBooking([])).toBeNull();
   });
 });
@@ -228,7 +261,6 @@ describe("checkoutExistingHold", () => {
       checkoutExistingHold({
         supabase: client,
         stripe: () => ({ stripe, baseUrl: "http://localhost:3011" }),
-        guestEmail: null,
         now: () => now,
         bookingId: BOOKING.booking_id,
       });
@@ -256,6 +288,17 @@ describe("checkoutExistingHold", () => {
     const { create, run } = setup({ ...BOOKING, status: "expired" });
     await expect(run()).resolves.toMatchObject({ kind: "message", message: HOLD_ENDED_TEXT });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("refuses once the payment window has closed, without calling Stripe", async () => {
+    const { calls, create, run } = setup({ ...BOOKING, payment_status: "open" });
+    await expect(run(new Date("2027-01-01T10:32:16Z"))).resolves.toEqual({
+      kind: "message",
+      message: paymentWindowClosedText(formatHoldUntil(BOOKING.hold_expires_at!, "Europe/Lisbon")),
+      freshRequest: false,
+    });
+    expect(create).not.toHaveBeenCalled();
+    expect(calls.map((c) => c.table)).toEqual(["rpc:guest_booking"]);
   });
 
   it("never releases a hold with a payment when Stripe fails", async () => {

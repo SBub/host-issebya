@@ -7,8 +7,9 @@ import { DEMO_SEED } from "./demo-seed";
 // reads the key from `yarn supabase status -o env`, never from an env file or process.env, refuses
 // a non-local API URL and never logs the key. The service client only sets up and tears down: it
 // creates a fresh pro tenant with an owner, a property and a chat-enabled unit, and deletes the
-// tenants and users a test created. The code under test keeps using the anon key and the user's
-// session. Nothing under src/ ever imports this file.
+// tenants and users a test created, and flips the local database switch for bookings
+// (setBookingsEnabled). The code under test keeps using the anon key and the user's session.
+// Nothing under src/ ever imports this file.
 //
 // Deleting a tenant cascades its properties, units, conversations, messages and memberships;
 // deleting an auth user cascades its guest row and, through it, every conversation and message of
@@ -47,6 +48,23 @@ function check(error: { message: string } | null, what: string): void {
   if (error) {
     throw new Error(`[fixture-tenant] ${what} failed: ${error.message}`);
   }
+}
+
+// Sets platform_setting.bookings_enabled, the database switch for bookings (issue #197), on the
+// local stack and returns the value it had, so a test can restore it in afterAll.
+export async function setBookingsEnabled(
+  service: SupabaseClient,
+  enabled: boolean,
+): Promise<boolean> {
+  const read = await service.from("platform_setting").select("bookings_enabled").single();
+  check(read.error, "reading platform_setting");
+  const previous = (read.data as { bookings_enabled: boolean }).bookings_enabled;
+  const write = await service
+    .from("platform_setting")
+    .update({ bookings_enabled: enabled })
+    .eq("id", true);
+  check(write.error, "setting platform_setting.bookings_enabled");
+  return previous;
 }
 
 // The service role client of the local stack, or null when it is not running, the key is missing

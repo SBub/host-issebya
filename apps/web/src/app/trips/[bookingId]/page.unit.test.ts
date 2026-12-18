@@ -41,6 +41,8 @@ function booking(patch: Partial<GuestBooking> = {}): GuestBooking {
     created_at: new Date().toISOString(),
     hold_expires_at: IN_TEN_MINUTES,
     payment_status: null,
+    checkout_item_name: "Unit A, 3 nights, 2027-01-05 to 2027-01-08",
+    checkout_customer_email: "guest-x@test.local",
     ...patch,
   };
 }
@@ -103,6 +105,29 @@ describe("/trips/[bookingId]", () => {
     }).format(new Date(IN_TEN_MINUTES));
     expect(html).toContain(`Your dates are held until ${until}`);
     expect(html).toContain("Pay now €400.02");
+  });
+
+  it("says the payment window has closed for a hold whose Checkout session ended", async () => {
+    // Created 32 minutes ago: the session (33 minutes) has less than 45 seconds left; the hold
+    // (36 minutes) still has 4 minutes.
+    const releasedAt = new Date(Date.now() + 4 * 60_000).toISOString();
+    use([
+      booking({
+        payment_status: "open",
+        created_at: new Date(Date.now() - 32 * 60_000 - 30_000).toISOString(),
+        hold_expires_at: releasedAt,
+      }),
+    ]);
+    const html = await render("cancelled");
+    const until = new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: "Europe/Lisbon",
+    }).format(new Date(releasedAt));
+    expect(html).toContain(`Your payment window has closed. The dates are released at ${until}.`);
+    expect(html).not.toContain("Pay now");
+    expect(html).not.toContain("Your dates are held until");
   });
 
   it.each([

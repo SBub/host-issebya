@@ -1,13 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BookingStripe } from "@/lib/booking-checkout";
-import { holdAndCheckout, parseBookingPage, parseGuestBooking } from "@/lib/bookings";
+import {
+  BOOKING_REASON_TEXT,
+  checkoutExistingHold,
+  holdAndCheckout,
+  parseBookingPage,
+  parseGuestBooking,
+} from "@/lib/bookings";
 import { todayIn } from "@/lib/busy-calendar";
 import { BOOKING_OVERLAP_TEXT } from "@/lib/db-errors";
 import {
   createFixtureTenant,
   deleteFixture,
   localServiceClient,
+  setBookingsEnabled,
   signedInClient,
   type FixtureTenant,
 } from "./fixture-tenant";
@@ -15,8 +22,9 @@ import { localSupabase, skipOrFail } from "./local-supabase";
 
 // The booking hold and Checkout record (issue #162) as real signed-in guests see them through
 // supabase-js: booking_page, create_booking_hold, guest_booking and record_booking_checkout, with a
-// fake Stripe. The service client only makes the fixture tenant ready for bookings, creates the
-// guest users and deletes everything in afterAll.
+// fake Stripe. The service client only makes the fixture tenant ready for bookings, turns the
+// database switch on (restored in afterAll), creates the guest users, renames the unit for the
+// snapshot case (issue #197) and deletes everything in afterAll.
 
 const env = await localSupabase();
 if (!env) {
@@ -52,6 +60,7 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
   let tenant: FixtureTenant;
   const createdUsers: string[] = [];
   const createdTenants: string[] = [];
+  let savedBookingsEnabled: boolean | null = null;
 
   async function newGuest(): Promise<FixtureTenant["host"]> {
     if (!service) throw new Error("no service client");
@@ -67,6 +76,7 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
 
   beforeAll(async () => {
     if (!env || !service) return;
+    savedBookingsEnabled = await setBookingsEnabled(service, true);
     tenant = await createFixtureTenant(service, env);
     createdTenants.push(tenant.tenantId);
     createdUsers.push(tenant.host.userId);
@@ -85,6 +95,9 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
 
   afterAll(async () => {
     if (!service) return;
+    if (savedBookingsEnabled !== null) {
+      await setBookingsEnabled(service, savedBookingsEnabled);
+    }
     const leftovers = await deleteFixture(service, {
       tenantIds: createdTenants,
       userIds: createdUsers,
@@ -116,7 +129,6 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
       holdAndCheckout({
         supabase: guest,
         stripe: () => ({ stripe, baseUrl: "http://localhost:3011" }),
-        guestEmail: guestUser.email,
         now: () => new Date(),
         unitId: tenant.unitId,
         stay,
@@ -162,12 +174,80 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
     const refused = await holdAndCheckout({
       supabase: other,
       stripe: () => ({ stripe, baseUrl: "http://localhost:3011" }),
-      guestEmail: otherUser.email,
       now: () => new Date(),
       unitId: tenant.unitId,
       stay: { from: day(11), to: day(14), guests: 2 },
       clientRequestId: randomUUID(),
     });
     expect(refused).toMatchObject({ kind: "message", message: BOOKING_OVERLAP_TEXT });
+  });
+
+  it("replays Pay now with byte-identical Checkout parameters after a unit rename", async () => {
+    if (!env || !service) return;
+    const guestUser = await newGuest();
+    const guest = await signedInClient(env, guestUser);
+    expect((await guest.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const { stripe, create } = fakeStripe();
+    const deps = {
+      supabase: guest,
+      stripe: () => ({ stripe, baseUrl: "http://localhost:3011" }),
+      now: () => new Date(),
+    };
+
+    const paid = await holdAndCheckout({
+      ...deps,
+      unitId: tenant.unitId,
+      stay: { from: day(20), to: day(22), guests: 2 },
+      clientRequestId: randomUUID(),
+    });
+    expect(paid).toMatchObject({ kind: "redirect" });
+    const booked = (await guest.from("booking").select("id")).data?.[0] as { id: string };
+
+    const renamed = await service
+      .from("property_unit")
+      .update({ name: `Renamed ${randomUUID().slice(0, 8)}` })
+      .eq("id", tenant.unitId);
+    expect(renamed.error).toBeNull();
+
+    expect(await checkoutExistingHold({ ...deps, bookingId: booked.id })).toMatchObject({
+      kind: "redirect",
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ customer_email: guestUser.email });
+  });
+
+  it("refuses a third live hold of one guest with the too-many-holds sentence", async () => {
+    if (!env) return;
+    const guestUser = await newGuest();
+    const guest = await signedInClient(env, guestUser);
+    expect((await guest.rpc("ensure_guest", { name: null })).error).toBeNull();
+    for (const [from, to] of [
+      [30, 31],
+      [40, 41],
+    ] as const) {
+      const held = await guest.rpc("create_booking_hold", {
+        unit_id: tenant.unitId,
+        check_in: day(from),
+        check_out: day(to),
+        guests: 2,
+        client_request_id: randomUUID(),
+      });
+      expect(held.error).toBeNull();
+    }
+    const { stripe, create } = fakeStripe();
+    const refused = await holdAndCheckout({
+      supabase: guest,
+      stripe: () => ({ stripe, baseUrl: "http://localhost:3011" }),
+      now: () => new Date(),
+      unitId: tenant.unitId,
+      stay: { from: day(50), to: day(51), guests: 2 },
+      clientRequestId: randomUUID(),
+    });
+    expect(refused).toMatchObject({
+      kind: "message",
+      message: BOOKING_REASON_TEXT.too_many_holds,
+    });
+    expect(create).not.toHaveBeenCalled();
   });
 });

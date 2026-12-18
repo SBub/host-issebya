@@ -60,6 +60,8 @@ function booking(createdAt: string, paymentStatus: string | null = null): GuestB
     created_at: createdAt,
     hold_expires_at: new Date(Date.parse(createdAt) + 36 * 60_000).toISOString(),
     payment_status: paymentStatus,
+    checkout_item_name: "Unit A, 3 nights, 2027-01-05 to 2027-01-08",
+    checkout_customer_email: "guest@test.local",
   };
 }
 
@@ -174,7 +176,7 @@ describe("payForStay", () => {
     const row = booking(new Date().toISOString());
     use({ row });
     await expect(payForStay(UNIT, INITIAL_PAY_STATE, form())).rejects.toThrow(/REDIRECT/);
-    expect(create.mock.calls[0]?.[0]).toEqual(bookingCheckoutParams(row, "guest@test.local", BASE));
+    expect(create.mock.calls[0]?.[0]).toEqual(bookingCheckoutParams(row, BASE));
   });
 
   it("a double press with the same request id gets the same key and records again", async () => {
@@ -227,8 +229,8 @@ describe("payForStay", () => {
     expect(result.message).toBe(PAYMENT_START_FAILED_TEXT);
   });
 
-  it("releases a hold created 61 seconds ago without a payment and never calls Stripe", async () => {
-    const calls = use({ row: booking(new Date(Date.now() - 61_000).toISOString()) });
+  it("releases a hold created 91 seconds ago without a payment and never calls Stripe", async () => {
+    const calls = use({ row: booking(new Date(Date.now() - 91_000).toISOString()) });
     const result = await payForStay(UNIT, INITIAL_PAY_STATE, form());
     expect(result.message).toBe(HOLD_TOO_OLD_TEXT);
     expect(result.requestId).not.toBeNull();
