@@ -62,6 +62,18 @@ export interface BookingEmailContext {
   bookingPath: string;
 }
 
+export interface BookingRefundEmailContext {
+  paymentStatus: string;
+  guestEmail: string | null;
+  guestName: string | null;
+  unitName: string;
+  startDate: string;
+  endDate: string;
+  amountCents: number;
+  currency: string;
+  stayPath: string;
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -243,5 +255,25 @@ export function hostNewBookingEmail(ctx: BookingEmailContext, webAppUrl: string)
     subject: `New booking: ${ctx.unitName}, ${start} to ${end}`,
     text: `${lines.join("\n")}\n\nSee your bookings: ${link}\n`,
     html: htmlPage(lines, link, "Open your bookings"),
+  };
+}
+
+export function guestBookingRefundedEmail(
+  ctx: BookingRefundEmailContext & { guestEmail: string },
+  webAppUrl: string,
+): Email {
+  const link = `${baseUrl(webAppUrl)}${ctx.stayPath}`;
+  const intro =
+    `We could not keep your booking for ${ctx.unitName}, ${stayDate(ctx.startDate)} to ` +
+    `${stayDate(ctx.endDate)}: the nights were taken while your payment was being confirmed.`;
+  const refund =
+    `Your payment of ${formatPrice(ctx.amountCents, ctx.currency)} has been refunded in full. ` +
+    "It can take 5 to 10 days to show on your statement.";
+  const lines = [intro, refund];
+  return {
+    to: [ctx.guestEmail],
+    subject: `Your booking for ${ctx.unitName} could not be kept`,
+    text: `${lines.join("\n\n")}\n\nPick other dates: ${link}\n`,
+    html: htmlPage(lines, link, "Pick other dates"),
   };
 }

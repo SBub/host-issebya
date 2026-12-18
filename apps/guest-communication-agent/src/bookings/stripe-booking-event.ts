@@ -1,24 +1,45 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NonRetriableError } from "inngest";
-import { BOOKING_STRIPE_EVENT, bookingStripeEventDataSchema } from "@/bookings/events";
+import {
+  type ReleaseArgs,
+  type ReleaseOutcome,
+  releaseBookingHoldSystemRpc,
+} from "@/bookings/booking-db";
+import {
+  BOOKING_STRIPE_EVENT,
+  type BookingRefundEvent,
+  bookingRefundEvent,
+  bookingStripeEventDataSchema,
+} from "@/bookings/events";
 import { inngest } from "@/lib/inngest";
 import { createAdminClient } from "@/lib/supabase";
 import { agentStripe } from "@/stripe/client";
 
-// Confirms a paid booking (issue #163, docs/design/multi-tenant.md D4, D5). apps/web verifies the
-// Checkout webhook (mode payment) and hands the event over; this job reads the charge id from
-// Stripe and the database applies the event in one transaction, idempotent on the Stripe event id
-// (public.apply_booking_payment_event). Service role because Stripe-driven writes are cross-tenant
-// system jobs (D4), as stripe-billing-event.ts.
+// The booking's Checkout events (issues #163, #164, docs/design/multi-tenant.md D4, D5). apps/web
+// verifies the webhook (mode payment) and hands the event over. A paid completion: this job reads
+// the charge id from Stripe and the database applies the event in one transaction, idempotent on
+// the Stripe event id (public.apply_booking_payment_event); refund_required starts the refund. An
+// expiry releases the hold (public.release_booking_hold_system). Service role because Stripe-driven
+// writes are cross-tenant system jobs (D4), as stripe-billing-event.ts.
 
 export type BookingPaymentOutcome =
-  "duplicate" | "confirmed" | "already_confirmed" | "payment_after_expiry" | "unknown_booking";
+  | "duplicate"
+  | "confirmed"
+  | "already_confirmed"
+  | "reconfirmed"
+  | "refund_required"
+  | "already_refunded"
+  | "unknown_booking";
+
+type BookingStripeEventOutcome = BookingPaymentOutcome | ReleaseOutcome;
 
 const OUTCOMES: readonly string[] = [
   "duplicate",
   "confirmed",
   "already_confirmed",
-  "payment_after_expiry",
+  "reconfirmed",
+  "refund_required",
+  "already_refunded",
   "unknown_booking",
 ];
 
@@ -40,42 +61,63 @@ type Log = (message: string, fields: Record<string, unknown>) => void;
 const defaultLog: Log = (message, fields) => console.info(message, fields);
 const defaultWarn: Log = (message, fields) => console.warn(message, fields);
 
+const WARN_OUTCOMES: readonly string[] = ["unknown_booking", "refund_required"];
+
 export async function applyBookingPaymentEvent({
   data,
   retrieveChargeId,
   apply,
+  release,
+  requestRefund,
   log = defaultLog,
   warn = defaultWarn,
 }: {
   data: unknown;
   retrieveChargeId: (paymentIntentId: string) => Promise<string | null>;
   apply: (args: ApplyBookingPaymentEventArgs) => Promise<BookingPaymentOutcome>;
+  release: (args: ReleaseArgs) => Promise<ReleaseOutcome>;
+  requestRefund: (event: BookingRefundEvent) => Promise<unknown>;
   log?: Log;
   warn?: Log;
-}): Promise<BookingPaymentOutcome> {
+}): Promise<BookingStripeEventOutcome> {
   const parsed = bookingStripeEventDataSchema.safeParse(data);
   if (!parsed.success) {
     throw new NonRetriableError(`[bookings] invalid ${BOOKING_STRIPE_EVENT} data`);
   }
   const event = parsed.data;
-  const chargeId = await retrieveChargeId(event.payment_intent_id);
-  const outcome = await apply({
-    event_id: event.event_id,
-    event_type: event.type,
-    event_created: event.created,
-    checkout_session_id: event.checkout_session_id,
-    booking_id: event.booking_id,
-    payment_intent_id: event.payment_intent_id,
-    charge_id: chargeId,
-    amount_total: event.amount_total,
-    currency: event.currency,
-  });
   const fields = {
     event_id: event.event_id,
     booking_id: event.booking_id,
     checkout_session_id: event.checkout_session_id,
   };
-  const write = outcome === "unknown_booking" || outcome === "payment_after_expiry" ? warn : log;
+
+  let outcome: BookingStripeEventOutcome;
+  if (event.type === "checkout.session.expired") {
+    outcome = await release({
+      booking_id: event.booking_id,
+      reason: "session_expired",
+      event_id: event.event_id,
+      checkout_session_id: event.checkout_session_id,
+    });
+  } else {
+    const chargeId = await retrieveChargeId(event.payment_intent_id);
+    outcome = await apply({
+      event_id: event.event_id,
+      event_type: event.type,
+      event_created: event.created,
+      checkout_session_id: event.checkout_session_id,
+      booking_id: event.booking_id,
+      payment_intent_id: event.payment_intent_id,
+      charge_id: chargeId,
+      amount_total: event.amount_total,
+      currency: event.currency,
+    });
+    if (outcome === "refund_required") {
+      await requestRefund(bookingRefundEvent(event.booking_id));
+    }
+  }
+
+  const write = WARN_OUTCOMES.includes(outcome) ? warn : log;
   write(`[bookings] stripe booking event ${outcome}`, fields);
   return outcome;
 }
@@ -123,5 +165,8 @@ export const stripeBookingEventFunction = inngest.createFunction(
       retrieveChargeId: (id) => step.run("charge", () => retrieveLatestChargeId(id)),
       apply: (args) =>
         step.run("apply", () => applyBookingPaymentEventRpc(createAdminClient(), args)),
+      release: (args) =>
+        step.run("release", () => releaseBookingHoldSystemRpc(createAdminClient(), args)),
+      requestRefund: (refund) => step.sendEvent("request-refund", refund),
     }),
 );

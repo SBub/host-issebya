@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NonRetriableError } from "inngest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bookingStripeEventDataSchema } from "@/bookings/events";
+import type { ReleaseArgs, ReleaseOutcome } from "@/bookings/booking-db";
+import { type BookingRefundEvent, bookingStripeEventDataSchema } from "@/bookings/events";
 import {
   applyBookingPaymentEvent,
   applyBookingPaymentEventRpc,
@@ -34,12 +35,39 @@ function eventData(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function expiredData() {
+  return {
+    event_id: "evt_2",
+    type: "checkout.session.expired",
+    created: "2026-12-01T10:36:00.000Z",
+    checkout_session_id: "cs_test_1",
+    booking_id: BOOKING,
+  };
+}
+
 function fakeApply(outcome: BookingPaymentOutcome) {
   return vi.fn(async (args: ApplyBookingPaymentEventArgs) => {
     void args;
     return outcome;
   });
 }
+
+function fakeRelease(outcome: ReleaseOutcome = "released") {
+  return vi.fn(async (args: ReleaseArgs) => {
+    void args;
+    return outcome;
+  });
+}
+
+function fakeRefund() {
+  return vi.fn(async (event: BookingRefundEvent) => {
+    void event;
+    return undefined;
+  });
+}
+
+// The expired branch and the refund request are unused unless a test passes its own.
+const lanes = () => ({ release: fakeRelease(), requestRefund: fakeRefund() });
 
 function fakeCharge(chargeId: string | null = "ch_1") {
   return vi.fn(async (paymentIntentId: string) => {
@@ -53,7 +81,13 @@ describe("applyBookingPaymentEvent", () => {
     const retrieveChargeId = fakeCharge();
     const apply = fakeApply("confirmed");
     await expect(
-      applyBookingPaymentEvent({ data: eventData(), retrieveChargeId, apply, log: vi.fn() }),
+      applyBookingPaymentEvent({
+        data: eventData(),
+        retrieveChargeId,
+        apply,
+        log: vi.fn(),
+        ...lanes(),
+      }),
     ).resolves.toBe("confirmed");
     expect(retrieveChargeId).toHaveBeenCalledWith("pi_1");
     expect(apply).toHaveBeenCalledWith({
@@ -76,6 +110,7 @@ describe("applyBookingPaymentEvent", () => {
       retrieveChargeId: fakeCharge(null),
       apply,
       log: vi.fn(),
+      ...lanes(),
     });
     expect(apply.mock.calls[0]?.[0].charge_id).toBeNull();
   });
@@ -92,17 +127,26 @@ describe("applyBookingPaymentEvent", () => {
       eventData({ checkout_session_id: "sess_1" }),
       eventData({ payment_intent_id: "ch_1" }),
       eventData({ event_id: "not-an-event" }),
-      eventData({ type: "checkout.session.expired" }),
+      eventData({ type: "checkout.session.refunded" }),
+      { ...eventData({ type: "checkout.session.expired" }), booking_id: "not-a-uuid" },
       eventData({ created: "yesterday" }),
       null,
     ]) {
       const retrieveChargeId = fakeCharge();
       const apply = fakeApply("confirmed");
+      const release = fakeRelease();
       await expect(
-        applyBookingPaymentEvent({ data, retrieveChargeId, apply }),
+        applyBookingPaymentEvent({
+          data,
+          retrieveChargeId,
+          apply,
+          release,
+          requestRefund: fakeRefund(),
+        }),
       ).rejects.toBeInstanceOf(NonRetriableError);
       expect(retrieveChargeId).not.toHaveBeenCalled();
       expect(apply).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
     }
   });
 
@@ -111,7 +155,12 @@ describe("applyBookingPaymentEvent", () => {
     const retrieveChargeId = vi.fn(async () => {
       throw new Error("stripe down");
     });
-    const result = applyBookingPaymentEvent({ data: eventData(), retrieveChargeId, apply });
+    const result = applyBookingPaymentEvent({
+      data: eventData(),
+      retrieveChargeId,
+      apply,
+      ...lanes(),
+    });
     await expect(result).rejects.toThrow("stripe down");
     await expect(result).rejects.not.toBeInstanceOf(NonRetriableError);
     expect(apply).not.toHaveBeenCalled();
@@ -125,12 +174,13 @@ describe("applyBookingPaymentEvent", () => {
       data: eventData(),
       retrieveChargeId: fakeCharge(),
       apply,
+      ...lanes(),
     });
     await expect(result).rejects.toThrow("boom");
     await expect(result).rejects.not.toBeInstanceOf(NonRetriableError);
   });
 
-  it.each(["unknown_booking", "payment_after_expiry"] as const)(
+  it.each(["unknown_booking", "refund_required"] as const)(
     "warns on %s with ids only",
     async (outcome) => {
       const log = vi.fn();
@@ -142,6 +192,7 @@ describe("applyBookingPaymentEvent", () => {
           apply: fakeApply(outcome),
           log,
           warn,
+          ...lanes(),
         }),
       ).resolves.toBe(outcome);
       expect(log).not.toHaveBeenCalled();
@@ -154,34 +205,121 @@ describe("applyBookingPaymentEvent", () => {
     },
   );
 
-  it.each(["confirmed", "already_confirmed", "duplicate"] as const)(
-    "logs %s as info",
+  it.each([
+    "confirmed",
+    "already_confirmed",
+    "reconfirmed",
+    "already_refunded",
+    "duplicate",
+  ] as const)("logs %s as info", async (outcome) => {
+    const log = vi.fn();
+    const warn = vi.fn();
+    await expect(
+      applyBookingPaymentEvent({
+        data: eventData(),
+        retrieveChargeId: fakeCharge(),
+        apply: fakeApply(outcome),
+        log,
+        warn,
+        ...lanes(),
+      }),
+    ).resolves.toBe(outcome);
+    expect(warn).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(`[bookings] stripe booking event ${outcome}`, {
+      event_id: "evt_1",
+      booking_id: BOOKING,
+      checkout_session_id: "cs_test_1",
+    });
+  });
+
+  it("requests one refund for refund_required, with the booking's event id", async () => {
+    const requestRefund = fakeRefund();
+    await applyBookingPaymentEvent({
+      data: eventData(),
+      retrieveChargeId: fakeCharge(),
+      apply: fakeApply("refund_required"),
+      release: fakeRelease(),
+      requestRefund,
+      warn: vi.fn(),
+    });
+    expect(requestRefund).toHaveBeenCalledTimes(1);
+    expect(requestRefund).toHaveBeenCalledWith({
+      id: `booking-refund-${BOOKING}`,
+      name: "booking/refund.requested",
+      data: { booking_id: BOOKING },
+    });
+  });
+
+  it.each(["confirmed", "reconfirmed", "already_refunded", "unknown_booking"] as const)(
+    "requests no refund for %s",
     async (outcome) => {
-      const log = vi.fn();
-      const warn = vi.fn();
-      await expect(
-        applyBookingPaymentEvent({
-          data: eventData(),
-          retrieveChargeId: fakeCharge(),
-          apply: fakeApply(outcome),
-          log,
-          warn,
-        }),
-      ).resolves.toBe(outcome);
-      expect(warn).not.toHaveBeenCalled();
-      expect(log).toHaveBeenCalledWith(`[bookings] stripe booking event ${outcome}`, {
-        event_id: "evt_1",
-        booking_id: BOOKING,
-        checkout_session_id: "cs_test_1",
+      const requestRefund = fakeRefund();
+      await applyBookingPaymentEvent({
+        data: eventData(),
+        retrieveChargeId: fakeCharge(),
+        apply: fakeApply(outcome),
+        release: fakeRelease(),
+        requestRefund,
+        log: vi.fn(),
+        warn: vi.fn(),
       });
+      expect(requestRefund).not.toHaveBeenCalled();
     },
   );
 
+  it("releases the hold on an expired session, without Stripe or apply", async () => {
+    const retrieveChargeId = fakeCharge();
+    const apply = fakeApply("confirmed");
+    const release = fakeRelease("released");
+    const requestRefund = fakeRefund();
+    const log = vi.fn();
+    await expect(
+      applyBookingPaymentEvent({
+        data: expiredData(),
+        retrieveChargeId,
+        apply,
+        release,
+        requestRefund,
+        log,
+      }),
+    ).resolves.toBe("released");
+    expect(release).toHaveBeenCalledWith({
+      booking_id: BOOKING,
+      reason: "session_expired",
+      event_id: "evt_2",
+      checkout_session_id: "cs_test_1",
+    });
+    expect(retrieveChargeId).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    expect(requestRefund).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith("[bookings] stripe booking event released", {
+      event_id: "evt_2",
+      booking_id: BOOKING,
+      checkout_session_id: "cs_test_1",
+    });
+  });
+
+  it("rethrows a release error so Inngest retries", async () => {
+    const release = vi.fn(async (): Promise<ReleaseOutcome> => {
+      throw new Error("release_booking_hold_system failed: boom");
+    });
+    const result = applyBookingPaymentEvent({
+      data: expiredData(),
+      retrieveChargeId: fakeCharge(),
+      apply: fakeApply("confirmed"),
+      release,
+      requestRefund: fakeRefund(),
+    });
+    await expect(result).rejects.toThrow("boom");
+    await expect(result).rejects.not.toBeInstanceOf(NonRetriableError);
+  });
+
   it("runs one event per booking at a time", () => {
     expect(STRIPE_BOOKING_CONCURRENCY).toEqual({ limit: 1, key: "event.data.booking_id" });
-    expect(Object.keys(bookingStripeEventDataSchema.shape)).toContain(
-      STRIPE_BOOKING_CONCURRENCY.key.replace("event.data.", ""),
-    );
+    const key = STRIPE_BOOKING_CONCURRENCY.key.replace("event.data.", "");
+    for (const option of bookingStripeEventDataSchema.options) {
+      expect(Object.keys(option.shape)).toContain(key);
+    }
   });
 });
 

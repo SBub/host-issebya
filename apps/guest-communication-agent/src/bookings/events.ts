@@ -4,7 +4,7 @@ import { z } from "zod";
 // `stripe-booking-<evt_id>` and data shape) from the verified Stripe webhook. Change both together.
 export const BOOKING_STRIPE_EVENT = "booking/stripe-event.received";
 
-export const bookingStripeEventDataSchema = z.object({
+const checkoutCompletedSchema = z.object({
   event_id: z.string().startsWith("evt_"),
   type: z.literal("checkout.session.completed"),
   created: z.iso.datetime(),
@@ -17,3 +17,36 @@ export const bookingStripeEventDataSchema = z.object({
   // Uppercase, as payment.currency stores it.
   currency: z.string().regex(/^[A-Z]{3}$/),
 });
+
+const checkoutExpiredSchema = z.object({
+  event_id: z.string().startsWith("evt_"),
+  type: z.literal("checkout.session.expired"),
+  created: z.iso.datetime(),
+  checkout_session_id: z.string().startsWith("cs_"),
+  booking_id: z.guid(),
+});
+
+export const bookingStripeEventDataSchema = z.discriminatedUnion("type", [
+  checkoutCompletedSchema,
+  checkoutExpiredSchema,
+]);
+
+// Sent by the webhook job and the hold sweeper when a payment became refund_pending.
+export const BOOKING_REFUND_EVENT = "booking/refund.requested";
+
+export const bookingRefundEventDataSchema = z.object({ booking_id: z.guid() });
+
+export interface BookingRefundEvent {
+  id: string;
+  name: typeof BOOKING_REFUND_EVENT;
+  data: { booking_id: string };
+}
+
+// One refund request per booking: Inngest drops a second event with the same id.
+export function bookingRefundEvent(bookingId: string): BookingRefundEvent {
+  return {
+    id: `booking-refund-${bookingId}`,
+    name: BOOKING_REFUND_EVENT,
+    data: { booking_id: bookingId },
+  };
+}

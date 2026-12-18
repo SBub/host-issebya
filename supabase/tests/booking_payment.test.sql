@@ -1,6 +1,8 @@
 -- The booking payment confirmation (issue #163, D2, D4, D5, D6): apply_booking_payment_event's
 -- outcomes (confirmed, duplicate, already_confirmed, unknown_booking, mismatch, a hold past its
--- expiry, payment_after_expiry), the outbox rows and their dedupe keys,
+-- expiry, and since issue #164 reconfirmed and refund_required for a payment of an expired or
+-- cancelled booking: the M4.4 payment_after_expiry dead end is gone), the outbox rows and their
+-- dedupe keys,
 -- private.confirm_booking_payment (the sweeper path), grants, outbox_booking_email,
 -- booking_guest_names and guest_trips isolation.
 begin;
@@ -243,31 +245,33 @@ select is(
 );
 
 -- mismatches ------------------------------------------------------------------------------------
+-- Since issue #164 the first mismatch on the open payment refunds it (refund_required) and expires
+-- the hold; the next ones find it refund_pending.
 select set_config('role', 'service_role', true);
 select is(
   tests.apply_paid('evt_b2_booking', 'cs_test_b2', '00000000-0000-0000-000b-0000000000b1'),
-  'unknown_booking',
-  'another booking_id is unknown_booking'
+  'refund_required',
+  'another booking_id refunds the open payment (refund_required)'
 );
 select is(
   tests.apply_paid('evt_b2_amount', 'cs_test_b2', '00000000-0000-0000-000b-0000000000b2', 19999),
-  'unknown_booking',
-  'another amount is unknown_booking'
+  'refund_required',
+  'another amount on a refund_pending payment is refund_required'
 );
 select is(
   tests.apply_paid('evt_b2_currency', 'cs_test_b2', '00000000-0000-0000-000b-0000000000b2', 20000,
     'USD'),
-  'unknown_booking',
-  'another currency is unknown_booking'
+  'refund_required',
+  'another currency on a refund_pending payment is refund_required'
 );
 reset role;
 select is(
   (select status from public.booking where id = '00000000-0000-0000-000b-0000000000b2'),
-  'hold', 'mismatch: the booking stays a hold'
+  'expired', 'mismatch: the hold is expired, never confirmed'
 );
 select is(
   (select status from public.payment where stripe_checkout_session_id = 'cs_test_b2'),
-  'open', 'mismatch: the payment stays open'
+  'refund_pending', 'mismatch: the payment is refund_pending'
 );
 select is(
   (select count(*)::integer from public.booking_event
@@ -300,55 +304,55 @@ select is(
 );
 
 -- expired and cancelled ---------------------------------------------------------------------------
+-- Since issue #164: b4 (expired, nights free) is reconfirmed, b5 (cancelled) is refund_required.
 select set_config('role', 'service_role', true);
 select is(
   tests.apply_paid('evt_b4_a', 'cs_test_b4', '00000000-0000-0000-000b-0000000000b4'),
-  'payment_after_expiry',
-  'a paid session of an expired booking is payment_after_expiry'
+  'reconfirmed',
+  'a paid session of an expired booking with free nights is reconfirmed'
 );
 select is(
   tests.apply_paid('evt_b5_a', 'cs_test_b5', '00000000-0000-0000-000b-0000000000b5'),
-  'payment_after_expiry',
-  'a paid session of a cancelled booking is payment_after_expiry'
+  'refund_required',
+  'a paid session of a cancelled booking is refund_required'
 );
 select is(
   tests.apply_paid('evt_b4_b', 'cs_test_b4', '00000000-0000-0000-000b-0000000000b4'),
-  'payment_after_expiry',
-  'a second event of the expired booking is payment_after_expiry again'
+  'already_confirmed',
+  'a second event of the reconfirmed booking is already_confirmed'
 );
 reset role;
 select results_eq(
   $$select id, status from public.booking
     where id in ('00000000-0000-0000-000b-0000000000b4', '00000000-0000-0000-000b-0000000000b5')
     order by id$$,
-  $$values ('00000000-0000-0000-000b-0000000000b4'::uuid, 'expired'::text),
+  $$values ('00000000-0000-0000-000b-0000000000b4'::uuid, 'confirmed'::text),
     ('00000000-0000-0000-000b-0000000000b5'::uuid, 'cancelled'::text)$$,
-  'payment_after_expiry: the statuses do not change'
+  'the expired booking is confirmed, the cancelled one stays cancelled'
 );
 select results_eq(
   $$select stripe_checkout_session_id, status, stripe_payment_intent_id from public.payment
     where stripe_checkout_session_id in ('cs_test_b4', 'cs_test_b5')
     order by stripe_checkout_session_id$$,
   $$values ('cs_test_b4'::text, 'paid'::text, 'pi_evt_b4_a'::text),
-    ('cs_test_b5', 'paid', 'pi_evt_b5_a')$$,
-  'payment_after_expiry: the payments are paid with the first intent'
-);
-select results_eq(
-  $$select booking_id, data->>'payment_intent_id' from public.booking_event
-    where type = 'payment_after_expiry' order by booking_id$$,
-  $$values ('00000000-0000-0000-000b-0000000000b4'::uuid, 'pi_evt_b4_a'::text),
-    ('00000000-0000-0000-000b-0000000000b5'::uuid, 'pi_evt_b5_a'::text)$$,
-  'payment_after_expiry: exactly one event per booking, the second event logs nothing'
+    ('cs_test_b5', 'refund_pending', 'pi_evt_b5_a')$$,
+  'the payments keep the first intent: paid and refund_pending'
 );
 select is(
-  (select count(*)::integer from public.outbox
+  (select count(*)::integer from public.booking_event where type = 'payment_after_expiry'),
+  0, 'no payment_after_expiry event is written any more'
+);
+select results_eq(
+  $$select kind from public.outbox
     where payload->>'booking_id' in ('00000000-0000-0000-000b-0000000000b4',
-      '00000000-0000-0000-000b-0000000000b5')),
-  0, 'payment_after_expiry: no outbox row'
+      '00000000-0000-0000-000b-0000000000b5')
+    order by kind$$,
+  $$values ('guest_booking_confirmed'::text), ('host_new_booking')$$,
+  'the reconfirmed booking gets the two confirmation outbox rows, the refund none yet'
 );
 select is(
   (select outcome from public.stripe_event where event_id = 'evt_b4_b'),
-  'payment_after_expiry', 'payment_after_expiry is stored'
+  'already_confirmed', 'already_confirmed is stored'
 );
 
 -- outbox dedupe_key UNIQUE ------------------------------------------------------------------------
@@ -424,8 +428,9 @@ select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
-  array['confirm_booking_payment', 'tenant_can_take_bookings']::text[],
-  'the service role may execute only these two private functions'
+  array['apply_booking_payment', 'confirm_booking_payment', 'settle_late_payment',
+    'tenant_can_take_bookings']::text[],
+  'the service role may execute only these four private functions'
 );
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(
@@ -466,8 +471,8 @@ select is_empty(
   'outbox_booking_email returns no row for an unknown booking'
 );
 select is(
-  (select booking_status from public.outbox_booking_email('00000000-0000-0000-000b-0000000000b4')),
-  'expired', 'outbox_booking_email returns the status of a booking that is not confirmed'
+  (select booking_status from public.outbox_booking_email('00000000-0000-0000-000b-0000000000b5')),
+  'cancelled', 'outbox_booking_email returns the status of a booking that is not confirmed'
 );
 reset role;
 
@@ -526,15 +531,15 @@ select results_eq(
     from public.guest_trips()$$,
   $$values
     ('00000000-0000-0000-000b-0000000000b5'::uuid, 'Unit A'::text, 'cancelled'::text, 2,
-      20000::bigint, 'EUR'::text, 'paid'::text),
+      20000::bigint, 'EUR'::text, 'refund_pending'::text),
     ('00000000-0000-0000-000b-0000000000b6'::uuid, 'Unit A', 'confirmed', 2, 20000::bigint, 'EUR',
       'paid'),
-    ('00000000-0000-0000-000b-0000000000b4'::uuid, 'Unit A', 'expired', 2, 20000::bigint, 'EUR',
+    ('00000000-0000-0000-000b-0000000000b4'::uuid, 'Unit A', 'confirmed', 2, 20000::bigint, 'EUR',
       'paid'),
     ('00000000-0000-0000-000b-0000000000b3'::uuid, 'Unit A', 'confirmed', 2, 20000::bigint, 'EUR',
       'paid'),
-    ('00000000-0000-0000-000b-0000000000b2'::uuid, 'Unit A', 'hold', 2, 20000::bigint, 'EUR',
-      'open'),
+    ('00000000-0000-0000-000b-0000000000b2'::uuid, 'Unit A', 'expired', 2, 20000::bigint, 'EUR',
+      'refund_pending'),
     ('00000000-0000-0000-000b-0000000000b1'::uuid, 'Unit A', 'confirmed', 2, 20000::bigint, 'EUR',
       'paid')$$,
   'guest X sees exactly their own bookings with unit names, newest stay first'

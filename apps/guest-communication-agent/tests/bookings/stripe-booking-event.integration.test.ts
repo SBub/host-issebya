@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { releaseBookingHoldSystemRpc } from "@/bookings/booking-db";
 import {
   applyBookingPaymentEvent,
   applyBookingPaymentEventRpc,
-  type BookingPaymentOutcome,
 } from "@/bookings/stripe-booking-event";
 import { localServiceStack } from "../outbox/local-service-stack";
 import {
@@ -16,9 +16,9 @@ import { localAgentStack } from "../tenant-agent/local-stack";
 
 // The booking payment job down to the database (issue #163): a paid session confirms the hold with
 // the payment, the two outbox rows and the email context; a redelivery is a duplicate, a second
-// event id is already_confirmed, and a mismatching amount never confirms. The Stripe read is
-// mocked (never the Stripe API). The test owns its tenant, guest and Stripe ids (random per run)
-// and deletes its stripe_event rows. Skips like stripe-billing-event.integration.test.ts.
+// event id is already_confirmed, and a mismatching amount never confirms (refund_required, issue
+// #164). The Stripe read is mocked (never the Stripe API). The test owns its tenant, guest and
+// Stripe ids (random per run) and deletes its stripe_event rows. Skips like stripe-billing-event.integration.test.ts.
 
 const stack = await localAgentStack();
 const service = await localServiceStack();
@@ -144,7 +144,7 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
   function deliver(
     name: string,
     fields: { booking?: string; session?: string; amount?: number } = {},
-  ): Promise<BookingPaymentOutcome> {
+  ): Promise<string> {
     const eventId = `evt_it_${run}_${name}`;
     if (!eventIds.includes(eventId)) {
       eventIds.push(eventId);
@@ -162,6 +162,8 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
       },
       retrieveChargeId: async () => `ch_it_${run}`,
       apply: (args) => applyBookingPaymentEventRpc(admin, args),
+      release: (args) => releaseBookingHoldSystemRpc(admin, args),
+      requestRefund: async () => undefined,
       log: () => undefined,
       warn: () => undefined,
     });
@@ -211,19 +213,25 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
     expect(count).toBe(2);
   });
 
-  it("never confirms a session whose amount differs", async () => {
+  it("never confirms a session whose amount differs, and refunds it", async () => {
     await expect(
       deliver("mismatch", {
         booking: mismatchBookingId,
         session: mismatchSessionId,
         amount: 19999,
       }),
-    ).resolves.toBe("unknown_booking");
+    ).resolves.toBe("refund_required");
     const booking = await admin
       .from("booking")
       .select("status")
       .eq("id", mismatchBookingId)
       .single();
-    expect(booking.data?.status).toBe("hold");
+    expect(booking.data?.status).toBe("expired");
+    const payment = await admin
+      .from("payment")
+      .select("status")
+      .eq("booking_id", mismatchBookingId)
+      .single();
+    expect(payment.data?.status).toBe("refund_pending");
   });
 });
