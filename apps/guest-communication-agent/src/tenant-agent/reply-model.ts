@@ -10,6 +10,7 @@ import {
   parseReplyOutput,
   SEND_REPLY,
   sendReplyTool,
+  tooManyClaimsCount,
 } from "@/tenant-agent/reply-tool";
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
@@ -30,6 +31,8 @@ export interface GeneratedReply {
   toolCalls: ReplyToolCall[];
   // The claims of a valid send_reply call; null when the structured reply was missing or invalid.
   availabilityClaims: AvailabilityClaim[] | null;
+  // The claim count of a send_reply call rejected only for listing more than MAX_CLAIMS claims.
+  tooManyClaims?: number;
   // The output limit cut the completion (finish reason "length"); guest-reply.ts retries it once.
   truncated: boolean;
   model: string;
@@ -75,7 +78,7 @@ function rawReplyText(input: unknown): string {
 function mapReply(
   text: string,
   calls: SdkToolCall[],
-): Pick<GeneratedReply, "text" | "toolCalls" | "availabilityClaims"> {
+): Pick<GeneratedReply, "text" | "toolCalls" | "availabilityClaims" | "tooManyClaims"> {
   const dataCalls = calls.filter((call) => call.toolName !== SEND_REPLY);
   if (dataCalls.length > 0) {
     return {
@@ -94,7 +97,11 @@ function mapReply(
   }
   const parsed = replyCall.invalid === true ? null : parseReplyOutput(replyCall.input);
   if (parsed === null) {
-    return { text: rawReplyText(replyCall.input), toolCalls: [], availabilityClaims: null };
+    const replyText = rawReplyText(replyCall.input);
+    const count = replyCall.invalid === true ? null : tooManyClaimsCount(replyCall.input);
+    return count === null
+      ? { text: replyText, toolCalls: [], availabilityClaims: null }
+      : { text: replyText, toolCalls: [], availabilityClaims: null, tooManyClaims: count };
   }
   return { text: parsed.reply, toolCalls: [], availabilityClaims: parsed.claims };
 }
@@ -117,7 +124,7 @@ export function createGenerateReply(
       system,
       messages,
       // LANDMINE: the only system message in messages is guest-reply.ts's claimsReminder, built from
-      // the guard's stay dates only, never from guest text. Unset, the SDK warns on every guard call.
+      // the guard's stay dates and fixed labels of the check results, never from guest text. Unset, the SDK warns on every guard call.
       allowSystemInMessages: true,
       tools: {
         [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,

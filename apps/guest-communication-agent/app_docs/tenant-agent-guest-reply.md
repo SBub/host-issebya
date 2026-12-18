@@ -55,8 +55,10 @@ id-level reads (the sweepers and `kb_document_tenant`).
     reply without claims. A claimed or quoted stay that was not checked in this run is re-checked
     server-side (`availability-guard-<i>`) and the reply is regenerated once with `toolChoice`
     `reply` (`model-call-guard`). The question is escalated and `HOLDING_REPLY_TEXT` is saved when
-    the check cannot confirm, when a claim disagrees with its result, or when the structured reply
-    is missing or invalid. The regenerated reply is guarded again inline on its own claims (no new
+    the check cannot confirm, or when the structured reply is missing or invalid (a reply with more
+    than 10 claims logs `TOO_MANY_CLAIMS_LOG` and is held). A claim that disagrees with its result
+    on the first reply is not re-checked but regenerated once with a reminder stating each stay's
+    check result (issue #233), and held when the regenerated reply still disagrees. The regenerated reply is guarded again inline on its own claims (no new
     step) and held with `HOLDING_REPLY_TEXT` when it would need another check or escalation. When a
     host-only entry is the top match, no guard check (`availability-guard-<i>`) and no
     `model-call-guard` run, and the secret check withholds and escalates. The secret check and `save-reply` use the reply

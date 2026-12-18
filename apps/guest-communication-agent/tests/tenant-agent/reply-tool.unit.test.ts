@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseReplyOutput, sendReplyTool } from "@/tenant-agent/reply-tool";
+import { parseReplyOutput, sendReplyTool, tooManyClaimsCount } from "@/tenant-agent/reply-tool";
 
 const claim = { checkIn: "2027-02-03", checkOut: "2027-02-06", claim: "not_available" };
 
@@ -80,6 +80,16 @@ describe("parseReplyOutput", () => {
     expect(
       parseReplyOutput({ reply: "Taken.", availability_claims: distinctClaims(11) }),
     ).toBeNull();
+  });
+
+  it("counts the claims of an otherwise valid reply with more than 10 (issue #233)", () => {
+    expect(tooManyClaimsCount({ reply: "Taken.", availability_claims: distinctClaims(11) })).toBe(
+      11,
+    );
+    expect(
+      tooManyClaimsCount({ reply: "Taken.", availability_claims: distinctClaims(10) }),
+    ).toBeNull();
+    expect(tooManyClaimsCount({ reply: "", availability_claims: distinctClaims(11) })).toBeNull();
   });
 
   it("accepts a cannot_check claim (issue #230)", () => {

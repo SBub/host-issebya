@@ -164,6 +164,26 @@ describe("generateReply", () => {
     });
   });
 
+  it("reports the claim count of a send_reply call with 11 claims (issue #233)", async () => {
+    const claims = Array.from({ length: 11 }, (_, index) => ({
+      checkIn: `2027-03-${String(index + 1).padStart(2, "0")}`,
+      checkOut: `2027-03-${String(index + 2).padStart(2, "0")}`,
+      claim: "not_available",
+    }));
+    generateTextMock.mockResolvedValue(
+      modelResult("", [sendReply({ reply: "Taken.", availability_claims: claims })]),
+    );
+    const reply = await generateReply("system", [], { toolChoice: "reply" });
+    expect(reply).toMatchObject({ text: "Taken.", availabilityClaims: null, tooManyClaims: 11 });
+  });
+
+  it("sets no claim count on a valid send_reply call", async () => {
+    generateTextMock.mockResolvedValue(modelResult("", [sendReply({ reply: "Hello" })]));
+    const reply = await generateReply("system", [], { toolChoice: "reply" });
+    expect(reply.availabilityClaims).toEqual([]);
+    expect(reply).not.toHaveProperty("tooManyClaims");
+  });
+
   it("maps an invalid send_reply call to null claims without throwing", async () => {
     generateTextMock.mockResolvedValue(
       modelResult("", [{ ...sendReply({ reply: "Hello" }), invalid: true }]),
