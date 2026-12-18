@@ -117,7 +117,7 @@ select is(
   '[]'::jsonb, 'a unit without bookings gives one row with an empty list'
 );
 select ok(
-  pg_catalog.has_function_privilege('anon', 'public.ical_export(text)', 'execute'),
+  pg_catalog.has_function_privilege('anon', 'public.ical_export(text, boolean)', 'execute'),
   'anon may call ical_export'
 );
 select throws_ok(

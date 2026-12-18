@@ -398,6 +398,22 @@ describe("guestBookingRefundedEmail", () => {
     }
   });
 
+  it("uses a refund subject after a host cancel", () => {
+    const email = guestBookingRefundedEmail(
+      { ...refundCtx, unitName: "Garden Apartment", reason: "host_cancelled" },
+      "https://app.test",
+    );
+    expect(email.subject).toBe("Your refund for Garden Apartment has been sent");
+  });
+
+  it.each([["nights_taken"], [null]])("keeps the could-not-be-kept subject for %s", (reason) => {
+    const email = guestBookingRefundedEmail(
+      { ...refundCtx, unitName: "Garden Apartment", reason },
+      "https://app.test",
+    );
+    expect(email.subject).toBe("Your booking for Garden Apartment could not be kept");
+  });
+
   it("escapes the unit name in the HTML", () => {
     const email = guestBookingRefundedEmail(refundCtx, "https://app.test");
     expect(email.html).toContain("Unit &lt;A&gt; &amp; &#39;B&#39;");

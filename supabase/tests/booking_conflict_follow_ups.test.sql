@@ -1,12 +1,13 @@
 -- M4.7 follow-ups (issue #210, D5, D7): iCal conflicts recorded when a booking is confirmed (on
 -- time and late, once), the echo rule needs an export fetch between booking and block
--- (ical_export stamps property_unit.ical_export_last_fetched_at without moving updated_at), a
+-- (ical_export stamps property_unit.ical_export_last_fetched_at without moving updated_at;
+-- ical_export(token, false), our own sync agent's fetch, does not stamp, issue #213), a
 -- block_removed conflict reopens while a kept one does not, the guest's cancel email is queued at
 -- cancel time, only this unit's own-export UIDs are skipped, claim_stale_refunds counts re-sends,
 -- grants and tenant isolation. now() is constant in this transaction, so every order in time is
 -- set explicitly.
 begin;
-select plan(45);
+select plan(48);
 select tests.seed_two_tenants();
 
 -- Applies events to a feed at its current sync_version.
@@ -39,6 +40,8 @@ insert into public.property_unit (
   '00000000-0000-0000-0002-0000000000a2', '00000000-0000-0000-0000-00000000000a',
   '00000000-0000-0000-0001-00000000000a', 'room', 'Unit A2', 2, 5000, 'EUR'
 );
+update public.property_unit set ical_export_token = 'token-unit-a2'
+  where id = '00000000-0000-0000-0002-0000000000a2';
 
 insert into public.ical_feed (id, tenant_id, property_unit_id, source, url, next_sync_at) values
   ('00000000-0000-0000-0009-0000000000f1', '00000000-0000-0000-0000-00000000000a',
@@ -201,6 +204,17 @@ select is(
     where id = '00000000-0000-0000-0002-00000000000b'),
   null, 'another unit is not stamped'
 );
+select tests.authenticate_as_anon();
+select is(
+  (select unit_name from public.ical_export('token-unit-a2', false)), 'Unit A2',
+  'our own sync agent''s fetch is still served'
+);
+select tests.clear_authentication();
+select is(
+  (select ical_export_last_fetched_at from public.property_unit
+    where id = '00000000-0000-0000-0002-0000000000a2'),
+  null, 'our own sync''s fetch is not stamped'
+);
 update public.property_unit set name = 'Unit A renamed'
   where id = '00000000-0000-0000-0002-00000000000a';
 select is(
@@ -223,9 +237,13 @@ select results_eq(
   $$select status, conflicts, echoes from tests.sync_feed('00000000-0000-0000-0009-0000000000f2',
     '[{"uid":"real-e3","start":"2030-06-07","end":"2030-06-09"}]'::jsonb)$$,
   $$values ('applied'::text, 1, 0)$$,
-  'exact dates on a unit whose export was never fetched are a conflict'
+  'exact dates on a unit whose export was only fetched by our own sync are a conflict'
 );
 reset role;
+select is(
+  (select export_fetched_at from public.blocked_date where ical_uid = 'real-e3'), null,
+  'a block seen after only our own sync''s fetch has no export evidence'
+);
 select results_eq(
   $$select ical_uid, export_fetched_at from public.blocked_date
     where ical_feed_id = '00000000-0000-0000-0009-00000000000a' order by ical_uid$$,

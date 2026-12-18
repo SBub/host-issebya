@@ -12,6 +12,11 @@ import { failOnDbError } from "@/lib/supabase/db-failure";
 // that generator must change this pattern too, or every export link becomes a 404.
 const ICAL_EXPORT_TOKEN = /^[0-9a-f]{48}$/;
 const ICS_SUFFIX = ".ics";
+
+// LANDMINE: must equal the User-Agent of apps/guest-communication-agent/src/ical/fetch-feed.ts, or
+// our own sync's fetches of a sibling unit's export stamp the echo rule's evidence again (issue
+// #213). Exact match, so a platform whose User-Agent merely contains it still counts.
+const OWN_ICAL_SYNC_USER_AGENT = "host-issebya-ical-sync";
 const REDACTED_LENGTH = 6;
 const RFC_LINE_OCTETS = 75;
 
@@ -133,14 +138,21 @@ export async function handleIcalExport({
   });
 }
 
+// True when the request comes from our own sync agent, whose fetch is not export evidence.
+export function isOwnIcalSync(userAgent: string | null): boolean {
+  return userAgent?.trim() === OWN_ICAL_SYNC_USER_AGENT;
+}
+
 type ExportRow = { unit_name: string; bookings: ExportBooking[] };
 
 // Reads the export through public.ical_export as whoever calls (anon for a calendar platform).
+// recordFetch false (our own sync agent) leaves ical_export_last_fetched_at alone (issue #213).
 export async function loadIcalExport(
   supabase: SupabaseClient,
   token: string,
+  recordFetch: boolean,
 ): Promise<IcalExportLoad> {
-  const { data, error } = await supabase.rpc("ical_export", { token });
+  const { data, error } = await supabase.rpc("ical_export", { token, record_fetch: recordFetch });
   if (error) {
     return { status: "error" };
   }
