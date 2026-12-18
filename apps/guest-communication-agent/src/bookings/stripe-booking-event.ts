@@ -1,0 +1,127 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { NonRetriableError } from "inngest";
+import { BOOKING_STRIPE_EVENT, bookingStripeEventDataSchema } from "@/bookings/events";
+import { inngest } from "@/lib/inngest";
+import { createAdminClient } from "@/lib/supabase";
+import { agentStripe } from "@/stripe/client";
+
+// Confirms a paid booking (issue #163, docs/design/multi-tenant.md D4, D5). apps/web verifies the
+// Checkout webhook (mode payment) and hands the event over; this job reads the charge id from
+// Stripe and the database applies the event in one transaction, idempotent on the Stripe event id
+// (public.apply_booking_payment_event). Service role because Stripe-driven writes are cross-tenant
+// system jobs (D4), as stripe-billing-event.ts.
+
+export type BookingPaymentOutcome =
+  "duplicate" | "confirmed" | "already_confirmed" | "payment_after_expiry" | "unknown_booking";
+
+const OUTCOMES: readonly string[] = [
+  "duplicate",
+  "confirmed",
+  "already_confirmed",
+  "payment_after_expiry",
+  "unknown_booking",
+];
+
+// The named parameters of public.apply_booking_payment_event.
+export interface ApplyBookingPaymentEventArgs {
+  event_id: string;
+  event_type: string;
+  event_created: string;
+  checkout_session_id: string;
+  booking_id: string;
+  payment_intent_id: string;
+  charge_id: string | null;
+  amount_total: number;
+  currency: string;
+}
+
+type Log = (message: string, fields: Record<string, unknown>) => void;
+
+const defaultLog: Log = (message, fields) => console.info(message, fields);
+const defaultWarn: Log = (message, fields) => console.warn(message, fields);
+
+export async function applyBookingPaymentEvent({
+  data,
+  retrieveChargeId,
+  apply,
+  log = defaultLog,
+  warn = defaultWarn,
+}: {
+  data: unknown;
+  retrieveChargeId: (paymentIntentId: string) => Promise<string | null>;
+  apply: (args: ApplyBookingPaymentEventArgs) => Promise<BookingPaymentOutcome>;
+  log?: Log;
+  warn?: Log;
+}): Promise<BookingPaymentOutcome> {
+  const parsed = bookingStripeEventDataSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new NonRetriableError(`[bookings] invalid ${BOOKING_STRIPE_EVENT} data`);
+  }
+  const event = parsed.data;
+  const chargeId = await retrieveChargeId(event.payment_intent_id);
+  const outcome = await apply({
+    event_id: event.event_id,
+    event_type: event.type,
+    event_created: event.created,
+    checkout_session_id: event.checkout_session_id,
+    booking_id: event.booking_id,
+    payment_intent_id: event.payment_intent_id,
+    charge_id: chargeId,
+    amount_total: event.amount_total,
+    currency: event.currency,
+  });
+  const fields = {
+    event_id: event.event_id,
+    booking_id: event.booking_id,
+    checkout_session_id: event.checkout_session_id,
+  };
+  const write = outcome === "unknown_booking" || outcome === "payment_after_expiry" ? warn : log;
+  write(`[bookings] stripe booking event ${outcome}`, fields);
+  return outcome;
+}
+
+// The payment intent's latest charge id, null when it has none yet. Stripe errors propagate so
+// Inngest retries the step.
+export async function retrieveLatestChargeId(paymentIntentId: string): Promise<string | null> {
+  const intent = await agentStripe().paymentIntents.retrieve(paymentIntentId, {
+    expand: ["latest_charge"],
+  });
+  const charge = intent.latest_charge;
+  return typeof charge === "string" ? charge : (charge?.id ?? null);
+}
+
+// Throws on a database error so Inngest retries; the stripe_event primary key makes a retry safe.
+export async function applyBookingPaymentEventRpc(
+  client: SupabaseClient,
+  args: ApplyBookingPaymentEventArgs,
+): Promise<BookingPaymentOutcome> {
+  const { data, error } = await client.rpc("apply_booking_payment_event", args);
+  if (error) {
+    throw new Error(`[bookings] apply_booking_payment_event failed: ${error.message}`);
+  }
+  if (typeof data !== "string" || !OUTCOMES.includes(data)) {
+    throw new Error(`[bookings] apply_booking_payment_event returned ${JSON.stringify(data)}`);
+  }
+  return data as BookingPaymentOutcome;
+}
+
+// One run per booking at a time, so two events of one booking never race in the job.
+export const STRIPE_BOOKING_CONCURRENCY: { limit: number; key: string } = {
+  limit: 1,
+  key: "event.data.booking_id",
+};
+
+export const stripeBookingEventFunction = inngest.createFunction(
+  {
+    id: "stripe-booking-event",
+    triggers: [{ event: BOOKING_STRIPE_EVENT }],
+    concurrency: STRIPE_BOOKING_CONCURRENCY,
+  },
+  async ({ event, step }) =>
+    applyBookingPaymentEvent({
+      data: event.data,
+      retrieveChargeId: (id) => step.run("charge", () => retrieveLatestChargeId(id)),
+      apply: (args) =>
+        step.run("apply", () => applyBookingPaymentEventRpc(createAdminClient(), args)),
+    }),
+);

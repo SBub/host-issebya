@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
+  BookingEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
   HostQuestionContext,
@@ -88,6 +89,35 @@ const failingFeed: HostIcalFeedFailingContext = {
   degradedSince: null,
 };
 
+const confirmedBooking: BookingEmailContext = {
+  bookingStatus: "confirmed",
+  guestEmail: "guest@test.local",
+  guestName: "Guest X",
+  hostRecipients: ["owner@test.local", "staff@test.local"],
+  tenantName: "Tenant A",
+  unitName: "Unit A",
+  propertyAddress: "Rua A 1, Lisbon",
+  startDate: "2027-01-05",
+  endDate: "2027-01-07",
+  checkInTime: "15:00:00",
+  checkOutTime: "11:00:00",
+  guestsCount: 2,
+  totalCents: 40002,
+  currency: "EUR",
+  bookingPath: "/trips/00000000-0000-0000-000b-0000000000b1",
+};
+
+function bookingRow(kind: "guest_booking_confirmed" | "host_new_booking"): OutboxRow {
+  return {
+    id: `00000000-0000-0000-000c-0000000000${kind === "host_new_booking" ? "b2" : "b1"}`,
+    tenant_id: "00000000-0000-0000-0000-00000000000a",
+    kind,
+    payload: { booking_id: "00000000-0000-0000-000b-0000000000b1" },
+    attempts: 1,
+    status: "sending",
+  };
+}
+
 function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
   const send = vi.fn(async () => ({ providerMessageId: "provider-1" }));
   const deps = {
@@ -95,6 +125,7 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     guestContext: vi.fn(async () => unreadAnswer),
     quotaContext: vi.fn(async (): Promise<HostQuotaContext | null> => quotaWarning),
     icalFailingContext: vi.fn(async (): Promise<HostIcalFeedFailingContext | null> => failingFeed),
+    bookingContext: vi.fn(async (): Promise<BookingEmailContext | null> => confirmedBooking),
     provider: { send },
     webAppUrl: "https://app.test",
     markSent: vi.fn(async () => undefined),
@@ -304,6 +335,67 @@ describe("processOutboxRow", () => {
     });
     await expect(processOutboxRow(hostRow, deps)).rejects.toThrow("markSent failed");
     expect(deps.markRetry).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  ["guest_booking_confirmed", ["guest@test.local"], "Your stay at Unit A is confirmed"],
+  [
+    "host_new_booking",
+    ["owner@test.local", "staff@test.local"],
+    "New booking: Unit A, Tue, 5 Jan 2027 to Thu, 7 Jan 2027",
+  ],
+] as const)("processOutboxRow %s", (kind, recipients, subject) => {
+  it("sends the email to its recipients", async () => {
+    const row = bookingRow(kind);
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(row, deps)).resolves.toBe("sent");
+    expect(deps.bookingContext).toHaveBeenCalledWith("00000000-0000-0000-000b-0000000000b1");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: row.id, to: recipients, subject }),
+    );
+    expect(deps.markSent).toHaveBeenCalledWith(row, "provider-1");
+  });
+
+  it("skips a booking that is gone", async () => {
+    const row = bookingRow(kind);
+    const { deps, send } = fakeDeps({ bookingContext: vi.fn(async () => null) });
+    await expect(processOutboxRow(row, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(row, "booking_gone");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips a booking that is no longer confirmed", async () => {
+    const row = bookingRow(kind);
+    const { deps, send } = fakeDeps({
+      bookingContext: vi.fn(async () => ({ ...confirmedBooking, bookingStatus: "cancelled" })),
+    });
+    await expect(processOutboxRow(row, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(row, "booking_not_confirmed");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("skips without a recipient", async () => {
+    const row = bookingRow(kind);
+    const { deps, send } = fakeDeps({
+      bookingContext: vi.fn(async () => ({
+        ...confirmedBooking,
+        guestEmail: null,
+        hostRecipients: [],
+      })),
+    });
+    await expect(processOutboxRow(row, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(row, "no_recipients");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fails a payload without booking_id", async () => {
+    const row = { ...bookingRow(kind), payload: {} };
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no booking_id");
+    expect(deps.bookingContext).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 });
 

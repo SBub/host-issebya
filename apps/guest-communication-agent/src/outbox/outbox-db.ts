@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase";
 import type {
+  BookingEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
   HostQuestionContext,
@@ -11,7 +12,12 @@ import type {
 // what an email needs; all of them are executable by service_role alone.
 
 type OutboxKind =
-  "host_new_question" | "guest_host_answer" | "host_quota_warning" | "host_ical_feed_failing";
+  | "host_new_question"
+  | "guest_host_answer"
+  | "host_quota_warning"
+  | "host_ical_feed_failing"
+  | "guest_booking_confirmed"
+  | "host_new_booking";
 
 export interface OutboxRow {
   id: string;
@@ -182,6 +188,56 @@ export async function hostIcalFeedFailingEmailContext(
     failingSince: row.failing_since,
     consecutiveFailures: row.consecutive_failures,
     degradedSince: row.degraded_since,
+  };
+}
+
+export async function bookingEmailContext(bookingId: string): Promise<BookingEmailContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_booking_email", {
+    booking_id: bookingId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_booking_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          booking_status: string;
+          guest_email: string | null;
+          guest_name: string | null;
+          host_recipients: string[] | null;
+          tenant_name: string;
+          unit_name: string;
+          property_address: string | null;
+          start_date: string;
+          end_date: string;
+          check_in_time: string | null;
+          check_out_time: string | null;
+          guests_count: number;
+          total_cents: number;
+          currency: string;
+          booking_path: string;
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    bookingStatus: row.booking_status,
+    guestEmail: row.guest_email,
+    guestName: row.guest_name,
+    hostRecipients: row.host_recipients ?? [],
+    tenantName: row.tenant_name,
+    unitName: row.unit_name,
+    propertyAddress: row.property_address,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    checkInTime: row.check_in_time,
+    checkOutTime: row.check_out_time,
+    guestsCount: row.guests_count,
+    totalCents: row.total_cents,
+    currency: row.currency,
+    bookingPath: row.booking_path,
   };
 }
 

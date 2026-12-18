@@ -34,9 +34,11 @@ export type AccountMenuItem = { label: string; href: string };
 export function accountMenuItems({
   isMember,
   hasGuest,
+  bookingsEnabled = false,
 }: {
   isMember: boolean;
   hasGuest: boolean;
+  bookingsEnabled?: boolean;
 }): AccountMenuItem[] {
   const items: AccountMenuItem[] = [
     isMember
@@ -45,6 +47,9 @@ export function accountMenuItems({
   ];
   if (hasGuest) {
     items.push({ label: "My chats", href: "/chats" });
+  }
+  if (hasGuest && bookingsEnabled) {
+    items.push({ label: "My trips", href: tripsPath });
   }
   return items;
 }
@@ -99,6 +104,10 @@ export function bookPath(
   const query = new URLSearchParams({ from: stay.from, to: stay.to, guests: String(stay.guests) });
   return `/book/${unitId}?${query.toString()}`;
 }
+
+// The host's booking list and the guest's trip list (issue #163), while BOOKINGS_ENABLED is on.
+export const bookingsPath = "/dashboard/bookings";
+export const tripsPath = "/trips";
 
 // The guest's trip page of one booking, and the page Stripe Checkout returns to.
 export function tripPath(bookingId: string): string {

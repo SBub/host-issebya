@@ -1,4 +1,4 @@
-# Outbox and email notifications for questions and answers
+# Outbox and email notifications for questions, answers and booking confirmations
 
 **ADW ID:** 6c73e8bf
 **Date:** 2026-12-15
@@ -11,6 +11,7 @@
 - `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
 - `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
+- `specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md`
 
 ## Overview
 
@@ -20,6 +21,9 @@ nor sent twice. Each email is an `outbox` row written by a trigger in the same t
 cause (no dual write), and sent by the `outbox-worker` Inngest cron. See
 `tenant-agent-escalate-to-host.md` for how a question is escalated and
 `supabase/app_docs/unanswered-question-inbox.md` for the question table and the host inbox.
+Since issue #163 (M4.4) the same outbox also carries the two booking confirmation emails, written by
+`private.confirm_booking_payment` in the payment transaction (see
+`supabase/app_docs/booking-schema.md`).
 Migrations: `supabase/migrations/20261215164115_outbox_notifications.sql` and
 `supabase/migrations/20261215201023_outbox_claim_lease_limit.sql` (issue #62, the claim's lease
 limit) and `supabase/migrations/20261216070433_outbox_claim_test_scope.sql` (issue #68, the claim's
@@ -40,12 +44,14 @@ test scope).
 
 ## Kinds
 
-| kind                     | cause                                               | dedupe key                          | payload                                     | `send_after`    |
-| ------------------------ | --------------------------------------------------- | ----------------------------------- | ------------------------------------------- | --------------- |
-| `host_new_question`      | `unanswered_question` insert                        | `uq-notify-<question id>`           | `{unanswered_question_id, conversation_id}` | now             |
-| `guest_host_answer`      | `message` insert with `role = 'host'`               | `guest-notify-<message id>`         | `{message_id, conversation_id}`             | now + 5 minutes |
-| `host_quota_warning`     | `reserve_reply` crossing 80 percent of included     | `quota-80-<tenant>-<period>`        | `{tenant_id, period_start}`                 | now             |
-| `host_ical_feed_failing` | `record_ical_fetch_failure` or `sync_blocked_dates` | `ical-failing-<feed_id>-<UTC date>` | `{ical_feed_id}`                            | now             |
+| kind                      | cause                                                 | dedupe key                          | payload                                     | `send_after`    |
+| ------------------------- | ----------------------------------------------------- | ----------------------------------- | ------------------------------------------- | --------------- |
+| `host_new_question`       | `unanswered_question` insert                          | `uq-notify-<question id>`           | `{unanswered_question_id, conversation_id}` | now             |
+| `guest_host_answer`       | `message` insert with `role = 'host'`                 | `guest-notify-<message id>`         | `{message_id, conversation_id}`             | now + 5 minutes |
+| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included       | `quota-80-<tenant>-<period>`        | `{tenant_id, period_start}`                 | now             |
+| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`   | `ical-failing-<feed_id>-<UTC date>` | `{ical_feed_id}`                            | now             |
+| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed) | `booking-confirmed-<booking_id>`    | `{booking_id}`                              | now             |
+| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed) | `booking-host-new-<booking_id>`     | `{booking_id}`                              | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -81,6 +87,22 @@ once it has been degraded for 24 hours, since "has not synced for 24 hours" woul
 external calendar".
 
 Both add the last error, the advice to check or re-link the calendar and a link to the unit.
+
+The booking kinds (issue #163) share one context reader, `outbox_booking_email(booking_id)`
+(service role, security definer for `auth.users`), read by `bookingEmailContext`
+(`src/outbox/outbox-db.ts`). It returns the booking status, the guest's email and name, every
+tenant member's email, the tenant, unit and property address, the dates, check-in and check-out
+times, guests, total, currency and the trip path; never a Stripe id. Totals are formatted from
+integer cents (`formatPrice`), dates as the property's calendar dates (`src/outbox/emails.ts`):
+
+- `guest_booking_confirmed` (`guestBookingConfirmedEmail`): to the guest's login email, subject
+  `Your stay at <unit> is confirmed`, with check-in and check-out (and times when set), guests,
+  total paid, the address when known, and a link to `<WEB_APP_URL>/trips/<booking_id>`.
+- `host_new_booking` (`hostNewBookingEmail`): to every member of the tenant, subject
+  `New booking: <unit>, <start> to <end>`, with the guest's name ("A guest" without one), dates,
+  guests and total, and a link to `<WEB_APP_URL>/dashboard/bookings`.
+
+A payload without `booking_id` fails.
 
 ## Table and statuses
 
@@ -132,6 +154,10 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 - `feed_gone`: the calendar feed no longer exists (`host_ical_feed_failing`).
 - `recovered`: the feed has `consecutive_failures = 0` and `degraded_since` null
   (`host_ical_feed_failing`); a degraded feed with no failures still gets the email (issue #155).
+- `booking_gone`: the booking no longer exists (`guest_booking_confirmed`, `host_new_booking`).
+- `booking_not_confirmed`: the booking's status is no longer `confirmed` (both booking kinds).
+- `no_recipients` also covers a booking whose tenant has no member email (`host_new_booking`) or
+  whose guest has no login email (`guest_booking_confirmed`).
 
 ## Attempts guard
 
@@ -146,9 +172,10 @@ The worker uses the service role (`createAdminClient`).
 
 - `outbox` has RLS on and no policies; all privileges are revoked from `anon` and
   `authenticated`; it is not in `supabase_realtime`.
-- `claim_outbox`, `outbox_host_question_email(question_id)` and
-  `outbox_guest_answer_email(message_id)` are executable by `service_role` only.
-- The two readers are security definer because they read `auth.users`, and return only what the
+- `claim_outbox`, `outbox_host_question_email(question_id)`,
+  `outbox_guest_answer_email(message_id)` and `outbox_booking_email(booking_id)` are executable by
+  `service_role` only.
+- The readers are security definer because they read `auth.users`, and return only what the
   email needs.
 
 ## Recipients and links
@@ -252,5 +279,5 @@ Then:
 
 ## Future
 
-M4 booking emails add a `kind`, a trigger and a context reader. Digests, preferences, unsubscribe,
+Digests, preferences, unsubscribe,
 and a post-insert event to cut the up to one minute latency are out of scope.

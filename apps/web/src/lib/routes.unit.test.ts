@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accountMenuItems,
+  bookingsPath,
   bookPath,
   hostHomePath,
   inboxPath,
@@ -17,6 +18,7 @@ import {
   propertyPath,
   sessionExpiredPath,
   tripPath,
+  tripsPath,
   tripReturnPath,
   unitPath,
 } from "@/lib/routes";
@@ -97,10 +99,30 @@ describe("accountMenuItems", () => {
       { label: "My chats", href: "/chats" },
     ]);
   });
+
+  it("adds My trips for a guest only while bookings are on", () => {
+    expect(accountMenuItems({ isMember: false, hasGuest: true, bookingsEnabled: true })).toEqual([
+      { label: "List your property", href: "/host/start" },
+      { label: "My chats", href: "/chats" },
+      { label: "My trips", href: "/trips" },
+    ]);
+    expect(accountMenuItems({ isMember: false, hasGuest: true, bookingsEnabled: false })).toEqual([
+      { label: "List your property", href: "/host/start" },
+      { label: "My chats", href: "/chats" },
+    ]);
+    expect(accountMenuItems({ isMember: true, hasGuest: false, bookingsEnabled: true })).toEqual([
+      { label: "Switch to hosting", href: "/dashboard" },
+    ]);
+  });
 });
 
 describe("dashboard content paths", () => {
   const ID = "00000000-0000-0000-0002-00000000000a";
+
+  it("puts the host booking list under /dashboard and the trips list under /trips", () => {
+    expect(bookingsPath).toBe("/dashboard/bookings");
+    expect(tripsPath).toBe("/trips");
+  });
 
   it("builds every path under /dashboard", () => {
     const paths = [

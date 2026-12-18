@@ -4,8 +4,10 @@
 
 - specs/issue-162-adw-37037e26-sdlc_planner-booking-hold-stripe-checkout.md
 - specs/patch/patch-adw-37037e26-add-booking-hold-docs.md
+- specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md
+- specs/patch/patch-adw-0cc7c2cc-booking-payment-docs.md
 
-Issue #162 (M4.3). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
+Issues #162 (M4.3) and #163 (M4.4). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
 `supabase/app_docs/booking-schema.md`.
 
 ## Overview
@@ -17,7 +19,8 @@ cancellation policy, and presses Pay. The server holds the nights for 36 minutes
 it (`record_booking_checkout`) and redirects the guest to Stripe. Stripe returns to
 `/trips/<bookingId>`, which shows the booking's state.
 
-Nothing confirms a booking yet: the webhook that marks it paid is M4.4. The whole flow is behind
+The Stripe payment webhook confirms a paid booking (M4.4, see "The payment webhook"); the host
+sees it on `/dashboard/bookings` and the guest on `/trips`. The whole flow is behind
 `BOOKINGS_ENABLED`, off by default.
 
 ## The booking page `/book/[unitId]`
@@ -125,6 +128,62 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
   to the form (`PayFormState.requestId`), so the next press is a new request.
 - An auth error (unusable session) goes through `failOnDbError`.
 
+## The payment webhook
+
+`POST /api/stripe/webhook` (`src/app/api/stripe/webhook/route.ts`, logic in
+`src/lib/stripe-webhook.ts`) verifies the signature, then tries the billing normalizer
+(`normalizeStripeEvent`, see `host-billing.md`). An event billing does not handle goes to
+`normalizeBookingPaymentEvent`:
+
+- Only `checkout.session.completed` with `mode: "payment"` and a UUID `metadata.booking_id`.
+  Anything else (`checkout.session.expired` in payment mode included, in this slice) is 200
+  `ignored`.
+- `payment_status` other than `paid` is 200 `ignored` with a warning log (event and session ids
+  only).
+- A session without a payment intent id, an integer `amount_total` or a currency is 200 `ignored`.
+- The currency is uppercased (Stripe sends lowercase; `payment.currency` is uppercase).
+- The record (`BookingStripeEventData` in `src/lib/booking-events.ts`: event id, type, created,
+  checkout session id, booking id, payment intent id, amount in integer cents, currency; never the
+  raw payload or card data) is sent as `booking/stripe-event.received` with the Inngest id
+  `stripe-booking-<evt_id>`, so a redelivery within Inngest's dedupe window is one run. A failed
+  send answers 500 so Stripe retries.
+
+The agent job `stripe-booking-event`
+(`apps/guest-communication-agent/src/bookings/stripe-booking-event.ts`, event schema in
+`src/bookings/events.ts`) applies it with the service role (D4):
+
+- Validates the data; invalid data is a `NonRetriableError`.
+- Step `charge`: reads the payment intent's latest charge id from Stripe (null when none yet; a
+  Stripe error retries the step).
+- Step `apply`: calls `apply_booking_payment_event` (see `supabase/app_docs/booking-schema.md`); a
+  database error or an unknown result throws so Inngest retries.
+- Concurrency 1 per `event.data.booking_id`: one run per booking at a time.
+- Logs the outcome with event, booking and session ids only; `unknown_booking` and
+  `payment_after_expiry` are warnings.
+
+| Outcome                | What it writes                                                                                                                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `duplicate`            | Nothing (the Stripe event id was seen before).                                                                                                                                                |
+| `confirmed`            | Booking `hold` to `confirmed`, payment `paid` (payment intent, charge, `paid_at`), one `booking_event` `paid`, two outbox rows (`guest_booking_confirmed`, `host_new_booking`).               |
+| `already_confirmed`    | Nothing new (the booking was already confirmed).                                                                                                                                              |
+| `payment_after_expiry` | The open payment becomes `paid`, the booking status (expired or cancelled) is unchanged, one `payment_after_expiry` event the first time. Refund and compensation are M4.5.                   |
+| `unknown_booking`      | Only the `stripe_event` row. When a payment has the session but its booking, amount or currency differ, also one `payment_failed` `{reason: mismatch}` event on that booking. Never confirms. |
+
+## Booking lists
+
+- `/dashboard/bookings` (`src/app/dashboard/bookings/page.tsx`, loader `loadHostBookings` in
+  `src/lib/booking-lists.ts`): the bookings of the caller's tenants, read only. RLS decides the
+  tenant (no tenant filter); the latest 100 by check-in date, newest first. Columns: unit,
+  check-in, check-out, guests, total, status, guest. A hold shows "Waiting for payment"
+  (`bookingStatusText`). Guest names come from `booking_guest_names` (members only, names never
+  emails; "Guest" when unnamed). A login without a membership is redirected to `/host/start`.
+- `/trips` (`src/app/trips/page.tsx`, loader `loadGuestTrips`): the guest's own bookings through
+  `guest_trips`, newest stay first, each linking to `/trips/<id>` with its dates and status. A
+  login without a guest row gets "No trips yet."
+- The account menu shows "My trips" (`/trips`) to a user with a guest row, and the dashboard
+  header shows a "Bookings" link (`bookingsPath`). Both paths come from `src/lib/routes.ts`.
+- While `BOOKINGS_ENABLED` is off both pages are 404 and both links are hidden.
+
 ## Timing
 
 - Hold: 36 minutes from `create_booking_hold` (`hold_expires_at`).
@@ -151,6 +210,8 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
   - "Waiting for payment confirmation": a live hold with an open payment, unless the return said
     `checkout=cancelled`;
   - "Confirmed", "Cancelled", or "Expired" (also a hold past `hold_expires_at`).
+- A paid booking (confirmed by the webhook) shows "Confirmed" with its stay, guests and total, and
+  no "Pay now".
 - While `status = 'hold'`, `HoldRefresh` (`hold-refresh.tsx`) reloads the server page every 5
   seconds (`HOLD_REFRESH_MS`), so the guest sees the confirmation or the hold's end.
 - Pay now (`payNow` in `actions.ts`, `checkoutExistingHold`): the same Checkout session of a hold
@@ -165,7 +226,7 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
 - Off: `/book`, `/trips` and both actions are 404.
 - The agent has its own `BOOKINGS_ENABLED` for the booking link in `get_quote`
   (`apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`).
-- It stays off until the confirming webhook (M4.4) exists.
+- Off also hides `/dashboard/bookings`, `/trips` and their links.
 
 ## Tests
 
@@ -173,11 +234,18 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
   `src/lib/db-errors.unit.test.ts`, `src/lib/routes.unit.test.ts`,
   `src/app/book/[unitId]/actions.unit.test.ts`, `src/app/book/[unitId]/page.unit.test.ts` and
   `src/app/trips/[bookingId]/page.unit.test.ts` (a fake Stripe, never the real API).
+- Web unit (issue #163): `src/lib/stripe-webhook.unit.test.ts` (the booking cases of
+  `normalizeBookingPaymentEvent` and the dispatch), `src/app/api/stripe/webhook/route.unit.test.ts`,
+  `src/lib/booking-lists.unit.test.ts`, `src/app/dashboard/bookings/page.unit.test.ts`,
+  `src/app/trips/page.unit.test.ts` and `src/lib/routes.unit.test.ts` (My trips, the paths).
+- Agent: `tests/bookings/stripe-booking-event.unit.test.ts` and
+  `tests/bookings/stripe-booking-event.integration.test.ts` (local stack).
 - Web DOM: `src/app/book/[unitId]/calendar-recheck.dom.test.tsx` and
   `src/app/trips/[bookingId]/hold-refresh.dom.test.tsx`.
 - Web integration: `tests/integration/booking.integration.test.ts` (local stack): holds a stay,
   records one payment and refuses a second guest on the same nights.
-- pgTAP: `supabase/tests/booking_hold.test.sql` and `supabase/tests/booking_hold_concurrent.test.sql`
+- pgTAP: `supabase/tests/booking_hold.test.sql`, `supabase/tests/booking_hold_concurrent.test.sql`,
+  `supabase/tests/booking_payment.test.sql` and `supabase/tests/booking_payment_concurrent.test.sql`
   (see `supabase/app_docs/booking-schema.md`).
 
 ## Manual test steps (local, Stripe test mode)
@@ -192,13 +260,26 @@ A missing Stripe env is therefore a failed payment start (logged, the hold relea
    `/book/<unitId>?from=<date>&to=<date>&guests=2` with dates inside the next 90 days. If the unit
    has calendar feeds, wait until the page stops saying it is checking the calendars.
 5. Press Pay, pay with card `4242 4242 4242 4242`, any future date and any CVC.
-6. Back on `/trips/<bookingId>`: "Waiting for payment confirmation" (nothing confirms it until
-   M4.4).
+6. Back on `/trips/<bookingId>`: "Waiting for payment confirmation" until the webhook lands.
 7. Open `/stay/<unitId>` as another guest: the held nights show as busy until the hold expires.
+
+Payment webhook (test mode only):
+
+1. `stripe listen --forward-to localhost:3011/api/stripe/webhook`; put the printed `whsec_` secret
+   in `STRIPE_WEBHOOK_SECRET` and restart web. The agent and the Inngest Dev Server run under
+   root `yarn dev`.
+2. Book and pay as above with card `4242 4242 4242 4242`.
+3. In Mailpit (`http://localhost:54534`): the guest's "Your stay at <unit> is confirmed" and the
+   host's "New booking: <unit>, <dates>".
+4. `/trips/<bookingId>` shows "Confirmed" without "Pay now"; `/trips` lists the stay; the host
+   sees it on `/dashboard/bookings`.
+5. `stripe events resend <evt_id>` (the `checkout.session.completed` id): the job logs
+   `duplicate` and no second email arrives.
 
 ## Known limits
 
-- No webhook until M4.4: a paid booking stays `hold` with an open payment, and the trip page waits.
+- A payment after the hold expired or was cancelled is recorded as `payment_after_expiry` only;
+  refund and compensation are M4.5. `checkout.session.expired` is ignored until then.
 - No hold sweeper and no refunds until M4.5: a stale hold is expired only by the next hold of the
   same unit; until then it stops being busy at `hold_expires_at`.
 - Bookings open 90 days ahead (`too_far_ahead_for_booking`); quotes keep the 365 day window.

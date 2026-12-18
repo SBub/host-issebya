@@ -478,11 +478,20 @@ Guest opens the booking page and presses "Pay"  ──► server:
   5. INSERT payment (booking_id, stripe_checkout_session_id)   ◄── UNIQUE stripe_checkout_session_id
   6. redirect to Stripe Checkout
 
-Stripe webhook checkout.session.completed ──► one transaction:
-  INSERT stripe_event   ◄── UNIQUE event_id (redelivery = skip)
-  payment = paid; booking hold ──► confirmed (only if still hold)
-  outbox row: confirmation email   ◄── UNIQUE (booking_id, kind)
-  if the hold already expired and the dates were taken: refund and tell the guest (compensation)
+Stripe webhook checkout.session.completed (mode payment, paid) ──► web route:
+  verify the signature; send booking/stripe-event.received to Inngest
+    (id stripe-booking-<evt_id>; same hand-off as billing, M2.4 decision)
+Agent job stripe-booking-event (one run per booking at a time):
+  read the latest charge id from Stripe
+  apply_booking_payment_event ──► one transaction:
+    INSERT stripe_event   ◄── UNIQUE event_id (redelivery = duplicate, nothing changes)
+    payment found by checkout session; booking, amount and currency must match
+      (else unknown_booking, payment_failed logged, never confirms)
+    payment = paid; booking hold ──► confirmed (only if still hold)
+    outbox rows booking-confirmed-<booking_id> and booking-host-new-<booking_id>
+      ◄── UNIQUE dedupe_key
+    booking already expired or cancelled: payment_after_expiry, status unchanged
+      (refund and compensation: M4.5)
 
 Stripe webhook checkout.session.expired, or sweeper every minute:
   booking hold ──► expired (dates free again); in-app message to the guest
@@ -528,6 +537,11 @@ Rules:
     `blocked_date` rows; `sync_blocked_dates` now locks the unit row after the feed row, and
     `create_booking_hold` never locks a feed row.
   - See `apps/web/app_docs/guest-booking.md` and `supabase/app_docs/booking-schema.md`.
+- As built in M4.4 (issue #163): the webhook route only verifies and hands off; the agent job
+  calls `apply_booking_payment_event`, whose confirm step `private.confirm_booking_payment` is
+  shared with the M4.5 sweeper. Lock order of the payment path: `stripe_event` insert, then the
+  booking row, then the payment row. Hosts see bookings on `/dashboard/bookings`, guests on
+  `/trips`.
 
 Additions after review:
 

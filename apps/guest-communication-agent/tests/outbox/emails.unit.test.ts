@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  type BookingEmailContext,
+  guestBookingConfirmedEmail,
   guestHostAnswerEmail,
   hostIcalFeedFailingEmail,
+  hostNewBookingEmail,
   hostNewQuestionEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
@@ -223,5 +226,106 @@ describe("hostIcalFeedFailingEmail", () => {
       NOW,
     );
     expect(unknown.text).toContain("The external calendar");
+  });
+});
+
+const bookingCtx: BookingEmailContext = {
+  bookingStatus: "confirmed",
+  guestEmail: "guest@test.local",
+  guestName: "Guest <X>",
+  hostRecipients: ["owner@test.local", "staff@test.local"],
+  tenantName: "Casa Sol",
+  unitName: "Unit <A> & 'B'",
+  propertyAddress: "Rua A 1, Lisbon",
+  startDate: "2027-01-05",
+  endDate: "2027-01-07",
+  checkInTime: "15:00:00",
+  checkOutTime: "11:00:00",
+  guestsCount: 2,
+  totalCents: 40002,
+  currency: "EUR",
+  bookingPath: "/trips/00000000-0000-0000-000b-0000000000b1",
+};
+
+const STRIPE_ID = /\b(cs|pi|ch|evt)_/;
+
+function allText(email: { subject: string; text: string; html: string }): string {
+  return `${email.subject}\n${email.text}\n${email.html}`;
+}
+
+describe("guestBookingConfirmedEmail", () => {
+  const guestCtx = { ...bookingCtx, guestEmail: "guest@test.local" };
+
+  it("goes to the guest with the stay and links to the trip", () => {
+    const email = guestBookingConfirmedEmail(guestCtx, "https://app.test/");
+    expect(email.to).toEqual(["guest@test.local"]);
+    expect(email.subject).toBe("Your stay at Unit <A> & 'B' is confirmed");
+    expect(email.text).toContain("Check-in: Tue, 5 Jan 2027, from 15:00");
+    expect(email.text).toContain("Check-out: Thu, 7 Jan 2027, by 11:00");
+    expect(email.text).toContain("Guests: 2 guests");
+    expect(email.text).toContain("Total paid: €400.02");
+    expect(email.text).toContain("Address: Rua A 1, Lisbon");
+    expect(email.text).toContain("https://app.test/trips/00000000-0000-0000-000b-0000000000b1");
+    expect(email.html).toContain(
+      'href="https://app.test/trips/00000000-0000-0000-000b-0000000000b1"',
+    );
+  });
+
+  it("omits the times and the address when the unit has none", () => {
+    const email = guestBookingConfirmedEmail(
+      { ...guestCtx, checkInTime: null, checkOutTime: null, propertyAddress: null },
+      "https://app.test",
+    );
+    expect(email.text).toContain("Check-in: Tue, 5 Jan 2027\n");
+    expect(email.text).toContain("Check-out: Thu, 7 Jan 2027\n");
+    expect(email.text).not.toContain("Address");
+    expect(email.text).not.toContain("from ");
+  });
+
+  it("formats whole amounts and other currencies from integer cents", () => {
+    expect(
+      guestBookingConfirmedEmail({ ...guestCtx, totalCents: 40000 }, "https://app.test").text,
+    ).toContain("Total paid: €400.00");
+    expect(
+      guestBookingConfirmedEmail({ ...guestCtx, totalCents: 12345, currency: "USD" }, "x").text,
+    ).toContain("Total paid: $123.45");
+  });
+
+  it("escapes the unit name in the HTML", () => {
+    const email = guestBookingConfirmedEmail(guestCtx, "https://app.test");
+    expect(email.html).toContain("Unit &lt;A&gt; &amp; &#39;B&#39;");
+    expect(email.html).not.toContain("<A>");
+  });
+
+  it("never contains a Stripe id", () => {
+    expect(allText(guestBookingConfirmedEmail(guestCtx, "https://app.test"))).not.toMatch(
+      STRIPE_ID,
+    );
+  });
+});
+
+describe("hostNewBookingEmail", () => {
+  it("goes to every member with the dates and links to the bookings list", () => {
+    const email = hostNewBookingEmail(bookingCtx, "https://app.test");
+    expect(email.to).toEqual(["owner@test.local", "staff@test.local"]);
+    expect(email.subject).toBe("New booking: Unit <A> & 'B', Tue, 5 Jan 2027 to Thu, 7 Jan 2027");
+    expect(email.text).toContain("Guest <X> booked Unit <A> & 'B' and paid.");
+    expect(email.text).toContain("Guests: 2 guests");
+    expect(email.text).toContain("Total: €400.02");
+    expect(email.text).toContain("https://app.test/dashboard/bookings");
+    expect(email.html).toContain("Guest &lt;X&gt;");
+  });
+
+  it("says a guest when the guest has no name", () => {
+    const email = hostNewBookingEmail(
+      { ...bookingCtx, guestName: null, guestsCount: 1 },
+      "https://app.test",
+    );
+    expect(email.text).toContain("A guest booked");
+    expect(email.text).toContain("Guests: 1 guest\n");
+  });
+
+  it("never contains a Stripe id", () => {
+    expect(allText(hostNewBookingEmail(bookingCtx, "https://app.test"))).not.toMatch(STRIPE_ID);
   });
 });

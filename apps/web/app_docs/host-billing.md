@@ -34,6 +34,12 @@ idempotent on the Stripe event id and safe against events arriving out of order.
   `src/billing/events.ts`) validates the data (invalid data is non-retriable), calls
   `apply_stripe_event` with the service role, logs `unknown_customer` and `stale`, and throws on a
   database error so Inngest retries.
+- The route has two branches (issue #163). Subscription events still go through
+  `normalizeStripeEvent` to `stripe-billing-event`, unchanged. An event that billing does not
+  handle goes to `normalizeBookingPaymentEvent`: a paid booking Checkout (mode `payment`, with a
+  `metadata.booking_id`) is sent as `booking/stripe-event.received` to the agent's
+  `stripe-booking-event` job; anything else is still 200 `ignored` (see `guest-booking.md`,
+  "The payment webhook"). Billing behaviour, its normalizer and its tests are unchanged.
 
 ## Data model
 
