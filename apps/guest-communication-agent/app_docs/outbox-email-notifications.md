@@ -1,4 +1,4 @@
-# Outbox and email notifications for questions, answers and booking confirmations
+# Outbox and email notifications for questions, answers, booking confirmations and payouts
 
 **ADW ID:** 6c73e8bf
 **Date:** 2026-12-15
@@ -12,6 +12,7 @@
 - `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/issue-163-adw-0cc7c2cc-sdlc_planner-confirm-booking-payment-webhook.md`
+- `specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md`
 
 ## Overview
 
@@ -44,14 +45,15 @@ test scope).
 
 ## Kinds
 
-| kind                      | cause                                                 | dedupe key                          | payload                                     | `send_after`    |
-| ------------------------- | ----------------------------------------------------- | ----------------------------------- | ------------------------------------------- | --------------- |
-| `host_new_question`       | `unanswered_question` insert                          | `uq-notify-<question id>`           | `{unanswered_question_id, conversation_id}` | now             |
-| `guest_host_answer`       | `message` insert with `role = 'host'`                 | `guest-notify-<message id>`         | `{message_id, conversation_id}`             | now + 5 minutes |
-| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included       | `quota-80-<tenant>-<period>`        | `{tenant_id, period_start}`                 | now             |
-| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`   | `ical-failing-<feed_id>-<UTC date>` | `{ical_feed_id}`                            | now             |
-| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed) | `booking-confirmed-<booking_id>`    | `{booking_id}`                              | now             |
-| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed) | `booking-host-new-<booking_id>`     | `{booking_id}`                              | now             |
+| kind                      | cause                                                             | dedupe key                              | payload                                     | `send_after`    |
+| ------------------------- | ----------------------------------------------------------------- | --------------------------------------- | ------------------------------------------- | --------------- |
+| `host_new_question`       | `unanswered_question` insert                                      | `uq-notify-<question id>`               | `{unanswered_question_id, conversation_id}` | now             |
+| `guest_host_answer`       | `message` insert with `role = 'host'`                             | `guest-notify-<message id>`             | `{message_id, conversation_id}`             | now + 5 minutes |
+| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included                   | `quota-80-<tenant>-<period>`            | `{tenant_id, period_start}`                 | now             |
+| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`               | `ical-failing-<feed_id>-<UTC date>`     | `{ical_feed_id}`                            | now             |
+| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed)             | `booking-confirmed-<booking_id>`        | `{booking_id}`                              | now             |
+| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed)             | `booking-host-new-<booking_id>`         | `{booking_id}`                              | now             |
+| `host_payout_blocked`     | `public.release_transfer_claim` (host's Stripe account not ready) | `payout-blocked-<tenant_id>-<UTC date>` | `{tenant_id}`                               | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -103,6 +105,18 @@ integer cents (`formatPrice`), dates as the property's calendar dates (`src/outb
   guests and total, and a link to `<WEB_APP_URL>/dashboard/bookings`.
 
 A payload without `booking_id` fails.
+
+`host_payout_blocked` (issue #165) is queued by `release_transfer_claim` when the hourly
+`booking-transfers` job finds a booking due for payout but the tenant's Stripe account cannot take
+transfers; the dedupe key makes it at most one email per tenant and UTC day. Its context reader is
+`outbox_payout_blocked_email(tenant_id)` (service role, security definer for `auth.users`), read by
+`payoutBlockedEmailContext` (`src/outbox/outbox-db.ts`). It returns the owners' emails, the tenant
+name, `account_ready` (read as `accountReady`) and `waiting_count` (read as `waitingCount`: the
+confirmed bookings waiting with `transfer_status = 'none'` and a `transfer_last_error`); never a
+Stripe id. `hostPayoutBlockedEmail` (`src/outbox/emails.ts`) sends to the owners, subject
+`Finish your Stripe setup to receive payouts`, says how many payouts are waiting (or "payouts"
+when the count is 0), asks to finish Stripe setup, and links `<WEB_APP_URL>/dashboard/payouts`.
+A payload without `tenant_id` fails. See `supabase/app_docs/booking-schema.md`.
 
 ## Table and statuses
 
@@ -157,7 +171,11 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 - `booking_gone`: the booking no longer exists (`guest_booking_confirmed`, `host_new_booking`).
 - `booking_not_confirmed`: the booking's status is no longer `confirmed` (both booking kinds).
 - `no_recipients` also covers a booking whose tenant has no member email (`host_new_booking`) or
-  whose guest has no login email (`guest_booking_confirmed`).
+  whose guest has no login email (`guest_booking_confirmed`), and a tenant without an owner email
+  (`host_payout_blocked`).
+- `tenant_gone`: the tenant no longer exists (`host_payout_blocked`).
+- `account_ready`: the tenant's Stripe account can take transfers by the time the row is sent
+  (`host_payout_blocked`); the next hourly run pays the bookings out.
 
 ## Attempts guard
 
@@ -276,6 +294,11 @@ Then:
   `outbox-db.unit.test.ts` (the lost lease warning), and `outbox.integration.test.ts` (local stack
   only, never sends email; owns its tenant and rows, claims only its own and deletes them).
 - Web: `src/lib/read-receipts.unit.test.ts` and `src/app/stay/[unitId]/actions.unit.test.ts`.
+- `host_payout_blocked` (issue #165): `tests/outbox/emails.unit.test.ts` (subject, count wording,
+  link), `tests/outbox/process-outbox.unit.test.ts` (send, `tenant_gone`, `account_ready`,
+  `no_recipients`, missing `tenant_id`) and `tests/outbox/outbox-db.unit.test.ts` (the context
+  reader); pgTAP `supabase/tests/booking_transfer.test.sql` (the dedupe and
+  `outbox_payout_blocked_email`).
 
 ## Future
 

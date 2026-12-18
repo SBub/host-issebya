@@ -5,7 +5,9 @@ import {
   loadHostBookings,
   parseGuestTrips,
   parseHostBookings,
+  payoutText,
   withGuestNames,
+  type HostBookingRow,
 } from "@/lib/booking-lists";
 import { fakeSupabase, ok } from "@/testing/fake-supabase";
 
@@ -72,9 +74,31 @@ describe("parseHostBookings", () => {
         currency: "EUR",
         unit_name: "Unit A",
         guest_name: "Guest",
+        transfer_status: "none",
+        transfer_amount_cents: null,
+        transferred_at: null,
+        transfer_last_error: null,
+        payment_status: null,
       },
     ]);
     expect(parseHostBookings(null)).toEqual([]);
+  });
+
+  it("reads the transfer fields and the embedded payment as an object or an array", () => {
+    const transfer = {
+      transfer_status: "transferred",
+      transfer_amount_cents: 36002,
+      transferred_at: "2027-01-07T09:17:00+00:00",
+      transfer_last_error: null,
+    };
+    const [asObject, asArray, empty] = parseHostBookings([
+      hostRow(A, { ...transfer, payment: { status: "paid" } }),
+      hostRow(B, { ...transfer, payment: [{ status: "refunded" }] }),
+      hostRow(B, { payment: [] }),
+    ]);
+    expect(asObject).toMatchObject({ ...transfer, payment_status: "paid" });
+    expect(asArray).toMatchObject({ payment_status: "refunded" });
+    expect(empty).toMatchObject({ transfer_status: "none", payment_status: null });
   });
 
   it("merges guest names by booking id, Guest for a missing name", () => {
@@ -87,6 +111,79 @@ describe("parseHostBookings", () => {
       [A, "Ana"],
       [B, "Guest"],
     ]);
+  });
+});
+
+function payoutRow(patch: Partial<HostBookingRow> = {}): HostBookingRow {
+  return {
+    id: A,
+    status: "confirmed",
+    start_date: "2027-01-05",
+    end_date: "2027-01-07",
+    guests_count: 2,
+    total_cents: 40002,
+    currency: "EUR",
+    unit_name: "Unit A",
+    guest_name: "Ana",
+    transfer_status: "none",
+    transfer_amount_cents: null,
+    transferred_at: null,
+    transfer_last_error: null,
+    payment_status: "paid",
+    ...patch,
+  };
+}
+
+describe("payoutText", () => {
+  it("shows the UTC date and the amount of a sent transfer", () => {
+    expect(
+      payoutText(
+        payoutRow({
+          transfer_status: "transferred",
+          transfer_amount_cents: 36002,
+          transferred_at: "2027-01-07T23:30:00-02:00",
+        }),
+      ),
+    ).toBe("Sent Fri, 8 Jan 2027, €360.02");
+  });
+
+  it("says a refunded booking is not paid out", () => {
+    expect(payoutText(payoutRow({ payment_status: "refund_pending" }))).toBe(
+      "Not paid out (refunded)",
+    );
+    expect(payoutText(payoutRow({ status: "cancelled", payment_status: "refunded" }))).toBe(
+      "Not paid out (refunded)",
+    );
+  });
+
+  it("says a cancelled booking is not paid out, paid or not", () => {
+    expect(payoutText(payoutRow({ status: "cancelled" }))).toBe("Not paid out");
+    expect(payoutText(payoutRow({ status: "cancelled", payment_status: null }))).toBe(
+      "Not paid out",
+    );
+  });
+
+  it("says a skipped booking has nothing to pay out", () => {
+    expect(payoutText(payoutRow({ transfer_status: "skipped" }))).toBe("Nothing to pay out");
+  });
+
+  it("asks for the Stripe setup after a blocked transfer", () => {
+    expect(payoutText(payoutRow({ transfer_last_error: "account not ready" }))).toBe(
+      "Waiting for your Stripe setup",
+    );
+  });
+
+  it("pays a confirmed booking after check-out", () => {
+    expect(payoutText(payoutRow())).toBe("After check-out");
+    expect(payoutText(payoutRow({ transfer_status: "pending" }))).toBe("After check-out");
+    expect(
+      payoutText(payoutRow({ transfer_status: "pending", transfer_last_error: "timeout" })),
+    ).toBe("After check-out");
+  });
+
+  it("shows nothing for a hold or an expired booking", () => {
+    expect(payoutText(payoutRow({ status: "hold", payment_status: "open" }))).toBe("");
+    expect(payoutText(payoutRow({ status: "expired", payment_status: "expired" }))).toBe("");
   });
 });
 
@@ -111,6 +208,8 @@ describe("loadHostBookings", () => {
     const result = await loadHostBookings(fake.client);
     expect(result).toEqual({ rows: [expect.objectContaining({ id: A, guest_name: "Ana" })] });
     expect(fake.calls[1]?.payload).toEqual({ booking_ids: [A] });
+    expect(fake.calls[0]?.columns).toContain("transfer_status");
+    expect(fake.calls[0]?.columns).toContain("payment!payment_booking_fkey(status)");
   });
 
   it("does not call booking_guest_names without bookings", async () => {

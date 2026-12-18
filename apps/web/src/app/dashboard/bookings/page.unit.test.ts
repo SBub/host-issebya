@@ -21,7 +21,12 @@ vi.mock("next/navigation", () => ({
 
 const { default: BookingsPage } = await import("@/app/dashboard/bookings/page");
 
-function booking(id: string, status: string, startDate: string) {
+function booking(
+  id: string,
+  status: string,
+  startDate: string,
+  patch: Record<string, unknown> = {},
+) {
   return {
     id,
     status,
@@ -31,6 +36,8 @@ function booking(id: string, status: string, startDate: string) {
     total_cents: 40002,
     currency: "EUR",
     property_unit: { name: "Unit A" },
+    payment: { status: status === "hold" ? "open" : "paid" },
+    ...patch,
   };
 }
 
@@ -101,6 +108,23 @@ describe("/dashboard/bookings", () => {
     expect(html).toContain("€400.02");
     expect(html).not.toMatch(/cs_|pi_|acct_/);
     expect(html).not.toContain("<form");
+  });
+
+  it("shows the Payout column with a sent transfer", async () => {
+    use({
+      bookings: [
+        booking(CONFIRMED_ID, "confirmed", "2027-02-05", {
+          transfer_status: "transferred",
+          transfer_amount_cents: 36002,
+          transferred_at: "2027-02-10T10:17:00+00:00",
+        }),
+        booking(HOLD_ID, "confirmed", "2027-03-05"),
+      ],
+    });
+    const html = await render();
+    expect(html).toContain('<th scope="col">Payout</th>');
+    expect(html).toContain("<td>Sent Wed, 10 Feb 2027, €360.02</td>");
+    expect(html).toContain("<td>After check-out</td>");
   });
 
   it("says when there are no bookings", async () => {

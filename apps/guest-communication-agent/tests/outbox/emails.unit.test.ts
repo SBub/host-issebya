@@ -7,6 +7,7 @@ import {
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
   hostNewQuestionEmail,
+  hostPayoutBlockedEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
 
@@ -381,5 +382,41 @@ describe("guestBookingRefundedEmail", () => {
     expect(allText(guestBookingRefundedEmail(refundCtx, "https://app.test"))).not.toMatch(
       STRIPE_ID,
     );
+  });
+});
+
+describe("hostPayoutBlockedEmail", () => {
+  const ctx = {
+    recipients: ["owner@test.local"],
+    tenantName: "Tenant <A>",
+    accountReady: false,
+    waitingCount: 2,
+  };
+
+  it("asks the owners to finish Stripe setup and links the payouts page", () => {
+    const email = hostPayoutBlockedEmail(ctx, "https://app.test/");
+    expect(email.to).toEqual(["owner@test.local"]);
+    expect(email.subject).toBe("Finish your Stripe setup to receive payouts");
+    expect(email.text).toContain(
+      "Tenant <A> has 2 payouts waiting because Stripe setup is not finished.",
+    );
+    expect(email.text).toContain("Payouts are sent automatically once setup is done.");
+    expect(email.text).toContain("Open payouts: https://app.test/dashboard/payouts");
+    expect(email.html).toContain('href="https://app.test/dashboard/payouts"');
+    expect(email.html).toContain("Open payouts");
+    expect(email.html).toContain("Tenant &lt;A&gt;");
+  });
+
+  it("says 1 payout in the singular", () => {
+    expect(hostPayoutBlockedEmail({ ...ctx, waitingCount: 1 }, "x").text).toContain(
+      "has 1 payout waiting",
+    );
+  });
+
+  it("never contains a Stripe id or an em-dash", () => {
+    const text = allText(hostPayoutBlockedEmail(ctx, "https://app.test"));
+    expect(text).not.toMatch(STRIPE_ID);
+    expect(text).not.toMatch(/\b(acct|ch|tr|pi)_/);
+    expect(text).not.toContain(String.fromCharCode(0x2014));
   });
 });

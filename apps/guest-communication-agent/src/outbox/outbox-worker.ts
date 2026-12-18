@@ -11,6 +11,7 @@ import {
   markRetry,
   markSent,
   markSkipped,
+  payoutBlockedEmailContext,
 } from "@/outbox/outbox-db";
 import { type OutboxDeps, processOutboxBatch, processOutboxRow } from "@/outbox/process-outbox";
 import { emailProviderFromEnv, webAppUrlFromEnv } from "@/outbox/providers";
@@ -26,6 +27,7 @@ function liveOutboxDeps(): OutboxDeps {
     icalFailingContext: hostIcalFeedFailingEmailContext,
     bookingContext: bookingEmailContext,
     bookingRefundContext,
+    payoutBlockedContext: payoutBlockedEmailContext,
     provider: emailProviderFromEnv(),
     webAppUrl: webAppUrlFromEnv(),
     markSent,

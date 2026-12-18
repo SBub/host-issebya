@@ -102,6 +102,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `payment`, `create_booking_hold`, `record_booking_checkout`, `release_booking_hold`, `booking_page` or `guest_booking`
     - When changing the lock order or `sync_blocked_dates`, `quote_stay_raw` or `platform_fee_bps`
     - When changing `apply_booking_payment_event`, `private.confirm_booking_payment`, `booking_guest_names`, `guest_trips` or `outbox_booking_email`
+    - When changing the booking transfer columns, `booking_transfer_move` or the transfer functions (`claim_due_transfers`, `record_transfer`, `release_transfer_claim`, `skip_transfer`, `note_transfer_error`)
 
 ## apps/web
 
@@ -159,6 +160,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `/dashboard/payouts`, Connect onboarding or `/api/stripe/connect-webhook`
     - When changing `apply_stripe_account_state`, the tenant `stripe_account_*` columns or `tenant_can_take_bookings`
     - When changing the agent's `stripe-connect-account` or `stripe-connect-event` functions (`src/connect/`)
+    - When changing the Payout column on `/dashboard/bookings` or the Recent payouts list
 
 - `apps/web/app_docs/unit-calendars.md`
   - Conditions:
@@ -237,6 +239,7 @@ procedures, not code documentation) and anything gitignored.
     - When setting up a Vercel preview or production environment for the agent
     - When writing a test that calls `claim_outbox` while a local worker may be running (`only_tenant`, `as_of`)
     - When changing the booking confirmation emails (`guest_booking_confirmed`, `host_new_booking`)
+    - When changing the `host_payout_blocked` email or `outbox_payout_blocked_email`
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
@@ -281,6 +284,12 @@ procedures, not code documentation) and anything gitignored.
     - When changing the `booking-hold-sweeper` cron, `booking-refund` or how `stripe-booking-event` handles `checkout.session.expired`
     - When a guest paid after the hold expired (reconfirm or refund) or got a `guest_booking_refunded` email
     - When touching `confirm_booking_from_sweeper`, `claim_expired_holds` or `payment_after_expiry` rows
+
+- `apps/guest-communication-agent/app_docs/booking-transfers.md`
+  - Conditions:
+    - When changing the `booking-transfers` cron or how the host share is transferred to the Connect account
+    - When a host was not paid after check-out, was paid twice, or got a `host_payout_blocked` email
+    - When touching `claim_due_transfers`, `record_transfer` or the transfer idempotency and group-mismatch guards
 
 ---
 

@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { formatStayDate } from "@/lib/bookings";
 import type { DbError } from "@/lib/db-errors";
+import { formatPrice } from "@/lib/unit-display";
 
 // The host's booking list (/dashboard/bookings) and the guest's trip list (/trips) (issue #163):
 // row shapes, parsers, status texts and loaders. Nothing here imports next/*; the pages turn a
@@ -29,6 +31,11 @@ export type HostBookingRow = {
   currency: string;
   unit_name: string;
   guest_name: string;
+  transfer_status: string;
+  transfer_amount_cents: number | null;
+  transferred_at: string | null;
+  transfer_last_error: string | null;
+  payment_status: string | null;
 };
 
 export type GuestTripRow = {
@@ -60,6 +67,48 @@ function hasNumbers(row: Record<string, unknown>, keys: readonly string[]): bool
   return keys.every((key) => typeof row[key] === "number");
 }
 
+// The UTC calendar date of a transfer timestamp: "2027-02-10T12:00:00+00:00" to "Wed, 10 Feb 2027".
+export function formatSentDate(iso: string): string {
+  return formatStayDate(new Date(iso).toISOString().slice(0, 10));
+}
+
+// What happens to the host's money for this booking (issue #165).
+export function payoutText(row: HostBookingRow): string {
+  if (
+    row.transfer_status === "transferred" &&
+    row.transferred_at !== null &&
+    row.transfer_amount_cents !== null
+  ) {
+    return `Sent ${formatSentDate(row.transferred_at)}, ${formatPrice(row.transfer_amount_cents, row.currency)}`;
+  }
+  if (row.payment_status === "refund_pending" || row.payment_status === "refunded") {
+    return "Not paid out (refunded)";
+  }
+  if (row.status === "cancelled") {
+    return "Not paid out";
+  }
+  if (row.transfer_status === "skipped") {
+    return "Nothing to pay out";
+  }
+  if (row.status === "confirmed") {
+    if (row.transfer_status === "none" && row.transfer_last_error !== null) {
+      return "Waiting for your Stripe setup";
+    }
+    return "After check-out";
+  }
+  return "";
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+// The embedded payment (one per booking) comes back as an object or a one-element array.
+function embeddedPaymentStatus(value: unknown): string | null {
+  const payment = Array.isArray(value) ? value[0] : value;
+  return isRecord(payment) ? stringOrNull(payment.status) : null;
+}
+
 const HOST_STRINGS = ["id", "status", "start_date", "end_date", "currency"] as const;
 const HOST_NUMBERS = ["guests_count", "total_cents"] as const;
 
@@ -88,6 +137,12 @@ export function parseHostBookings(data: unknown): HostBookingRow[] {
       currency: row.currency as string,
       unit_name: unit.name,
       guest_name: UNNAMED_GUEST_TEXT,
+      transfer_status: typeof row.transfer_status === "string" ? row.transfer_status : "none",
+      transfer_amount_cents:
+        typeof row.transfer_amount_cents === "number" ? row.transfer_amount_cents : null,
+      transferred_at: stringOrNull(row.transferred_at),
+      transfer_last_error: stringOrNull(row.transfer_last_error),
+      payment_status: embeddedPaymentStatus(row.payment),
     });
   }
   return rows;
@@ -160,7 +215,7 @@ export async function loadHostBookings(
   const bookings = await supabase
     .from("booking")
     .select(
-      "id, status, start_date, end_date, guests_count, total_cents, currency, property_unit!booking_unit_fkey(name)",
+      "id, status, start_date, end_date, guests_count, total_cents, currency, transfer_status, transfer_amount_cents, transferred_at, transfer_last_error, property_unit!booking_unit_fkey(name), payment!payment_booking_fkey(status)",
     )
     .order("start_date", { ascending: false })
     .limit(100);

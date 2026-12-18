@@ -1,8 +1,9 @@
-# Host payouts: Stripe Connect Express onboarding (test mode)
+# Host payouts: Stripe Connect Express onboarding (test mode) and payouts after check-out
 
 **Specifications:**
 
 - specs/issue-161-adw-a0bc7aa8-sdlc_planner-stripe-connect-host-payouts.md
+- specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md
 
 Issue #161 (M4.2). Design: `docs/design/multi-tenant.md` D4, D5 and section 8 "Payouts".
 
@@ -156,6 +157,32 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
   hidden.
 - A failed Stripe call shows "Could not finish, try again"; "Refresh status" shows "Checking with
   Stripe. Reload the page in a moment."
+- Recent payouts (issue #165, `recent-transfers.tsx`): under the heading "Recent payouts" with the
+  note "Stripe sends the money to your bank on its own schedule.", a table (Booking: unit and
+  stay dates; Amount; Sent: the UTC day of `transferred_at`), newest first, or "No payouts yet."
+  `loadRecentTransfers` (`src/lib/payout-transfers.ts`) reads the 20 latest bookings with
+  `transfer_status = 'transferred'` through RLS with the user's session. It filters on the owner's
+  `tenant_id` on purpose: RLS returns every tenant the user is a member of, and this page shows
+  the owner's one tenant. A failed load goes to `failOnDbError` ("Could not load the recent
+  payouts").
+
+### Payout column on `/dashboard/bookings`
+
+The host's booking list has a Payout column (issue #165). `payoutText` in
+`src/lib/booking-lists.ts` picks the first that applies:
+
+| Booking                                                            | Text                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------- |
+| `transfer_status = 'transferred'` with amount and `transferred_at` | "Sent <date>, <amount>" (UTC day of the transfer) |
+| payment `refund_pending` or `refunded`                             | "Not paid out (refunded)"                         |
+| `cancelled`                                                        | "Not paid out"                                    |
+| `transfer_status = 'skipped'`                                      | "Nothing to pay out"                              |
+| `confirmed`, `transfer_status = 'none'` with `transfer_last_error` | "Waiting for your Stripe setup"                   |
+| any other `confirmed`                                              | "After check-out"                                 |
+| hold or expired                                                    | empty                                             |
+
+The transfers themselves are made by the agent's hourly `booking-transfers` job; see
+`supabase/app_docs/booking-schema.md` and `docs/design/multi-tenant.md` D5.
 
 ## Tests
 
@@ -170,6 +197,12 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
   `src/lib/routes.unit.test.ts` and `src/lib/permissions.unit.test.ts` (fixtures in
   `src/testing/stripe-events.ts`).
 - Web DOM: `src/app/dashboard/payouts/payouts-status.dom.test.tsx`.
+- Payouts after check-out (issue #165): `src/lib/payout-transfers.unit.test.ts` (parsing, the
+  `tenant_id` and `transferred` filters, a failed load), `src/app/dashboard/payouts/recent-transfers.dom.test.tsx`
+  (empty state, a listed transfer), the `payoutText` and transfer-field cases in
+  `src/lib/booking-lists.unit.test.ts`, and the Payout column case in
+  `src/app/dashboard/bookings/page.unit.test.ts`. pgTAP: `supabase/tests/booking_transfer.test.sql`
+  and `supabase/tests/booking_transfer_concurrent.test.sql`.
 - Agent: `tests/connect/stripe-connect-account.unit.test.ts` (including both same-second
   scenarios: an event in the same second as an API read, two same-second events out of order),
   `tests/stripe/client.unit.test.ts` and `tests/connect/stripe-connect-account.integration.test.ts`

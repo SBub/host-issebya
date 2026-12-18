@@ -5,6 +5,7 @@ import {
   type Email,
   type GuestAnswerContext,
   type HostIcalFeedFailingContext,
+  type HostPayoutBlockedContext,
   type HostQuestionContext,
   type HostQuotaContext,
   guestBookingConfirmedEmail,
@@ -13,6 +14,7 @@ import {
   hostIcalFeedFailingEmail,
   hostNewBookingEmail,
   hostNewQuestionEmail,
+  hostPayoutBlockedEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
 import type { OutboxRow } from "@/outbox/outbox-db";
@@ -27,6 +29,7 @@ export interface OutboxDeps {
   icalFailingContext: (feedId: string) => Promise<HostIcalFeedFailingContext | null>;
   bookingContext: (bookingId: string) => Promise<BookingEmailContext | null>;
   bookingRefundContext: (bookingId: string) => Promise<BookingRefundEmailContext | null>;
+  payoutBlockedContext: (tenantId: string) => Promise<HostPayoutBlockedContext | null>;
   provider: EmailProvider;
   webAppUrl: string;
   markSent: (row: OutboxRow, providerMessageId: string) => Promise<void>;
@@ -178,6 +181,24 @@ async function planGuestBookingRefunded(row: OutboxRow, deps: OutboxDeps): Promi
   };
 }
 
+async function planHostPayoutBlocked(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const tenantId = payloadId(row, "tenant_id");
+  if (!tenantId) {
+    return { fail: "payload has no tenant_id" };
+  }
+  const ctx = await deps.payoutBlockedContext(tenantId);
+  if (!ctx) {
+    return { skip: "tenant_gone" };
+  }
+  if (ctx.accountReady) {
+    return { skip: "account_ready" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostPayoutBlockedEmail(ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -194,6 +215,8 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planHostNewBooking(row, deps);
     case "guest_booking_refunded":
       return planGuestBookingRefunded(row, deps);
+    case "host_payout_blocked":
+      return planHostPayoutBlocked(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { bookingStatusText, loadHostBookings } from "@/lib/booking-lists";
+import { bookingStatusText, loadHostBookings, payoutText } from "@/lib/booking-lists";
 import { formatStayDate } from "@/lib/bookings";
 import { bookingsEnabled } from "@/lib/env";
 import { loadMemberTenants } from "@/lib/profiles";
@@ -47,6 +47,7 @@ export default async function BookingsPage() {
               <th scope="col">Guests</th>
               <th scope="col">Total</th>
               <th scope="col">Status</th>
+              <th scope="col">Payout</th>
               <th scope="col">Guest</th>
             </tr>
           </thead>
@@ -59,6 +60,7 @@ export default async function BookingsPage() {
                 <td>{booking.guests_count}</td>
                 <td>{formatPrice(booking.total_cents, booking.currency)}</td>
                 <td>{bookingStatusText(booking.status)}</td>
+                <td>{payoutText(booking)}</td>
                 <td>{booking.guest_name}</td>
               </tr>
             ))}

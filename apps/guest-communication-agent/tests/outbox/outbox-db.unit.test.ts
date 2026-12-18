@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { markFailed, markSent, type OutboxRow } from "@/outbox/outbox-db";
+import {
+  markFailed,
+  markSent,
+  type OutboxRow,
+  payoutBlockedEmailContext,
+} from "@/outbox/outbox-db";
 
 const fake = vi.hoisted(() => {
   const state: { result: { error: { message: string } | null; count: number | null } } = {
@@ -14,11 +19,16 @@ const fake = vi.hoisted(() => {
   };
   const update = vi.fn(() => chain);
   const from = vi.fn(() => ({ update }));
-  return { state, eqCalls, update, from };
+  const rpcResult: { data: unknown; error: { message: string } | null } = {
+    data: null,
+    error: null,
+  };
+  const rpc = vi.fn(async () => rpcResult);
+  return { state, eqCalls, update, from, rpc, rpcResult };
 });
 
 vi.mock("@/lib/supabase", () => ({
-  createAdminClient: () => ({ from: fake.from }),
+  createAdminClient: () => ({ from: fake.from, rpc: fake.rpc }),
 }));
 
 const row: OutboxRow = {
@@ -83,5 +93,44 @@ describe("updateClaimed", () => {
       ["status", "sending"],
       ["attempts", row.attempts],
     ]);
+  });
+});
+
+describe("payout blocked email context", () => {
+  afterEach(() => {
+    fake.rpcResult.data = null;
+    fake.rpcResult.error = null;
+  });
+
+  it("maps the row of outbox_payout_blocked_email", async () => {
+    fake.rpcResult.data = [
+      {
+        recipients: ["owner@test.local"],
+        tenant_name: "Tenant A",
+        account_ready: false,
+        waiting_count: 2,
+      },
+    ];
+    await expect(payoutBlockedEmailContext("tenant-a")).resolves.toEqual({
+      recipients: ["owner@test.local"],
+      tenantName: "Tenant A",
+      accountReady: false,
+      waitingCount: 2,
+    });
+    expect(fake.rpc).toHaveBeenCalledWith("outbox_payout_blocked_email", {
+      tenant_id: "tenant-a",
+    });
+  });
+
+  it("returns null for an unknown tenant", async () => {
+    fake.rpcResult.data = [];
+    await expect(payoutBlockedEmailContext("tenant-x")).resolves.toBeNull();
+  });
+
+  it("throws on a database error", async () => {
+    fake.rpcResult.error = { message: "boom" };
+    await expect(payoutBlockedEmailContext("tenant-a")).rejects.toThrow(
+      "[outbox] outbox_payout_blocked_email failed: boom",
+    );
   });
 });

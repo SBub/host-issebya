@@ -772,8 +772,8 @@ select is(
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
   array['apply_booking_payment', 'confirm_booking_payment', 'settle_late_payment',
-    'tenant_can_take_bookings']::text[],
-  'the service role may execute only these four private functions'
+    'tenant_can_take_bookings', 'unit_local_today']::text[],
+  'the service role may execute only these five private functions (unit_local_today since #165)'
 );
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');

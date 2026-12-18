@@ -74,6 +74,14 @@ export interface BookingRefundEmailContext {
   stayPath: string;
 }
 
+export interface HostPayoutBlockedContext {
+  recipients: string[];
+  tenantName: string;
+  // Whether the Stripe account can take transfers now: the worker skips a stale email.
+  accountReady: boolean;
+  waitingCount: number;
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -275,5 +283,24 @@ export function guestBookingRefundedEmail(
     subject: `Your booking for ${ctx.unitName} could not be kept`,
     text: `${lines.join("\n\n")}\n\nPick other dates: ${link}\n`,
     html: htmlPage(lines, link, "Pick other dates"),
+  };
+}
+
+// No Stripe id: the host finishes setup on the payouts page.
+export function hostPayoutBlockedEmail(ctx: HostPayoutBlockedContext, webAppUrl: string): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/payouts`;
+  const payouts = ctx.waitingCount === 1 ? "1 payout" : `${ctx.waitingCount} payouts`;
+  const intro =
+    ctx.waitingCount > 0
+      ? `${ctx.tenantName} has ${payouts} waiting because Stripe setup is not finished.`
+      : `${ctx.tenantName} has payouts waiting because Stripe setup is not finished.`;
+  const next =
+    "Finish your Stripe setup on the payouts page. Payouts are sent automatically once setup is done.";
+  const lines = [intro, next];
+  return {
+    to: ctx.recipients,
+    subject: "Finish your Stripe setup to receive payouts",
+    text: `${lines.join("\n\n")}\n\nOpen payouts: ${link}\n`,
+    html: htmlPage(lines, link, "Open payouts"),
   };
 }

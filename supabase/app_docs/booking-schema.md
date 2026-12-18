@@ -1,4 +1,4 @@
-# Booking schema: booking, booking_event, payment, the hold functions, busy rows and the iCal export
+# Booking schema: booking, booking_event, payment, the hold functions, host transfers, busy rows and the iCal export
 
 **ADW ID:** 4e21d490
 **Date:** 2026-12-18
@@ -8,6 +8,8 @@
 - `specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md`
 - `specs/issue-162-adw-37037e26-sdlc_planner-booking-hold-stripe-checkout.md`
 - `specs/patch/patch-adw-37037e26-add-booking-hold-docs.md`
+- `specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md`
+- `specs/patch/patch-adw-c209992a-transfer-docs.md`
 
 ## Overview
 
@@ -43,28 +45,50 @@ The web side (the booking page, Checkout, the trip page) is in
 `apps/web/app_docs/guest-booking.md`. The webhook that confirms a booking is M4.4; the hold sweeper
 and refunds are M4.5. Bookings are never deleted (D5).
 
+Milestone M4.6 (issue #165), D2, D5 and D6. The migration
+`supabase/migrations/20261218045805_booking_transfers.sql` adds the host's payout after
+check-out:
+
+1. Six transfer columns on `public.booking`, their constraints (UNIQUE
+   `booking_stripe_transfer_id_key`: one Stripe transfer pays one booking) and the move trigger
+   `booking_transfer_move`.
+2. `booking_transfer_due_idx`: the confirmed bookings not paid out yet, by check-out day.
+3. The outbox kind `host_payout_blocked` and `grant execute on private.unit_local_today(uuid) to
+service_role`.
+4. The service-role-only functions `public.claim_due_transfers`, `public.record_transfer`,
+   `public.release_transfer_claim`, `public.skip_transfer`, `public.note_transfer_error` and
+   `public.outbox_payout_blocked_email`.
+
+The hourly job that calls them is `booking-transfers` in `apps/guest-communication-agent`.
+
 ## `booking`
 
-| Column               | Type          | Notes                                                                      |
-| -------------------- | ------------- | -------------------------------------------------------------------------- |
-| `id`                 | `uuid`        | primary key, `gen_random_uuid()`                                           |
-| `tenant_id`          | `uuid`        | references `tenant (id)` on delete cascade                                 |
-| `property_unit_id`   | `uuid`        | with `tenant_id`, foreign key `booking_unit_fkey`                          |
-| `guest_id`           | `uuid`        | foreign key `booking_guest_id_fkey`                                        |
-| `start_date`         | `date`        | the first night                                                            |
-| `end_date`           | `date`        | exclusive: the check-out day, free for the next stay                       |
-| `guests_count`       | `integer`     | at least 1                                                                 |
-| `status`             | `text`        | `hold`, `confirmed`, `cancelled`, `expired`                                |
-| `hold_expires_at`    | `timestamptz` | required while `status = 'hold'`                                           |
-| `nightly`            | `jsonb`       | copy of `quote_stay`'s rows `[{date, price_cents, period}]`, one per night |
-| `total_cents`        | `bigint`      | at least 0                                                                 |
-| `platform_fee_cents` | `bigint`      | default 0, between 0 and `total_cents`                                     |
-| `currency`           | `text`        | three upper-case letters                                                   |
-| `client_request_id`  | `uuid`        | the Pay press; with `guest_id` it is UNIQUE                                |
-| `confirmed_at`       | `timestamptz` | null until confirmed                                                       |
-| `cancelled_at`       | `timestamptz` | null until cancelled                                                       |
-| `created_at`         | `timestamptz` | default `now()`                                                            |
-| `updated_at`         | `timestamptz` | default `now()`, moved by `booking_set_updated_at`                         |
+| Column                  | Type          | Notes                                                                                              |
+| ----------------------- | ------------- | -------------------------------------------------------------------------------------------------- |
+| `id`                    | `uuid`        | primary key, `gen_random_uuid()`                                                                   |
+| `tenant_id`             | `uuid`        | references `tenant (id)` on delete cascade                                                         |
+| `property_unit_id`      | `uuid`        | with `tenant_id`, foreign key `booking_unit_fkey`                                                  |
+| `guest_id`              | `uuid`        | foreign key `booking_guest_id_fkey`                                                                |
+| `start_date`            | `date`        | the first night                                                                                    |
+| `end_date`              | `date`        | exclusive: the check-out day, free for the next stay                                               |
+| `guests_count`          | `integer`     | at least 1                                                                                         |
+| `status`                | `text`        | `hold`, `confirmed`, `cancelled`, `expired`                                                        |
+| `hold_expires_at`       | `timestamptz` | required while `status = 'hold'`                                                                   |
+| `nightly`               | `jsonb`       | copy of `quote_stay`'s rows `[{date, price_cents, period}]`, one per night                         |
+| `total_cents`           | `bigint`      | at least 0                                                                                         |
+| `platform_fee_cents`    | `bigint`      | default 0, between 0 and `total_cents`                                                             |
+| `currency`              | `text`        | three upper-case letters                                                                           |
+| `client_request_id`     | `uuid`        | the Pay press; with `guest_id` it is UNIQUE                                                        |
+| `confirmed_at`          | `timestamptz` | null until confirmed                                                                               |
+| `cancelled_at`          | `timestamptz` | null until cancelled                                                                               |
+| `created_at`            | `timestamptz` | default `now()`                                                                                    |
+| `updated_at`            | `timestamptz` | default `now()`, moved by `booking_set_updated_at`                                                 |
+| `transfer_status`       | `text`        | default `none`; `none`, `pending`, `transferred`, `skipped` (M4.6)                                 |
+| `stripe_transfer_id`    | `text`        | the `tr_` id of the transfer that paid the booking; UNIQUE, never changes                          |
+| `transfer_amount_cents` | `bigint`      | the payout, always `total_cents - platform_fee_cents`; written by the claim, never changes         |
+| `transfer_claimed_at`   | `timestamptz` | when the job last claimed it; a `pending` row is claimed again after 1 hour                        |
+| `transferred_at`        | `timestamptz` | when the transfer was recorded                                                                     |
+| `transfer_last_error`   | `text`        | why the last attempt did not finish (plain text, never a Stripe account detail); cleared on record |
 
 ### Constraints
 
@@ -84,6 +108,12 @@ and refunds are M4.5. Bookings are never deleted (D5).
 | `booking_guest_id_client_request_id_key`   | UNIQUE `(guest_id, client_request_id)`: a double-pressed Pay never creates two bookings                                               |
 | `booking_id_guest_id_property_unit_id_key` | UNIQUE `(id, guest_id, property_unit_id)`: target of `review` (M5)                                                                    |
 | `booking_tenant_id_id_key`                 | UNIQUE `(tenant_id, id)`: target of `payment` and `booking_event`, so their rows stay in the booking's tenant                         |
+| `booking_transfer_status_check`            | `transfer_status` is `none`, `pending`, `transferred` or `skipped`                                                                    |
+| `booking_transfer_amount_check`            | `transfer_amount_cents` is null, or `>= 0` and `= total_cents - platform_fee_cents`                                                   |
+| `booking_transfer_id_check`                | `(transfer_status = 'transferred') = (stripe_transfer_id is not null)`                                                                |
+| `booking_transferred_check`                | a `transferred` booking has `transferred_at` and `transfer_amount_cents`                                                              |
+| `booking_transfer_pending_check`           | a `pending` booking has `transfer_claimed_at` and `transfer_amount_cents`                                                             |
+| `booking_stripe_transfer_id_key`           | UNIQUE `(stripe_transfer_id)`, nulls distinct: one Stripe transfer pays one booking (D5)                                              |
 
 Expired and cancelled bookings never block `booking_no_overlap`. The web app matches the names
 `booking_no_overlap` (23P01) and `booking_unit_fkey` (23503); `supabase/tests/booking.test.sql`
@@ -94,13 +124,14 @@ and through `booking.tenant_id` despite the restrict of `booking_unit_fkey`.
 
 ### Indexes
 
-| Index                      | Columns                          | Serves                                                                   |
-| -------------------------- | -------------------------------- | ------------------------------------------------------------------------ |
-| `booking_unit_end_idx`     | `(property_unit_id, end_date)`   | partial, hold or confirmed: `unit_busy_rows` read with `p_to = infinity` |
-| `booking_unit_start_idx`   | `(property_unit_id, start_date)` | partial, hold or confirmed: `unit_busy_rows` with a real window          |
-| `booking_tenant_start_idx` | `(tenant_id, start_date)`        | the host's booking list by date (later slices of M4)                     |
-| `booking_guest_id_idx`     | `(guest_id)`                     | the guest's booking list and the `booking_select_guest` policy           |
-| `booking_hold_expires_idx` | `(hold_expires_at)`              | partial, `status = 'hold'`: the hold sweeper of M4.5                     |
+| Index                      | Columns                          | Serves                                                                                            |
+| -------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `booking_unit_end_idx`     | `(property_unit_id, end_date)`   | partial, hold or confirmed: `unit_busy_rows` read with `p_to = infinity`                          |
+| `booking_unit_start_idx`   | `(property_unit_id, start_date)` | partial, hold or confirmed: `unit_busy_rows` with a real window                                   |
+| `booking_tenant_start_idx` | `(tenant_id, start_date)`        | the host's booking list by date (later slices of M4)                                              |
+| `booking_guest_id_idx`     | `(guest_id)`                     | the guest's booking list and the `booking_select_guest` policy                                    |
+| `booking_hold_expires_idx` | `(hold_expires_at)`              | partial, `status = 'hold'`: the hold sweeper of M4.5                                              |
+| `booking_transfer_due_idx` | `(end_date)`                     | partial, `status = 'confirmed' and transfer_status in ('none', 'pending')`: `claim_due_transfers` |
 
 ### Triggers
 
@@ -122,6 +153,20 @@ and through `booking.tenant_id` despite the restrict of `booking_unit_fkey`.
 | `confirmed` | `cancelled` | a confirmed stay is cancelled                                           |
 
 Nothing leaves `cancelled`.
+
+- `booking_transfer_move` (`private.booking_check_transfer_move()`, before an update of
+  `transfer_status`, `stripe_transfer_id` or `transfer_amount_cents`): a recorded
+  `stripe_transfer_id` or `transfer_amount_cents` never changes; the same status passes (a
+  re-claim is `pending -> pending`); otherwise only these moves pass, any other raises 23514.
+  `transferred` and `skipped` are final.
+
+| From      | To            | When                                                                 |
+| --------- | ------------- | -------------------------------------------------------------------- |
+| `none`    | `pending`     | `claim_due_transfers`                                                |
+| `pending` | `transferred` | `record_transfer`                                                    |
+| `none`    | `skipped`     | `skip_transfer` (zero amount)                                        |
+| `pending` | `skipped`     | `skip_transfer` (zero amount)                                        |
+| `pending` | `none`        | `release_transfer_claim`, only with a non-null `transfer_last_error` |
 
 ## `booking_event`
 
@@ -215,8 +260,14 @@ RLS is enabled on both tables. Policies, all `for select to authenticated`:
 - `grant usage on schema private to service_role` (issue #163): `apply_booking_payment_event` is
   security invoker, so the service role itself must be able to name `private` to call
   `private.confirm_booking_payment`. Usage only lets it name the schema; execute stays per function
-  (the service role may execute only `private.tenant_can_take_bookings` and
-  `private.confirm_booking_payment`).
+  (the service role may execute only `private.tenant_can_take_bookings`,
+  `private.confirm_booking_payment`, `private.settle_late_payment` (issue #164) and
+  `private.unit_local_today` (issue #165)).
+- `grant execute on function private.unit_local_today(uuid) to service_role` (issue #165): the
+  security invoker `claim_due_transfers` runs as the service role and compares `end_date` with the
+  property's local today. The function only reads a property's time zone.
+- The transfer columns hold no secret (a Stripe transfer id and amounts), so members and the
+  booking's guest read them like the other booking columns.
 
 ## Busy rows
 
@@ -415,6 +466,63 @@ The shared confirm, executable by `service_role` only, reused by the M4.5 sweepe
   and `/trips/<id>`. Never a Stripe id. No row when the booking is gone. See
   `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
+### `public.claim_due_transfers(batch_size, only_tenant)`
+
+- Security invoker, service role only. `batch_size` defaults to 50 (at least 1, 22023 otherwise;
+  capped at 200); `only_tenant` (default null) is for tests only, the job passes none.
+- Claims bookings that are `confirmed`, whose payment is `paid`, whose `end_date` is on or before
+  `private.unit_local_today(property_unit_id)`, and whose `transfer_status` is `none`, or
+  `pending` with `transfer_claimed_at` more than 1 hour old (a crashed run). Order: `end_date`,
+  then id; `for update of k skip locked`, so two runs never claim one booking.
+- Moves them to `pending` with `transfer_claimed_at = now()` and `transfer_amount_cents =
+total_cents - platform_fee_cents`, and returns `booking_id`, `tenant_id`, `amount_cents`,
+  `currency`, the tenant's `stripe_account_id`, the payment's `stripe_charge_id` and
+  `stripe_payment_intent_id`, and `transfers_active`. A refunded or cancelled booking is never
+  returned.
+
+### `public.record_transfer(booking_id, transfer_id)`
+
+- Security invoker, service role only. Locks the booking row. Returns `recorded` (the booking
+  moves `pending -> transferred` with the id and `transferred_at`, `transfer_last_error` is
+  cleared, one `booking_event` `transferred` `{amount_cents, transfer_id}`) or `already_recorded`
+  (the same id is already recorded, nothing changes).
+- Errors: 22004 on a null argument; 22023 when `transfer_id` is not a `tr_` id; P0002 for an
+  unknown booking; P0001 for another id on a transferred booking or a booking that is not
+  `pending`; 23505 `booking_stripe_transfer_id_key` for a transfer id already on another booking.
+
+### `public.release_transfer_claim(booking_id, error)`
+
+- Security invoker, service role only. Gives a `pending` booking back (`pending -> none`) because
+  the host's Stripe account cannot take transfers: stores `error` (first 500 characters) in
+  `transfer_last_error`, clears `transfer_claimed_at`, and queues one `host_payout_blocked` outbox
+  row per tenant and UTC day (dedupe key `payout-blocked-<tenant_id>-<YYYY-MM-DD>`, payload
+  `{tenant_id}`). Returns true; false when the booking is not `pending`. 22004 without
+  `booking_id` or with a null or blank error. The next claim picks the booking up again.
+
+### `public.skip_transfer(booking_id, reason)`
+
+- Security invoker, service role only. Locks the booking row. For a booking with nothing to pay
+  out (`total_cents - platform_fee_cents = 0`), from `none` or `pending`: `skipped` with
+  `transfer_amount_cents = 0` and `reason` in `transfer_last_error`; returns true, false when
+  already skipped. 23514 for a positive amount, P0001 for a transferred booking, P0002 for an
+  unknown one, 22004 on a null argument.
+
+### `public.note_transfer_error(booking_id, error)`
+
+- Security invoker, service role only. Stores the error of a failed attempt (first 500
+  characters) in `transfer_last_error` of a `pending` booking and returns true; false otherwise.
+  The status does not change: the booking is claimed again once its claim is 1 hour old. 22004 on
+  a null argument.
+
+### `public.outbox_payout_blocked_email(tenant_id)`
+
+- Security definer (it reads `auth.users`), service role only. The "finish your Stripe setup"
+  email of a tenant: the owners' emails (`recipients`), `tenant_name`, `account_ready` (the
+  Stripe account is linked and takes transfers now, so the worker skips a stale email) and
+  `waiting_count` (confirmed bookings with `transfer_status = 'none'` and a
+  `transfer_last_error`). Never a Stripe id. No row for an unknown tenant. See
+  `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+
 ### `public.sync_blocked_dates` (replaced)
 
 - Same signature, result and behaviour as before (issues #94 to #155), plus one line: right after
@@ -464,6 +572,12 @@ key and then returns `duplicate`; two different events of one session serialise 
 row, and the second is `already_confirmed`. `create_booking_hold` locks the unit row and then booking rows
 and never a payment row, and no function locks a payment row before a booking row, so no cycle
 exists.
+
+The transfer functions (issue #165) lock booking rows only: `claim_due_transfers` locks the due
+rows (`for update of k skip locked`; payment and tenant rows are read, never locked), and
+`record_transfer`, `release_transfer_claim`, `skip_transfer` and `note_transfer_error` lock one
+booking row, then insert into `booking_event` or `outbox`. None locks a unit or payment row, so
+they fit the order unit, then booking, then payment, and no cycle exists with the payment path.
 
 The unit `for update` also briefly blocks inserts of rows that reference the unit by foreign key
 (`blocked_date`, `booking`, and the like) until the transaction ends.
@@ -537,3 +651,11 @@ shows the has-bookings message.
 - `supabase/tests/booking_payment_concurrent.test.sql` (issue #163, `dblink`): two different event
   ids for one paid session at once. The second waits on the first one's booking row lock and is
   `already_confirmed`; one `paid` event, two outbox rows, the first payment intent kept.
+- `supabase/tests/booking_transfer.test.sql` (issue #165): the transfer columns and constraints
+  (UNIQUE `booking_stripe_transfer_id_key`), every allowed and refused transfer move,
+  `claim_due_transfers` (who is due, the property's local today, the 1 hour re-claim,
+  `only_tenant`, `batch_size`), `record_transfer`, `release_transfer_claim` (one
+  `host_payout_blocked` email per tenant and UTC day), `skip_transfer`, `note_transfer_error`,
+  `outbox_payout_blocked_email`, the grants and tenant isolation.
+- `supabase/tests/booking_transfer_concurrent.test.sql` (issue #165, `dblink`): two claims at once
+  never take the same booking; the second skips the rows the first holds and claims the rest.
