@@ -203,6 +203,12 @@ procedures, not code documentation) and anything gitignored.
     - When changing how a hold past its time reads on `/trips` or `/dashboard/bookings`
     - When changing the host booking page status for a failed or disputed refund (`refundProblemText`, the disputed `eventText`)
 
+- `apps/web/app_docs/ui-shell.md`
+  - Conditions:
+    - When adding or restyling a page or component in `apps/web` (Radix Themes, `PageHeader`, the centered card)
+    - When changing the root layout, the top bar, the account menu markup or the dashboard navigation row
+    - When adding a dashboard page that should appear in the navigation (`dashboardNavItems`)
+
 ## apps/guest-communication-agent
 
 - `apps/guest-communication-agent/AGENTS.md` - always, for any change under that app

@@ -65,9 +65,9 @@ profile.
   `loadGuestProfile`, `hasGuestProfile`). Every query runs as the logged-in user; the `user_id`
   filters are required because members also see other memberships and guests of their tenant.
 - The account menu (`src/app/account-menu.tsx`) is rendered by the root layout on every page and
-  renders nothing without a session. It shows the email, "Switch to hosting" (`/dashboard`) for a
+  renders nothing without a session. It shows, in one wrapping row, the email, "Switch to hosting" (`/dashboard`) for a
   member or "List your property" (`/host/start`) otherwise, "My chats" (`/chats`) when the login
-  has a guest profile, and "Log out".
+  has a guest profile, and "Log out". Markup: `app_docs/ui-shell.md`.
 - Log out is the server action `signOut` in `src/app/account/actions.ts`: it signs out and
   redirects to `/login`.
 - Open redirect fix: every `?next=` value goes through `safeNextPath` (`src/lib/safe-next.ts`). It
