@@ -1,5 +1,6 @@
 "use client";
 
+import { Box, Button, Flex, Grid, Text, TextField } from "@radix-ui/themes";
 import { useActionState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
@@ -30,39 +31,65 @@ export function PricePeriodForm({
       {view.updatedAt !== undefined ? (
         <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
       ) : null}
-      <p>
-        <label>
-          Name <input name="name" required maxLength={100} defaultValue={view.values.name} />
-        </label>{" "}
-        <small>Guests may see this name.</small>
-      </p>
-      <p>
-        <label>
-          Start date{" "}
-          <input name="start_date" type="date" required defaultValue={view.values.start_date} />
-        </label>
-      </p>
-      <p>
-        <label>
-          End date (not included: the first night at the base price again){" "}
-          <input name="end_date" type="date" required defaultValue={view.values.end_date} />
-        </label>
-      </p>
-      <p>
-        <label>
-          Nightly price{" "}
-          <input
-            name="nightly_price"
-            required
-            inputMode="decimal"
-            defaultValue={view.values.nightly_price}
-          />
-        </label>
-      </p>
-      <button type="submit" disabled={pending}>
-        {submitLabel}
-      </button>
-      <FormMessage state={view.shown} />
+      <Flex direction="column" gap="3" maxWidth="640px">
+        <Flex direction="column" gap="1">
+          <Text as="label" size="2" weight="medium">
+            <Flex direction="column" gap="1">
+              Name
+              <TextField.Root
+                name="name"
+                required
+                maxLength={100}
+                defaultValue={view.values.name}
+              />
+            </Flex>
+          </Text>
+          <Text size="1" color="gray">
+            Guests may see this name.
+          </Text>
+        </Flex>
+        <Grid columns={{ initial: "1", sm: "2" }} gap="3">
+          <Text as="label" size="2" weight="medium">
+            <Flex direction="column" gap="1">
+              Start date
+              <TextField.Root
+                name="start_date"
+                type="date"
+                required
+                defaultValue={view.values.start_date}
+              />
+            </Flex>
+          </Text>
+          <Text as="label" size="2" weight="medium">
+            <Flex direction="column" gap="1">
+              End date (not included: the first night at the base price again)
+              <TextField.Root
+                name="end_date"
+                type="date"
+                required
+                defaultValue={view.values.end_date}
+              />
+            </Flex>
+          </Text>
+        </Grid>
+        <Text as="label" size="2" weight="medium">
+          <Flex direction="column" gap="1">
+            Nightly price
+            <TextField.Root
+              name="nightly_price"
+              required
+              inputMode="decimal"
+              defaultValue={view.values.nightly_price}
+            />
+          </Flex>
+        </Text>
+        <Box>
+          <Button type="submit" disabled={pending}>
+            {submitLabel}
+          </Button>
+        </Box>
+        <FormMessage state={view.shown} />
+      </Flex>
     </form>
   );
 }

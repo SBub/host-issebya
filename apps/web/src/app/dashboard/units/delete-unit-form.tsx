@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@radix-ui/themes";
 import { useActionState } from "react";
 import { FormMessage } from "@/app/dashboard/form-message";
 import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
@@ -14,9 +15,9 @@ export function DeleteUnitForm({
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   return (
     <form action={formAction}>
-      <button type="submit" disabled={pending}>
+      <Button type="submit" color="red" disabled={pending}>
         Yes, delete this unit
-      </button>
+      </Button>
       <FormMessage state={state} />
     </form>
   );

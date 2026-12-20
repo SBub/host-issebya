@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@radix-ui/themes";
 import { useActionState } from "react";
 import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
 import { FormMessage } from "@/app/dashboard/form-message";
@@ -13,9 +14,9 @@ export function UpgradeForm({ action, requestId }: { action: Action; requestId: 
   return (
     <form action={formAction}>
       <input type="hidden" name="request_id" value={requestId} />
-      <button type="submit" disabled={pending}>
+      <Button type="submit" size="3" disabled={pending}>
         {pending ? "Opening checkout..." : "Upgrade to Pro"}
-      </button>
+      </Button>
       <FormMessage state={state} />
     </form>
   );
@@ -25,9 +26,9 @@ export function ManageBillingForm({ action }: { action: Action }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   return (
     <form action={formAction}>
-      <button type="submit" disabled={pending}>
+      <Button type="submit" size="3" variant="soft" disabled={pending}>
         {pending ? "Opening billing..." : "Manage billing"}
-      </button>
+      </Button>
       <FormMessage state={state} />
     </form>
   );

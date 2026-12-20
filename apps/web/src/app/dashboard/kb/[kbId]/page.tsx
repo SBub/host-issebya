@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Box, Card, Link } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { kbFormValues } from "@/lib/form-values";
 import { loadKbForEdit, loadMemberships } from "@/lib/host-content";
@@ -8,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { KbForm } from "@/app/dashboard/kb-form";
 import { createKbDraftAction, deleteKbAction, updateKbAction } from "@/app/dashboard/kb/actions";
+import { PageHeader } from "@/app/page-header";
 
 export default async function KbPage({ params }: { params: Promise<{ kbId: string }> }) {
   const { kbId } = await params;
@@ -35,19 +37,23 @@ export default async function KbPage({ params }: { params: Promise<{ kbId: strin
 
   return (
     <main>
-      <p>
-        <Link href={propertyPath(entry.property_id)}>Back to the property</Link>
-      </p>
-      <h1>{entry.title}</h1>
-      <KbForm
-        action={updateKbAction.bind(null, entry.id)}
-        initial={kbFormValues(entry)}
-        initialUpdatedAt={entry.updated_at}
-        units={units}
-        submitLabel="Save entry"
-        splitAction={createKbDraftAction.bind(null, entry.property_id)}
-        deleteAction={canDelete(role) ? deleteKbAction.bind(null, entry.id) : undefined}
-      />
+      <Box mb="3">
+        <Link asChild size="2">
+          <NextLink href={propertyPath(entry.property_id)}>Back to the property</NextLink>
+        </Link>
+      </Box>
+      <PageHeader title={entry.title} />
+      <Card size="3" mb="5">
+        <KbForm
+          action={updateKbAction.bind(null, entry.id)}
+          initial={kbFormValues(entry)}
+          initialUpdatedAt={entry.updated_at}
+          units={units}
+          submitLabel="Save entry"
+          splitAction={createKbDraftAction.bind(null, entry.property_id)}
+          deleteAction={canDelete(role) ? deleteKbAction.bind(null, entry.id) : undefined}
+        />
+      </Card>
     </main>
   );
 }

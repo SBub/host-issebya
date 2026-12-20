@@ -1,5 +1,6 @@
 import { fireEvent, screen } from "@testing-library/dom";
 import { act, cleanup, render } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
@@ -60,6 +61,7 @@ describe("Reload after a conflict", () => {
     );
     const { container, rerender } = render(
       <UnitForm action={action} initial={v1} initialUpdatedAt="v1" submitLabel="Save" />,
+      { wrapper: Theme },
     );
     const form = container.querySelector("form");
     if (!form) throw new Error("no form");

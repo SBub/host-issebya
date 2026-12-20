@@ -66,6 +66,14 @@ export function payoutsStatusText(state: PayoutsState): string {
   return `Stripe needs more information: ${disabledReasonText(state.disabledReason)}`;
 }
 
+// The Callout colour of the Payouts status; matches the three payoutsStatusText branches.
+export function payoutsStatusColor(state: PayoutsState): "gray" | "green" | "amber" {
+  if (!state.linked) {
+    return "gray";
+  }
+  return state.bookingsReady === true ? "green" : "amber";
+}
+
 export type ConnectErrorLog = {
   error: string;
   code?: string;

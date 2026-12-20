@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Box, Button, Callout, Card, Flex, Grid, Heading, Link, Text } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { propertyFormValues } from "@/lib/form-values";
 import { loadMemberships, loadPropertyForEdit, type KbSummary } from "@/lib/host-content";
@@ -10,6 +11,7 @@ import { isUuid } from "@/lib/uuid";
 import { deleteKbAction } from "@/app/dashboard/kb/actions";
 import { PropertyForm } from "@/app/dashboard/property-form";
 import { updatePropertyAction } from "@/app/dashboard/properties/actions";
+import { PageHeader } from "@/app/page-header";
 
 // A unit entry naming another unit (ticked or not: a ticked one's codes count as its unit's own in
 // the agent's output check), or a whole-property entry with unit codes the host has not marked
@@ -55,68 +57,115 @@ export default async function PropertyPage({
 
   return (
     <main>
-      <p>
-        <Link href="/dashboard">Back to the dashboard</Link>
-      </p>
-      <h1>{property.name}</h1>
-      <PropertyForm
-        action={updatePropertyAction.bind(null, property.id)}
-        initial={propertyFormValues(property)}
-        initialUpdatedAt={property.updated_at}
-        submitLabel="Save property"
-      />
+      <Box mb="3">
+        <Link asChild size="2">
+          <NextLink href="/dashboard">Back to the dashboard</NextLink>
+        </Link>
+      </Box>
+      <PageHeader title={property.name} />
+      <Card size="3" mb="5">
+        <PropertyForm
+          action={updatePropertyAction.bind(null, property.id)}
+          initial={propertyFormValues(property)}
+          initialUpdatedAt={property.updated_at}
+          submitLabel="Save property"
+        />
+      </Card>
 
-      <section>
-        <h2>Units</h2>
-        {units.length > 0 ? (
-          <ul>
-            {units.map((unit) => (
-              <li key={unit.id}>
-                <Link href={unitPath(unit.id)}>{unit.name}</Link> AI chat:{" "}
-                {unit.chat_enabled ? "on" : "off"}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No units yet.</p>
-        )}
-        {canCreateUnit(role) ? <Link href={newUnitPath(property.id)}>Add unit</Link> : null}
-      </section>
+      <Card size="3" mb="5" asChild>
+        <section>
+          <Heading as="h2" size="4" mb="3">
+            Units
+          </Heading>
+          {units.length > 0 ? (
+            <Grid asChild columns={{ initial: "1", sm: "2" }} gap="3" p="0" m="0">
+              <ul>
+                {units.map((unit) => (
+                  <li key={unit.id}>
+                    <Card size="1">
+                      <Flex direction="column" gap="1">
+                        <Link asChild weight="medium">
+                          <NextLink href={unitPath(unit.id)}>{unit.name}</NextLink>
+                        </Link>
+                        <Text size="2" color="gray">
+                          AI chat: {unit.chat_enabled ? "on" : "off"}
+                        </Text>
+                      </Flex>
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            </Grid>
+          ) : (
+            <Text as="p" color="gray" size="2">
+              No units yet.
+            </Text>
+          )}
+          {canCreateUnit(role) ? (
+            <Button asChild variant="soft" mt="3">
+              <NextLink href={newUnitPath(property.id)}>Add unit</NextLink>
+            </Button>
+          ) : null}
+        </section>
+      </Card>
 
-      <section>
-        <h2>Knowledge base</h2>
-        {kb.length > 0 ? (
-          <ul>
-            {kb.map((entry) => {
-              const warning = existingEntryWarning(entry, units);
-              return (
-                <li key={entry.id}>
-                  <Link href={kbPath(entry.id)}>{entry.title}</Link> (
-                  {entry.property_unit_id
-                    ? (unitNames.get(entry.property_unit_id) ?? "One unit")
-                    : "Whole property"}
-                  )
-                  {canDelete(role) ? (
-                    <>
-                      {" "}
-                      <form
-                        action={deleteKbAction.bind(null, entry.id)}
-                        style={{ display: "inline" }}
-                      >
-                        <button type="submit">Delete</button>
-                      </form>
-                    </>
-                  ) : null}
-                  {warning ? <p role="status">{warning}</p> : null}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p>No entries yet.</p>
-        )}
-        {canCreateKb(role) ? <Link href={newKbPath(property.id)}>Add entry</Link> : null}
-      </section>
+      <Card size="3" mb="5" asChild>
+        <section>
+          <Heading as="h2" size="4" mb="3">
+            Knowledge base
+          </Heading>
+          {kb.length > 0 ? (
+            <Flex asChild direction="column" gap="3" p="0" m="0">
+              <ul>
+                {kb.map((entry) => {
+                  const warning = existingEntryWarning(entry, units);
+                  return (
+                    <li key={entry.id}>
+                      <Card size="1">
+                        <Flex justify="between" align="center" gap="3" wrap="wrap">
+                          <Flex gap="2" align="baseline" wrap="wrap">
+                            <Link asChild weight="medium">
+                              <NextLink href={kbPath(entry.id)}>{entry.title}</NextLink>
+                            </Link>
+                            <Text size="2" color="gray">
+                              (
+                              {entry.property_unit_id
+                                ? (unitNames.get(entry.property_unit_id) ?? "One unit")
+                                : "Whole property"}
+                              )
+                            </Text>
+                          </Flex>
+                          {canDelete(role) ? (
+                            <form action={deleteKbAction.bind(null, entry.id)}>
+                              <Button type="submit" size="1" color="red" variant="soft">
+                                Delete
+                              </Button>
+                            </form>
+                          ) : null}
+                        </Flex>
+                        {warning ? (
+                          <Callout.Root color="amber" role="status" size="1" mt="2">
+                            <Callout.Text>{warning}</Callout.Text>
+                          </Callout.Root>
+                        ) : null}
+                      </Card>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Flex>
+          ) : (
+            <Text as="p" color="gray" size="2">
+              No entries yet.
+            </Text>
+          )}
+          {canCreateKb(role) ? (
+            <Button asChild variant="soft" mt="3">
+              <NextLink href={newKbPath(property.id)}>Add entry</NextLink>
+            </Button>
+          ) : null}
+        </section>
+      </Card>
     </main>
   );
 }

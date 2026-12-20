@@ -1,5 +1,17 @@
 "use client";
 
+import {
+  Box,
+  Button,
+  Callout,
+  Card,
+  Checkbox,
+  Flex,
+  Heading,
+  Text,
+  TextArea,
+  TextField,
+} from "@radix-ui/themes";
 import { useActionState, useState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
@@ -20,6 +32,7 @@ import {
   UNSAVED_CODES_NOTICE,
 } from "@/lib/kb-warnings";
 import { FormMessage } from "@/app/dashboard/form-message";
+import { FormSelect } from "@/app/dashboard/form-select";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 
@@ -152,90 +165,137 @@ export function KbForm({
         {view.updatedAt !== undefined ? (
           <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
         ) : null}
-        <KbFields
-          values={view.values}
-          units={units}
-          prefillSecret={prefillSecret}
-          onSplit={
-            splitAction && (split === null || split.drafts.length === 0) ? startSplit : undefined
-          }
-        />
-        <button type="submit" disabled={pending || created}>
-          {submitLabel}
-        </button>
-        <FormMessage state={view.shown} />
+        <Flex direction="column" gap="3" maxWidth="640px">
+          <KbFields
+            values={view.values}
+            units={units}
+            prefillSecret={prefillSecret}
+            onSplit={
+              splitAction && (split === null || split.drafts.length === 0) ? startSplit : undefined
+            }
+          />
+          <Box>
+            <Button type="submit" disabled={pending || created}>
+              {submitLabel}
+            </Button>
+          </Box>
+          <FormMessage state={view.shown} />
+        </Flex>
       </form>
       {offerDelete ? (
-        <>
-          <p role="status">{DELETE_ORIGINAL_NOTICE}</p>
+        <Flex direction="column" gap="3" mt="4" maxWidth="640px">
+          <Callout.Root color="amber" role="status" size="1">
+            <Callout.Text>{DELETE_ORIGINAL_NOTICE}</Callout.Text>
+          </Callout.Root>
           {deleteAction && missing.length === 0 ? (
             <form action={deleteAction}>
-              <button type="submit">Delete original entry</button>
+              <Button type="submit" color="red">
+                Delete original entry
+              </Button>
             </form>
           ) : null}
           {deleteAction && missing.length > 0 && !confirmDelete ? (
-            <button type="button" onClick={() => setConfirmDelete(true)}>
-              Delete original entry
-            </button>
+            <Box>
+              <Button type="button" color="red" onClick={() => setConfirmDelete(true)}>
+                Delete original entry
+              </Button>
+            </Box>
           ) : null}
           {deleteAction && missing.length > 0 && confirmDelete ? (
             <>
-              <p role="status">{UNSAVED_CODES_NOTICE}</p>
-              <ul>
-                {missing.map((line, index) => (
-                  <li key={index}>{line}</li>
-                ))}
-              </ul>
-              <p>{DELETE_ANYWAY_QUESTION}</p>
-              <form action={deleteAction}>
-                <button type="submit">Delete anyway</button>
-              </form>
-              <button type="button" onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </button>
+              <Callout.Root color="amber" role="status" size="1">
+                <Callout.Text>{UNSAVED_CODES_NOTICE}</Callout.Text>
+              </Callout.Root>
+              <Card variant="surface">
+                <ul>
+                  {missing.map((line, index) => (
+                    <li key={index}>
+                      <Text size="2">{line}</Text>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+              <Text as="p" weight="medium">
+                {DELETE_ANYWAY_QUESTION}
+              </Text>
+              <Flex gap="2" wrap="wrap">
+                <form action={deleteAction}>
+                  <Button type="submit" color="red">
+                    Delete anyway
+                  </Button>
+                </form>
+                <Button
+                  type="button"
+                  variant="soft"
+                  color="gray"
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </Button>
+              </Flex>
             </>
           ) : null}
-        </>
+        </Flex>
       ) : null}
       {split && splitAction ? (
-        <section aria-labelledby="split-heading">
-          <h2 id="split-heading">New unit entries</h2>
-          {split.dropped.length > 0 ? (
-            <>
-              <p role="status">{DROPPED_LINES_NOTICE}</p>
-              <ul>
-                {split.dropped.map((line, index) => (
-                  <li key={index}>{line}</li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-          {split.drafts.map((draft) => (
-            <div key={`${split.round}:${draft.unit.id}`}>
-              <KbForm
-                action={saveDraftFor(draft.unit.id)}
-                initial={{
-                  title: `${draft.title} (${draft.unit.name})`,
-                  body: draft.body,
-                  applies_to: draft.unit.id,
-                  secret: "on",
-                }}
-                units={units}
-                submitLabel={`Create entry for ${draft.unit.name}`}
-              />
-              {split.saved.includes(draft.unit.id) ? null : (
-                <button type="button" onClick={() => discardDraft(draft.unit.id)}>
-                  Discard this draft
-                </button>
-              )}
-            </div>
-          ))}
-        </section>
+        <Box asChild mt="5">
+          <section aria-labelledby="split-heading">
+            <Heading as="h2" id="split-heading" size="4" mb="3">
+              New unit entries
+            </Heading>
+            {split.dropped.length > 0 ? (
+              <Flex direction="column" gap="2" mb="3">
+                <Callout.Root color="amber" role="status" size="1">
+                  <Callout.Text>{DROPPED_LINES_NOTICE}</Callout.Text>
+                </Callout.Root>
+                <Card variant="surface">
+                  <ul>
+                    {split.dropped.map((line, index) => (
+                      <li key={index}>
+                        <Text size="2">{line}</Text>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </Flex>
+            ) : null}
+            {split.drafts.map((draft) => (
+              <Card key={`${split.round}:${draft.unit.id}`} size="2" mb="3">
+                <KbForm
+                  action={saveDraftFor(draft.unit.id)}
+                  initial={{
+                    title: `${draft.title} (${draft.unit.name})`,
+                    body: draft.body,
+                    applies_to: draft.unit.id,
+                    secret: "on",
+                  }}
+                  units={units}
+                  submitLabel={`Create entry for ${draft.unit.name}`}
+                />
+                {split.saved.includes(draft.unit.id) ? null : (
+                  <Button
+                    type="button"
+                    variant="soft"
+                    color="gray"
+                    mt="3"
+                    onClick={() => discardDraft(draft.unit.id)}
+                  >
+                    Discard this draft
+                  </Button>
+                )}
+              </Card>
+            ))}
+          </section>
+        </Box>
       ) : null}
       {deleteAction && initialUpdatedAt !== undefined && unsaved === 0 && !offerDelete ? (
-        <form action={deleteAction}>
-          <button type="submit">Delete entry</button>
-        </form>
+        <Box mt="4">
+          <form action={deleteAction}>
+            <Button type="submit" color="red" variant="soft">
+              Delete entry
+            </Button>
+          </form>
+        </Box>
       ) : null}
     </>
   );
@@ -281,54 +341,52 @@ function KbFields({
 
   return (
     <>
-      <p>
-        <label>
-          Title{" "}
-          <input
+      <Text as="label" size="2" weight="medium">
+        <Flex direction="column" gap="1">
+          Title
+          <TextField.Root
             name="title"
             required
             maxLength={200}
             defaultValue={values.title}
             onChange={(event) => setTitle(event.target.value)}
           />
-        </label>
-      </p>
-      <p>
-        <label>
-          Text{" "}
-          <textarea
+        </Flex>
+      </Text>
+      <Text as="label" size="2" weight="medium">
+        <Flex direction="column" gap="1">
+          Text
+          <TextArea
             name="body"
             required
             maxLength={20000}
+            rows={6}
+            resize="vertical"
             defaultValue={values.body}
             onChange={(event) => setBody(event.target.value)}
           />
-        </label>
-      </p>
-      <p>
-        <label>
-          Applies to{" "}
-          <select
-            name="applies_to"
-            defaultValue={values.applies_to}
-            onChange={(event) => setAppliesTo(event.target.value)}
-          >
-            <option value="">Whole property</option>
-            {units.map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                {unit.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </p>
+        </Flex>
+      </Text>
+      <FormSelect
+        label="Applies to"
+        name="applies_to"
+        value={appliesTo}
+        onValueChange={setAppliesTo}
+        options={[
+          { value: "", label: "Whole property" },
+          ...units.map((unit) => ({ value: unit.id, label: unit.name })),
+        ]}
+      />
       {splitUnits.length > 0 ? (
         <>
-          <p role="status">{SPLIT_ENTRY_WARNING}</p>
+          <Callout.Root color="amber" role="status" size="1">
+            <Callout.Text>{SPLIT_ENTRY_WARNING}</Callout.Text>
+          </Callout.Root>
           {onSplit ? (
-            <p>
-              <button
+            <Box>
+              <Button
                 type="button"
+                variant="soft"
                 onClick={() =>
                   onSplit({
                     drafts: splitUnits.map((unit) => ({
@@ -342,25 +400,34 @@ function KbFields({
                 }
               >
                 Split into unit entries
-              </button>
-            </p>
+              </Button>
+            </Box>
           ) : null}
         </>
       ) : null}
-      {warning ? <p role="status">{warning}</p> : null}
-      <p>
-        <label>
-          <input
-            type="checkbox"
+      {warning ? (
+        <Callout.Root color="amber" role="status" size="1">
+          <Callout.Text>{warning}</Callout.Text>
+        </Callout.Root>
+      ) : null}
+      <Text as="label" size="2">
+        <Flex gap="2" align="start">
+          <Checkbox
             name="secret"
             checked={secret}
-            onChange={(event) => setSecretChoice(event.target.checked)}
-          />{" "}
-          Contains codes or passwords (only this unit&apos;s guests get them; a whole-property entry
-          with this ticked is never sent)
-        </label>
-      </p>
-      {appliesTo === "" && secret ? <p role="status">{TICKED_SHARED_NOTICE}</p> : null}
+            onCheckedChange={(checked) => setSecretChoice(checked === true)}
+          />
+          <span>
+            Contains codes or passwords (only this unit&apos;s guests get them; a whole-property
+            entry with this ticked is never sent)
+          </span>
+        </Flex>
+      </Text>
+      {appliesTo === "" && secret ? (
+        <Callout.Root color="gray" role="status" size="1">
+          <Callout.Text>{TICKED_SHARED_NOTICE}</Callout.Text>
+        </Callout.Root>
+      ) : null}
     </>
   );
 }

@@ -10,6 +10,7 @@ import {
 } from "@/app/dashboard/payouts/actions";
 import { PayoutsStatus } from "@/app/dashboard/payouts/payouts-forms";
 import { RecentTransfers } from "@/app/dashboard/payouts/recent-transfers";
+import { PageHeader } from "@/app/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +48,7 @@ export default async function PayoutsPage({
 
   return (
     <main>
-      <h1>Payouts</h1>
+      <PageHeader title="Payouts" />
       <PayoutsStatus
         state={state}
         linkExpired={refresh === "1"}

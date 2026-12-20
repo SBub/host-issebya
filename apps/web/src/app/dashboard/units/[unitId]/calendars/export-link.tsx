@@ -1,5 +1,6 @@
 "use client";
 
+import { Box, Button, Flex, Text, TextField } from "@radix-ui/themes";
 import { useState } from "react";
 
 type CopyState = "idle" | "copied" | "failed";
@@ -24,23 +25,34 @@ export function ExportLink({ url }: { url: string }) {
   }
 
   return (
-    <div>
-      <label htmlFor="ical-export-url">Export link for other platforms</label>{" "}
-      <input
-        id="ical-export-url"
-        type="text"
-        readOnly
-        value={url}
-        onFocus={(event) => event.currentTarget.select()}
-      />{" "}
-      <button type="button" onClick={onCopy}>
-        Copy
-      </button>
-      {copy === "idle" ? null : <span role="status"> {COPY_TEXT[copy]}</span>}
-      <p>
+    <Flex direction="column" gap="2">
+      <Text as="label" htmlFor="ical-export-url" size="2" weight="medium">
+        Export link for other platforms
+      </Text>
+      <Flex gap="2" align="center" wrap="wrap">
+        <Box flexGrow="1" minWidth="220px">
+          <TextField.Root
+            id="ical-export-url"
+            type="text"
+            readOnly
+            value={url}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </Box>
+        <Button type="button" variant="soft" onClick={onCopy}>
+          Copy
+        </Button>
+      </Flex>
+      {copy === "idle" ? null : (
+        <Text role="status" size="2" color={copy === "failed" ? "red" : "green"}>
+          {" "}
+          {COPY_TEXT[copy]}
+        </Text>
+      )}
+      <Text as="p" size="2" color="gray">
         Paste this link into Airbnb, Booking.com or VRBO so they see the nights booked here. Keep it
         private.
-      </p>
-    </div>
+      </Text>
+    </Flex>
   );
 }

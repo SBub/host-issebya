@@ -209,6 +209,8 @@ procedures, not code documentation) and anything gitignored.
     - When changing the root layout, the top bar, the account menu markup or the dashboard navigation row
     - When adding a dashboard page that should appear in the navigation (`dashboardNavItems`)
     - When restyling or changing the guest pages (`/stay`, `/chats`, `/book`, `/trips`), the chat bubbles or the trip status badge colours
+    - When restyling or changing a host dashboard page or form, `FormMessage`, `FormSelect` or `payoutsStatusColor`
+    - When a dashboard component test must drive a Radix Checkbox or Select (`src/testing/radix.ts`)
 
 ## apps/guest-communication-agent
 

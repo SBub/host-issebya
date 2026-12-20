@@ -1,3 +1,4 @@
+import { Badge, Link, Table, Text } from "@radix-ui/themes";
 import { notFound, redirect } from "next/navigation";
 import { bookingStatusText, loadHostBookings, payoutText } from "@/lib/booking-lists";
 import { formatStayDate } from "@/lib/bookings";
@@ -6,7 +7,9 @@ import { loadMemberTenants } from "@/lib/profiles";
 import { bookingPath, bookingsPath, hostHomePath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
+import { tripListBadgeColor } from "@/lib/trip-badges";
 import { formatPrice } from "@/lib/unit-display";
+import { PageHeader } from "@/app/page-header";
 
 // The bookings of the caller's tenants (issue #163), newest stay first. RLS decides which
 // bookings come back; booking_guest_names adds the guest names. Read only.
@@ -35,41 +38,52 @@ export default async function BookingsPage() {
 
   return (
     <main>
-      <h1>Bookings</h1>
+      <PageHeader title="Bookings" />
       {bookings.length === 0 ? (
-        <p>No bookings yet.</p>
+        <Text as="p" color="gray">
+          No bookings yet.
+        </Text>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Unit</th>
-              <th scope="col">Check-in</th>
-              <th scope="col">Check-out</th>
-              <th scope="col">Guests</th>
-              <th scope="col">Total</th>
-              <th scope="col">Status</th>
-              <th scope="col">Payout</th>
-              <th scope="col">Guest</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table.Root variant="surface" size="2">
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell scope="col">Unit</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Check-in</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Check-out</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Guests</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Total</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Status</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Payout</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell scope="col">Guest</Table.ColumnHeaderCell>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
             {bookings.map((booking) => (
-              <tr key={booking.id}>
-                <td>
-                  <a href={bookingPath(booking.id)}>{booking.unit_name}</a>
-                  {booking.has_conflict ? <strong> Conflict</strong> : null}
-                </td>
-                <td>{formatStayDate(booking.start_date)}</td>
-                <td>{formatStayDate(booking.end_date)}</td>
-                <td>{booking.guests_count}</td>
-                <td>{formatPrice(booking.total_cents, booking.currency)}</td>
-                <td>{bookingStatusText(booking.status, booking.hold_expires_at, now)}</td>
-                <td>{payoutText(booking)}</td>
-                <td>{booking.guest_name}</td>
-              </tr>
+              <Table.Row key={booking.id}>
+                <Table.Cell>
+                  <Link href={bookingPath(booking.id)}>{booking.unit_name}</Link>
+                  {booking.has_conflict ? (
+                    <>
+                      {" "}
+                      <Badge color="red">Conflict</Badge>
+                    </>
+                  ) : null}
+                </Table.Cell>
+                <Table.Cell>{formatStayDate(booking.start_date)}</Table.Cell>
+                <Table.Cell>{formatStayDate(booking.end_date)}</Table.Cell>
+                <Table.Cell>{booking.guests_count}</Table.Cell>
+                <Table.Cell>{formatPrice(booking.total_cents, booking.currency)}</Table.Cell>
+                <Table.Cell>
+                  <Badge color={tripListBadgeColor(booking.status, booking.hold_expires_at, now)}>
+                    {bookingStatusText(booking.status, booking.hold_expires_at, now)}
+                  </Badge>
+                </Table.Cell>
+                <Table.Cell>{payoutText(booking)}</Table.Cell>
+                <Table.Cell>{booking.guest_name}</Table.Cell>
+              </Table.Row>
             ))}
-          </tbody>
-        </table>
+          </Table.Body>
+        </Table.Root>
       )}
     </main>
   );

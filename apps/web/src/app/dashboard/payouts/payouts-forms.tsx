@@ -1,15 +1,18 @@
 "use client";
 
+import { Button, Callout, Flex } from "@radix-ui/themes";
 import { useActionState } from "react";
 import {
   CONNECT_COUNTRIES,
   CONNECT_COUNTRY_NAMES,
   LINK_EXPIRED_TEXT,
+  payoutsStatusColor,
   payoutsStatusText,
   type PayoutsState,
 } from "@/lib/connect";
 import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
 import { FormMessage } from "@/app/dashboard/form-message";
+import { FormSelect } from "@/app/dashboard/form-select";
 
 type FormAction = (prev: FormState, formData: FormData) => Promise<FormState>;
 type ButtonAction = (prev: FormState) => Promise<FormState>;
@@ -24,27 +27,24 @@ function OnboardingForm({ action, linked }: { action: FormAction; linked: boolea
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   return (
     <form action={formAction}>
-      {linked ? null : (
-        <p>
-          <label>
-            Country of your bank account{" "}
-            <select name="country" defaultValue="" required>
-              <option value="" disabled>
-                Choose a country
-              </option>
-              {CONNECT_COUNTRIES.map((code) => (
-                <option key={code} value={code}>
-                  {CONNECT_COUNTRY_NAMES[code]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </p>
-      )}
-      <button type="submit" disabled={pending}>
-        {pending ? "Opening Stripe..." : linked ? "Continue setup" : "Set up payouts"}
-      </button>
-      <FormMessage state={state} />
+      <Flex direction="column" gap="3" align="start">
+        {linked ? null : (
+          <FormSelect
+            label="Country of your bank account"
+            name="country"
+            required
+            placeholder="Choose a country"
+            options={CONNECT_COUNTRIES.map((code) => ({
+              value: code,
+              label: CONNECT_COUNTRY_NAMES[code],
+            }))}
+          />
+        )}
+        <Button type="submit" disabled={pending}>
+          {pending ? "Opening Stripe..." : linked ? "Continue setup" : "Set up payouts"}
+        </Button>
+        <FormMessage state={state} />
+      </Flex>
     </form>
   );
 }
@@ -61,10 +61,12 @@ function ButtonForm({
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   return (
     <form action={formAction}>
-      <button type="submit" disabled={pending}>
-        {pending ? pendingLabel : label}
-      </button>
-      <FormMessage state={state} />
+      <Flex direction="column" gap="2" align="start">
+        <Button type="submit" variant="soft" disabled={pending}>
+          {pending ? pendingLabel : label}
+        </Button>
+        <FormMessage state={state} />
+      </Flex>
     </form>
   );
 }
@@ -81,9 +83,15 @@ export function PayoutsStatus({
 }) {
   const ready = state.linked && state.bookingsReady === true;
   return (
-    <>
-      <p role="status">{payoutsStatusText(state)}</p>
-      {linkExpired && !ready ? <p>{LINK_EXPIRED_TEXT}</p> : null}
+    <Flex direction="column" gap="3" align="start">
+      <Callout.Root color={payoutsStatusColor(state)} role="status">
+        <Callout.Text>{payoutsStatusText(state)}</Callout.Text>
+      </Callout.Root>
+      {linkExpired && !ready ? (
+        <Callout.Root color="amber">
+          <Callout.Text>{LINK_EXPIRED_TEXT}</Callout.Text>
+        </Callout.Root>
+      ) : null}
       {ready ? null : <OnboardingForm action={actions.startOnboarding} linked={state.linked} />}
       {state.linked ? (
         <ButtonForm
@@ -99,6 +107,6 @@ export function PayoutsStatus({
           pendingLabel="Opening Stripe..."
         />
       ) : null}
-    </>
+    </Flex>
   );
 }
