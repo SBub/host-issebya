@@ -12,6 +12,7 @@
 - specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
 - specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md
 - specs/patch/patch-adw-111dcee8-refund-disputed-docs.md
+- specs/issue-242-adw-0b060875-sdlc_planner-fix-booking-checkout-allowed-payment-method.md
 
 Issues #162 (M4.3) and #163 (M4.4). Design: `docs/design/multi-tenant.md` D2, D4 and D5. The database side is in
 `supabase/app_docs/booking-schema.md`.
