@@ -1,13 +1,12 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { bookingsEnabled } from "@/lib/env";
 import { loadMemberships } from "@/lib/host-content";
 import { canManageBilling, canManagePayouts } from "@/lib/permissions";
 import { loadMemberTenants } from "@/lib/profiles";
-import { bookingsPath, inboxPath, payoutsPath, planPath } from "@/lib/routes";
+import { dashboardNavItems } from "@/lib/routes";
 import { countOpenQuestions } from "@/lib/open-questions-subscription";
 import { createClient } from "@/lib/supabase/server";
-import { InboxBadge } from "@/app/dashboard/inbox-badge";
+import { DashboardNav } from "@/app/dashboard/dashboard-nav";
 
 // The dashboard navigation, for members only. Pages keep their own login and membership
 // redirects; without a user or a membership this renders the page alone.
@@ -30,28 +29,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
 
   return (
     <>
-      <nav aria-label="Dashboard">
-        <Link href="/dashboard">Dashboard</Link> <Link href={inboxPath}>Inbox</Link>{" "}
-        <InboxBadge initialCount={openCount ?? 0} />
-        {bookingsEnabled() ? (
-          <>
-            {" "}
-            <Link href={bookingsPath}>Bookings</Link>
-          </>
-        ) : null}
-        {isOwner ? (
-          <>
-            {" "}
-            <Link href={planPath}>Plan</Link>
-          </>
-        ) : null}
-        {managesPayouts ? (
-          <>
-            {" "}
-            <Link href={payoutsPath}>Payouts</Link>
-          </>
-        ) : null}
-      </nav>
+      <DashboardNav
+        items={dashboardNavItems({ bookingsEnabled: bookingsEnabled(), isOwner, managesPayouts })}
+        openCount={openCount ?? 0}
+      />
       {children}
     </>
   );

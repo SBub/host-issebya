@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@radix-ui/themes";
 import { useEffect, useState } from "react";
 import { subscribeToOpenQuestions } from "@/lib/open-questions-subscription";
 import { createClient } from "@/lib/supabase/client";
@@ -18,5 +19,9 @@ export function InboxBadge({ initialCount }: { initialCount: number }) {
   if (count <= 0) {
     return null;
   }
-  return <span aria-label={openQuestionsLabel(count)}>{count}</span>;
+  return (
+    <Badge color="red" radius="full" aria-label={openQuestionsLabel(count)}>
+      {count}
+    </Badge>
+  );
 }

@@ -3,6 +3,8 @@ import {
   accountMenuItems,
   bookingsPath,
   bookPath,
+  currentDashboardNavHref,
+  dashboardNavItems,
   hostHomePath,
   inboxPath,
   kbPath,
@@ -198,5 +200,82 @@ describe("sessionExpiredPath", () => {
 
   it.each([null, "//evil.com", "https://evil.com"])("falls back to /dashboard for %s", (raw) => {
     expect(sessionExpiredPath(raw)).toBe("/auth/session-expired?next=%2Fdashboard");
+  });
+});
+
+describe("dashboardNavItems", () => {
+  const off = { bookingsEnabled: false, isOwner: false, managesPayouts: false };
+
+  it("shows Dashboard and Inbox with every flag off", () => {
+    expect(dashboardNavItems(off)).toEqual([
+      { label: "Dashboard", href: "/dashboard" },
+      { label: "Inbox", href: inboxPath },
+    ]);
+  });
+
+  it("adds each item for its own flag", () => {
+    expect(dashboardNavItems({ ...off, bookingsEnabled: true }).map((i) => i.label)).toEqual([
+      "Dashboard",
+      "Inbox",
+      "Bookings",
+    ]);
+    expect(dashboardNavItems({ ...off, managesPayouts: true }).map((i) => i.label)).toEqual([
+      "Dashboard",
+      "Inbox",
+      "Payouts",
+    ]);
+    expect(dashboardNavItems({ ...off, isOwner: true }).map((i) => i.label)).toEqual([
+      "Dashboard",
+      "Inbox",
+      "Plan",
+    ]);
+  });
+
+  it("orders Dashboard, Inbox, Bookings, Payouts, Plan with every flag on", () => {
+    expect(
+      dashboardNavItems({ bookingsEnabled: true, isOwner: true, managesPayouts: true }),
+    ).toEqual([
+      { label: "Dashboard", href: "/dashboard" },
+      { label: "Inbox", href: inboxPath },
+      { label: "Bookings", href: bookingsPath },
+      { label: "Payouts", href: payoutsPath },
+      { label: "Plan", href: planPath },
+    ]);
+  });
+});
+
+describe("currentDashboardNavHref", () => {
+  const all = dashboardNavItems({ bookingsEnabled: true, isOwner: true, managesPayouts: true });
+  const id = "00000000-0000-0000-0000-000000000001";
+
+  it("marks the item equal to the path", () => {
+    expect(currentDashboardNavHref("/dashboard", all)).toBe("/dashboard");
+    expect(currentDashboardNavHref("/dashboard/inbox", all)).toBe(inboxPath);
+  });
+
+  it("marks the longest prefix item on nested pages", () => {
+    expect(currentDashboardNavHref(`/dashboard/bookings/${id}`, all)).toBe(bookingsPath);
+    expect(currentDashboardNavHref("/dashboard/plan/return", all)).toBe(planPath);
+    expect(currentDashboardNavHref("/dashboard/properties/new", all)).toBe("/dashboard");
+    expect(currentDashboardNavHref(`/dashboard/units/${id}`, all)).toBe("/dashboard");
+  });
+
+  it("needs a slash after a prefix", () => {
+    expect(currentDashboardNavHref("/dashboard/inboxes", all)).toBe("/dashboard");
+  });
+
+  it("gives null outside the dashboard", () => {
+    expect(currentDashboardNavHref("/chats", all)).toBeNull();
+  });
+
+  it("never marks an item that is not shown", () => {
+    const withoutBookings = dashboardNavItems({
+      bookingsEnabled: false,
+      isOwner: false,
+      managesPayouts: false,
+    });
+    expect(currentDashboardNavHref(`/dashboard/bookings/${id}`, withoutBookings)).toBe(
+      "/dashboard",
+    );
   });
 });

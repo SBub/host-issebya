@@ -1,7 +1,9 @@
+import { Box, Card, Flex } from "@radix-ui/themes";
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/safe-next";
 import { createClient } from "@/lib/supabase/server";
 import { LoginForm } from "@/app/login/login-form";
+import { PageHeader } from "@/app/page-header";
 
 export default async function LoginPage({
   searchParams,
@@ -21,8 +23,14 @@ export default async function LoginPage({
 
   return (
     <main>
-      <h1>Log in</h1>
-      <LoginForm next={next} />
+      <Flex justify="center">
+        <Box width="100%" maxWidth="420px">
+          <Card size="3">
+            <PageHeader title="Log in" />
+            <LoginForm next={next} />
+          </Card>
+        </Box>
+      </Flex>
     </main>
   );
 }

@@ -125,6 +125,51 @@ export function tripReturnPath(bookingId: string, result: TripReturnResult): str
   return `${tripPath(bookingId)}?checkout=${result}`;
 }
 
+export type DashboardNavItem = { label: string; href: string };
+
+// The dashboard navigation links, in order, each only when the caller may see its page: Bookings
+// while BOOKINGS_ENABLED is on, Payouts for a payouts manager, Plan for the owner.
+export function dashboardNavItems({
+  bookingsEnabled,
+  isOwner,
+  managesPayouts,
+}: {
+  bookingsEnabled: boolean;
+  isOwner: boolean;
+  managesPayouts: boolean;
+}): DashboardNavItem[] {
+  const items: DashboardNavItem[] = [
+    { label: "Dashboard", href: "/dashboard" },
+    { label: "Inbox", href: inboxPath },
+  ];
+  if (bookingsEnabled) {
+    items.push({ label: "Bookings", href: bookingsPath });
+  }
+  if (managesPayouts) {
+    items.push({ label: "Payouts", href: payoutsPath });
+  }
+  if (isOwner) {
+    items.push({ label: "Plan", href: planPath });
+  }
+  return items;
+}
+
+// The navigation link of the current page: the longest href equal to the path or a prefix of it
+// followed by "/", else null.
+export function currentDashboardNavHref(
+  pathname: string,
+  items: DashboardNavItem[],
+): string | null {
+  let current: string | null = null;
+  for (const { href } of items) {
+    const matches = pathname === href || pathname.startsWith(`${href}/`);
+    if (matches && (current === null || href.length > current.length)) {
+      current = href;
+    }
+  }
+  return current;
+}
+
 // The proxy answers this path (no page exists): it signs the session out and redirects to login.
 export const SESSION_EXPIRED_PATH = "/auth/session-expired";
 
