@@ -22,13 +22,16 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 
 ## Navigation and badge
 
-- `src/app/dashboard/layout.tsx` renders a navigation (Dashboard, Inbox) for a logged-in user
-  with a membership; otherwise it renders the page alone (pages keep their own redirects).
+- `src/app/dashboard/layout.tsx` loads the flags for a logged-in user with a membership and
+  renders `DashboardNav` (`src/app/dashboard/dashboard-nav.tsx`): Dashboard, Inbox, Bookings,
+  Payouts and Plan, each only when allowed (`dashboardNavItems`), with the current page marked
+  (`aria-current="page"`); otherwise it renders the page alone (pages keep their own redirects).
+  See `app_docs/ui-shell.md`.
 - `src/app/dashboard/inbox-badge.tsx` starts from `countOpenQuestions` (server side) and updates
   live through `subscribeToOpenQuestions` (`src/lib/open-questions-subscription.ts`): channel
   `unanswered_question:open`, a recount on every SUBSCRIBED (first join and every rejoin) and on
-  every change of `unanswered_question`. No tenant filter: RLS and Realtime decide. It shows the
-  count only above 0, with `aria-label` "N open questions" ("1 open question").
+  every change of `unanswered_question`. No tenant filter: RLS and Realtime decide. It is a Radix
+  `Badge` placed after the Inbox link and shows the count only above 0, with `aria-label` "N open questions" ("1 open question").
 - `subscribeToOpenQuestions` builds on `subscribeToQuestionChanges` (same file). The badge and the
   inbox list use separate topics (`unanswered_question:open` and `unanswered_question:inbox`)
   because they share one browser client in the same tab.

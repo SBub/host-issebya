@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Button, Flex, Link, Text } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { bookingsEnabled } from "@/lib/env";
 import { hasGuestProfile, isMember } from "@/lib/profiles";
 import { accountMenuItems } from "@/lib/routes";
@@ -28,19 +29,21 @@ export async function AccountMenu() {
 
   return (
     <nav aria-label="Account">
-      <span>{user.email}</span>
-      <ul>
+      <Flex align="center" gap="3" wrap="wrap" justify="end">
+        <Text size="2" color="gray">
+          {user.email}
+        </Text>
         {items.map((item) => (
-          <li key={item.href}>
-            <Link href={item.href}>{item.label}</Link>
-          </li>
+          <Link asChild size="2" key={item.href}>
+            <NextLink href={item.href}>{item.label}</NextLink>
+          </Link>
         ))}
-        <li>
-          <form action={signOut}>
-            <button type="submit">Log out</button>
-          </form>
-        </li>
-      </ul>
+        <form action={signOut}>
+          <Button type="submit" size="1" variant="soft">
+            Log out
+          </Button>
+        </form>
+      </Flex>
     </nav>
   );
 }

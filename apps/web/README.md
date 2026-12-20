@@ -17,6 +17,8 @@ a 6-digit code (Supabase Auth email OTP).
   property (an empty thread until M1).
 - The account menu on every page (when logged in) switches between hosting and "My chats" and
   logs out.
+- Every page has a top bar (the product name and the account menu); dashboard pages also have the
+  navigation row (Dashboard, Inbox and, when allowed, Bookings, Payouts, Plan).
 
 ## Local setup
 
