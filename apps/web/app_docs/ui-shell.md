@@ -1,11 +1,12 @@
-# UI shell: Radix Themes setup, top bar, dashboard navigation and guest pages
+# UI shell: Radix Themes setup, top bar, dashboard navigation, guest pages and host dashboard
 
 **Specifications:**
 
 - specs/issue-244-adw-b499bbfb-sdlc_planner-radix-themes-app-shell.md
 - specs/issue-245-adw-8158f85e-sdlc_planner-restyle-guest-pages-radix.md
+- specs/issue-246-adw-5e6ebdbc-sdlc_planner-restyle-host-dashboard-radix.md
 
-Issues #244 (UI 1/3) and #245 (UI 2/3).
+Issues #244 (UI 1/3), #245 (UI 2/3) and #246 (UI 3/3).
 
 ## Radix Themes setup
 
@@ -91,6 +92,27 @@ redirects, texts, field names, `aria-label`s and roles are as before, and no new
   cancelled gray. A held trip has no badge (no status text); its blue is the hold `Callout`.
   A hold past its time is gray, in agreement with `bookingStatusText`.
 
+## Host dashboard
+
+Every `/dashboard/**` page and its forms are restyled with Radix only (bookings, inbox, KB, payouts,
+plan, properties, units, calendars, seasonal prices). Only the JSX changed: actions, data loading,
+redirects, texts, field names, `aria-label`s and roles are as before.
+
+- Titles go through `PageHeader`; lists, usage and summaries are `Card`s and `Table`s; forms use the
+  label pattern above with `TextField`, `TextArea`, `Checkbox` and `Button`.
+- `src/app/dashboard/form-message.tsx`: `FormMessage` shows saved as a green `Callout` with
+  `role="status"` and errors as a red one with `role="alert"` (the conflict "Reload" is a soft
+  `Button`).
+- `src/app/dashboard/form-select.tsx`: `FormSelect`, a labelled Radix `Select` for dashboard forms.
+  A hidden `input` under the real `name` is what the form submits (Radix's own hidden select has no
+  options at server render), and `required` still blocks an unchosen submit. Radix items cannot
+  have the value `""`, so an option with the real value `""` uses an internal item value that is
+  never submitted.
+- `payoutsStatusColor` in `src/lib/connect.ts` gives the Payouts status `Callout` colour next to
+  `payoutsStatusText`: unlinked gray, bookings ready green, otherwise amber.
+- A Radix `Checkbox` is a button with `aria-checked`, not a native input; a `Select` is a combobox
+  trigger.
+
 ## Rules
 
 - Radix Themes components only.
@@ -110,3 +132,9 @@ redirects, texts, field names, `aria-label`s and roles are as before, and no new
 - `src/lib/trip-badges.unit.test.ts`: badge colour per trip state, including a past hold.
 - The guest pages' `page.unit.test.ts` files render to markup; assertions on old markup were adapted
   to Radix (regexes instead of exact strings), never on text.
+- `src/app/dashboard/form-select.dom.test.tsx`: `FormSelect` submitted value, empty option, `required`.
+- `src/testing/dom-setup.ts` (vitest `dom` project setup: a no-op `ResizeObserver`, which Radix
+  Checkbox and Select need in jsdom) and `src/testing/radix.ts` (`isTicked`, `chooseOption`,
+  `optionValues`) are test-only helpers for Radix controls; never import them from app code.
+- Dashboard `*.dom.test.tsx` and `page.unit.test.ts` files were adapted to Radix markup (checkbox via
+  `aria-checked`, selects via the helpers above), never by changing texts.
