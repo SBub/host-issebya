@@ -98,7 +98,8 @@ sees it on `/dashboard/bookings` and the guest on `/trips`. The whole flow is be
    - `mode: "payment"`, one line item: the total in the booking's currency (lower case), named
      `checkout_item_name` from `guest_booking` (`<unit name>, <N night|N nights>, <start> to
 <end>`, the snapshot written by the hold, issue #197);
-   - `payment_method_types: ["card"]` (cards only);
+   - `allowed_payment_method_types: ["card"]` (cards only; Stripe removed `payment_method_types`
+     from Checkout Session create in API version `2026-09-30`, issue #242);
    - `customer_email` = `checkout_customer_email` from `guest_booking` (the snapshot), omitted
      when null;
    - `client_reference_id` = the booking id, `metadata` `{booking_id, tenant_id}`,

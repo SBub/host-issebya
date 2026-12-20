@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import type Stripe from "stripe";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   bookingCheckoutIdempotencyKey,
   bookingCheckoutParams,
   checkoutExpiresAt,
   openBookingCheckout,
+  type BookingCheckoutParams,
   type BookingStripe,
 } from "@/lib/booking-checkout";
 import type { GuestBooking } from "@/lib/bookings";
@@ -51,7 +53,7 @@ describe("bookingCheckoutParams", () => {
           },
         },
       ],
-      payment_method_types: ["card"],
+      allowed_payment_method_types: ["card"],
       customer_email: "guest@test.local",
       client_reference_id: BOOKING.booking_id,
       metadata: { booking_id: BOOKING.booking_id, tenant_id: BOOKING.tenant_id },
@@ -63,6 +65,19 @@ describe("bookingCheckoutParams", () => {
       success_url: `${BASE}/trips/${BOOKING.booking_id}?checkout=success`,
       cancel_url: `${BASE}/trips/${BOOKING.booking_id}?checkout=cancelled`,
     });
+  });
+
+  it("limits the session to cards with allowed_payment_method_types, never payment_method_types", () => {
+    const params = bookingCheckoutParams(BOOKING, BASE);
+    expect(params.allowed_payment_method_types).toEqual(["card"]);
+    expect(params).not.toHaveProperty("payment_method_types");
+  });
+
+  it("sends only parameters the pinned Stripe SDK accepts on Checkout Session create", () => {
+    // Checked by tsc: a key Stripe drops from SessionCreateParams fails typecheck, not production.
+    expectTypeOf<
+      Exclude<keyof BookingCheckoutParams, keyof Stripe.Checkout.SessionCreateParams>
+    >().toBeNever();
   });
 
   it("expires 33 minutes (1980 s) after the hold was created, in whole seconds", () => {
