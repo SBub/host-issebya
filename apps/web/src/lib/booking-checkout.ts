@@ -14,7 +14,7 @@ export type BookingCheckoutParams = {
     quantity: number;
     price_data: { currency: string; unit_amount: number; product_data: { name: string } };
   }[];
-  payment_method_types: ["card"];
+  allowed_payment_method_types: ["card"];
   customer_email?: string;
   client_reference_id: string;
   metadata: { booking_id: string; tenant_id: string };
@@ -74,7 +74,7 @@ export function bookingCheckoutParams(
         },
       },
     ],
-    payment_method_types: ["card"],
+    allowed_payment_method_types: ["card"],
     ...(booking.checkout_customer_email ? { customer_email: booking.checkout_customer_email } : {}),
     client_reference_id: booking.booking_id,
     metadata: { booking_id: booking.booking_id, tenant_id: booking.tenant_id },

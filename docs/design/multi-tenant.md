@@ -559,7 +559,7 @@ Rules:
     opens a session (at least 31 min 29 s ahead, 89 s of slack), and the hold outlives the session
     by 3 minutes so a payment finished at the last second lands inside it.
     The idempotency key is `booking-checkout-<booking_id>`.
-  - Card payments only (`payment_method_types: ["card"]`).
+  - Card payments only (`allowed_payment_method_types: ["card"]`, issue #242).
   - Calendar freshness replaces the inline 3 s fetch of step 2: a booking is refused with
     `calendar_not_confirmed` unless every feed of the unit succeeded less than 30 minutes ago and
     is not degraded. Opening the booking page asks for a sync of the unit's feeds
