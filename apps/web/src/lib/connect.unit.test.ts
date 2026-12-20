@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONNECT_COUNTRIES,
+  connectErrorLog,
   disabledReasonText,
   isConnectCountry,
   payoutsStatusText,
@@ -67,5 +68,32 @@ describe("disabledReasonText", () => {
     }
     expect(disabledReasonText("rejected.terms_of_service")).toMatch(/rejected/);
     expect(disabledReasonText(null)).toBe("finish the setup in Stripe");
+  });
+});
+
+describe("connectErrorLog", () => {
+  it("keeps Stripe's code, message and request id, and nothing else", () => {
+    const err = Object.assign(new Error("Connect is not enabled"), {
+      type: "StripeInvalidRequestError",
+      code: "platform_not_connect",
+      requestId: "req_123",
+      headers: { "idempotency-key": "connect-account-x" },
+      raw: { message: "Connect is not enabled" },
+    });
+    expect(connectErrorLog(err)).toEqual({
+      error: "StripeInvalidRequestError",
+      code: "platform_not_connect",
+      message: "Connect is not enabled",
+      request_id: "req_123",
+    });
+  });
+
+  it("gives a plain error its name only", () => {
+    expect(connectErrorLog(new Error("secret detail"))).toEqual({ error: "Error" });
+  });
+
+  it("gives a non-object unknown", () => {
+    expect(connectErrorLog("boom")).toEqual({ error: "unknown" });
+    expect(connectErrorLog(null)).toEqual({ error: "unknown" });
   });
 });

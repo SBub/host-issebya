@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { REFRESH_FAILED_TEXT } from "@/lib/connect";
+import { REFRESH_FAILED_TEXT, connectErrorLog } from "@/lib/connect";
 import {
   CONNECT_ACCOUNT_REFRESH,
   connectRefreshEventId,
@@ -28,7 +28,7 @@ export default async function PayoutsReturnPage() {
     sent = false;
     console.error("[connect] could not request a refresh", {
       tenant_id: tenant.id,
-      error: err instanceof Error ? err.name : "unknown",
+      ...connectErrorLog(err),
     });
   }
 
