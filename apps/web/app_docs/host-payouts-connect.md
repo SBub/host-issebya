@@ -5,6 +5,7 @@
 - specs/issue-161-adw-a0bc7aa8-sdlc_planner-stripe-connect-host-payouts.md
 - specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md
 - specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
+- specs/issue-241-adw-b31448cc-sdlc_planner-fix-connect-account-idempotency-replay.md
 
 Issue #161 (M4.2). Design: `docs/design/multi-tenant.md` D4, D5 and section 8 "Payouts".
 
