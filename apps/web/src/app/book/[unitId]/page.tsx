@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import Link from "next/link";
+import { Callout, Card, Flex, Heading, Link, Table, Text } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import {
   BOOKING_LINK_INVALID_TEXT,
@@ -18,6 +19,7 @@ import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
+import { PageHeader } from "@/app/page-header";
 import { payForStay } from "@/app/book/[unitId]/actions";
 import { CalendarRecheck } from "@/app/book/[unitId]/calendar-recheck";
 import { PayForm } from "@/app/book/[unitId]/pay-form";
@@ -47,7 +49,9 @@ export default async function BookPage({
   if (!stay) {
     return (
       <main>
-        <p>{BOOKING_LINK_INVALID_TEXT}</p>
+        <Callout.Root color="red">
+          <Callout.Text>{BOOKING_LINK_INVALID_TEXT}</Callout.Text>
+        </Callout.Root>
       </main>
     );
   }
@@ -106,37 +110,56 @@ export default async function BookPage({
 
   return (
     <main>
-      <h1>{unit.property_name}</h1>
-      <p>{unit.name}</p>
-      <p>{`Check-in ${formatStayDate(stay.from)}, check-out ${formatStayDate(stay.to)}`}</p>
-      <p>{stay.guests === 1 ? "1 guest" : `${stay.guests} guests`}</p>
+      <PageHeader title={unit.property_name} description={unit.name} />
+      <Card size="2" mb="4">
+        <Flex direction="column" gap="1">
+          <Text as="p">{`Check-in ${formatStayDate(stay.from)}, check-out ${formatStayDate(stay.to)}`}</Text>
+          <Text as="p">{stay.guests === 1 ? "1 guest" : `${stay.guests} guests`}</Text>
+        </Flex>
+      </Card>
       {quote ? (
-        <section>
-          <h2>Price</h2>
-          <ul>
-            {quote.nightly.map((night) => (
-              <li key={night.date}>
-                {`${formatStayDate(night.date)}: ${formatPrice(night.price_cents, quote.currency)}${
-                  night.period ? ` (${night.period})` : ""
-                }`}
-              </li>
-            ))}
-          </ul>
-          <p>{`Total ${totalText}`}</p>
-        </section>
+        <Flex asChild direction="column" mb="4">
+          <section>
+            <Heading as="h2" size="4" mb="2">
+              Price
+            </Heading>
+            <Table.Root size="1" variant="surface">
+              <Table.Body>
+                {quote.nightly.map((night) => (
+                  <Table.Row key={night.date}>
+                    <Table.Cell>
+                      {`${formatStayDate(night.date)}: ${formatPrice(night.price_cents, quote.currency)}${
+                        night.period ? ` (${night.period})` : ""
+                      }`}
+                    </Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+            <Text as="p" weight="bold" size="4" mt="2">{`Total ${totalText}`}</Text>
+          </section>
+        </Flex>
       ) : null}
-      <section>
-        <h2>Cancellation policy</h2>
-        <p>{unit.cancellation_policy_text ?? NO_CANCELLATION_POLICY_TEXT}</p>
-      </section>
+      <Flex asChild direction="column" mb="4">
+        <section>
+          <Heading as="h2" size="4" mb="2">
+            Cancellation policy
+          </Heading>
+          <Text as="p">{unit.cancellation_policy_text ?? NO_CANCELLATION_POLICY_TEXT}</Text>
+        </section>
+      </Flex>
       {page.own_hold_id ? (
         <>
-          <p>{OWN_HOLD_TEXT}</p>
-          <Link href={tripPath(page.own_hold_id)}>{OWN_HOLD_LINK_TEXT}</Link>
+          <Text as="p">{OWN_HOLD_TEXT}</Text>
+          <Link asChild>
+            <NextLink href={tripPath(page.own_hold_id)}>{OWN_HOLD_LINK_TEXT}</NextLink>
+          </Link>
         </>
       ) : page.bookable && totalText ? (
         <>
-          <p>{`Your dates are held for ${page.hold_minutes} minutes while you pay.`}</p>
+          <Callout.Root color="blue" mb="3">
+            <Callout.Text>{`Your dates are held for ${page.hold_minutes} minutes while you pay.`}</Callout.Text>
+          </Callout.Root>
           <PayForm
             action={payForStay.bind(null, unit.id)}
             requestId={randomUUID()}
@@ -145,7 +168,9 @@ export default async function BookPage({
           />
         </>
       ) : (
-        <p>{bookingReasonText(page.reason)}</p>
+        <Callout.Root color="amber">
+          <Callout.Text>{bookingReasonText(page.reason)}</Callout.Text>
+        </Callout.Root>
       )}
       {page.reason === "calendar_not_confirmed" ? <CalendarRecheck /> : null}
     </main>

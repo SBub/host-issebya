@@ -1,3 +1,4 @@
+import { Card, Text } from "@radix-ui/themes";
 import { notFound, redirect } from "next/navigation";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
 import { loadConversationHostName } from "@/lib/guest-messages";
@@ -6,6 +7,7 @@ import { CHAT_OFF_TEXT } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
+import { PageHeader } from "@/app/page-header";
 import { ChatThread } from "@/app/stay/[unitId]/chat-thread";
 
 // The read-only history of a guest's conversation whose unit was deleted (property_unit_id null).
@@ -82,15 +84,18 @@ export default async function ConversationHistoryPage({
 
   return (
     <main>
-      <h1>My chats</h1>
-      <p>Unit no longer listed</p>
-      <ChatThread
-        conversationId={conversationId}
-        initialMessages={messages}
-        canSend={false}
-        hostName={hostName}
-      />
-      <p>{CHAT_OFF_TEXT}</p>
+      <PageHeader title="My chats" description="Unit no longer listed" />
+      <Card size="2">
+        <ChatThread
+          conversationId={conversationId}
+          initialMessages={messages}
+          canSend={false}
+          hostName={hostName}
+        />
+        <Text as="p" color="gray" mt="3">
+          {CHAT_OFF_TEXT}
+        </Text>
+      </Card>
     </main>
   );
 }

@@ -1,3 +1,4 @@
+import { Badge, Callout, Card, Flex, Text } from "@radix-ui/themes";
 import { notFound } from "next/navigation";
 import {
   formatHoldUntil,
@@ -11,8 +12,10 @@ import {
 import { bookingsEnabled } from "@/lib/env";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
+import { TRIP_VIEW_BADGE_COLOR } from "@/lib/trip-badges";
 import { formatPrice } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
+import { PageHeader } from "@/app/page-header";
 import { payNow } from "@/app/trips/[bookingId]/actions";
 import { HoldRefresh } from "@/app/trips/[bookingId]/hold-refresh";
 import { PayNowForm } from "@/app/trips/[bookingId]/pay-now-form";
@@ -60,21 +63,35 @@ export default async function TripPage({
 
   return (
     <main>
-      <h1>{booking.unit_name}</h1>
-      <p>{`Check-in ${formatStayDate(booking.start_date)}, check-out ${formatStayDate(booking.end_date)}`}</p>
-      <p>{booking.guests_count === 1 ? "1 guest" : `${booking.guests_count} guests`}</p>
-      <p>{`Total ${totalText}`}</p>
+      <PageHeader title={booking.unit_name} />
+      <Card size="2" mb="4">
+        <Flex direction="column" gap="1">
+          <Text as="p">{`Check-in ${formatStayDate(booking.start_date)}, check-out ${formatStayDate(booking.end_date)}`}</Text>
+          <Text as="p">
+            {booking.guests_count === 1 ? "1 guest" : `${booking.guests_count} guests`}
+          </Text>
+          <Text as="p" weight="bold" size="4">{`Total ${totalText}`}</Text>
+        </Flex>
+      </Card>
       {view === "held" && booking.hold_expires_at && isPayNowOpen(booking, now) ? (
         <>
-          <p>{`Your dates are held until ${formatHoldUntil(booking.hold_expires_at, booking.timezone)}`}</p>
+          <Callout.Root color="blue" mb="3">
+            <Callout.Text>{`Your dates are held until ${formatHoldUntil(booking.hold_expires_at, booking.timezone)}`}</Callout.Text>
+          </Callout.Root>
           <PayNowForm action={payNow.bind(null, booking.booking_id)} totalText={totalText} />
         </>
       ) : view === "held" && booking.hold_expires_at ? (
-        <p role="status">
-          {paymentWindowClosedText(formatHoldUntil(booking.hold_expires_at, booking.timezone))}
-        </p>
+        <Callout.Root color="gray" role="status">
+          <Callout.Text>
+            {paymentWindowClosedText(formatHoldUntil(booking.hold_expires_at, booking.timezone))}
+          </Callout.Text>
+        </Callout.Root>
       ) : view === "held" ? null : (
-        <p role="status">{STATE_TEXT[view]}</p>
+        <Text as="p" role="status">
+          <Badge size="2" color={TRIP_VIEW_BADGE_COLOR[view]}>
+            {STATE_TEXT[view]}
+          </Badge>
+        </Text>
       )}
       {booking.status === "hold" ? <HoldRefresh /> : null}
     </main>

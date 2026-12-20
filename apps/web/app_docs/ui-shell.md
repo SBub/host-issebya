@@ -1,10 +1,11 @@
-# UI shell: Radix Themes setup, top bar and dashboard navigation
+# UI shell: Radix Themes setup, top bar, dashboard navigation and guest pages
 
 **Specifications:**
 
 - specs/issue-244-adw-b499bbfb-sdlc_planner-radix-themes-app-shell.md
+- specs/issue-245-adw-8158f85e-sdlc_planner-restyle-guest-pages-radix.md
 
-Issue #244 (UI 1/3).
+Issues #244 (UI 1/3) and #245 (UI 2/3).
 
 ## Radix Themes setup
 
@@ -70,6 +71,26 @@ Pages render their own `<main>`; the layout adds no second `main` landmark.
 - Errors show in `Callout.Root color="red" role="alert"`.
 - Server actions stay on the native `form`.
 
+## Guest pages
+
+`/stay/[unitId]`, `/chats`, `/chats/[conversationId]`, `/book/[unitId]`, `/trips` and
+`/trips/[bookingId]` are restyled with Radix only. Only the JSX changed: actions, data loading,
+redirects, texts, field names, `aria-label`s and roles are as before, and no new `"use client"`.
+
+- Titles go through `PageHeader`; facts, summaries and list rows are `Card`s; amenities are `Badge`s.
+- `src/app/stay/[unitId]/busy-calendar.tsx`: months as a responsive `Grid` (1, 2, 3 columns) of
+  Radix `Table`s; busy days stay struck through (`<s>`) with `data-busy` and `aria-label`.
+- `src/app/stay/[unitId]/chat-thread.tsx` (also used by `/chats/[conversationId]`): message
+  bubbles in a `ul`, guest right on `--accent-a3`, assistant left on `--gray-a3`, host on
+  `--amber-a4` with an amber left border. `Box` has no background prop, so `bubbleStyle` sets them
+  with an inline `style` that uses Radix colour tokens only. "Typing..." keeps `role="status"`.
+- `/book/[unitId]`: summary `Card`, nights in a `Table`, bold total, the hold sentence in a
+  `Callout`, a large Pay `Button`, errors in a red `Callout`.
+- `src/lib/trip-badges.ts`: `TRIP_VIEW_BADGE_COLOR` and `tripListBadgeColor` give the status
+  `Badge` colour on `/trips` and `/trips/[bookingId]`: confirmed green, waiting amber, expired and
+  cancelled gray. A held trip has no badge (no status text); its blue is the hold `Callout`.
+  A hold past its time is gray, in agreement with `bookingStatusText`.
+
 ## Rules
 
 - Radix Themes components only.
@@ -86,3 +107,6 @@ Pages render their own `<main>`; the layout adds no second `main` landmark.
 - `src/app/login/login-form.dom.test.tsx`: labels, field names, hidden inputs, the code step and
   the `alert`.
 - `src/app/page-header.dom.test.tsx`: the level-1 heading and the optional description.
+- `src/lib/trip-badges.unit.test.ts`: badge colour per trip state, including a past hold.
+- The guest pages' `page.unit.test.ts` files render to markup; assertions on old markup were adapted
+  to Radix (regexes instead of exact strings), never on text.

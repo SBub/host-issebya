@@ -1,5 +1,6 @@
 "use client";
 
+import { Text } from "@radix-ui/themes";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CALENDAR_GAVE_UP_TEXT } from "@/lib/bookings";
@@ -25,5 +26,9 @@ export function CalendarRecheck() {
     return () => clearTimeout(timer);
   }, [router, count, gaveUp]);
 
-  return gaveUp ? <p role="status">{CALENDAR_GAVE_UP_TEXT}</p> : null;
+  return gaveUp ? (
+    <Text as="p" role="status" color="gray">
+      {CALENDAR_GAVE_UP_TEXT}
+    </Text>
+  ) : null;
 }

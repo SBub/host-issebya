@@ -142,7 +142,7 @@ describe("/book/[unitId]", () => {
     use(ok(page({ bookable: false, reason: "unavailable", own_hold_id: holdId })));
     const html = await render();
     expect(html).toContain("You already hold these dates.");
-    expect(html).toContain(`<a href="/trips/${holdId}">Go to your booking</a>`);
+    expect(html).toMatch(new RegExp(`<a[^>]*href="/trips/${holdId}"[^>]*>Go to your booking</a>`));
     expect(html).not.toContain(BOOKING_REASON_TEXT.unavailable);
     expect(html).not.toContain("Pay €");
   });

@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Callout } from "@radix-ui/themes";
 import { useActionState } from "react";
 import { INITIAL_PAY_STATE, type PayFormState } from "@/lib/bookings";
 
@@ -9,10 +10,14 @@ export function PayNowForm({ action, totalText }: { action: Action; totalText: s
   const [state, formAction, pending] = useActionState(action, INITIAL_PAY_STATE);
   return (
     <form action={formAction}>
-      <button type="submit" disabled={pending}>
+      <Button type="submit" size="3" disabled={pending}>
         {pending ? "Opening payment..." : `Pay now ${totalText}`}
-      </button>
-      {state.message ? <p role="alert">{state.message}</p> : null}
+      </Button>
+      {state.message ? (
+        <Callout.Root color="red" role="alert" mt="3">
+          <Callout.Text>{state.message}</Callout.Text>
+        </Callout.Root>
+      ) : null}
     </form>
   );
 }
