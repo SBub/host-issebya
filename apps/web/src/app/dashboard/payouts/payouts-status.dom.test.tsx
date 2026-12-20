@@ -1,7 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PayoutsState } from "@/lib/connect";
 import { INITIAL_FORM_STATE } from "@/lib/form-state";
+import { optionValues } from "@/testing/radix";
 import { PayoutsStatus, type PayoutsActions } from "@/app/dashboard/payouts/payouts-forms";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -22,7 +24,9 @@ const NOT_LINKED: PayoutsState = {
 };
 
 function show(state: PayoutsState, linkExpired = false) {
-  return render(<PayoutsStatus state={state} linkExpired={linkExpired} actions={ACTIONS} />);
+  return render(<PayoutsStatus state={state} linkExpired={linkExpired} actions={ACTIONS} />, {
+    wrapper: Theme,
+  });
 }
 
 describe("PayoutsStatus", () => {
@@ -33,8 +37,9 @@ describe("PayoutsStatus", () => {
   it("offers a country and Set up payouts when nothing is set up", () => {
     show(NOT_LINKED);
     expect(screen.getByRole("status").textContent).toBe("Not set up");
-    const select = screen.getByLabelText(/Country of your bank account/) as HTMLSelectElement;
-    expect(Array.from(select.options).map((option) => option.value)).toContain("DE");
+    expect(
+      optionValues(screen.getByRole("combobox", { name: /Country of your bank account/ })),
+    ).toContain("DE");
     expect(screen.getByRole("button", { name: "Set up payouts" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Refresh status" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open Stripe dashboard" })).toBeNull();

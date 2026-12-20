@@ -1,3 +1,4 @@
+import { Theme } from "@radix-ui/themes";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { InboxQuestion } from "@/lib/inbox";
@@ -37,15 +38,17 @@ function question(id: string, text: string): InboxQuestion {
 describe("InboxLiveRefresh", () => {
   it("renders one open card per question with Send answer and Dismiss, no note", () => {
     const html = renderToStaticMarkup(
-      <InboxLiveRefresh
-        questions={[
-          question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?"),
-          question("00000000-0000-0000-0008-0000000000c2", "Is there a lift?"),
-        ]}
-        showTenantName={false}
-      />,
+      <Theme>
+        <InboxLiveRefresh
+          questions={[
+            question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?"),
+            question("00000000-0000-0000-0008-0000000000c2", "Is there a lift?"),
+          ]}
+          showTenantName={false}
+        />
+      </Theme>,
     );
-    expect(html.match(/<article>/g)).toHaveLength(2);
+    expect(html.match(/<article[\s>]/g)).toHaveLength(2);
     expect(html).toContain("Is there a sauna?");
     expect(html).toContain("Is there a lift?");
     expect(html.match(/Send answer/g)).toHaveLength(2);
@@ -58,17 +61,23 @@ describe("InboxLiveRefresh", () => {
 
   it("shows the tenant name when asked", () => {
     const html = renderToStaticMarkup(
-      <InboxLiveRefresh
-        questions={[question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?")]}
-        showTenantName
-      />,
+      <Theme>
+        <InboxLiveRefresh
+          questions={[question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?")]}
+          showTenantName
+        />
+      </Theme>,
     );
     expect(html).toContain("Tenant A");
   });
 
   it("shows the empty state for an empty list", () => {
-    const html = renderToStaticMarkup(<InboxLiveRefresh questions={[]} showTenantName={false} />);
+    const html = renderToStaticMarkup(
+      <Theme>
+        <InboxLiveRefresh questions={[]} showTenantName={false} />
+      </Theme>,
+    );
     expect(html).toContain("No open questions.");
-    expect(html).not.toContain("<article>");
+    expect(html).not.toMatch(/<article[\s>]/);
   });
 });

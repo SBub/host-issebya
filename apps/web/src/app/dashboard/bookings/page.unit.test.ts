@@ -99,7 +99,7 @@ describe("/dashboard/bookings", () => {
   it("lists the tenant's bookings with guest names and statuses", async () => {
     use();
     const html = await render();
-    expect(html).toContain("<h1>Bookings</h1>");
+    expect(html).toMatch(/<h1[^>]*>Bookings<\/h1>/);
     expect(html).toContain("Unit A");
     expect(html).toContain("Ana");
     expect(html).toContain("Guest");
@@ -123,9 +123,9 @@ describe("/dashboard/bookings", () => {
       ],
     });
     const html = await render();
-    expect(html).toContain('<th scope="col">Payout</th>');
-    expect(html).toContain("<td>Sent Wed, 10 Feb 2027, €360.02</td>");
-    expect(html).toContain("<td>After check-out</td>");
+    expect(html).toMatch(/<th[^>]*scope="col"[^>]*>Payout<\/th>/);
+    expect(html).toMatch(/<td[^>]*>Sent Wed, 10 Feb 2027, €360\.02<\/td>/);
+    expect(html).toMatch(/<td[^>]*>After check-out<\/td>/);
   });
 
   it("says when there are no bookings", async () => {

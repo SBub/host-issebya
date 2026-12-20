@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Callout } from "@radix-ui/themes";
 import { useRouter } from "next/navigation";
 import type { FormState } from "@/lib/form-state";
 
@@ -7,9 +8,9 @@ import type { FormState } from "@/lib/form-state";
 function ReloadButton() {
   const router = useRouter();
   return (
-    <button type="button" onClick={() => router.refresh()}>
+    <Button type="button" size="1" variant="soft" onClick={() => router.refresh()}>
       Reload
-    </button>
+    </Button>
   );
 }
 
@@ -19,17 +20,23 @@ export function FormMessage({ state }: { state: FormState }) {
     return null;
   }
   if (state.status === "saved") {
-    return <p role="status">{state.message}</p>;
+    return (
+      <Callout.Root color="green" role="status" size="1" mt="2">
+        <Callout.Text>{state.message}</Callout.Text>
+      </Callout.Root>
+    );
   }
   return (
-    <p role="alert">
-      {state.message}
-      {state.status === "conflict" ? (
-        <>
-          {" "}
-          <ReloadButton />
-        </>
-      ) : null}
-    </p>
+    <Callout.Root color="red" role="alert" size="1" mt="2">
+      <Callout.Text>
+        {state.message}
+        {state.status === "conflict" ? (
+          <>
+            {" "}
+            <ReloadButton />
+          </>
+        ) : null}
+      </Callout.Text>
+    </Callout.Root>
   );
 }

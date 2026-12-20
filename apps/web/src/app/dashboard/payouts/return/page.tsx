@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Button, Callout } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { REFRESH_FAILED_TEXT, connectErrorLog } from "@/lib/connect";
 import {
   CONNECT_ACCOUNT_REFRESH,
@@ -8,6 +9,7 @@ import {
 import { loadPayoutsTenant } from "@/lib/connect-tenant";
 import { payoutsPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
+import { PageHeader } from "@/app/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -35,11 +37,13 @@ export default async function PayoutsReturnPage() {
   return (
     <main>
       {sent ? <meta httpEquiv="refresh" content={`5;url=${payoutsPath}`} /> : null}
-      <h1>Payouts</h1>
-      <p role="status">{sent ? "Checking with Stripe" : REFRESH_FAILED_TEXT}</p>
-      <p>
-        <Link href={payoutsPath}>Back to payouts</Link>
-      </p>
+      <PageHeader title="Payouts" />
+      <Callout.Root color={sent ? "blue" : "red"} role="status" mb="4">
+        <Callout.Text>{sent ? "Checking with Stripe" : REFRESH_FAILED_TEXT}</Callout.Text>
+      </Callout.Root>
+      <Button asChild variant="soft">
+        <NextLink href={payoutsPath}>Back to payouts</NextLink>
+      </Button>
     </main>
   );
 }

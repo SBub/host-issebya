@@ -1,3 +1,4 @@
+import { Box, Button, Callout, Card, Flex, Heading, Strong, Table, Text } from "@radix-ui/themes";
 import {
   type BlockedRange,
   ICAL_FEED_DEGRADED_TEXT,
@@ -46,56 +47,100 @@ export function CalendarsSection({
   exportUrl: string;
 }) {
   return (
-    <section aria-labelledby="calendars-heading">
-      <h2 id="calendars-heading">Calendars</h2>
-      <p>
-        Link this unit&apos;s Airbnb, Booking.com or VRBO calendar (its iCal export link). Their
-        busy dates are imported about every 15 minutes.
-      </p>
-      <IcalFeedForm action={addIcalFeedAction.bind(null, unitId)} />
-      {feeds.length === 0 ? (
-        <p>No calendar linked yet.</p>
-      ) : (
-        <ul>
-          {feeds.map((feed) => (
-            <li key={feed.id}>
-              <p>
-                <strong>{ICAL_SOURCE_LABELS[feed.source]}</strong> ({feedHost(feed.url)})
-              </p>
-              <p>Last synced: {formatTime(feed.last_synced_at, timeZone)}</p>
-              <p>Last error: {feed.last_error ?? "None"}</p>
-              {feed.degraded_since ? <p>{ICAL_FEED_DEGRADED_TEXT}</p> : null}
-              <form action={syncIcalFeedNowAction.bind(null, unitId, feed.id)}>
-                <button type="submit">Sync now</button>
-              </form>
-              <form action={removeIcalFeedAction.bind(null, unitId, feed.id)}>
-                <button type="submit">Remove</button>
-              </form>
-            </li>
-          ))}
-        </ul>
-      )}
-      <h3>Blocked dates (next 90 days)</h3>
-      {blocked.length === 0 ? (
-        <p>No blocked dates in the next 90 days.</p>
-      ) : (
-        <ul>
-          {blocked.map((range, index) => (
-            <li key={`${index}-${range.start_date}-${range.end_date}`}>
-              {range.start_date} to {range.end_date} (checkout), {sourceLabel(range.source)}
-            </li>
-          ))}
-        </ul>
-      )}
-      <h3>Export</h3>
-      <ExportLink url={exportUrl} />
-      <details>
-        <summary>Make a new link</summary>
-        <p>The current link stops working right away. Update it on every platform that uses it.</p>
-        <form action={rotateIcalExportTokenAction.bind(null, unitId)}>
-          <button type="submit">Yes, make a new link</button>
-        </form>
-      </details>
-    </section>
+    <Card size="3" mt="5" asChild>
+      <section aria-labelledby="calendars-heading">
+        <Heading as="h2" id="calendars-heading" size="5" mb="2">
+          Calendars
+        </Heading>
+        <Text as="p" size="2" color="gray" mb="3">
+          Link this unit&apos;s Airbnb, Booking.com or VRBO calendar (its iCal export link). Their
+          busy dates are imported about every 15 minutes.
+        </Text>
+        <IcalFeedForm action={addIcalFeedAction.bind(null, unitId)} />
+        <Box mt="4">
+          {feeds.length === 0 ? (
+            <Text as="p" color="gray" size="2">
+              No calendar linked yet.
+            </Text>
+          ) : (
+            <Flex asChild direction="column" gap="3" p="0" m="0">
+              <ul>
+                {feeds.map((feed) => (
+                  <li key={feed.id}>
+                    <Card variant="surface" size="2">
+                      <Text as="p">
+                        <Strong>{ICAL_SOURCE_LABELS[feed.source]}</Strong> ({feedHost(feed.url)})
+                      </Text>
+                      <Text as="p" size="2">
+                        Last synced: {formatTime(feed.last_synced_at, timeZone)}
+                      </Text>
+                      <Text as="p" size="2">
+                        Last error: {feed.last_error ?? "None"}
+                      </Text>
+                      {feed.degraded_since ? (
+                        <Callout.Root color="amber" size="1" mt="2">
+                          <Callout.Text>{ICAL_FEED_DEGRADED_TEXT}</Callout.Text>
+                        </Callout.Root>
+                      ) : null}
+                      <Flex gap="2" mt="2" wrap="wrap">
+                        <form action={syncIcalFeedNowAction.bind(null, unitId, feed.id)}>
+                          <Button type="submit" size="1" variant="soft">
+                            Sync now
+                          </Button>
+                        </form>
+                        <form action={removeIcalFeedAction.bind(null, unitId, feed.id)}>
+                          <Button type="submit" size="1" variant="soft" color="red">
+                            Remove
+                          </Button>
+                        </form>
+                      </Flex>
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            </Flex>
+          )}
+        </Box>
+        <Heading as="h3" size="3" mt="4" mb="2">
+          Blocked dates (next 90 days)
+        </Heading>
+        {blocked.length === 0 ? (
+          <Text as="p" color="gray" size="2">
+            No blocked dates in the next 90 days.
+          </Text>
+        ) : (
+          <Table.Root size="1" variant="surface">
+            <Table.Body>
+              {blocked.map((range, index) => (
+                <Table.Row key={`${index}-${range.start_date}-${range.end_date}`}>
+                  <Table.Cell>
+                    {range.start_date} to {range.end_date} (checkout), {sourceLabel(range.source)}
+                  </Table.Cell>
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table.Root>
+        )}
+        <Heading as="h3" size="3" mt="4" mb="2">
+          Export
+        </Heading>
+        <ExportLink url={exportUrl} />
+        <Box mt="3">
+          <details>
+            <summary>
+              <Text size="2">Make a new link</Text>
+            </summary>
+            <Text as="p" size="2" my="2">
+              The current link stops working right away. Update it on every platform that uses it.
+            </Text>
+            <form action={rotateIcalExportTokenAction.bind(null, unitId)}>
+              <Button type="submit" size="1" color="red" variant="soft">
+                Yes, make a new link
+              </Button>
+            </form>
+          </details>
+        </Box>
+      </section>
+    </Card>
   );
 }

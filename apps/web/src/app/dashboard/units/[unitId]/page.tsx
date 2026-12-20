@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Box, Card, Link, Text } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { unitFormValues } from "@/lib/form-values";
 import { UNIT_DELETE_CONFIRM_TEXT, loadMemberships, loadUnitForEdit } from "@/lib/host-content";
@@ -20,6 +21,7 @@ import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/action
 import { DeleteUnitForm } from "@/app/dashboard/units/delete-unit-form";
 import { CalendarsSection } from "@/app/dashboard/units/[unitId]/calendars/calendars-section";
 import { SeasonalPricesSection } from "@/app/dashboard/units/[unitId]/prices/seasonal-prices-section";
+import { PageHeader } from "@/app/page-header";
 
 export default async function UnitPage({ params }: { params: Promise<{ unitId: string }> }) {
   const { unitId } = await params;
@@ -59,19 +61,25 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
 
   return (
     <main>
-      <p>
-        <Link href={propertyPath(unit.property_id)}>Back to the property</Link>
-      </p>
-      <h1>{unit.name}</h1>
-      <p>
-        <Link href={`/stay/${unit.id}`}>Public page</Link>
-      </p>
-      <UnitForm
-        action={updateUnitAction.bind(null, unit.id)}
-        initial={unitFormValues(unit)}
-        initialUpdatedAt={unit.updated_at}
-        submitLabel="Save unit"
-      />
+      <Box mb="3">
+        <Link asChild size="2">
+          <NextLink href={propertyPath(unit.property_id)}>Back to the property</NextLink>
+        </Link>
+      </Box>
+      <PageHeader title={unit.name} />
+      <Box mb="4">
+        <Link asChild size="2">
+          <NextLink href={`/stay/${unit.id}`}>Public page</NextLink>
+        </Link>
+      </Box>
+      <Card size="3" mb="5">
+        <UnitForm
+          action={updateUnitAction.bind(null, unit.id)}
+          initial={unitFormValues(unit)}
+          initialUpdatedAt={unit.updated_at}
+          submitLabel="Save unit"
+        />
+      </Card>
       <SeasonalPricesSection unitId={unit.id} currency={unit.currency} periods={periods} />
       <CalendarsSection
         unitId={unit.id}
@@ -81,12 +89,22 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
         exportUrl={icalExportUrl(webAppUrl(), exportToken)}
       />
       {canDelete(role) ? (
-        <details>
-          <summary>Delete unit</summary>
-          <p>{UNIT_DELETE_CONFIRM_TEXT}</p>
-          <p>Its knowledge base entries are deleted too.</p>
-          <DeleteUnitForm action={deleteUnitAction.bind(null, unit.id)} />
-        </details>
+        <Card size="2" mt="5">
+          <details>
+            <summary>
+              <Text weight="medium" color="red">
+                Delete unit
+              </Text>
+            </summary>
+            <Text as="p" size="2" mt="2">
+              {UNIT_DELETE_CONFIRM_TEXT}
+            </Text>
+            <Text as="p" size="2" mt="1" mb="3">
+              Its knowledge base entries are deleted too.
+            </Text>
+            <DeleteUnitForm action={deleteUnitAction.bind(null, unit.id)} />
+          </details>
+        </Card>
       ) : null}
     </main>
   );

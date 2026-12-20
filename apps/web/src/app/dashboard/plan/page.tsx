@@ -1,3 +1,4 @@
+import { Callout, Card, Flex, Text } from "@radix-ui/themes";
 import { subscriptionLabel, type SubscriptionRow } from "@/lib/billing";
 import { loadOwnedTenant } from "@/lib/billing-tenant";
 import { failOnDbError } from "@/lib/supabase/db-failure";
@@ -5,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { manageBilling, upgradeToPro } from "@/app/dashboard/plan/actions";
 import { ManageBillingForm, UpgradeForm } from "@/app/dashboard/plan/plan-forms";
 import { UsageCard } from "@/app/dashboard/usage-card";
+import { PageHeader } from "@/app/page-header";
 
 const PLAN_NAMES: Record<string, string> = { free: "Free", pro: "Pro" };
 
@@ -28,14 +30,22 @@ export default async function PlanPage() {
 
   return (
     <main>
-      <h1>Plan</h1>
-      <p>Plan: {PLAN_NAMES[tenant.plan] ?? tenant.plan}</p>
-      <p>{subscriptionLabel(subscription)}</p>
-      <UsageCard supabase={supabase} tenantId={tenant.id} plan={tenant.plan} />
-      {tenant.plan === "free" ? (
-        <UpgradeForm action={upgradeToPro} requestId={crypto.randomUUID()} />
-      ) : null}
-      {tenant.stripe_customer_id ? <ManageBillingForm action={manageBilling} /> : null}
+      <PageHeader title="Plan" />
+      <Card size="3">
+        <Text as="p" weight="bold">
+          Plan: {PLAN_NAMES[tenant.plan] ?? tenant.plan}
+        </Text>
+        <Callout.Root color={tenant.plan === "free" ? "gray" : "green"} size="1" my="3">
+          <Callout.Text>{subscriptionLabel(subscription)}</Callout.Text>
+        </Callout.Root>
+        <UsageCard supabase={supabase} tenantId={tenant.id} plan={tenant.plan} />
+        <Flex gap="3" mt="4" wrap="wrap">
+          {tenant.plan === "free" ? (
+            <UpgradeForm action={upgradeToPro} requestId={crypto.randomUUID()} />
+          ) : null}
+          {tenant.stripe_customer_id ? <ManageBillingForm action={manageBilling} /> : null}
+        </Flex>
+      </Card>
     </main>
   );
 }

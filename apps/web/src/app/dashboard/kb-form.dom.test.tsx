@@ -1,7 +1,9 @@
 import { fireEvent, screen } from "@testing-library/dom";
 import { act, cleanup, render, within } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FormState } from "@/lib/form-state";
+import { chooseOption, isTicked } from "@/testing/radix";
 import {
   DELETE_ANYWAY_QUESTION,
   DELETE_ORIGINAL_NOTICE,
@@ -65,6 +67,7 @@ function renderForm(
       splitAction={withSplit ? splitAction : undefined}
       deleteAction={withDelete ? deleteAction : undefined}
     />,
+    { wrapper: Theme },
   );
 }
 
@@ -112,7 +115,7 @@ describe("KbForm split warning", () => {
       expect(body).toBe("");
       expect(body).not.toContain("5813");
       expect(body).not.toContain("6047");
-      expect((form.elements.namedItem("applies_to") as HTMLSelectElement).value).toBe(unit.id);
+      expect((form.elements.namedItem("applies_to") as HTMLInputElement).value).toBe(unit.id);
       expect((form.elements.namedItem("secret") as HTMLInputElement).checked).toBe(true);
       expect(
         within(form).getByRole("button", { name: `Create entry for ${unit.name}` }),
@@ -155,7 +158,7 @@ describe("KbForm split warning", () => {
 
   it("hides the split warning when the entry applies to one unit or has no codes", () => {
     renderForm(MIXED, undefined, true);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: UNITS[0]?.id } });
+    chooseOption(screen.getByRole("combobox", { name: /Applies to/ }), UNITS[0]?.id ?? "");
     expect(statuses()).not.toContain(SPLIT_ENTRY_WARNING);
     cleanup();
     renderForm(MIXED, undefined, true);
@@ -414,9 +417,11 @@ describe("KbForm delete the original", () => {
     fireEvent.change(textarea, { target: { value: text } });
   }
 
-  // The list right after UNSAVED_CODES_NOTICE (the dropped lines have a list of their own).
+  // The list right after the UNSAVED_CODES_NOTICE status (the dropped lines have a list of their
+  // own).
   function missingListed(): string[] {
-    const list = screen.getByText(UNSAVED_CODES_NOTICE).nextElementSibling as HTMLElement;
+    const notice = screen.getByText(UNSAVED_CODES_NOTICE).closest('[role="status"]');
+    const list = notice?.nextElementSibling as HTMLElement;
     return within(list)
       .queryAllByRole("listitem")
       .map((node) => node.textContent ?? "");
@@ -518,13 +523,13 @@ describe("KbForm ticked whole-property notice", () => {
   it("hides the notice once the entry applies to a unit", () => {
     renderForm(MIXED);
     expect(statuses()).toContain(TICKED_SHARED_NOTICE);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: UNITS[1]?.id } });
+    chooseOption(screen.getByRole("combobox", { name: /Applies to/ }), UNITS[1]?.id ?? "");
     expect(statuses()).not.toContain(TICKED_SHARED_NOTICE);
   });
 });
 
-function secretBox(): HTMLInputElement {
-  return screen.getByRole("checkbox", { name: /Contains codes or passwords/ }) as HTMLInputElement;
+function secretBox(): HTMLElement {
+  return screen.getByRole("checkbox", { name: /Contains codes or passwords/ });
 }
 
 function typeBody(value: string): void {
@@ -545,15 +550,15 @@ async function submittedSecret(): Promise<FormDataEntryValue | null> {
 describe("KbForm secret checkbox", () => {
   it("renders checked for a saved secret entry and unchecked for one without codes", () => {
     renderForm(MIXED);
-    expect(secretBox().checked).toBe(true);
+    expect(isTicked(secretBox())).toBe(true);
     cleanup();
     renderForm({ ...MIXED, body: "Bins are in the courtyard.", secret: "" });
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
   });
 
   it("shows a stored unticked entry unticked on edit, even when its text has codes", () => {
     renderForm({ ...MIXED, secret: "" }, "2026-12-17T10:00:00+00:00");
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
   });
 
   it("keeps the stored untick after Saved.", async () => {
@@ -567,7 +572,7 @@ describe("KbForm secret checkbox", () => {
     renderForm({ ...MIXED, secret: "" }, "2026-12-17T10:00:00+00:00");
     expect(await submittedSecret()).toBeNull();
     expect(screen.getByText("Saved.")).toBeTruthy();
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
     expect(await submittedSecret()).toBeNull();
   });
 
@@ -580,24 +585,24 @@ describe("KbForm secret checkbox", () => {
     }));
     renderForm({ title: "Key box", body: "", applies_to: UNITS[0]?.id ?? "", secret: "" });
     typeBody(MIXED.body);
-    expect(secretBox().checked).toBe(true);
+    expect(isTicked(secretBox())).toBe(true);
     fireEvent.click(secretBox());
     expect(await submittedSecret()).toBeNull();
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
   });
 
   it("ticks a new unit entry itself while typing codes and submits secret=on", async () => {
     renderForm({ title: "Key box", body: "", applies_to: UNITS[0]?.id ?? "", secret: "" });
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
     typeBody("Code 5813.");
-    expect(secretBox().checked).toBe(true);
+    expect(isTicked(secretBox())).toBe(true);
     expect(await submittedSecret()).toBe("on");
   });
 
   it("does not tick a new whole-property entry with codes (a shared front door code)", async () => {
     renderForm({ title: "Front door", body: "", applies_to: "", secret: "" });
     typeBody("The front door code is 4471.");
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
     expect(await submittedSecret()).toBeNull();
   });
 
@@ -605,9 +610,9 @@ describe("KbForm secret checkbox", () => {
     renderForm({ title: "Key box", body: "", applies_to: UNITS[0]?.id ?? "", secret: "" });
     typeBody("Code 5813.");
     fireEvent.click(secretBox());
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
     typeBody("Code 5813. Safe 7239.");
-    expect(secretBox().checked).toBe(false);
+    expect(isTicked(secretBox())).toBe(false);
     expect(await submittedSecret()).toBeNull();
   });
 });

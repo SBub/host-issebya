@@ -1,6 +1,7 @@
 import { fireEvent, within } from "@testing-library/dom";
 import { act, cleanup, render } from "@testing-library/react";
 import { Component, type ReactNode } from "react";
+import { Theme } from "@radix-ui/themes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxQuestion } from "@/lib/inbox";
 import { ANSWERED_BY_TEAMMATE_TEXT } from "@/lib/inbox-live";
@@ -106,6 +107,7 @@ describe("InboxLiveRefresh in a DOM", () => {
   it("keeps the draft when a teammate answers, and Remove drops the card", () => {
     const { container, rerender } = render(
       <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />,
+      { wrapper: Theme },
     );
     fireEvent.change(answerBox(card(container, q1.question)), { target: { value: DRAFT } });
     act(() => captured.onChange({ id: q1.id, status: "answered" }));
@@ -129,6 +131,7 @@ describe("InboxLiveRefresh in a DOM", () => {
     dismissQuestionAction.mockRejectedValueOnce(new Error("network down"));
     const { container, rerender } = render(
       <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />,
+      { wrapper: Theme },
     );
     const dismiss = within(card(container, q1.question)).getByRole("button", { name: "Dismiss" });
     await act(async () => {
@@ -166,6 +169,7 @@ describe("InboxLiveRefresh in a DOM", () => {
         <CatchBoundary onError={(error) => caught.push(error)}>
           <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />
         </CatchBoundary>,
+        { wrapper: Theme },
       );
       const dismiss = within(card(container, q1.question)).getByRole("button", {
         name: "Dismiss",

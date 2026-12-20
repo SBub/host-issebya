@@ -1,3 +1,5 @@
+import { Theme } from "@radix-ui/themes";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { UNIT_DELETE_CONFIRM_TEXT } from "@/lib/host-content";
@@ -101,7 +103,9 @@ async function render(
     }
     throw new Error(`unexpected table ${call.table}`);
   }).client;
-  return renderToStaticMarkup(await UnitPage({ params: Promise.resolve({ unitId }) }));
+  return renderToStaticMarkup(
+    createElement(Theme, null, await UnitPage({ params: Promise.resolve({ unitId }) })),
+  );
 }
 
 describe("/dashboard/units/[unitId]", () => {

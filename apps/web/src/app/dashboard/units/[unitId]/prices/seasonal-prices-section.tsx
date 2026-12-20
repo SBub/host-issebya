@@ -1,3 +1,4 @@
+import { Box, Button, Card, Flex, Heading, Strong, Text } from "@radix-ui/themes";
 import { type PricePeriodRow, periodDatesText, pricePeriodFormValues } from "@/lib/price-periods";
 import { formatPrice } from "@/lib/unit-display";
 import {
@@ -19,42 +20,62 @@ export function SeasonalPricesSection({
   periods: PricePeriodRow[];
 }) {
   return (
-    <section aria-labelledby="seasonal-prices-heading">
-      <h2 id="seasonal-prices-heading">Seasonal prices</h2>
-      <p>
-        A night inside a seasonal price uses that price; every other night uses the unit&apos;s
-        nightly price. Two seasonal prices of one unit cannot overlap.
-      </p>
-      <PricePeriodForm
-        action={addPricePeriodAction.bind(null, unitId)}
-        submitLabel="Add seasonal price"
-      />
-      {periods.length === 0 ? (
-        <p>No seasonal prices yet.</p>
-      ) : (
-        <ul>
-          {periods.map((period) => (
-            <li key={period.id}>
-              <p>
-                <strong>{period.name}</strong>: {periodDatesText(period)},{" "}
-                {formatPrice(period.nightly_price_cents, currency)} per night
-              </p>
-              <details>
-                <summary>Edit</summary>
-                <PricePeriodForm
-                  action={updatePricePeriodAction.bind(null, unitId, period.id)}
-                  initial={pricePeriodFormValues(period)}
-                  initialUpdatedAt={period.updated_at}
-                  submitLabel="Save seasonal price"
-                />
-              </details>
-              <form action={removePricePeriodAction.bind(null, unitId, period.id)}>
-                <button type="submit">Delete</button>
-              </form>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <Card size="3" mt="5" asChild>
+      <section aria-labelledby="seasonal-prices-heading">
+        <Heading as="h2" id="seasonal-prices-heading" size="5" mb="2">
+          Seasonal prices
+        </Heading>
+        <Text as="p" size="2" color="gray" mb="3">
+          A night inside a seasonal price uses that price; every other night uses the unit&apos;s
+          nightly price. Two seasonal prices of one unit cannot overlap.
+        </Text>
+        <PricePeriodForm
+          action={addPricePeriodAction.bind(null, unitId)}
+          submitLabel="Add seasonal price"
+        />
+        <Box mt="4">
+          {periods.length === 0 ? (
+            <Text as="p" color="gray" size="2">
+              No seasonal prices yet.
+            </Text>
+          ) : (
+            <Flex asChild direction="column" gap="3" p="0" m="0">
+              <ul>
+                {periods.map((period) => (
+                  <li key={period.id}>
+                    <Card variant="surface">
+                      <Text as="p">
+                        <Strong>{period.name}</Strong>: {periodDatesText(period)},{" "}
+                        {formatPrice(period.nightly_price_cents, currency)} per night
+                      </Text>
+                      <Box my="2">
+                        <details>
+                          <summary>
+                            <Text size="2">Edit</Text>
+                          </summary>
+                          <Box mt="2">
+                            <PricePeriodForm
+                              action={updatePricePeriodAction.bind(null, unitId, period.id)}
+                              initial={pricePeriodFormValues(period)}
+                              initialUpdatedAt={period.updated_at}
+                              submitLabel="Save seasonal price"
+                            />
+                          </Box>
+                        </details>
+                      </Box>
+                      <form action={removePricePeriodAction.bind(null, unitId, period.id)}>
+                        <Button type="submit" size="1" variant="soft" color="red">
+                          Delete
+                        </Button>
+                      </form>
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            </Flex>
+          )}
+        </Box>
+      </section>
+    </Card>
   );
 }

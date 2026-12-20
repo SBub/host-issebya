@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Box, Card, Link } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { notFound } from "next/navigation";
 import { loadPropertyForEdit } from "@/lib/host-content";
 import { propertyPath } from "@/lib/routes";
@@ -6,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { UnitForm } from "@/app/dashboard/unit-form";
 import { createUnitAction } from "@/app/dashboard/units/actions";
+import { PageHeader } from "@/app/page-header";
 
 const NEW_UNIT_VALUES = {
   name: "",
@@ -34,15 +36,19 @@ export default async function NewUnitPage({ params }: { params: Promise<{ proper
 
   return (
     <main>
-      <p>
-        <Link href={propertyPath(propertyId)}>Back to {loaded.property.name}</Link>
-      </p>
-      <h1>Add a unit to {loaded.property.name}</h1>
-      <UnitForm
-        action={createUnitAction.bind(null, propertyId)}
-        initial={NEW_UNIT_VALUES}
-        submitLabel="Create unit"
-      />
+      <Box mb="3">
+        <Link asChild size="2">
+          <NextLink href={propertyPath(propertyId)}>Back to {loaded.property.name}</NextLink>
+        </Link>
+      </Box>
+      <PageHeader title={`Add a unit to ${loaded.property.name}`} />
+      <Card size="3" mb="5">
+        <UnitForm
+          action={createUnitAction.bind(null, propertyId)}
+          initial={NEW_UNIT_VALUES}
+          submitLabel="Create unit"
+        />
+      </Card>
     </main>
   );
 }

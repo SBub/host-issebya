@@ -1,5 +1,16 @@
 "use client";
 
+import {
+  Box,
+  Button,
+  Callout,
+  Card,
+  Flex,
+  Heading,
+  Separator,
+  Strong,
+  Text,
+} from "@radix-ui/themes";
 import { unstable_rethrow, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { FormState } from "@/lib/form-state";
@@ -33,7 +44,9 @@ function ContextList({ messages }: { messages: InboxContextMessage[] }) {
     <ol>
       {messages.map((message) => (
         <li key={`${message.created_at}-${message.role}-${message.content.slice(0, 20)}`}>
-          <strong>{ROLE_LABELS[message.role] ?? message.role}</strong>: {message.content}
+          <Text size="2">
+            <Strong>{ROLE_LABELS[message.role] ?? message.role}</Strong>: {message.content}
+          </Text>
         </li>
       ))}
     </ol>
@@ -142,52 +155,98 @@ export function InboxLiveRefresh({
   }
 
   if (cards.length === 0) {
-    return <p>{EMPTY_INBOX_TEXT}</p>;
+    return (
+      <Text as="p" color="gray">
+        {EMPTY_INBOX_TEXT}
+      </Text>
+    );
   }
 
-  return cards.map(({ question, closed }) => (
-    <article key={question.id}>
-      {showTenantName ? <p>{question.tenant_name}</p> : null}
-      <h2>{question.unit_name ?? DELETED_UNIT_TEXT}</h2>
-      {closed ? <p role="status">{closedQuestionNote(closedStatus[question.id])}</p> : null}
-      <p>
-        <time dateTime={question.created_at}>{formatCreatedAt(question.created_at)} UTC</time>
-      </p>
-      <p>
-        Guest asked: <q>{question.guest_message}</q>
-      </p>
-      <p>
-        Question for you: <q>{question.question}</q>
-      </p>
-      <details>
-        <summary>Conversation</summary>
-        <ContextList messages={question.context} />
-      </details>
-      <AnswerForm
-        action={answerAction(question.id)}
-        question={question.question}
-        unit={
-          question.property_unit_id && question.unit_name
-            ? { id: question.property_unit_id, name: question.unit_name }
-            : null
-        }
-        closed={closed}
-        onDraftChange={(hasDraft) =>
-          setDrafts((prev) => (hasDraft ? withId(prev, question.id) : withoutId(prev, question.id)))
-        }
-      />
-      {closed ? (
-        <button type="button" onClick={() => removeCard(question.id)}>
-          Remove
-        </button>
-      ) : (
-        <>
-          <form action={dismissAction(question.id)}>
-            <button type="submit">Dismiss</button>
-          </form>
-          {dismissFailed.has(question.id) ? <p role="alert">{DISMISS_FAILED_TEXT}</p> : null}
-        </>
-      )}
-    </article>
-  ));
+  return (
+    <Flex direction="column" gap="4">
+      {cards.map(({ question, closed }) => (
+        <Card key={question.id} size="3" asChild>
+          <article>
+            {showTenantName ? (
+              <Text as="p" size="1" color="gray" weight="medium">
+                {question.tenant_name}
+              </Text>
+            ) : null}
+            <Flex justify="between" align="baseline" gap="3" wrap="wrap">
+              <Heading as="h2" size="4">
+                {question.unit_name ?? DELETED_UNIT_TEXT}
+              </Heading>
+              <Text as="p" size="2" color="gray">
+                <time dateTime={question.created_at}>
+                  {formatCreatedAt(question.created_at)} UTC
+                </time>
+              </Text>
+            </Flex>
+            {closed ? (
+              <Callout.Root color="amber" role="status" size="1" my="2">
+                <Callout.Text>{closedQuestionNote(closedStatus[question.id])}</Callout.Text>
+              </Callout.Root>
+            ) : null}
+            <Text as="p" size="2" mt="2">
+              Guest asked: <q>{question.guest_message}</q>
+            </Text>
+            <Text as="p" size="2" mt="1">
+              Question for you: <q>{question.question}</q>
+            </Text>
+            <Box mt="2">
+              <details>
+                <summary>
+                  <Text size="2" color="gray">
+                    Conversation
+                  </Text>
+                </summary>
+                <ContextList messages={question.context} />
+              </details>
+            </Box>
+            <Separator size="4" my="3" />
+            <AnswerForm
+              action={answerAction(question.id)}
+              question={question.question}
+              unit={
+                question.property_unit_id && question.unit_name
+                  ? { id: question.property_unit_id, name: question.unit_name }
+                  : null
+              }
+              closed={closed}
+              onDraftChange={(hasDraft) =>
+                setDrafts((prev) =>
+                  hasDraft ? withId(prev, question.id) : withoutId(prev, question.id),
+                )
+              }
+            />
+            <Flex gap="2" mt="3" wrap="wrap" align="center">
+              {closed ? (
+                <Button
+                  type="button"
+                  variant="soft"
+                  color="gray"
+                  onClick={() => removeCard(question.id)}
+                >
+                  Remove
+                </Button>
+              ) : (
+                <>
+                  <form action={dismissAction(question.id)}>
+                    <Button type="submit" variant="soft" color="gray">
+                      Dismiss
+                    </Button>
+                  </form>
+                  {dismissFailed.has(question.id) ? (
+                    <Callout.Root color="red" role="alert" size="1">
+                      <Callout.Text>{DISMISS_FAILED_TEXT}</Callout.Text>
+                    </Callout.Root>
+                  ) : null}
+                </>
+              )}
+            </Flex>
+          </article>
+        </Card>
+      ))}
+    </Flex>
+  );
 }

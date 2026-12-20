@@ -4,6 +4,7 @@ import { loadMemberTenants } from "@/lib/profiles";
 import { hostHomePath, inboxPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { InboxLiveRefresh } from "@/app/dashboard/inbox/inbox-live-refresh";
+import { PageHeader } from "@/app/page-header";
 
 // The open questions the agent handed to the hosts of the caller's tenants (issue #51, D9),
 // newest first. RLS decides which questions come back; InboxLiveRefresh renders and keeps them
@@ -25,7 +26,7 @@ export default async function InboxPage() {
 
   return (
     <main>
-      <h1>Inbox</h1>
+      <PageHeader title="Inbox" />
       <InboxLiveRefresh questions={questions} showTenantName={tenants.length > 1} />
     </main>
   );

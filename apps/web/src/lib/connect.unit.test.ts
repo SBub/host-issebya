@@ -4,6 +4,7 @@ import {
   connectErrorLog,
   disabledReasonText,
   isConnectCountry,
+  payoutsStatusColor,
   payoutsStatusText,
   type PayoutsState,
 } from "@/lib/connect";
@@ -49,6 +50,19 @@ describe("payoutsStatusText", () => {
         disabledReason: "requirements.pending_verification",
       }),
     ).toBe("Stripe needs more information: Stripe is verifying your information");
+  });
+});
+
+describe("payoutsStatusColor", () => {
+  it("is gray without an account", () => {
+    expect(payoutsStatusColor(NOT_LINKED)).toBe("gray");
+  });
+
+  it("is green only when the database says bookings are ready", () => {
+    const linked = { ...NOT_LINKED, linked: true };
+    expect(payoutsStatusColor({ ...linked, bookingsReady: true })).toBe("green");
+    expect(payoutsStatusColor({ ...linked, bookingsReady: false })).toBe("amber");
+    expect(payoutsStatusColor({ ...linked, bookingsReady: null })).toBe("amber");
   });
 });
 

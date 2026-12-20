@@ -1,3 +1,4 @@
+import { Box, Heading, Text } from "@radix-ui/themes";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { periodStart, usageInput, usageMessage, usageState } from "@/lib/usage";
@@ -45,19 +46,26 @@ export async function UsageCard({
   const message = usageMessage(state);
 
   return (
-    <>
-      <h3>Usage</h3>
-      <p>
+    <Box mt="3">
+      <Heading as="h3" size="3" mb="1">
+        Usage
+      </Heading>
+      <Text as="p" size="2">
         Replies this month: {state.used} of {state.included}
-      </p>
+      </Text>
       {state.included > 0 ? (
         <progress
           value={Math.min(state.used, state.included)}
           max={state.included}
           aria-label={`AI replies used this month: ${state.used} of ${state.included}`}
+          style={{ width: "100%", maxWidth: "320px" }}
         />
       ) : null}
-      {message ? <p>{message}</p> : null}
-    </>
+      {message ? (
+        <Text as="p" size="2" color="amber">
+          {message}
+        </Text>
+      ) : null}
+    </Box>
   );
 }

@@ -1,3 +1,5 @@
+import { Theme } from "@radix-ui/themes";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { fakeSupabase, ok } from "@/testing/fake-supabase";
@@ -69,7 +71,9 @@ async function render(role: "owner" | "staff", propertyId = PROPERTY_ID): Promis
         throw new Error(`unexpected table ${call.table}`);
     }
   }).client;
-  return renderToStaticMarkup(await PropertyPage({ params: Promise.resolve({ propertyId }) }));
+  return renderToStaticMarkup(
+    createElement(Theme, null, await PropertyPage({ params: Promise.resolve({ propertyId }) })),
+  );
 }
 
 describe("/dashboard/properties/[propertyId]", () => {
