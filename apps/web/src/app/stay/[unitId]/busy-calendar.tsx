@@ -1,3 +1,4 @@
+import { Grid, Heading, Table, Text } from "@radix-ui/themes";
 import {
   buildBusyMonths,
   CALENDAR_UNCONFIRMED_TEXT,
@@ -21,44 +22,65 @@ export function BusyCalendar({
   const months = buildBusyMonths(today, busyDays);
   return (
     <section>
-      <h2>Availability</h2>
-      <p>Busy days are taken.</p>
-      {unconfirmed ? <p>{CALENDAR_UNCONFIRMED_TEXT}</p> : null}
-      {syncedAt ? <p>{`Calendar last updated ${formatCalendarUpdated(syncedAt)}`}</p> : null}
-      {months.map((month) => (
-        <table key={month.label}>
-          <caption>{month.label}</caption>
-          <thead>
-            <tr>
-              {WEEKDAYS.map((weekday) => (
-                <th key={weekday} scope="col">
-                  {weekday}
-                </th>
+      <Heading as="h2" size="4" mb="2">
+        Availability
+      </Heading>
+      <Text as="p" size="2" color="gray">
+        Busy days are taken.
+      </Text>
+      {unconfirmed ? (
+        <Text as="p" size="2" color="amber">
+          {CALENDAR_UNCONFIRMED_TEXT}
+        </Text>
+      ) : null}
+      {syncedAt ? (
+        <Text as="p" size="2" color="gray">
+          {`Calendar last updated ${formatCalendarUpdated(syncedAt)}`}
+        </Text>
+      ) : null}
+      <Grid columns={{ initial: "1", sm: "2", md: "3" }} gap="4" mt="3">
+        {months.map((month) => (
+          <Table.Root key={month.label} size="1" variant="ghost">
+            <caption>{month.label}</caption>
+            <Table.Header>
+              <Table.Row>
+                {WEEKDAYS.map((weekday) => (
+                  <Table.ColumnHeaderCell key={weekday} scope="col" justify="center">
+                    {weekday}
+                  </Table.ColumnHeaderCell>
+                ))}
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {month.weeks.map((week) => (
+                <Table.Row key={week.find((cell) => cell !== null)?.date}>
+                  {week.map((cell, index) =>
+                    cell === null ? (
+                      <Table.Cell key={`blank-${index}`} />
+                    ) : (
+                      <Table.Cell
+                        key={cell.date}
+                        justify="center"
+                        data-busy={cell.busy ? "true" : undefined}
+                        data-past={cell.past ? "true" : undefined}
+                        aria-label={cell.busy ? `${cell.date} busy` : cell.date}
+                      >
+                        {cell.busy ? (
+                          <s>{cell.day}</s>
+                        ) : cell.past ? (
+                          <Text color="gray">{cell.day}</Text>
+                        ) : (
+                          cell.day
+                        )}
+                      </Table.Cell>
+                    ),
+                  )}
+                </Table.Row>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {month.weeks.map((week) => (
-              <tr key={week.find((cell) => cell !== null)?.date}>
-                {week.map((cell, index) =>
-                  cell === null ? (
-                    <td key={`blank-${index}`} />
-                  ) : (
-                    <td
-                      key={cell.date}
-                      data-busy={cell.busy ? "true" : undefined}
-                      data-past={cell.past ? "true" : undefined}
-                      aria-label={cell.busy ? `${cell.date} busy` : cell.date}
-                    >
-                      {cell.busy ? <s>{cell.day}</s> : cell.day}
-                    </td>
-                  ),
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ))}
+            </Table.Body>
+          </Table.Root>
+        ))}
+      </Grid>
     </section>
   );
 }

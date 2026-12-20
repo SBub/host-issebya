@@ -1,8 +1,10 @@
-import Link from "next/link";
+import { Card, Flex, Link, Text } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { redirect } from "next/navigation";
 import { loadGuestProfile } from "@/lib/profiles";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
+import { PageHeader } from "@/app/page-header";
 
 type GuestConversation = {
   id: string;
@@ -26,8 +28,10 @@ export default async function ChatsPage() {
   if (!guest) {
     return (
       <main>
-        <h1>My chats</h1>
-        <p>No chats yet.</p>
+        <PageHeader title="My chats" />
+        <Text as="p" color="gray">
+          No chats yet.
+        </Text>
       </main>
     );
   }
@@ -68,25 +72,35 @@ export default async function ChatsPage() {
 
   return (
     <main>
-      <h1>My chats</h1>
+      <PageHeader title="My chats" />
       {rows.length > 0 ? (
-        <ul>
+        <Flex direction="column" gap="3">
           {rows.map(({ conversation, unit }) => (
-            <li key={conversation.id}>
-              {unit ? (
-                <Link href={`/stay/${unit.id}`}>
-                  {unit.property_name}, {unit.name}
-                </Link>
-              ) : (
-                // A deleted unit's thread stays readable as history.
-                <Link href={`/chats/${conversation.id}`}>Unit no longer listed</Link>
-              )}{" "}
-              ({conversation.status})
-            </li>
+            <Card key={conversation.id} size="2">
+              <Flex justify="between" align="center" gap="3" wrap="wrap">
+                {unit ? (
+                  <Link asChild weight="medium">
+                    <NextLink href={`/stay/${unit.id}`}>
+                      {unit.property_name}, {unit.name}
+                    </NextLink>
+                  </Link>
+                ) : (
+                  // A deleted unit's thread stays readable as history.
+                  <Link asChild weight="medium">
+                    <NextLink href={`/chats/${conversation.id}`}>Unit no longer listed</NextLink>
+                  </Link>
+                )}
+                <Text color="gray" size="2">
+                  ({conversation.status})
+                </Text>
+              </Flex>
+            </Card>
           ))}
-        </ul>
+        </Flex>
       ) : (
-        <p>No chats yet.</p>
+        <Text as="p" color="gray">
+          No chats yet.
+        </Text>
       )}
     </main>
   );

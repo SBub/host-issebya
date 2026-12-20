@@ -1,3 +1,4 @@
+import { Badge, Button, Callout, Card, Flex, Heading, Text } from "@radix-ui/themes";
 import { notFound } from "next/navigation";
 import { busyCalendarRange, isCalendarUnconfirmed, todayIn } from "@/lib/busy-calendar";
 import { loadConversationHostName } from "@/lib/guest-messages";
@@ -8,6 +9,7 @@ import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
+import { PageHeader } from "@/app/page-header";
 import { startChat } from "@/app/stay/[unitId]/actions";
 import { BusyCalendar } from "@/app/stay/[unitId]/busy-calendar";
 import { ChatThread } from "@/app/stay/[unitId]/chat-thread";
@@ -153,61 +155,98 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
 
   return (
     <main>
-      <h1>{unit.property_name}</h1>
-      <p>{unit.name}</p>
-      <p>{`${unitTypeLabel(unit.type)}, ${guestsText(unit.max_guests)}`}</p>
-      <p>{`${unit.has_seasonal_prices ? "from " : ""}${formatPrice(unit.nightly_price_cents, unit.currency)} per night`}</p>
-      {unit.description ? <p>{unit.description}</p> : null}
-      {checkIn ? <p>{`Check-in from ${checkIn}`}</p> : null}
-      {checkOut ? <p>{`Check-out until ${checkOut}`}</p> : null}
+      <PageHeader title={unit.property_name} description={unit.name} />
+      <Card size="2" mb="4">
+        <Flex direction="column" gap="1">
+          <Text as="p">{`${unitTypeLabel(unit.type)}, ${guestsText(unit.max_guests)}`}</Text>
+          <Text as="p" weight="bold">
+            {`${unit.has_seasonal_prices ? "from " : ""}${formatPrice(unit.nightly_price_cents, unit.currency)} per night`}
+          </Text>
+          {unit.description ? <Text as="p">{unit.description}</Text> : null}
+          {checkIn ? <Text as="p">{`Check-in from ${checkIn}`}</Text> : null}
+          {checkOut ? <Text as="p">{`Check-out until ${checkOut}`}</Text> : null}
+        </Flex>
+      </Card>
       {unit.amenities.length > 0 ? (
-        <section>
-          <h2>Amenities</h2>
-          <ul>
-            {unit.amenities.map((amenity) => (
-              <li key={amenity}>{amenity}</li>
-            ))}
-          </ul>
-        </section>
+        <Flex asChild direction="column" mb="4">
+          <section>
+            <Heading as="h2" size="4" mb="2">
+              Amenities
+            </Heading>
+            <Flex asChild wrap="wrap" gap="2" p="0" m="0">
+              <ul>
+                {unit.amenities.map((amenity) => (
+                  <li key={amenity}>
+                    <Badge variant="soft" color="gray">
+                      {amenity}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </Flex>
+          </section>
+        </Flex>
       ) : null}
       {unit.house_rules ? (
-        <section>
-          <h2>House rules</h2>
-          <p>{unit.house_rules}</p>
-        </section>
+        <Flex asChild direction="column" mb="4">
+          <section>
+            <Heading as="h2" size="4" mb="2">
+              House rules
+            </Heading>
+            <Text as="p">{unit.house_rules}</Text>
+          </section>
+        </Flex>
       ) : null}
 
-      {view === "own" ? <p>{OWN_PROPERTY_TEXT}</p> : null}
+      {view === "own" ? (
+        <Callout.Root color="gray" mb="4">
+          <Callout.Text>{OWN_PROPERTY_TEXT}</Callout.Text>
+        </Callout.Root>
+      ) : null}
 
       {view === "thread" && conversationId ? (
-        <section>
-          <h2>Your conversation</h2>
-          <ChatThread
-            conversationId={conversationId}
-            initialMessages={messages}
-            canSend
-            hostName={hostName}
-          />
-        </section>
+        <Card size="2" asChild mb="4">
+          <section>
+            <Heading as="h2" size="4" mb="3">
+              Your conversation
+            </Heading>
+            <ChatThread
+              conversationId={conversationId}
+              initialMessages={messages}
+              canSend
+              hostName={hostName}
+            />
+          </section>
+        </Card>
       ) : null}
 
       {view === "history" && conversationId ? (
-        <section>
-          <h2>Your conversation</h2>
-          <ChatThread
-            conversationId={conversationId}
-            initialMessages={messages}
-            canSend={false}
-            hostName={hostName}
-          />
-          <p>{CHAT_OFF_TEXT}</p>
-        </section>
+        <Card size="2" asChild mb="4">
+          <section>
+            <Heading as="h2" size="4" mb="3">
+              Your conversation
+            </Heading>
+            <ChatThread
+              conversationId={conversationId}
+              initialMessages={messages}
+              canSend={false}
+              hostName={hostName}
+            />
+            <Text as="p" color="gray" mt="3">
+              {CHAT_OFF_TEXT}
+            </Text>
+          </section>
+        </Card>
       ) : null}
 
       {view === "start" ? (
-        <form action={startChat.bind(null, unit.id)}>
-          <button type="submit">Chat with us</button>
-        </form>
+        <Flex asChild mb="4">
+          <form action={startChat.bind(null, unit.id)}>
+            <Button type="submit" size="3">
+              Chat with us
+            </Button>
+          </form>
+        </Flex>
       ) : null}
 
       <BusyCalendar

@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { Badge, Card, Flex, Link, Text } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { bookingStatusText, loadGuestTrips } from "@/lib/booking-lists";
 import { formatStayDate } from "@/lib/bookings";
@@ -6,6 +7,8 @@ import { bookingsEnabled } from "@/lib/env";
 import { tripPath, tripsPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
+import { tripListBadgeColor } from "@/lib/trip-badges";
+import { PageHeader } from "@/app/page-header";
 
 // The caller's own bookings (issue #163), newest stay first, each linking to its trip page. A
 // login without a guest row gets the empty list.
@@ -30,19 +33,31 @@ export default async function TripsPage() {
 
   return (
     <main>
-      <h1>My trips</h1>
+      <PageHeader title="My trips" />
       {trips.length === 0 ? (
-        <p>No trips yet.</p>
+        <Text as="p" color="gray">
+          No trips yet.
+        </Text>
       ) : (
-        <ul>
+        <Flex direction="column" gap="3">
           {trips.map((trip) => (
-            <li key={trip.booking_id}>
-              <Link href={tripPath(trip.booking_id)}>{trip.unit_name}</Link>{" "}
-              <span>{`${formatStayDate(trip.start_date)} to ${formatStayDate(trip.end_date)}`}</span>{" "}
-              <span>{bookingStatusText(trip.status, trip.hold_expires_at, now)}</span>
-            </li>
+            <Card key={trip.booking_id} size="2">
+              <Flex justify="between" align="center" gap="3" wrap="wrap">
+                <Flex direction="column" gap="1">
+                  <Link asChild weight="medium">
+                    <NextLink href={tripPath(trip.booking_id)}>{trip.unit_name}</NextLink>
+                  </Link>
+                  <Text size="2" color="gray">
+                    {`${formatStayDate(trip.start_date)} to ${formatStayDate(trip.end_date)}`}
+                  </Text>
+                </Flex>
+                <Badge size="2" color={tripListBadgeColor(trip.status, trip.hold_expires_at, now)}>
+                  {bookingStatusText(trip.status, trip.hold_expires_at, now)}
+                </Badge>
+              </Flex>
+            </Card>
           ))}
-        </ul>
+        </Flex>
       )}
     </main>
   );

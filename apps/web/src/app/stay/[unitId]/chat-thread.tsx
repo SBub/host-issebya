@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
+import { Box, Button, Flex, Strong, Text, TextArea } from "@radix-ui/themes";
+import {
+  useEffect,
+  useMemo,
+  useReducer,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import {
   deliver,
   initialThread,
@@ -22,12 +30,21 @@ import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
 import { markMessagesRead, sendMessage } from "@/app/stay/[unitId]/actions";
 
-// A host reply stands apart from the assistant's.
-const HOST_MESSAGE_STYLE = {
-  borderLeft: "3px solid #b45309",
-  background: "#fef3c7",
-  paddingLeft: "0.5rem",
-} as const;
+// Message bubbles, Radix colour tokens only (Box has no background prop): the guest's on the
+// accent, the assistant's on gray, and a host reply on amber with a border so it stands apart.
+function bubbleStyle(role: string): CSSProperties {
+  if (role === "guest") {
+    return { background: "var(--accent-a3)", borderRadius: "var(--radius-3)" };
+  }
+  if (role === "host") {
+    return {
+      background: "var(--amber-a4)",
+      borderLeft: "3px solid var(--amber-9)",
+      borderRadius: "var(--radius-3)",
+    };
+  }
+  return { background: "var(--gray-a3)", borderRadius: "var(--radius-3)" };
+}
 
 export function ChatThread({
   conversationId,
@@ -113,41 +130,66 @@ export function ChatThread({
   return (
     <>
       {messages.length > 0 ? (
-        <ul>
-          {messages.map((message) => {
-            const status = STATUS_TEXT[message.status];
-            return (
-              <li
-                key={message.key}
-                data-role={message.role}
-                style={message.role === "host" ? HOST_MESSAGE_STYLE : undefined}
-              >
-                <strong>{senderLabel(message.role, hostName)}</strong>: {message.content}
-                {status ? <span> {status}</span> : null}
-                {message.status === "failed" ? (
-                  <button type="button" onClick={() => handleRetry(message)}>
-                    {RETRY_TEXT}
-                  </button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <Flex asChild direction="column" gap="2" p="0" m="0">
+          <ul>
+            {messages.map((message) => {
+              const status = STATUS_TEXT[message.status];
+              return (
+                <Flex
+                  asChild
+                  key={message.key}
+                  justify={message.role === "guest" ? "end" : "start"}
+                >
+                  <li data-role={message.role}>
+                    <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
+                      <Text as="p" size="2">
+                        <Strong>{senderLabel(message.role, hostName)}</Strong>: {message.content}
+                        {status ? (
+                          <Text as="span" size="1" color="gray">
+                            {` ${status}`}
+                          </Text>
+                        ) : null}
+                      </Text>
+                      {message.status === "failed" ? (
+                        <Button
+                          type="button"
+                          size="1"
+                          variant="soft"
+                          onClick={() => handleRetry(message)}
+                        >
+                          {RETRY_TEXT}
+                        </Button>
+                      ) : null}
+                    </Box>
+                  </li>
+                </Flex>
+              );
+            })}
+          </ul>
+        </Flex>
       ) : (
-        <p>No messages yet.</p>
+        <Text as="p" color="gray" size="2">
+          No messages yet.
+        </Text>
       )}
       {indicator ? (
-        <p role="status">{indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}</p>
+        <Text as="p" role="status" color="gray" size="2">
+          {indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}
+        </Text>
       ) : null}
       {canSend ? (
         <form onSubmit={handleSubmit}>
-          <textarea
-            aria-label="Message"
-            maxLength={GUEST_MESSAGE_MAX_LENGTH}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <button type="submit">Send</button>
+          <Flex gap="2" align="end" mt="3" wrap="wrap">
+            <Box flexGrow="1" minWidth="200px">
+              <TextArea
+                aria-label="Message"
+                maxLength={GUEST_MESSAGE_MAX_LENGTH}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+            </Box>
+            <Button type="submit">Send</Button>
+          </Flex>
         </form>
       ) : null}
     </>

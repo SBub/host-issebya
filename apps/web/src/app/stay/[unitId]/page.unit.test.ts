@@ -183,7 +183,7 @@ const MESSAGES = [
     client_message_id: "00000000-0000-0000-0007-00000000000a",
   },
 ];
-const SEND_BUTTON = '<button type="submit">Send</button>';
+const SEND_BUTTON = /<button[^>]*type="submit"[^>]*>Send<\/button>/;
 
 describe("/stay/[unitId]", () => {
   it("shows the public unit fields and no secret", async () => {
@@ -194,7 +194,7 @@ describe("/stay/[unitId]", () => {
     expect(html).not.toContain("from €120.50");
     expect(html).toContain("Check-in from 15:00");
     expect(html).toContain("Check-out until 11:00");
-    expect(html).toContain("<li>Wi-Fi</li>");
+    expect(html).toMatch(/<li><span[^>]*>Wi-Fi<\/span><\/li>/);
     expect(html).toContain("No smoking.");
     expect(html.toLowerCase()).not.toContain("ical");
     expect(html.toLowerCase()).not.toContain("token");
@@ -220,7 +220,7 @@ describe("/stay/[unitId]", () => {
     expect(html).toContain("Your conversation");
     expect(html).toContain("Hello A");
     expect(html).toContain("<textarea");
-    expect(html).toContain(SEND_BUTTON);
+    expect(html).toMatch(SEND_BUTTON);
     expect(html).not.toContain("disabled");
     expect(html).not.toContain("Chat arrives in M1");
     expect(html).not.toContain(CHAT_OFF_TEXT);
@@ -242,7 +242,7 @@ describe("/stay/[unitId]", () => {
     expect(html).toContain("Hello A");
     expect(html).toContain(CHAT_OFF_TEXT);
     expect(html).not.toContain("<textarea");
-    expect(html).not.toContain(SEND_BUTTON);
+    expect(html).not.toMatch(SEND_BUTTON);
     expect(html).not.toContain("Chat with us");
     expect(html).not.toContain(OWN_PROPERTY_TEXT);
     expect(state.queried).toContain("conversation");
@@ -349,9 +349,9 @@ describe("/stay/[unitId]", () => {
         ],
       },
     });
-    expect(html).toContain("<strong>Tenant A (host)</strong>: Yes, there is a crib.");
+    expect(html).toMatch(/<strong[^>]*>Tenant A \(host\)<\/strong>: Yes, there is a crib\./);
     expect(html).toContain('data-role="host"');
-    expect(html).toContain("<strong>You</strong>: Hello A");
+    expect(html).toMatch(/<strong[^>]*>You<\/strong>: Hello A/);
     expect(state.hostNameCalls).toEqual([{ conversation_id: CONVERSATION.id }]);
   });
 
@@ -391,7 +391,7 @@ describe("/stay/[unitId]", () => {
       expect(html.match(/data-busy="true"/g)).toHaveLength(1);
       expect(html).toContain("<caption>December 2026</caption>");
       expect(html).toContain("<caption>May 2027</caption>");
-      expect(html.match(/<table>/g)).toHaveLength(6);
+      expect(html.match(/<table[\s>]/g)).toHaveLength(6);
       expect(html).toContain("Calendar last updated 16 Dec 2026, 08:00 UTC");
     });
 

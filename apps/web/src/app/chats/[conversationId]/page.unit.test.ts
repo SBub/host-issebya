@@ -75,7 +75,7 @@ describe("/chats/[conversationId]", () => {
       conversation_id: CONVERSATION_ID,
     });
     expect(html).not.toContain("<textarea");
-    expect(html).not.toContain('<button type="submit">Send</button>');
+    expect(html).not.toMatch(/<button[^>]*type="submit"[^>]*>Send<\/button>/);
     expect(calls.find((call) => call.table === "conversation")?.filters).toEqual([
       ["id", CONVERSATION_ID],
       ["guest_id", GUEST.id],
