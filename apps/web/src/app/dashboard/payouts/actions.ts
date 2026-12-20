@@ -7,6 +7,7 @@ import {
   NO_ACCOUNT_TEXT,
   REFRESH_FAILED_TEXT,
   REFRESH_SENT_TEXT,
+  connectErrorLog,
   isConnectCountry,
   type ConnectCountry,
 } from "@/lib/connect";
@@ -28,15 +29,7 @@ import { stripeClient, stripeKeyEnv } from "@/lib/stripe";
 import { createClient } from "@/lib/supabase/server";
 
 function logConnectError(what: string, tenantId: string, err: unknown): void {
-  console.error(`[connect] ${what}`, {
-    tenant_id: tenantId,
-    error:
-      err && typeof err === "object" && "type" in err
-        ? String((err as { type: unknown }).type)
-        : err instanceof Error
-          ? err.name
-          : "unknown",
-  });
+  console.error(`[connect] ${what}`, { tenant_id: tenantId, ...connectErrorLog(err) });
 }
 
 // Creates (or reuses) the owned tenant's Express account, hands the link to the agent job and
@@ -69,6 +62,7 @@ export async function startOnboarding(prev: FormState, formData: FormData): Prom
             tenantId: tenant.id,
             country: target.country,
             email,
+            now: new Date(),
           });
     await sendConnectEvent({
       id: connectLinkEventId(tenant.id, accountId),

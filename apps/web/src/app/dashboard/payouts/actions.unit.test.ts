@@ -112,6 +112,9 @@ describe("startOnboarding", () => {
       country: "DE",
       email: "owner@test.local",
     });
+    expect(createExpressAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ now: expect.any(Date) }),
+    );
     expect(sendConnectEvent).toHaveBeenCalledWith({
       id: `connect-link-${OWNED}-acct_new`,
       name: "connect/account.link",
@@ -164,10 +167,15 @@ describe("startOnboarding", () => {
     errors.mockRestore();
   });
 
-  it("reports a Stripe error with its type only", async () => {
+  it("reports a Stripe error with its message, code and request id", async () => {
     use("owner");
+    const message = "You can only create new accounts if you've signed up for Connect";
     createExpressAccount.mockRejectedValueOnce(
-      Object.assign(new Error("secret detail"), { type: "StripeInvalidRequestError" }),
+      Object.assign(new Error(message), {
+        type: "StripeInvalidRequestError",
+        code: "platform_not_connect",
+        requestId: "req_123",
+      }),
     );
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const result = await startOnboarding(INITIAL_FORM_STATE, form({ country: "DE" }));
@@ -175,7 +183,11 @@ describe("startOnboarding", () => {
     expect(errors).toHaveBeenCalledWith("[connect] could not start the onboarding", {
       tenant_id: OWNED,
       error: "StripeInvalidRequestError",
+      code: "platform_not_connect",
+      message,
+      request_id: "req_123",
     });
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("sk_test_abc");
     expect(sendConnectEvent).not.toHaveBeenCalled();
     errors.mockRestore();
   });

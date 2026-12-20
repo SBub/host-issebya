@@ -66,6 +66,40 @@ export function payoutsStatusText(state: PayoutsState): string {
   return `Stripe needs more information: ${disabledReasonText(state.disabledReason)}`;
 }
 
+export type ConnectErrorLog = {
+  error: string;
+  code?: string;
+  message?: string;
+  request_id?: string;
+};
+
+// The fields a [connect] error log carries (issue #240): the error type as before, plus Stripe's
+// code, message and request id for a Stripe error. Never headers, raw or the request params.
+export function connectErrorLog(err: unknown): ConnectErrorLog {
+  if (!err || typeof err !== "object") {
+    return { error: "unknown" };
+  }
+  const fields = err as Record<string, unknown>;
+  const type = fields.type;
+  if (typeof type === "string" && type.startsWith("Stripe")) {
+    const log: ConnectErrorLog = { error: type };
+    if (typeof fields.code === "string") {
+      log.code = fields.code;
+    }
+    if (typeof fields.message === "string") {
+      log.message = fields.message;
+    }
+    if (typeof fields.requestId === "string") {
+      log.request_id = fields.requestId;
+    }
+    return log;
+  }
+  if ("type" in fields) {
+    return { error: String(type) };
+  }
+  return { error: err instanceof Error ? err.name : "unknown" };
+}
+
 // The Payouts page's messages.
 export const CONNECT_FAILED_TEXT = "Could not finish, try again";
 export const CONNECT_COUNTRY_TEXT = "Choose the country of your bank account.";

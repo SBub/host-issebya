@@ -27,9 +27,12 @@ export type ConnectStripe = {
   };
 };
 
-// One key per tenant: a double "Set up payouts" within Stripe's 24 hour window is one account.
-export function connectAccountIdempotencyKey(tenantId: string): string {
-  return `connect-account-${tenantId}`;
+// One key per tenant per 10-minute UTC window (issue #241): a double "Set up payouts" is one
+// account, while a failed attempt (cached by Stripe for 24 hours under its key) blocks retries for
+// at most 10 minutes. The window is a dedupe bucket, not a business date.
+export function connectAccountIdempotencyKey(tenantId: string, now: Date): string {
+  const bucket = `${now.toISOString().slice(0, 15).replace(/[-T:]/g, "")}0`;
+  return `connect-account-${tenantId}-${bucket}`;
 }
 
 // An Express account that receives transfers only. metadata.tenant_id is what the link job checks
@@ -39,11 +42,13 @@ export async function createExpressAccount({
   tenantId,
   country,
   email,
+  now,
 }: {
   stripe: ConnectStripe;
   tenantId: string;
   country: ConnectCountry;
   email: string | null;
+  now: Date;
 }): Promise<string> {
   const account = await stripe.accounts.create(
     {
@@ -53,7 +58,7 @@ export async function createExpressAccount({
       capabilities: { transfers: { requested: true } },
       metadata: { tenant_id: tenantId },
     },
-    { idempotencyKey: connectAccountIdempotencyKey(tenantId) },
+    { idempotencyKey: connectAccountIdempotencyKey(tenantId, now) },
   );
   return account.id;
 }
