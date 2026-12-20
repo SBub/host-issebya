@@ -91,10 +91,13 @@ around it:
 - Onboarding ("Set up payouts", `startOnboarding` in `src/app/dashboard/payouts/actions.ts`): the
   tenant comes from the session, never from the form. An unlinked tenant needs a country; the
   action creates an Express account (`src/lib/connect-onboarding.ts`) with only the `transfers`
-  capability requested, `metadata.tenant_id` and the idempotency key `connect-account-<tenant_id>`.
-  A linked tenant reuses its account and the country is ignored. It then sends
-  `connect/account.link`, creates a fresh Account Link (`account_onboarding`, never cached or
-  logged) and redirects to Stripe.
+  capability requested, `metadata.tenant_id` and the idempotency key
+  `connect-account-<tenant_id>-<10-minute UTC bucket>` (see Idempotency keys). A linked tenant
+  reuses its account and the country is ignored. It then sends `connect/account.link`, creates a
+  fresh Account Link (`account_onboarding`, never cached or logged) and redirects to Stripe. A
+  failed Stripe call is logged as `[connect] <what>` with `tenant_id`, the error type and, for a
+  Stripe error, Stripe's `message`, `code` and `request_id` (issue #240); never the headers, the
+  raw response or the request params.
 - Return (`/dashboard/payouts/return`, `return/page.tsx`): sends `connect/account.refresh`, shows
   "Checking with Stripe" and goes back to `/dashboard/payouts` after five seconds. It never writes
   the tenant. An expired Account Link returns to `/dashboard/payouts?refresh=1`, which asks the
@@ -150,8 +153,12 @@ Names and data shapes live in `apps/web/src/lib/connect-events.ts` and
 
 ## Idempotency keys
 
-- Account create: `connect-account-<tenant_id>` (Stripe keeps a key for 24 hours), so a double
-  "Set up payouts" is one account.
+- Account create: `connect-account-<tenant_id>-<bucket>`, where the bucket is the UTC
+  `YYYYMMDDHHmm` of the press rounded down to 10 minutes (for example
+  `connect-account-<tenant_id>-202612180900`). Two presses in the same window share the key, so a
+  double "Set up payouts" is one account. Stripe caches a failed create under its key for 24 hours
+  and replays the failure, so a single per-tenant key blocked every retry for a day. The bucket
+  limits that to 10 minutes (issue #241).
 - Webhook: the Stripe event id, stored in `stripe_event` before the Stripe read (a redelivered
   finished event is `duplicate` and never calls Stripe).
 - Inngest: the event ids above.
@@ -271,11 +278,12 @@ The transfers themselves are made by the agent's hourly `booking-transfers` job;
 ## Known limits
 
 - Only test mode keys are accepted; there is no production setup yet.
-- A retry after Stripe's 24 hour idempotency window while the tenant is still unlinked creates a
-  second account. The first account to report is linked; the other is refused by the never relink
-  rule and stays unlinked.
-- Changing the country within 24 hours of a failed attempt reuses the idempotency key with other
-  parameters, a Stripe idempotency error ("Could not finish, try again").
+- A retry in a later 10-minute window while the tenant is still unlinked (the link job has not run
+  yet or failed) creates a second account. The first account to report is linked; the other is
+  refused by the never relink rule and stays unlinked.
+- Changing the country in the same 10-minute window after a failed attempt reuses the key with
+  other parameters. That is a Stripe idempotency error ("Could not finish, try again") until the
+  next window.
 - Refresh dedupe is per minute: a second "Refresh status" in the same UTC minute is dropped.
 - Locally one Stripe CLI secret serves both endpoints; production has two endpoints and two
   secrets.
