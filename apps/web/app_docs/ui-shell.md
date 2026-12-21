@@ -77,10 +77,18 @@ Pages render their own `<main>`; the layout adds no second `main` landmark.
 `/stay/[unitId]`, `/chats`, `/chats/[conversationId]`, `/book/[unitId]`, `/trips` and
 `/trips/[bookingId]` are restyled with Radix only. Only the JSX changed: actions, data loading,
 redirects, texts, field names, `aria-label`s and roles are as before, and no new `"use client"`.
+The exception is the stay page: issue #255 made it a listing with client components
+(`clamped-text.tsx`, `month-pager.tsx`, `booking-card.tsx`) and `lucide-react` amenity icons; see
+`stay-listing.md`.
 
-- Titles go through `PageHeader`; facts, summaries and list rows are `Card`s; amenities are `Badge`s.
-- `src/app/stay/[unitId]/busy-calendar.tsx`: months as a responsive `Grid` (1, 2, 3 columns) of
-  Radix `Table`s; busy days stay struck through (`<s>`) with `data-busy` and `aria-label`.
+- Titles go through `PageHeader`; facts, summaries and list rows are `Card`s. On the stay page,
+  amenities are an icon grid plus a `Dialog` with the full list (icons from `lucide-react`, allowed
+  for stay amenity icons only).
+- `/stay/[unitId]` uses a two-column `Grid` with `areas` and a sticky aside holding the booking
+  card; see `stay-listing.md`.
+- `src/app/stay/[unitId]/busy-calendar.tsx` renders `MonthPager`, a two-month window (one month on
+  phone) paged by `<` and `>`, months as Radix `Table`s; busy days stay struck through (`<s>`) with
+  `data-busy` and `aria-label`.
 - `src/app/chats/[conversationId]/chat-thread.tsx` (moved from the stay page in issue #253):
   message bubbles in a `ul`, guest right on `--accent-a3`, assistant left on `--gray-a3`, host on
   `--amber-a4` with an amber left border. `Box` has no background prop, so `bubbleStyle` sets them
