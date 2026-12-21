@@ -32,6 +32,8 @@ type Case = {
   loggedOut?: boolean;
   description?: string;
   amenities?: string[];
+  photos?: { id: string; storage_path: string; position: number; alt_text: string | null }[];
+  photosError?: Result;
 };
 
 const state = vi.hoisted(() => ({
@@ -54,6 +56,12 @@ const state = vi.hoisted(() => ({
     loggedOut?: boolean;
     description?: string;
     amenities?: string[];
+    photos?: { id: string; storage_path: string; position: number; alt_text: string | null }[];
+    photosError?: {
+      data: unknown;
+      error: { code?: string; message: string } | null;
+      status?: number;
+    };
     calendarError?: {
       data: unknown;
       error: { code?: string; message: string } | null;
@@ -109,6 +117,9 @@ vi.mock("@/lib/supabase/server", () => ({
         return (
           state.current.degradedError ?? { data: state.current.degraded ?? false, error: null }
         );
+      }
+      if (name === "get_public_unit_photos") {
+        return state.current.photosError ?? { data: state.current.photos ?? [], error: null };
       }
       if (name !== "get_public_unit") throw new Error(`unexpected rpc ${name}`);
       return {
@@ -425,6 +436,67 @@ describe("/stay/[unitId]", () => {
     expect(html).toContain("Show all 12 amenities");
     expect(html.match(/<li[\s>]/g)).toHaveLength(10);
     expect(html).not.toContain("Amenity 11");
+  });
+
+  describe("photo grid", () => {
+    const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
+    const photo = (n: number, alt: string | null = null) => ({
+      id: `00000000-0000-0000-00f0-00000000000${n}`,
+      storage_path: `${TENANT_ID}/${UNIT_ID}/00000000-0000-0000-00f0-00000000000${n}.jpg`,
+      position: n - 1,
+      alt_text: alt,
+    });
+    beforeEach(() => {
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://abc.supabase.co");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("shows the photos above the summary, the cover first", async () => {
+      const html = await render({
+        chatAvailable: false,
+        tables: {},
+        photos: [photo(1, "Terrace"), photo(2), photo(3)],
+      });
+      expect(state.rpcCalls).toContainEqual({
+        name: "get_public_unit_photos",
+        args: { unit_id: UNIT_ID },
+      });
+      expect(html).toContain('aria-label="Photos"');
+      expect(html).toContain('alt="Terrace"');
+      expect(html).toContain('alt="Unit A photo 2"');
+      expect(html).toContain(
+        encodeURIComponent(
+          `https://abc.supabase.co/storage/v1/object/public/unit-photos/${photo(1).storage_path}`,
+        ),
+      );
+      expect(html).toContain("Show all photos");
+      expect(html.indexOf('aria-label="Photos"')).toBeLessThan(
+        html.indexOf("Apartment, Up to 4 guests"),
+      );
+      expect(html.indexOf('alt="Terrace"')).toBeLessThan(html.indexOf('alt="Unit A photo 2"'));
+    });
+
+    it("shows no grid without photos", async () => {
+      vi.unstubAllEnvs();
+      const html = await render({ chatAvailable: false, tables: {} });
+      expect(html).not.toContain('aria-label="Photos"');
+      expect(html).not.toContain("Show all photos");
+    });
+
+    it("sends a photo read error through failOnDbError", async () => {
+      await expect(
+        render({ chatAvailable: false, tables: {}, photosError: JWT_EXPIRED }),
+      ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
+      await expect(
+        render({
+          chatAvailable: false,
+          tables: {},
+          photosError: { data: null, error: { message: "boom" }, status: 500 },
+        }),
+      ).rejects.toThrow("Could not load the photos: boom");
+    });
   });
 
   describe("booking card", () => {

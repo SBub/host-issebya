@@ -27,7 +27,15 @@ vi.mock("@/app/dashboard/units/[unitId]/prices/actions", () => ({
   updatePricePeriodAction: vi.fn(),
   removePricePeriodAction: vi.fn(),
 }));
+vi.mock("@/app/dashboard/units/[unitId]/photos/actions", () => ({
+  addUnitPhotoAction: vi.fn(),
+  moveUnitPhotoAction: vi.fn(),
+  updateUnitPhotoAltAction: vi.fn(),
+  deleteUnitPhotoAction: vi.fn(),
+}));
+vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
   },
@@ -72,8 +80,10 @@ async function render(
   unitId = UNIT_ID,
   calendars: { feeds: unknown[]; blocked: unknown[] } = { feeds: feedRows, blocked: blockedRows },
   periods: unknown[] = periodRows,
+  photos: unknown[] = [],
 ): Promise<string> {
   state.client = fakeSupabase((call) => {
+    if (call.table === "unit_photo") return ok(photos);
     if (call.table === "property") return ok({ timezone: "Europe/Lisbon" });
     if (call.table === "ical_feed") return ok(calendars.feeds);
     if (call.table === "blocked_date") return ok(calendars.blocked);
@@ -211,6 +221,49 @@ describe("/dashboard/units/[unitId]", () => {
     vi.stubEnv("WEB_APP_URL", "");
     try {
       expect(await render("owner")).toContain(`value="/ical/${EXPORT_TOKEN}.ics"`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("shows the Photos card with the uploader and no photos yet", async () => {
+    const html = await render("staff");
+    expect(html).toContain('id="unit-photos-heading"');
+    expect(html).toContain("The first photo is the cover.");
+    expect(html).toContain("Upload photos");
+    expect(html).toContain("No photos yet.");
+    expect(html.indexOf("unit-photos-heading")).toBeLessThan(html.indexOf("Seasonal prices"));
+  });
+
+  it("shows the photos in order with the cover first", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://abc.supabase.co");
+    try {
+      const path = (n: number) =>
+        `${TENANT_ID}/${UNIT_ID}/00000000-0000-0000-00f0-00000000000${n}.jpg`;
+      const html = await render("owner", UNIT_ID, undefined, undefined, [
+        {
+          id: "00000000-0000-0000-00f0-000000000001",
+          storage_path: path(1),
+          position: 0,
+          alt_text: "Terrace",
+        },
+        {
+          id: "00000000-0000-0000-00f0-000000000002",
+          storage_path: path(2),
+          position: 3,
+          alt_text: null,
+        },
+      ]);
+      expect(html).toContain('alt="Terrace"');
+      expect(html).toContain('alt="Photo 2"');
+      expect(html).toContain("Cover");
+      expect(html.indexOf('alt="Terrace"')).toBeLessThan(html.indexOf('alt="Photo 2"'));
+      expect(html).toContain(
+        encodeURIComponent(
+          `https://abc.supabase.co/storage/v1/object/public/unit-photos/${path(1)}`,
+        ),
+      );
+      expect(html).not.toContain("No photos yet.");
     } finally {
       vi.unstubAllEnvs();
     }

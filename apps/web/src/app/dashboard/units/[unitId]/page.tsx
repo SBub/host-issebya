@@ -13,12 +13,14 @@ import { icalExportUrl, loadIcalExportToken } from "@/lib/ical-export";
 import { webAppUrl } from "@/lib/env";
 import { canDelete, roleFor } from "@/lib/permissions";
 import { loadPricePeriods } from "@/lib/price-periods";
+import { loadUnitPhotos } from "@/lib/unit-photos";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { UnitForm } from "@/app/dashboard/unit-form";
 import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/actions";
 import { DeleteUnitForm } from "@/app/dashboard/units/delete-unit-form";
+import { PhotosSection } from "@/app/dashboard/units/[unitId]/photos/photos-section";
 import { CalendarsSection } from "@/app/dashboard/units/[unitId]/calendars/calendars-section";
 import { SeasonalPricesSection } from "@/app/dashboard/units/[unitId]/prices/seasonal-prices-section";
 import { PageHeader } from "@/app/page-header";
@@ -46,6 +48,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
     notFound();
   }
   const timeZone = await loadPropertyTimezone(supabase, unit.property_id);
+  const photos = await loadUnitPhotos(supabase, unit.id);
   const periods = await loadPricePeriods(supabase, unit.id);
   const feeds = await loadIcalFeeds(supabase, unit.id);
   const blocked = await loadUpcomingBlockedDates(
@@ -80,6 +83,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
           submitLabel="Save unit"
         />
       </Card>
+      <PhotosSection unit={unit} photos={photos} />
       <SeasonalPricesSection unitId={unit.id} currency={unit.currency} periods={periods} />
       <CalendarsSection
         unitId={unit.id}

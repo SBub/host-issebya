@@ -21,6 +21,7 @@ import {
 import { propertyPath, unitPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
+import { removeUnitPhotoObjects, unitPhotoPaths } from "@/lib/unit-photos";
 import { isUuid } from "@/lib/uuid";
 import type { DbError } from "@/lib/db-errors";
 
@@ -137,7 +138,8 @@ export async function updateUnitAction(
 }
 
 // Owner only (RLS): a staff delete removes 0 rows and is reported as not found. A unit with
-// bookings cannot be deleted (booking_unit_fkey, restrict): that is a plain form message.
+// bookings cannot be deleted (booking_unit_fkey, restrict): that is a plain form message. Its
+// photo rows cascade; their objects are removed best effort after the delete.
 export async function deleteUnitAction(
   unitId: string,
   prev: FormState,
@@ -147,6 +149,7 @@ export async function deleteUnitAction(
     notFound();
   }
   const supabase = await createClient();
+  const photoPaths = await unitPhotoPaths(supabase, unitId);
   const result = await deleteUnit(supabase, unitId);
   if (result.status === "error" && isUnitWithBookings(result.error)) {
     return nextFormState(prev, { status: "error", message: UNIT_HAS_BOOKINGS_TEXT });
@@ -157,6 +160,7 @@ export async function deleteUnitAction(
   if (result.status === "not_found") {
     notFound();
   }
+  await removeUnitPhotoObjects(supabase, photoPaths);
   revalidatePath("/dashboard");
   revalidatePath(propertyPath(result.propertyId));
   redirect(propertyPath(result.propertyId));
