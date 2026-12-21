@@ -111,11 +111,11 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 ## Guest label
 
 - `senderLabel` in `src/lib/chat-thread.ts`: `You` for the guest, `Assistant` for the agent,
-  `<tenant name> (host)` for a host message, falling back to `Host (host)`.
-- `src/app/stay/[unitId]/chat-thread.tsx` sets `data-role` on each message and styles host
-  messages differently.
-- `src/app/stay/[unitId]/page.tsx` and `src/app/chats/[conversationId]/page.tsx` read the name
-  through `loadConversationHostName` (`src/lib/guest-messages.ts`, RPC `conversation_host_name`).
+  `Host` for a host message, with no tenant name (issue #253).
+- `src/app/chats/[conversationId]/chat-thread.tsx` sets `data-role` on each message and styles
+  host messages differently.
+- The `conversation_host_name` RPC and its pgTAP tests stay in the database, but the web app no
+  longer calls it.
 - Live delivery is the existing `message` Realtime subscription.
 
 ## Tests
@@ -145,7 +145,7 @@ For humans only; ADW never starts a dev server.
 4. See the agent's holding reply: the host will reply in this chat.
 5. Log in as the host and see the Inbox badge "1".
 6. Open `/dashboard/inbox` and answer with "Save to knowledge base" ticked.
-7. See the guest chat update without a reload, the answer labelled "<tenant name> (host)".
+7. See the guest chat update without a reload, the answer labelled "Host".
 8. See the FAQ on the property page.
 9. Ask the same question again as the guest and get the answer from the FAQ.
 10. Ask a second unknown question, then dismiss it in the inbox.

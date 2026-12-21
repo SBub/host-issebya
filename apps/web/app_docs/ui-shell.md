@@ -81,10 +81,15 @@ redirects, texts, field names, `aria-label`s and roles are as before, and no new
 - Titles go through `PageHeader`; facts, summaries and list rows are `Card`s; amenities are `Badge`s.
 - `src/app/stay/[unitId]/busy-calendar.tsx`: months as a responsive `Grid` (1, 2, 3 columns) of
   Radix `Table`s; busy days stay struck through (`<s>`) with `data-busy` and `aria-label`.
-- `src/app/stay/[unitId]/chat-thread.tsx` (also used by `/chats/[conversationId]`): message
-  bubbles in a `ul`, guest right on `--accent-a3`, assistant left on `--gray-a3`, host on
+- `src/app/chats/[conversationId]/chat-thread.tsx` (moved from the stay page in issue #253):
+  message bubbles in a `ul`, guest right on `--accent-a3`, assistant left on `--gray-a3`, host on
   `--amber-a4` with an amber left border. `Box` has no background prop, so `bubbleStyle` sets them
   with an inline `style` that uses Radix colour tokens only. "Typing..." keeps `role="status"`.
+- `/chats` and `/chats/[conversationId]` (issue #253) use the two-pane `ChatsLayout`
+  (`src/app/chats/chats-layout.tsx`, whose height constant is tied to the one-row top bar of
+  `layout.tsx`), the list in a Radix `ScrollArea` with an `Avatar` letter per row
+  (`src/app/chats/chat-list.tsx`), and `src/app/chats/[conversationId]/chat-header.tsx` with the
+  phone back link to `/chats?list=1`. See `guest-chats-inbox.md`.
 - `/book/[unitId]`: summary `Card`, nights in a `Table`, bold total, the hold sentence in a
   `Callout`, a large Pay `Button`, errors in a red `Callout`.
 - `src/lib/trip-badges.ts`: `TRIP_VIEW_BADGE_COLOR` and `tripListBadgeColor` give the status

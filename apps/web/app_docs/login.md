@@ -33,10 +33,12 @@ read and write. Design references: D2, D3 and D4 in `docs/design/multi-tenant.md
   `/dashboard`. A login that already owns a tenant sees "You already have a host profile" with a
   link to the dashboard, both on page load (`ownsTenant`) and when `create_tenant` answers 23505
   "this login already owns a tenant".
-- `/chats` (`src/app/chats/page.tsx`): "My chats", the guest profile. Lists the caller's own
-  conversations, filtered by their own `guest_id` (so the threads of a tenant they host stay out),
-  each linking to its `/stay/<unitId>` page with the property and unit names from
-  `get_public_unit`, and its status; a thread whose unit was deleted shows "Unit no longer listed" as a link to `/chats/<conversationId>`, the read-only history (see `guest-messages.md`). A `get_public_unit` error goes through `failOnDbError`. Without a guest profile or a conversation: "No chats yet."
+- `/chats` (`src/app/chats/page.tsx`): "My chats", the guest inbox in two panes (issue #253). It
+  lists the caller's own conversations, filtered by their own `guest_id` (so the threads of a
+  tenant they host stay out), with the unit names from `get_public_unit`; a deleted unit shows
+  "Unit no longer listed". `/chats` redirects to the newest conversation, `?list=1` shows the list
+  alone, and without a guest profile or a conversation it shows "No conversations yet". A
+  `get_public_unit` error goes through `failOnDbError`. See `guest-chats-inbox.md`.
 - `/stay/[unitId]` (`src/app/stay/[unitId]/`): the public unit page. The unit id is checked with
   `isUuid` (a bad id is a 404) and the unit is read through `get_public_unit`, so it works without
   a session. "Chat with us" shows only when `get_public_unit` returns `chat_available`. It is a
@@ -158,9 +160,9 @@ them:
 member (owner or staff) of the unit's tenant with 42501 "a host cannot chat on their own
 property". `/stay/<unitId>` checks `isOwnUnit` (`src/lib/profiles.ts`: the caller can select the
 unit through RLS, which only members can) and skips the guest reads for a member; `stayChatView`
-(`src/lib/stay-view.ts`) picks `own`, `none`, `thread` or `start`, and `own` shows "This is your
-property" (`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects back to the stay page on
-any 42501 from `ensure_conversation`, matched by code and not by message text (issue #24), so a
+(`src/lib/stay-view.ts`) picks `own`, `none` or `start`, and `own` shows "This is your property"
+(`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects to `/chats/<conversationId>` on
+success (issue #253) and back to the stay page on any 42501 from `ensure_conversation`, matched by code and not by message text (issue #24), so a
 reworded or new 42501 refusal needs no web change.
 
 `supabase/migrations/20261216225247_availability_quote_follow_ups.sql` (issue #114) recreates

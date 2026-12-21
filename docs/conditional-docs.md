@@ -145,10 +145,9 @@ procedures, not code documentation) and anything gitignored.
     - When a lint error reports a restricted relative import, or when changing `apps/web/eslint.config.mjs`
 - `apps/web/app_docs/guest-messages.md`
   - Conditions:
-    - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/stay/[unitId]`
+    - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/chats/[conversationId]`
     - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
-    - When changing the `history` (read-only thread) view of the stay page
-    - When changing `/chats/[conversationId]` (read-only history of a deleted unit) or the Realtime reload
+    - When changing `/chats/[conversationId]` (the thread page, read-only when chat is off or the unit was deleted) or the Realtime reload
 - `apps/web/app_docs/host-inbox.md`
   - Conditions:
     - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
@@ -211,6 +210,11 @@ procedures, not code documentation) and anything gitignored.
     - When restyling or changing the guest pages (`/stay`, `/chats`, `/book`, `/trips`), the chat bubbles or the trip status badge colours
     - When restyling or changing a host dashboard page or form, `FormMessage`, `FormSelect` or `payoutsStatusColor`
     - When a dashboard component test must drive a Radix Checkbox or Select (`src/testing/radix.ts`)
+- `apps/web/app_docs/guest-chats-inbox.md`
+  - Conditions:
+    - When changing `/chats`, `/chats/[conversationId]`, the conversation list, its previews or the two-pane layout
+    - When changing where `startChat` sends the guest or the stay page's "Chat with us" button
+    - When changing how a host message is labelled for the guest
 
 ## apps/guest-communication-agent
 

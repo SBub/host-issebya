@@ -8,7 +8,7 @@
 
 ## Overview
 
-A guest with a conversation on `/stay/<unitId>` can type a message and send it. The message is
+A guest with a conversation on `/chats/<conversationId>` can type a message and send it. The message is
 saved exactly once even when the guest retries after a network failure, and new rows appear in the
 thread live through Supabase Realtime. Design reference: D3 in `docs/design/multi-tenant.md`.
 
@@ -28,13 +28,13 @@ thread live through Supabase Realtime. Design reference: D3 in `docs/design/mult
   1 to 4000 characters, `GUEST_MESSAGE_MAX_LENGTH`), calls the RPC and returns
   `{status: "sent", id, createdAt}` or `{status: "refused"}` (a `42501` or bad input). Any other
   database error throws.
-- `apps/web/src/app/stay/[unitId]/actions.ts`: server action `sendMessage(conversationId,
+- `apps/web/src/app/chats/actions.ts`: server action `sendMessage(conversationId,
 clientMessageId, content)`; refuses without a session; no `revalidatePath`.
 - `apps/web/src/lib/chat-thread.ts`: pure thread state. `threadReducer` handles `queued`, `sent`,
   `failed`, `refused`, `retry` and `received`, merging a pending message with its Realtime echo by
   `client_message_id` or id so it never shows twice. Sent rows sort by `created_at` then `id`;
   unsent ones follow in queue order. `deliver` turns the server action outcome into an action.
-- `apps/web/src/app/stay/[unitId]/chat-thread.tsx`: client component with the message list, the
+- `apps/web/src/app/chats/[conversationId]/chat-thread.tsx`: client component with the message list, the
   Send form and a Retry button on a failed message. It subscribes through `subscribeToThread`
   (`src/lib/thread-subscription.ts`).
 - `apps/web/src/lib/thread-subscription.ts` (issue #44): subscribes to INSERTs on `message`
@@ -47,18 +47,18 @@ clientMessageId, content)`; refuses without a session; no `revalidatePath`.
   channel).
 - `apps/web/src/lib/supabase/client.ts`: browser Supabase client (anon key plus session), used for
   Realtime only. Every write goes through the server action.
-- `apps/web/src/app/stay/[unitId]/page.tsx` and `src/lib/stay-view.ts`: the page now loads the
-  guest's thread even when chat is off. New view `history` shows past messages read-only with
-  `CHAT_OFF_TEXT`; `thread` shows the message box. The page finds the guest's thread by unit
-  (`property_unit_id = unit.id` and the caller's `guest_id`), one thread per unit, so two units of
-  one property show separate threads. An error on the conversation or message query goes through
-  `failOnDbError` (an auth error redirects to session-expired).
-- `apps/web/src/app/chats/[conversationId]/page.tsx` (issue #44): read-only history of a thread
-  whose unit was deleted, under the `/chats` protected prefix. `isUuid` check (else 404), no
-  session redirects to `/login?next=/chats/<id>`, no guest profile or no conversation with that
-  `id` and the caller's `guest_id` is a 404; a conversation that still has a unit redirects to
-  `/stay/<unitId>`; otherwise the messages render in `ChatThread` with `canSend={false}` and
-  `CHAT_OFF_TEXT`. Both queries go through `failOnDbError`. `/stay/<deleted unit id>` stays a 404.
+- `apps/web/src/app/stay/[unitId]/page.tsx` and `src/lib/stay-view.ts` (issue #253): the stay page
+  no longer shows the thread. `stayChatView` picks `own`, `none` or `start`; `start` is the "Chat
+  with us" button, whose server action `startChat` sends the guest to `/chats/<conversationId>`.
+  One thread per unit, so two units of one property have separate threads.
+- `apps/web/src/app/chats/[conversationId]/page.tsx` (issues #44 and #253): the thread page for
+  every conversation, under the `/chats` protected prefix and inside the two-pane inbox (see
+  `guest-chats-inbox.md`). `isUuid` check (else 404), no session redirects to
+  `/login?next=/chats/<id>`, no guest profile or no conversation with that `id` and the caller's
+  `guest_id` is a 404. The messages render in `ChatThread` with the send box when chat is
+  available for the unit; when chat is off or the unit was deleted the thread is read-only with
+  `CHAT_OFF_TEXT` under it. Both queries go through `failOnDbError` (an auth error redirects to
+  session-expired). `/stay/<deleted unit id>` stays a 404.
 - `apps/web/src/lib/agent-events.ts` (issue #32): after `send_guest_message` returns the stored
   row, `sendMessage` (`actions.ts`) calls `notifyGuestMessage`, which sends
   `tenant-agent/guest-message.sent` with id `msg-<message_id>` and data `{tenant_id,
@@ -79,7 +79,7 @@ conversation_id, message_id}`; `tenant_id` comes from the stored row, never the 
 
 Issue #52. A host answer the guest has seen in the chat gets no email.
 
-- `markMessagesRead(conversationId)` in `src/app/stay/[unitId]/actions.ts` ignores a non-uuid,
+- `markMessagesRead(conversationId)` in `src/app/chats/actions.ts` ignores a non-uuid,
   calls `mark_messages_read` with the user's session and does not revalidate.
 - `src/lib/read-receipts.ts`: `createReadMarker` calls it only when the page is visible, and a
   burst of requests collapses into at most one follow-up call; `watchVisibility` calls back each
@@ -92,7 +92,8 @@ Issue #52. A host answer the guest has seen in the chat gets no email.
 
 ## How to Use
 
-1. Log in as a guest, open `/stay/<unitId>` of a unit with chat on and press "Chat with us".
+1. Log in as a guest, open `/stay/<unitId>` of a unit with chat on and press "Chat with us": the
+   conversation opens on `/chats/<conversationId>`.
 2. Type a message and press Send. It shows "Sending..." and then the stored message.
 3. If it fails, press Retry: the same client message id is sent again, so no duplicate is saved.
    . The assistant's reply appears live; "Typing..." shows until then.
@@ -108,17 +109,17 @@ Issue #52. A host answer the guest has seen in the chat gets no email.
 - `supabase/tests/send_guest_message.test.sql` (pgTAP): idempotent retry, tenant from the
   conversation, refusals, isolation between guests.
 - `apps/web/src/lib/guest-messages.unit.test.ts`, `chat-thread.unit.test.ts`, the `actions` and
-  `page` unit tests under `src/app/stay/[unitId]/`.
+  `page` unit tests under `src/app/chats/` and `src/app/chats/[conversationId]/`.
 - `apps/web/tests/integration/guest-messages.integration.test.ts` (against local Supabase; chats on
   a fixture tenant it creates and deletes, not on Sea View, see `integration-test-fixture.md`).
 - `apps/web/src/lib/agent-events.unit.test.ts` (issue #32) and the extended `actions`,
   `guest-messages` and `chat-thread` unit tests (event sent once per `sent` result, the reply
   indicator).
-- `apps/web/src/lib/read-receipts.unit.test.ts` and `src/app/stay/[unitId]/actions.unit.test.ts`
+- `apps/web/src/lib/read-receipts.unit.test.ts` and `src/app/chats/actions.unit.test.ts`
   (issue #52: `markMessagesRead`, the read marker's visibility and burst handling).
 
 ## Notes
 
 - The reply itself is written by the GCA `guest-reply` function, see
   `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`.
-- The UI is unstyled markup, like the rest of the stay page.
+- The thread is styled with Radix, see `ui-shell.md`.
