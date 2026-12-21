@@ -14,6 +14,8 @@ export type FakeCall = {
 };
 
 // rpc() calls are recorded as table "rpc:<name>", op "select", with the args as the payload.
+// storage.from(<bucket>).remove(paths) is recorded as table "storage:<bucket>", op "delete", with
+// the paths as the payload.
 export type FakeResult = {
   data: unknown;
   error: { code?: string; message: string } | null;
@@ -97,6 +99,20 @@ export function fakeSupabase(
       const call: FakeCall = { table: `rpc:${name}`, op: "select", payload: args, filters: [] };
       calls.push(call);
       return handler(call);
+    },
+    storage: {
+      from: (bucket: string) => ({
+        remove: async (paths: string[]) => {
+          const call: FakeCall = {
+            table: `storage:${bucket}`,
+            op: "delete",
+            payload: paths,
+            filters: [],
+          };
+          calls.push(call);
+          return handler(call);
+        },
+      }),
     },
     auth: { getUser: async () => ({ data: { user } }) },
   } as unknown as SupabaseClient;

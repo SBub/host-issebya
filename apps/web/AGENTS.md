@@ -8,7 +8,11 @@
 - Protected paths, the host landing page and the account menu items live in `src/lib/routes.ts`,
   shared by the proxy, the pages and the tests; never hard-code them elsewhere.
 - Every write goes through a server action that calls an RPC or an RLS-checked table as the
-  logged-in user. Never write from a client component.
+  logged-in user. Never write from a client component. The single exception is the unit photo
+  uploader (`src/app/dashboard/units/[unitId]/photos/photo-uploader.tsx`): it uploads its file to
+  the `unit-photos` bucket with the user's session (and removes that object again when its row was
+  never written); the storage policies decide, and the `unit_photo` row is always written by a
+  server action.
 - Never send `tenant_id` or `property_id` from the browser. The browser sends ids of what the user
   picked (a unit id); the database derives the rest (`ensure_conversation`).
 - Never filter by tenant in code where RLS already decides (`from("tenant").select()` has no tenant

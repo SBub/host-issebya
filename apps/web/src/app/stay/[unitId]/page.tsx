@@ -1,13 +1,14 @@
 import { Box, Button, Callout, Flex, Grid, Heading, Separator, Text } from "@radix-ui/themes";
 import { notFound } from "next/navigation";
 import { Fragment, type ReactNode } from "react";
-import { bookingsEnabled } from "@/lib/env";
+import { bookingsEnabled, supabaseEnv } from "@/lib/env";
 import { busyCalendarRange, isCalendarUnconfirmed, todayIn } from "@/lib/busy-calendar";
 import { isOwnUnit } from "@/lib/profiles";
 import { OWN_PROPERTY_TEXT, showBookingCard, stayChatView } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
+import { type UnitPhotoRow, publicPhotos } from "@/lib/unit-photos";
 import { isUuid } from "@/lib/uuid";
 import { PageHeader } from "@/app/page-header";
 import { startChat } from "@/app/stay/[unitId]/actions";
@@ -15,6 +16,7 @@ import { AmenitiesSection } from "@/app/stay/[unitId]/amenities-section";
 import { BookingCard } from "@/app/stay/[unitId]/booking-card";
 import { BusyCalendar } from "@/app/stay/[unitId]/busy-calendar";
 import { ClampedText } from "@/app/stay/[unitId]/clamped-text";
+import { PhotoGrid } from "@/app/stay/[unitId]/photo-grid";
 
 type PublicUnit = {
   id: string;
@@ -56,7 +58,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
   const now = new Date();
   const today = todayIn(unit.timezone, now);
   const range = busyCalendarRange(today);
-  const [busy, synced, degraded] = await Promise.all([
+  const [busy, synced, degraded, photoRows] = await Promise.all([
     supabase.rpc("public_busy_days", {
       unit_id: unit.id,
       from_date: range.from,
@@ -64,6 +66,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
     }),
     supabase.rpc("public_calendar_synced_at", { unit_id: unit.id }),
     supabase.rpc("public_calendar_degraded", { unit_id: unit.id }),
+    supabase.rpc("get_public_unit_photos", { unit_id: unit.id }),
   ]);
   if (busy.error) {
     return failOnDbError({ status: busy.status, error: busy.error }, "Could not load the calendar");
@@ -80,6 +83,15 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
       "Could not load the calendar",
     );
   }
+  if (photoRows.error) {
+    return failOnDbError(
+      { status: photoRows.status, error: photoRows.error },
+      "Could not load the photos",
+    );
+  }
+  const photoData = (photoRows.data ?? []) as UnitPhotoRow[];
+  // The env is read only when there is a photo to link to.
+  const photos = photoData.length > 0 ? publicPhotos(photoData, supabaseEnv().url, unit.name) : [];
   const busyDays = ((busy.data ?? []) as { day: string }[]).map((row) => row.day);
   const syncedAt = (synced.data as string | null) ?? null;
   const unconfirmed = isCalendarUnconfirmed({
@@ -171,6 +183,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
         <PageHeader title={unit.name} description={unit.property_name} />
         {bookingCard && view === "start" ? chatForm : null}
       </Flex>
+      <PhotoGrid photos={photos} />
       {/* DOM order summary, aside, details: on a phone the card follows the summary. */}
       <Grid
         columns={{ initial: "1", md: "2fr 1fr" }}

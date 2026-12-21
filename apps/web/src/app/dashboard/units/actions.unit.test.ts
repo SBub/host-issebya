@@ -254,6 +254,35 @@ describe("unit actions", () => {
     );
   });
 
+  it("removes the unit's photo objects after the delete, best effort", async () => {
+    const path = `${TENANT_ID}/${UNIT_ID}/6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f.jpg`;
+    const calls = use((call) => {
+      if (call.table === "unit_photo") return ok([{ storage_path: path }]);
+      if (call.table === "storage:unit-photos") throw new Error("storage down");
+      return ok([{ id: UNIT_ID, property_id: PROPERTY_ID }]);
+    });
+    await expect(deleteUnitAction(UNIT_ID, INITIAL_FORM_STATE, new FormData())).rejects.toThrow(
+      `REDIRECT:/dashboard/properties/${PROPERTY_ID}`,
+    );
+    expect(calls.map((call) => `${call.table} ${call.op}`)).toEqual([
+      "unit_photo select",
+      "property_unit delete",
+      "storage:unit-photos delete",
+    ]);
+    expect(calls[2]?.payload).toEqual([path]);
+  });
+
+  it("removes no photo object when the delete is refused", async () => {
+    const calls = use((call) => {
+      if (call.table === "unit_photo") return ok([{ storage_path: "x" }]);
+      return { data: null, error: { code: "XX000", message: "boom" } };
+    });
+    await expect(deleteUnitAction(UNIT_ID, INITIAL_FORM_STATE, new FormData())).rejects.toThrow(
+      "Could not delete the unit: boom",
+    );
+    expect(calls.some((call) => call.table.startsWith("storage:"))).toBe(false);
+  });
+
   it("says a unit with bookings cannot be deleted, without throwing or redirecting", async () => {
     use(() => ({
       data: null,
