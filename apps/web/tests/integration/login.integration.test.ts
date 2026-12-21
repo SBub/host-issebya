@@ -248,9 +248,7 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
     // The demo host's own unit shows "This is your property" (read only).
     const own = await isOwnUnit(demoHost, DEMO_SEED.chatUnitId);
     expect(own).toBe(true);
-    expect(stayChatView({ isOwnUnit: own, chatAvailable: true, hasConversation: false })).toBe(
-      "own",
-    );
+    expect(stayChatView({ isOwnUnit: own, chatAvailable: true })).toBe("own");
     expect(OWN_PROPERTY_TEXT).toBe("This is your property");
 
     // The database refuses a host a guest conversation on their own unit. Checked with the fixture
@@ -266,9 +264,7 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
     const guest = await freshLogin(env, "guest-own-unit");
     const guestOwn = await isOwnUnit(guest, fixture.unitId);
     expect(guestOwn).toBe(false);
-    expect(stayChatView({ isOwnUnit: guestOwn, chatAvailable: true, hasConversation: false })).toBe(
-      "start",
-    );
+    expect(stayChatView({ isOwnUnit: guestOwn, chatAvailable: true })).toBe("start");
     expect((await guest.rpc("ensure_guest", { name: null })).error).toBeNull();
     const opened = await guest.rpc("ensure_conversation", {
       property_unit_id: fixture.unitId,

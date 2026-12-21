@@ -1,6 +1,6 @@
 import type { SendMessageResult } from "@/lib/guest-messages";
 
-// The guest thread on /stay/<unitId> as browser state: rows loaded by the page, messages the
+// The guest thread on /chats/<conversationId> as browser state: rows loaded by the page, messages the
 // guest is sending, and rows arriving through Realtime. Pure, so it is unit tested without a DOM.
 
 export type MessageRow = {
@@ -52,11 +52,11 @@ export const SLOW_REPLY_AFTER_MS = 60_000;
 
 export type ReplyIndicator = "typing" | "slow" | null;
 
-// Who wrote a message, as the guest sees it. A host reply carries the host's (tenant) name so it
-// never reads as the assistant.
-export function senderLabel(role: string, hostName: string | null): string {
+// Who wrote a message, as the guest sees it. A host reply is "Host", so a person never reads as
+// the assistant; the guest never sees the host's (tenant) name.
+export function senderLabel(role: string): string {
   if (role === "guest") return "You";
-  if (role === "host") return `${hostName ?? "Host"} (host)`;
+  if (role === "host") return "Host";
   return "Assistant";
 }
 

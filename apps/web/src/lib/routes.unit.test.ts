@@ -3,6 +3,8 @@ import {
   accountMenuItems,
   bookingsPath,
   bookPath,
+  chatListPath,
+  chatPath,
   currentDashboardNavHref,
   dashboardNavItems,
   hostHomePath,
@@ -188,6 +190,16 @@ describe("booking paths", () => {
   it("leaves /bookings and /tripsx public", () => {
     expect(loginRedirectFor("/bookings", "", false)).toBeNull();
     expect(loginRedirectFor("/tripsx", "", false)).toBeNull();
+  });
+});
+
+describe("chat paths", () => {
+  it("builds the conversation path and the list-only path", () => {
+    expect(chatPath("c1")).toBe("/chats/c1");
+    expect(chatListPath).toBe("/chats?list=1");
+    expect(loginRedirectFor("/chats/c1", "", false)).toBe(
+      `/login?next=${encodeURIComponent("/chats/c1")}`,
+    );
   });
 });
 
