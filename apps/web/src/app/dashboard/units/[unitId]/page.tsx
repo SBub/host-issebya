@@ -13,7 +13,7 @@ import { icalExportUrl, loadIcalExportToken } from "@/lib/ical-export";
 import { webAppUrl } from "@/lib/env";
 import { canDelete, roleFor } from "@/lib/permissions";
 import { loadPricePeriods } from "@/lib/price-periods";
-import { loadUnitPhotos } from "@/lib/unit-photos";
+import { loadUnitPhotos } from "@/lib/unit-photo-loader";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";

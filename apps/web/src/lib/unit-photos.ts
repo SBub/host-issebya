@@ -1,12 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type DbError, dbErrorText } from "@/lib/db-errors";
-import { failOnDbError } from "@/lib/supabase/db-failure";
 
 // Listing photos of a unit (issue #256). The browser uploads the file straight to the public
 // unit-photos bucket with the host's session, at <tenant_id>/<unit_id>/<uuid>.<ext>; a server
 // action then writes the public.unit_photo row. The database decides everything that matters:
 // the storage policies (members, own units only), the path CHECK, the 20-photo limit and the
 // position of a new photo. Nothing here filters by tenant: RLS does.
+//
+// Client components import from this module, so it must stay free of server-only imports
+// (next/headers, db-failure): server-only loaders live in unit-photo-loader.ts.
 
 export const UNIT_PHOTO_BUCKET = "unit-photos";
 export const MAX_UNIT_PHOTOS = 20;
@@ -141,23 +143,6 @@ export type UnitPhotoRow = {
   position: number;
   alt_text: string | null;
 };
-
-const COLUMNS = "id, storage_path, position, alt_text";
-
-export async function loadUnitPhotos(
-  supabase: SupabaseClient,
-  unitId: string,
-): Promise<UnitPhotoRow[]> {
-  const { data, error, status } = await supabase
-    .from("unit_photo")
-    .select(COLUMNS)
-    .eq("property_unit_id", unitId)
-    .order("position");
-  if (error) {
-    return failOnDbError({ status, error }, "Could not load the photos");
-  }
-  return (data ?? []) as UnitPhotoRow[];
-}
 
 export type PublicPhoto = { id: string; url: string; alt: string; unoptimized: boolean };
 

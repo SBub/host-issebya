@@ -6,12 +6,12 @@ import { createProperty, createUnit } from "@/lib/host-content";
 import {
   MAX_UNIT_PHOTO_BYTES,
   UNIT_PHOTO_BUCKET,
-  loadUnitPhotos,
   newUnitPhotoPath,
   registerUploadedPhoto,
   unitPhotoFolder,
   unitPhotoPublicUrl,
 } from "@/lib/unit-photos";
+import { loadUnitPhotos } from "@/lib/unit-photo-loader";
 import { cleanupFixture, localServiceClient, trackUser } from "./fixture-tenant";
 import { anonClient, localSupabase, loginWithOtp, skipOrFail } from "./local-supabase";
 
