@@ -119,6 +119,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing `private.open_booking_conflicts` or the conflict check at confirm
     - When changing the echo rule (`private.blocked_date_is_echo`), `ical_export_last_fetched_at`, `export_fetched_at` or the `record_fetch` argument of `ical_export` (own sync fetches)
     - When writing pgTAP tests for booking conflicts or the host cancel
+- `apps/web/app_docs/unit-photos.md` (the schema part of unit photos)
+  - Conditions:
+    - When changing `unit_photo`, its constraints, `unit_photo_before_insert` or its RLS
+    - When changing `move_unit_photo`, `get_public_unit_photos` or `private.unit_photo_path_unit` / `private.unit_photo_path_orphan`
+    - When writing pgTAP tests for unit photos or the `unit-photos` storage policies
 
 ## apps/web
 
@@ -220,6 +225,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing the layout or sections of `/stay/[unitId]`
     - When changing the amenity icons or adding `lucide-react` usage
     - When changing the stay page's booking card or the availability month paging
+- `apps/web/app_docs/unit-photos.md`
+  - Conditions:
+    - When changing unit photo uploads, reordering, alt text or deletion on the host unit page
+    - When changing the `unit-photos` bucket, its object paths or its storage policies
+    - When changing the stay page photo grid, `images.remotePatterns` or the loopback `unoptimized` rule
 
 ## apps/guest-communication-agent
 

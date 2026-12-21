@@ -6,7 +6,7 @@
 -- Paths: tenant A 00000000-0000-0000-0000-00000000000a, unit A 00000000-0000-0000-0002-00000000000a,
 -- tenant B ...00000000000b, unit B ...0002-00000000000b; file names 00000000-0000-0000-00f0-...
 begin;
-select plan(60);
+select plan(64);
 select tests.seed_two_tenants();
 
 -- Schema -------------------------------------------------------------------------------------
@@ -412,6 +412,49 @@ select tests.authenticate_as_anon();
 select is_empty(
   $$select id from public.get_public_unit_photos('00000000-0000-0000-0002-0000000000a3')$$,
   'a deleted unit has no public photos'
+);
+
+-- The objects of the deleted unit A3: 20 from the loop and the 21st (photo 5's row is gone, its
+-- object stays). The cleanup after a unit delete removes them (issue #256).
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
+select throws_ok(
+  $$insert into storage.objects (bucket_id, name) values ('unit-photos',
+    '00000000-0000-0000-0000-00000000000a/00000000-0000-0000-0002-0000000000a3/00000000-0000-0000-00f3-000000000099.jpg')$$,
+  '42501', null,
+  'owner A cannot upload into the folder of a deleted unit'
+);
+
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000b1');
+set local storage.allow_delete_query = 'true';
+select is_empty(
+  $$delete from storage.objects
+    where bucket_id = 'unit-photos'
+      and name like '00000000-0000-0000-0000-00000000000a/00000000-0000-0000-0002-0000000000a3/%'
+    returning id$$,
+  'owner B removes no object of a deleted unit of tenant A'
+);
+
+select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
+select results_eq(
+  $$with d as (
+      delete from storage.objects
+        where bucket_id = 'unit-photos'
+          and name like '00000000-0000-0000-0000-00000000000a/00000000-0000-0000-0002-0000000000a3/%'
+        returning 1
+    )
+    select count(*)::integer from d$$,
+  array[21],
+  'owner A removes the objects of its deleted unit'
+);
+set local storage.allow_delete_query = 'false';
+
+select tests.clear_authentication();
+select is(
+  (select count(*)::integer from storage.objects
+    where bucket_id = 'unit-photos'
+      and name like '00000000-0000-0000-0000-00000000000a/00000000-0000-0000-0002-0000000000a3/%'),
+  0,
+  'nothing is left in the deleted unit''s folder'
 );
 
 select * from finish();

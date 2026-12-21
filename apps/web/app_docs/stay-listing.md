@@ -23,6 +23,8 @@ availability, and a right column with the booking card. Data loading, the public
   `"summary" "details"`.
 - The details sections (About this place, What this place offers, House rules, Availability) are
   separated by a `Separator`; a section with no content is left out.
+- The photo grid between the page header and the two-column grid (`photo-grid.tsx`) is described
+  in `apps/web/app_docs/unit-photos.md`.
 
 ## Helpers
 

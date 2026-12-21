@@ -2,13 +2,15 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PropertyValue, UnitValue } from "@/lib/form-values";
-import { createProperty, createUnit } from "@/lib/host-content";
+import { createProperty, createUnit, deleteUnit } from "@/lib/host-content";
 import {
   MAX_UNIT_PHOTO_BYTES,
   UNIT_PHOTO_BUCKET,
   newUnitPhotoPath,
   registerUploadedPhoto,
+  removeUnitPhotoObjects,
   unitPhotoFolder,
+  unitPhotoPaths,
   unitPhotoPublicUrl,
 } from "@/lib/unit-photos";
 import { loadUnitPhotos } from "@/lib/unit-photo-loader";
@@ -186,5 +188,14 @@ describe.skipIf(!env || !service)("unit photos against local Supabase", () => {
     ]);
 
     expect((await bucket.list(folder)).error).toBeNull();
+
+    // Deleting the unit cascades the rows; the cleanup after it removes the objects (as
+    // deleteUnitAction does).
+    const paths = await unitPhotoPaths(a.client, unitId);
+    expect(paths).toEqual([first]);
+    expect((await deleteUnit(a.client, unitId)).status).toBe("deleted");
+    await removeUnitPhotoObjects(a.client, paths);
+    expect(await listNames(service!, folder)).toEqual([]);
+    expect((await fetch(unitPhotoPublicUrl(env.url, first))).status).not.toBe(200);
   });
 });

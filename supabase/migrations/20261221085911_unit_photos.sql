@@ -6,8 +6,11 @@
 --    serves a file to anyone who knows its URL; nobody but a member lists a folder.
 -- 2. private.unit_photo_path_unit: the unit of an object path when the caller is a member of the
 --    tenant in the first segment and the second segment is a unit of that tenant, otherwise null.
+--    private.unit_photo_path_orphan: true when the caller is a member of the tenant in the first
+--    segment and the second segment is no longer a unit of that tenant (a deleted unit's folder).
 -- 3. Storage policies on storage.objects: members insert, list, update and delete objects in their
---    own units' folders only. No anon policy.
+--    own units' folders only. Members may also list and delete (never insert or update) objects of
+--    their own tenant whose unit is gone, so the cleanup after a unit delete works. No anon policy.
 -- 4. public.unit_photo: one row per photo, storage_path UNIQUE, UNIQUE (property_unit_id,
 --    position) deferrable so one statement can swap two positions, a CHECK tying the path to the
 --    row's tenant and unit, and a BEFORE INSERT trigger that locks the unit, enforces at most 20
@@ -57,10 +60,38 @@ comment on function private.unit_photo_path_unit(text) is
 revoke all on function private.unit_photo_path_unit(text) from public, anon, authenticated;
 grant execute on function private.unit_photo_path_unit(text) to authenticated;
 
+-- Same text comparison as unit_photo_path_unit: a non-uuid segment is false, never an error.
+create function private.unit_photo_path_orphan(p_name text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p_name ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.(jpg|png|webp)$'
+    and pg_catalog.split_part(p_name, '/', 1) in (
+      select t::text from private.member_tenant_ids() t
+    )
+    and not exists (
+      select 1 from public.property_unit pu
+      where pu.tenant_id::text = pg_catalog.split_part(p_name, '/', 1)
+        and pu.id::text = pg_catalog.split_part(p_name, '/', 2)
+    );
+$$;
+
+comment on function private.unit_photo_path_orphan(text) is
+  'True when a well-formed unit-photos object path <tenant_id>/<unit_id>/<uuid>.<jpg|png|webp> is in a tenant the caller is a member of and its unit no longer exists in that tenant (a deleted unit''s leftover object). Used only by the select and delete policies of unit-photos, so the cleanup after a unit delete can remove the objects (issue #256).';
+
+revoke all on function private.unit_photo_path_orphan(text) from public, anon, authenticated;
+grant execute on function private.unit_photo_path_orphan(text) to authenticated;
+
 -- 3. Storage policies --------------------------------------------------------------------------
 
 -- The select policy is what the Storage API needs for remove and list; it limits listing to the
 -- member's own unit folders. Reading a file goes through the public URL and needs no policy.
+-- Select and delete also cover the folder of a deleted unit of the member's tenant, so remove
+-- (DELETE ... RETURNING) works in the cleanup after the unit delete. Insert and update do not:
+-- nobody uploads into a deleted unit's folder.
 create policy unit_photos_insert_member on storage.objects
   for insert to authenticated
   with check (
@@ -70,7 +101,11 @@ create policy unit_photos_insert_member on storage.objects
 create policy unit_photos_select_member on storage.objects
   for select to authenticated
   using (
-    bucket_id = 'unit-photos' and private.unit_photo_path_unit(name) is not null
+    bucket_id = 'unit-photos'
+    and (
+      private.unit_photo_path_unit(name) is not null
+      or private.unit_photo_path_orphan(name)
+    )
   );
 
 create policy unit_photos_update_member on storage.objects
@@ -85,7 +120,11 @@ create policy unit_photos_update_member on storage.objects
 create policy unit_photos_delete_member on storage.objects
   for delete to authenticated
   using (
-    bucket_id = 'unit-photos' and private.unit_photo_path_unit(name) is not null
+    bucket_id = 'unit-photos'
+    and (
+      private.unit_photo_path_unit(name) is not null
+      or private.unit_photo_path_orphan(name)
+    )
   );
 
 -- 4. unit_photo --------------------------------------------------------------------------------
