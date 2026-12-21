@@ -237,6 +237,7 @@ describe("/dashboard/units/[unitId]", () => {
 
   it("shows the photos in order with the cover first", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://abc.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "test-anon-key");
     try {
       const path = (n: number) =>
         `${TENANT_ID}/${UNIT_ID}/00000000-0000-0000-00f0-00000000000${n}.jpg`;
