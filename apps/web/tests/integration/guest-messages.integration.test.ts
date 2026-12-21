@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { GUEST_CHAT_SELECT } from "@/lib/guest-chats";
 import { sendGuestMessage } from "@/lib/guest-messages";
 import {
   cleanupFixture,
@@ -170,6 +171,51 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
         content: "Not mine",
       }),
     ).toEqual({ status: "refused" });
+
+    // The inbox list (loadGuestChats): one query embeds each conversation's last message, under
+    // RLS. Guest 2's own conversation on the same unit never shows up in guest 1's list.
+    const guest2Conversation = await guest2.rpc("ensure_conversation", {
+      property_unit_id: fixture.unitId,
+    });
+    expect(guest2Conversation.error).toBeNull();
+    const guest2ConversationId = guest2Conversation.data?.id as string;
+    expect(
+      (
+        await sendGuestMessage(guest2, {
+          conversationId: guest2ConversationId,
+          clientMessageId: randomUUID(),
+          content: "Guest 2 here",
+        })
+      ).status,
+    ).toBe("sent");
+    const guest1User = (await guest1.auth.getUser()).data.user;
+    const guest1Profile = await guest1
+      .from("guest")
+      .select("id")
+      .eq("user_id", guest1User?.id as string)
+      .maybeSingle();
+    expect(guest1Profile.error).toBeNull();
+    const newest = await guest1
+      .from("message")
+      .select("role, content, created_at")
+      .eq("conversation_id", conversationId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(1)
+      .single();
+    expect(newest.error).toBeNull();
+    const list = await guest1
+      .from("conversation")
+      .select(GUEST_CHAT_SELECT)
+      .eq("guest_id", guest1Profile.data?.id as string)
+      .order("created_at", { ascending: false })
+      .order("created_at", { referencedTable: "message", ascending: false })
+      .order("id", { referencedTable: "message", ascending: false })
+      .limit(1, { referencedTable: "message" });
+    expect(list.error).toBeNull();
+    expect(list.data?.map((row) => row.id)).toEqual([conversationId]);
+    expect(list.data?.[0].message).toEqual([newest.data]);
+    expect(list.data?.some((row) => row.id === guest2ConversationId)).toBe(false);
 
     // Realtime: the owner's subscriber (the control) receives the insert, guest 2's does not.
     const ownerReceived: string[] = [];

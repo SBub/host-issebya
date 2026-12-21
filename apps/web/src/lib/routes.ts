@@ -125,6 +125,14 @@ export function tripReturnPath(bookingId: string, result: TripReturnResult): str
   return `${tripPath(bookingId)}?checkout=${result}`;
 }
 
+// The guest's two-pane inbox (issue #253): one conversation, and the list alone (the phone back
+// link; /chats without it redirects to the newest conversation).
+export function chatPath(conversationId: string): string {
+  return `/chats/${conversationId}`;
+}
+
+export const chatListPath = "/chats?list=1";
+
 export type DashboardNavItem = { label: string; href: string };
 
 // The dashboard navigation links, in order, each only when the caller may see its page: Bookings

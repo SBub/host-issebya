@@ -1,13 +1,15 @@
 "use client";
 
-import { Box, Button, Flex, Strong, Text, TextArea } from "@radix-ui/themes";
+import { Box, Button, Flex, ScrollArea, Strong, Text, TextArea } from "@radix-ui/themes";
 import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   deliver,
@@ -28,7 +30,7 @@ import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
 import { createReadMarker, watchVisibility } from "@/lib/read-receipts";
 import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
-import { markMessagesRead, sendMessage } from "@/app/stay/[unitId]/actions";
+import { markMessagesRead, sendMessage } from "@/app/chats/actions";
 
 // Message bubbles, Radix colour tokens only (Box has no background prop): the guest's on the
 // accent, the assistant's on gray, and a host reply on amber with a border so it stands apart.
@@ -46,16 +48,18 @@ function bubbleStyle(role: string): CSSProperties {
   return { background: "var(--gray-a3)", borderRadius: "var(--radius-3)" };
 }
 
+// The right pane of /chats/<conversationId>: the messages scroll inside the pane, and the message
+// box (or the read-only footer) stays at the bottom.
 export function ChatThread({
   conversationId,
   initialMessages,
   canSend,
-  hostName,
+  footer,
 }: {
   conversationId: string;
   initialMessages: MessageRow[];
   canSend: boolean;
-  hostName: string | null;
+  footer?: ReactNode;
 }) {
   const [messages, dispatch] = useReducer(threadReducer, initialMessages, initialThread);
   const [draft, setDraft] = useState("");
@@ -68,6 +72,13 @@ export function ChatThread({
     wait > 0 ? 0 : null,
     wait > 0 && slowWait === wait ? SLOW_REPLY_AFTER_MS : 0,
   );
+
+  // The DOM is an external system: keep the newest message in view on mount and whenever a
+  // message or the reply indicator appears.
+  const endRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, indicator]);
 
   // A timer is an external system: one per wait, cleared when the guest sends again or leaves.
   useEffect(() => {
@@ -128,70 +139,82 @@ export function ChatThread({
   }
 
   return (
-    <>
-      {messages.length > 0 ? (
-        <Flex asChild direction="column" gap="2" p="0" m="0">
-          <ul>
-            {messages.map((message) => {
-              const status = STATUS_TEXT[message.status];
-              return (
-                <Flex
-                  asChild
-                  key={message.key}
-                  justify={message.role === "guest" ? "end" : "start"}
-                >
-                  <li data-role={message.role}>
-                    <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
-                      <Text as="p" size="2">
-                        <Strong>{senderLabel(message.role, hostName)}</Strong>: {message.content}
-                        {status ? (
-                          <Text as="span" size="1" color="gray">
-                            {` ${status}`}
-                          </Text>
-                        ) : null}
-                      </Text>
-                      {message.status === "failed" ? (
-                        <Button
-                          type="button"
-                          size="1"
-                          variant="soft"
-                          onClick={() => handleRetry(message)}
-                        >
-                          {RETRY_TEXT}
-                        </Button>
-                      ) : null}
-                    </Box>
-                  </li>
-                </Flex>
-              );
-            })}
-          </ul>
-        </Flex>
-      ) : (
-        <Text as="p" color="gray" size="2">
-          No messages yet.
-        </Text>
-      )}
-      {indicator ? (
-        <Text as="p" role="status" color="gray" size="2">
-          {indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}
-        </Text>
-      ) : null}
-      {canSend ? (
-        <form onSubmit={handleSubmit}>
-          <Flex gap="2" align="end" mt="3" wrap="wrap">
-            <Box flexGrow="1" minWidth="200px">
-              <TextArea
-                aria-label="Message"
-                maxLength={GUEST_MESSAGE_MAX_LENGTH}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-              />
-            </Box>
-            <Button type="submit">Send</Button>
+    <Flex direction="column" height="100%" minHeight="0">
+      <Box flexGrow="1" minHeight="0">
+        <ScrollArea type="auto" scrollbars="vertical">
+          <Flex direction="column" gap="2" p="4">
+            {messages.length > 0 ? (
+              <Flex asChild direction="column" gap="2" p="0" m="0">
+                <ul>
+                  {messages.map((message) => {
+                    const status = STATUS_TEXT[message.status];
+                    return (
+                      <Flex
+                        asChild
+                        key={message.key}
+                        justify={message.role === "guest" ? "end" : "start"}
+                      >
+                        <li data-role={message.role}>
+                          <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
+                            <Text as="p" size="2">
+                              <Strong>{senderLabel(message.role)}</Strong>: {message.content}
+                              {status ? (
+                                <Text as="span" size="1" color="gray">
+                                  {` ${status}`}
+                                </Text>
+                              ) : null}
+                            </Text>
+                            {message.status === "failed" ? (
+                              <Button
+                                type="button"
+                                size="1"
+                                variant="soft"
+                                onClick={() => handleRetry(message)}
+                              >
+                                {RETRY_TEXT}
+                              </Button>
+                            ) : null}
+                          </Box>
+                        </li>
+                      </Flex>
+                    );
+                  })}
+                </ul>
+              </Flex>
+            ) : (
+              <Text as="p" color="gray" size="2">
+                No messages yet.
+              </Text>
+            )}
+            {indicator ? (
+              <Text as="p" role="status" color="gray" size="2">
+                {indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}
+              </Text>
+            ) : null}
+            <div ref={endRef} />
           </Flex>
-        </form>
+        </ScrollArea>
+      </Box>
+      {canSend || footer ? (
+        <Box p="3" style={{ borderTop: "1px solid var(--gray-a5)" }}>
+          {canSend ? (
+            <form onSubmit={handleSubmit}>
+              <Flex gap="2" align="end" wrap="wrap">
+                <Box flexGrow="1" minWidth="200px">
+                  <TextArea
+                    aria-label="Message"
+                    maxLength={GUEST_MESSAGE_MAX_LENGTH}
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                </Box>
+                <Button type="submit">Send</Button>
+              </Flex>
+            </form>
+          ) : null}
+          {footer}
+        </Box>
       ) : null}
-    </>
+    </Flex>
   );
 }

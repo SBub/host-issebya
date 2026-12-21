@@ -27,6 +27,7 @@ type Case = {
   timezone?: string;
   hasFeeds?: boolean;
   hasSeasonalPrices?: boolean;
+  loggedOut?: boolean;
 };
 
 const state = vi.hoisted(() => ({
@@ -46,6 +47,7 @@ const state = vi.hoisted(() => ({
     timezone?: string;
     hasFeeds?: boolean;
     hasSeasonalPrices?: boolean;
+    loggedOut?: boolean;
     calendarError?: {
       data: unknown;
       error: { code?: string; message: string } | null;
@@ -54,7 +56,6 @@ const state = vi.hoisted(() => ({
   },
   rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
   queried: [] as string[],
-  hostNameCalls: [] as unknown[],
   filters: [] as { table: string; filters: Record<string, unknown> }[],
 }));
 
@@ -103,10 +104,6 @@ vi.mock("@/lib/supabase/server", () => ({
           state.current.degradedError ?? { data: state.current.degraded ?? false, error: null }
         );
       }
-      if (name === "conversation_host_name") {
-        state.hostNameCalls.push(args);
-        return { data: "Tenant A", error: null };
-      }
       if (name !== "get_public_unit") throw new Error(`unexpected rpc ${name}`);
       return {
         data: [
@@ -134,7 +131,11 @@ vi.mock("@/lib/supabase/server", () => ({
       };
     },
     auth: {
-      getUser: async () => ({ data: { user: { id: "00000000-0000-0000-0000-0000000000d1" } } }),
+      getUser: async () => ({
+        data: {
+          user: state.current.loggedOut ? null : { id: "00000000-0000-0000-0000-0000000000d1" },
+        },
+      }),
     },
     from: (table: string) => {
       state.queried.push(table);
@@ -143,7 +144,7 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-vi.mock("@/app/stay/[unitId]/actions", () => ({ startChat: vi.fn(), sendMessage: vi.fn() }));
+vi.mock("@/app/stay/[unitId]/actions", () => ({ startChat: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -167,7 +168,6 @@ async function render(testCase: Case, unitId = UNIT_ID): Promise<string> {
   state.current = testCase;
   state.queried = [];
   state.filters = [];
-  state.hostNameCalls = [];
   state.rpcCalls = [];
   return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId }) }));
 }
@@ -183,7 +183,6 @@ const MESSAGES = [
     client_message_id: "00000000-0000-0000-0007-00000000000a",
   },
 ];
-const SEND_BUTTON = /<button[^>]*type="submit"[^>]*>Send<\/button>/;
 
 describe("/stay/[unitId]", () => {
   it("shows the public unit fields and no secret", async () => {
@@ -212,20 +211,27 @@ describe("/stay/[unitId]", () => {
     expect(html).not.toContain("Amenities");
   });
 
-  it("shows the guest's thread when chat is available", async () => {
+  it("offers Chat with us to a guest who already has a conversation, and shows no thread", async () => {
     const html = await render({
       chatAvailable: true,
       tables: { guest: GUEST, conversation: CONVERSATION, message: MESSAGES },
     });
-    expect(html).toContain("Your conversation");
-    expect(html).toContain("Hello A");
-    expect(html).toContain("<textarea");
-    expect(html).toMatch(SEND_BUTTON);
-    expect(html).not.toContain("disabled");
-    expect(html).not.toContain("Chat arrives in M1");
+    expect(html).toContain("Chat with us");
+    expect(html).not.toContain("Your conversation");
+    expect(html).not.toContain("Hello A");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("data-role=");
     expect(html).not.toContain(CHAT_OFF_TEXT);
     expect(html).not.toContain(OWN_PROPERTY_TEXT);
-    expect(html).not.toContain("Chat with us");
+    expect(state.queried).not.toContain("guest");
+    expect(state.queried).not.toContain("conversation");
+    expect(state.queried).not.toContain("message");
+  });
+
+  it("offers Chat with us to a logged-out visitor", async () => {
+    const html = await render({ chatAvailable: true, tables: {}, loggedOut: true });
+    expect(html).toContain("Chat with us");
+    expect(state.queried).toEqual([]);
   });
 
   it("offers to start a chat when the guest has no conversation", async () => {
@@ -234,27 +240,17 @@ describe("/stay/[unitId]", () => {
     expect(html).not.toContain("Your conversation");
   });
 
-  it("shows past messages read-only when chat is off", async () => {
+  it("shows no button and no chat-off note when chat is off", async () => {
     const html = await render({
       chatAvailable: false,
       tables: { guest: GUEST, conversation: CONVERSATION, message: MESSAGES },
     });
-    expect(html).toContain("Hello A");
-    expect(html).toContain(CHAT_OFF_TEXT);
-    expect(html).not.toContain("<textarea");
-    expect(html).not.toMatch(SEND_BUTTON);
-    expect(html).not.toContain("Chat with us");
-    expect(html).not.toContain(OWN_PROPERTY_TEXT);
-    expect(state.queried).toContain("conversation");
-    expect(state.queried).toContain("message");
-  });
-
-  it("shows no chat when chat is off and the guest has no conversation", async () => {
-    const html = await render({ chatAvailable: false, tables: { guest: GUEST } });
+    expect(html).not.toContain("Hello A");
     expect(html).not.toContain("Your conversation");
     expect(html).not.toContain(CHAT_OFF_TEXT);
     expect(html).not.toContain("Chat with us");
     expect(html).not.toContain("<textarea");
+    expect(state.queried).not.toContain("conversation");
     expect(state.queried).not.toContain("message");
   });
 
@@ -270,90 +266,11 @@ describe("/stay/[unitId]", () => {
     expect(state.queried).not.toContain("message");
   });
 
-  it("shows each unit's own thread for two units of one property", async () => {
-    const SEA_VIEW = "5eed0000-0000-4000-8000-000000000021";
-    const GARDEN = "5eed0000-0000-4000-8000-000000000022";
-    const threads: Record<string, { conversation: string; content: string }> = {
-      [SEA_VIEW]: { conversation: "c-sea-view", content: "Hello Sea View" },
-      [GARDEN]: { conversation: "c-garden", content: "Hello Garden" },
-    };
-    const tables = {
-      guest: GUEST,
-      conversation: (filters: Filters): Result => {
-        const thread = threads[filters.property_unit_id as string];
-        return { data: thread ? { id: thread.conversation } : null, error: null };
-      },
-      message: (filters: Filters): Result => {
-        const thread = Object.values(threads).find(
-          (candidate) => candidate.conversation === filters.conversation_id,
-        );
-        return {
-          data: thread
-            ? [{ ...MESSAGES[0], id: thread.conversation, content: thread.content }]
-            : [],
-          error: null,
-        };
-      },
-    };
-
-    const seaView = await render({ chatAvailable: true, tables, unitName: "Sea View" }, SEA_VIEW);
-    expect(seaView).toContain("Hello Sea View");
-    expect(seaView).not.toContain("Hello Garden");
-
-    const garden = await render({ chatAvailable: true, tables, unitName: "Garden" }, GARDEN);
-    expect(garden).toContain("Hello Garden");
-    expect(garden).not.toContain("Hello Sea View");
-    expect(state.filters.find((query) => query.table === "conversation")?.filters).toEqual({
-      guest_id: GUEST.id,
-      property_unit_id: GARDEN,
-    });
-  });
-
   const JWT_EXPIRED: Result = {
     data: null,
     error: { code: "PGRST301", message: "JWT expired" },
     status: 401,
   };
-
-  it("signs the user out when the conversation query hits an auth error", async () => {
-    await expect(
-      render({ chatAvailable: true, tables: { guest: GUEST, conversation: () => JWT_EXPIRED } }),
-    ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
-  });
-
-  it("signs the user out when the message query hits an auth error", async () => {
-    await expect(
-      render({
-        chatAvailable: true,
-        tables: { guest: GUEST, conversation: CONVERSATION, message: () => JWT_EXPIRED },
-      }),
-    ).rejects.toThrow(`REDIRECT:${sessionExpiredPath(`/stay/${UNIT_ID}`)}`);
-  });
-
-  it("labels a host reply with the tenant name, apart from the assistant", async () => {
-    const html = await render({
-      chatAvailable: true,
-      tables: {
-        guest: GUEST,
-        conversation: CONVERSATION,
-        message: [
-          ...MESSAGES,
-          {
-            id: "m2",
-            role: "host",
-            content: "Yes, there is a crib.",
-            created_at: "2026-12-14T11:00:00Z",
-            client_message_id: "00000000-0000-0000-0009-00000000000a",
-            reply_to_message_id: "m1",
-          },
-        ],
-      },
-    });
-    expect(html).toMatch(/<strong[^>]*>Tenant A \(host\)<\/strong>: Yes, there is a crib\./);
-    expect(html).toContain('data-role="host"');
-    expect(html).toMatch(/<strong[^>]*>You<\/strong>: Hello A/);
-    expect(state.hostNameCalls).toEqual([{ conversation_id: CONVERSATION.id }]);
-  });
 
   describe("busy days calendar", () => {
     beforeEach(() => {
@@ -395,7 +312,7 @@ describe("/stay/[unitId]", () => {
       expect(html).toContain("Calendar last updated 16 Dec 2026, 08:00 UTC");
     });
 
-    it("shows the calendar below the chat", async () => {
+    it("shows the calendar below the Chat with us button", async () => {
       const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
       expect(html.indexOf("Chat with us")).toBeLessThan(html.indexOf("<caption>December 2026"));
     });

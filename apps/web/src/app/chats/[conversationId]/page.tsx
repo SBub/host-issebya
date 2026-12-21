@@ -1,18 +1,22 @@
-import { Card, Text } from "@radix-ui/themes";
+import { Text } from "@radix-ui/themes";
 import { notFound, redirect } from "next/navigation";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
-import { loadConversationHostName } from "@/lib/guest-messages";
+import { avatarLetter, DELETED_UNIT_TEXT } from "@/lib/guest-chats";
 import { loadGuestProfile } from "@/lib/profiles";
 import { CHAT_OFF_TEXT } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
-import { PageHeader } from "@/app/page-header";
-import { ChatThread } from "@/app/stay/[unitId]/chat-thread";
+import { ChatHeader } from "@/app/chats/[conversationId]/chat-header";
+import { ChatThread } from "@/app/chats/[conversationId]/chat-thread";
+import { ChatList } from "@/app/chats/chat-list";
+import { ChatsLayout } from "@/app/chats/chats-layout";
+import { loadGuestChats } from "@/app/chats/load-chats";
 
-// The read-only history of a guest's conversation whose unit was deleted (property_unit_id null).
-// A conversation that still has a unit lives on its /stay/<unitId> page.
-export default async function ConversationHistoryPage({
+// The guest's inbox with one conversation open: the list on the left, the conversation on the
+// right (a header linking to the stay page, the messages, the message box). The message box shows
+// while the unit's chat is available; a deleted unit's or a chat-off unit's thread is read-only.
+export default async function ConversationPage({
   params,
 }: {
   params: Promise<{ conversationId: string }>;
@@ -55,13 +59,6 @@ export default async function ConversationHistoryPage({
   if (!conversation) {
     notFound();
   }
-  const { property_unit_id: unitId } = conversation as {
-    id: string;
-    property_unit_id: string | null;
-  };
-  if (unitId) {
-    redirect(`/stay/${unitId}`);
-  }
 
   const {
     data,
@@ -80,22 +77,38 @@ export default async function ConversationHistoryPage({
     );
   }
   const messages: MessageRow[] = data ?? [];
-  const hostName = await loadConversationHostName(supabase, conversationId);
+
+  // The list's unit lookup also names this conversation's unit and says whether chat is on.
+  const rows = await loadGuestChats(supabase, guest.id);
+  const row = rows.find((candidate) => candidate.id === conversationId);
+  const unitId = row?.unitId ?? null;
+  const name = row?.name ?? DELETED_UNIT_TEXT;
+  const canSend = unitId !== null && (row?.chatAvailable ?? false);
 
   return (
     <main>
-      <PageHeader title="My chats" description="Unit no longer listed" />
-      <Card size="2">
-        <ChatThread
-          conversationId={conversationId}
-          initialMessages={messages}
-          canSend={false}
-          hostName={hostName}
-        />
-        <Text as="p" color="gray" mt="3">
-          {CHAT_OFF_TEXT}
-        </Text>
-      </Card>
+      <ChatsLayout
+        focus="thread"
+        list={<ChatList rows={rows} activeId={conversationId} />}
+        pane={
+          <>
+            <ChatHeader unitId={unitId} name={name} letter={avatarLetter(name)} />
+            <ChatThread
+              key={conversationId}
+              conversationId={conversationId}
+              initialMessages={messages}
+              canSend={canSend}
+              footer={
+                canSend ? null : (
+                  <Text as="p" color="gray" size="2">
+                    {CHAT_OFF_TEXT}
+                  </Text>
+                )
+              }
+            />
+          </>
+        }
+      />
     </main>
   );
 }

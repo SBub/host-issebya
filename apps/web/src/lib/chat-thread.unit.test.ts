@@ -283,10 +283,12 @@ describe("replyIndicator", () => {
 });
 
 describe("senderLabel", () => {
-  it("labels the guest, the assistant and the host by the tenant name", () => {
-    expect(senderLabel("guest", "Demo Host")).toBe("You");
-    expect(senderLabel("assistant", "Demo Host")).toBe("Assistant");
-    expect(senderLabel("host", "Demo Host")).toBe("Demo Host (host)");
-    expect(senderLabel("host", null)).toBe("Host (host)");
+  it("labels the guest, the assistant and the host, never by a host name", () => {
+    expect(senderLabel("guest")).toBe("You");
+    expect(senderLabel("assistant")).toBe("Assistant");
+    expect(senderLabel("host")).toBe("Host");
+    for (const role of ["guest", "assistant", "host", "system", ""]) {
+      expect(senderLabel(role)).not.toContain("(host)");
+    }
   });
 });
