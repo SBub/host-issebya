@@ -1,13 +1,13 @@
-import { Grid, Heading, Table, Text } from "@radix-ui/themes";
+import { Box, Callout, Heading, Text } from "@radix-ui/themes";
 import {
   buildBusyMonths,
   CALENDAR_UNCONFIRMED_TEXT,
   formatCalendarUpdated,
 } from "@/lib/busy-calendar";
+import { MonthPager } from "@/app/stay/[unitId]/month-pager";
 
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-// Six months of busy days under the chat, from the public calendar functions only.
+// The stay page's availability section: six months of busy days from the public calendar
+// functions, loaded once on the server and paged two at a time by MonthPager.
 export function BusyCalendar({
   today,
   busyDays,
@@ -19,68 +19,27 @@ export function BusyCalendar({
   syncedAt: string | null;
   unconfirmed: boolean;
 }) {
-  const months = buildBusyMonths(today, busyDays);
   return (
     <section>
-      <Heading as="h2" size="4" mb="2">
+      <Heading as="h2" size="5" mb="3">
         Availability
       </Heading>
       <Text as="p" size="2" color="gray">
         Busy days are taken.
       </Text>
       {unconfirmed ? (
-        <Text as="p" size="2" color="amber">
-          {CALENDAR_UNCONFIRMED_TEXT}
-        </Text>
+        <Callout.Root color="amber" size="1" my="2">
+          <Callout.Text>{CALENDAR_UNCONFIRMED_TEXT}</Callout.Text>
+        </Callout.Root>
       ) : null}
       {syncedAt ? (
         <Text as="p" size="2" color="gray">
           {`Calendar last updated ${formatCalendarUpdated(syncedAt)}`}
         </Text>
       ) : null}
-      <Grid columns={{ initial: "1", sm: "2", md: "3" }} gap="4" mt="3">
-        {months.map((month) => (
-          <Table.Root key={month.label} size="1" variant="ghost">
-            <caption>{month.label}</caption>
-            <Table.Header>
-              <Table.Row>
-                {WEEKDAYS.map((weekday) => (
-                  <Table.ColumnHeaderCell key={weekday} scope="col" justify="center">
-                    {weekday}
-                  </Table.ColumnHeaderCell>
-                ))}
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {month.weeks.map((week) => (
-                <Table.Row key={week.find((cell) => cell !== null)?.date}>
-                  {week.map((cell, index) =>
-                    cell === null ? (
-                      <Table.Cell key={`blank-${index}`} />
-                    ) : (
-                      <Table.Cell
-                        key={cell.date}
-                        justify="center"
-                        data-busy={cell.busy ? "true" : undefined}
-                        data-past={cell.past ? "true" : undefined}
-                        aria-label={cell.busy ? `${cell.date} busy` : cell.date}
-                      >
-                        {cell.busy ? (
-                          <s>{cell.day}</s>
-                        ) : cell.past ? (
-                          <Text color="gray">{cell.day}</Text>
-                        ) : (
-                          cell.day
-                        )}
-                      </Table.Cell>
-                    ),
-                  )}
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
-        ))}
-      </Grid>
+      <Box mt="4">
+        <MonthPager months={buildBusyMonths(today, busyDays)} />
+      </Box>
     </section>
   );
 }

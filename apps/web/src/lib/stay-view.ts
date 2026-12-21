@@ -16,3 +16,9 @@ export function stayChatView(input: { isOwnUnit: boolean; chatAvailable: boolean
   if (!input.chatAvailable) return "none";
   return "start";
 }
+
+// The stay page's booking card: bookings switched on and not the viewer's own unit. Logged-out
+// visitors see it too (the booking page sends them to login).
+export function showBookingCard(input: { bookingsEnabled: boolean; isOwnUnit: boolean }): boolean {
+  return input.bookingsEnabled && !input.isOwnUnit;
+}

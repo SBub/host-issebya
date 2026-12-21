@@ -4,6 +4,7 @@ import {
   busyCalendarRange,
   formatCalendarUpdated,
   isCalendarUnconfirmed,
+  monthWindow,
   todayIn,
 } from "@/lib/busy-calendar";
 
@@ -136,5 +137,22 @@ describe("isCalendarUnconfirmed", () => {
     expect(isCalendarUnconfirmed({ hasFeeds: false, syncedAt: null, degraded: true, now })).toBe(
       false,
     );
+  });
+});
+
+describe("monthWindow", () => {
+  it("starts at the current month with < disabled", () => {
+    expect(monthWindow(0, 6, 2)).toEqual({ start: 0, end: 2, canPrev: false, canNext: true });
+  });
+
+  it("disables > at the last loaded month and clamps past it", () => {
+    expect(monthWindow(4, 6, 2)).toEqual({ start: 4, end: 6, canPrev: true, canNext: false });
+    expect(monthWindow(5, 6, 2)).toEqual({ start: 4, end: 6, canPrev: true, canNext: false });
+    expect(monthWindow(5, 6, 1)).toEqual({ start: 5, end: 6, canPrev: true, canNext: false });
+  });
+
+  it("clamps a negative start and disables both with fewer months than shown", () => {
+    expect(monthWindow(-1, 6, 2)).toEqual({ start: 0, end: 2, canPrev: false, canNext: true });
+    expect(monthWindow(0, 1, 2)).toEqual({ start: 0, end: 1, canPrev: false, canNext: false });
   });
 });

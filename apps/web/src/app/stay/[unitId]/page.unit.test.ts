@@ -1,3 +1,5 @@
+import { Theme } from "@radix-ui/themes";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CALENDAR_UNCONFIRMED_TEXT } from "@/lib/busy-calendar";
@@ -28,6 +30,8 @@ type Case = {
   hasFeeds?: boolean;
   hasSeasonalPrices?: boolean;
   loggedOut?: boolean;
+  description?: string;
+  amenities?: string[];
 };
 
 const state = vi.hoisted(() => ({
@@ -48,6 +52,8 @@ const state = vi.hoisted(() => ({
     hasFeeds?: boolean;
     hasSeasonalPrices?: boolean;
     loggedOut?: boolean;
+    description?: string;
+    amenities?: string[];
     calendarError?: {
       data: unknown;
       error: { code?: string; message: string } | null;
@@ -114,13 +120,15 @@ vi.mock("@/lib/supabase/server", () => ({
             property_name: "Property A",
             chat_available: state.current.chatAvailable,
             type: "apartment",
-            description: "A bright flat by the sea.",
+            description: state.current.description ?? "A bright flat by the sea.",
             max_guests: 4,
             nightly_price_cents: 12050,
             currency: "EUR",
             check_in_time: state.current.noTimes ? null : "15:00:00",
             check_out_time: state.current.noTimes ? null : "11:00:00",
-            amenities: state.current.noTimes ? [] : ["Wi-Fi", "Kitchen"],
+            amenities: state.current.noTimes
+              ? []
+              : (state.current.amenities ?? ["Wi-Fi", "Kitchen"]),
             house_rules: "No smoking.",
             timezone: state.current.timezone ?? "Europe/Lisbon",
             has_calendar_feeds: state.current.hasFeeds ?? false,
@@ -153,6 +161,7 @@ vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
   },
+  useRouter: () => ({ push: vi.fn() }),
 }));
 
 vi.mock("next/headers", async () => {
@@ -169,7 +178,9 @@ async function render(testCase: Case, unitId = UNIT_ID): Promise<string> {
   state.queried = [];
   state.filters = [];
   state.rpcCalls = [];
-  return renderToStaticMarkup(await StayPage({ params: Promise.resolve({ unitId }) }));
+  // The root layout's Theme, which the booking card's Radix Select needs.
+  const page = await StayPage({ params: Promise.resolve({ unitId }) });
+  return renderToStaticMarkup(createElement(Theme, null, page));
 }
 
 const GUEST = { id: "00000000-0000-0000-0003-0000000000d1" };
@@ -193,7 +204,9 @@ describe("/stay/[unitId]", () => {
     expect(html).not.toContain("from €120.50");
     expect(html).toContain("Check-in from 15:00");
     expect(html).toContain("Check-out until 11:00");
-    expect(html).toMatch(/<li><span[^>]*>Wi-Fi<\/span><\/li>/);
+    expect(html).toContain("What this place offers");
+    expect(html).toMatch(/<li[^>]*><svg[^>]*>.*?<\/svg><span[^>]*>Wi-Fi<\/span><\/li>/);
+    expect(html).toMatch(/<li[^>]*><svg[^>]*>.*?<\/svg><span[^>]*>Kitchen<\/span><\/li>/);
     expect(html).toContain("No smoking.");
     expect(html.toLowerCase()).not.toContain("ical");
     expect(html.toLowerCase()).not.toContain("token");
@@ -208,7 +221,7 @@ describe("/stay/[unitId]", () => {
     const html = await render({ chatAvailable: false, tables: {}, noTimes: true });
     expect(html).not.toContain("Check-in");
     expect(html).not.toContain("Check-out");
-    expect(html).not.toContain("Amenities");
+    expect(html).not.toContain("What this place offers");
   });
 
   it("offers Chat with us to a guest who already has a conversation, and shows no thread", async () => {
@@ -301,14 +314,15 @@ describe("/stay/[unitId]", () => {
       const html = await render({
         chatAvailable: false,
         tables: {},
-        busyDays: ["2027-02-10"],
+        busyDays: ["2027-01-10"],
         syncedAt: "2026-12-16T08:00:00+00:00",
       });
-      expect(html).toContain('data-busy="true" aria-label="2027-02-10 busy"><s>10</s>');
+      expect(html).toContain('data-busy="true" aria-label="2027-01-10 busy"><s>10</s>');
       expect(html.match(/data-busy="true"/g)).toHaveLength(1);
       expect(html).toContain("<caption>December 2026</caption>");
-      expect(html).toContain("<caption>May 2027</caption>");
-      expect(html.match(/<table[\s>]/g)).toHaveLength(6);
+      expect(html).toContain("<caption>January 2027</caption>");
+      expect(html).not.toContain("<caption>February 2027</caption>");
+      expect(html.match(/<table[\s>]/g)).toHaveLength(2);
       expect(html).toContain("Calendar last updated 16 Dec 2026, 08:00 UTC");
     });
 
@@ -391,6 +405,75 @@ describe("/stay/[unitId]", () => {
           degradedError: { data: null, error: { message: "boom" }, status: 500 },
         }),
       ).rejects.toThrow("Could not load the calendar: boom");
+    });
+  });
+
+  it("clamps a long description behind Show more", async () => {
+    const long = await render({
+      chatAvailable: false,
+      tables: {},
+      description: "Line one\nLine two\nLine three\nLine four\nLine five",
+    });
+    expect(long).toContain("Show more");
+    expect(long).toContain("Line five");
+    expect(await render({ chatAvailable: false, tables: {} })).not.toContain("Show more");
+  });
+
+  it("previews ten of twelve amenities and offers the rest", async () => {
+    const amenities = Array.from({ length: 12 }, (_, i) => `Amenity ${i + 1}`);
+    const html = await render({ chatAvailable: false, tables: {}, amenities });
+    expect(html).toContain("Show all 12 amenities");
+    expect(html.match(/<li[\s>]/g)).toHaveLength(10);
+    expect(html).not.toContain("Amenity 11");
+  });
+
+  describe("booking card", () => {
+    beforeEach(() => {
+      process.env.BOOKINGS_ENABLED = "true";
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-16T09:00:00Z"));
+    });
+    afterEach(() => {
+      delete process.env.BOOKINGS_ENABLED;
+      vi.useRealTimers();
+    });
+
+    it("shows the card with Chat with us in the header", async () => {
+      const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
+      expect(html).toContain("Check availability");
+      expect(html).toContain(`action="/book/${UNIT_ID}"`);
+      expect(html).toContain('min="2026-12-16"');
+      const form = html.indexOf(`action="/book/${UNIT_ID}"`);
+      expect(html.lastIndexOf("€120.50 per night", form)).toBeGreaterThan(
+        html.indexOf("Apartment, Up to 4 guests"),
+      );
+      expect(html.indexOf("Chat with us")).toBeGreaterThan(-1);
+      expect(html.indexOf("Chat with us")).toBeLessThan(form);
+    });
+
+    it("shows no card while bookings are off", async () => {
+      for (const value of [undefined, "false"]) {
+        if (value === undefined) delete process.env.BOOKINGS_ENABLED;
+        else process.env.BOOKINGS_ENABLED = value;
+        const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
+        expect(html).not.toContain("Check availability");
+        expect(html).not.toContain("/book/");
+        expect(html).toContain("Chat with us");
+      }
+    });
+
+    it("shows no card on the host's own unit", async () => {
+      const html = await render({
+        chatAvailable: true,
+        tables: { property_unit: { id: UNIT_ID } },
+      });
+      expect(html).not.toContain("Check availability");
+      expect(html).toContain(OWN_PROPERTY_TEXT);
+    });
+
+    it("shows the card to a logged-out visitor", async () => {
+      const html = await render({ chatAvailable: true, tables: {}, loggedOut: true });
+      expect(html).toContain("Check availability");
     });
   });
 });
