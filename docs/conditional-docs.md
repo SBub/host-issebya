@@ -215,6 +215,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing `/chats`, `/chats/[conversationId]`, the conversation list, its previews or the two-pane layout
     - When changing where `startChat` sends the guest or the stay page's "Chat with us" button
     - When changing how a host message is labelled for the guest
+- `apps/web/app_docs/stay-listing.md`
+  - Conditions:
+    - When changing the layout or sections of `/stay/[unitId]`
+    - When changing the amenity icons or adding `lucide-react` usage
+    - When changing the stay page's booking card or the availability month paging
 
 ## apps/guest-communication-agent
 

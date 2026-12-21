@@ -128,3 +128,18 @@ export function isCalendarUnconfirmed({
   }
   return now.getTime() - Date.parse(syncedAt) > UNCONFIRMED_AFTER_MS;
 }
+
+export const MONTHS_SHOWN_WIDE = 2;
+export const MONTHS_SHOWN_NARROW = 1;
+
+// The visible slice of the loaded months: index 0 is the current month, so `<` is disabled there
+// and `>` at the last loaded month. A start past the end (the viewport widened) is clamped.
+export function monthWindow(
+  start: number,
+  total: number,
+  shown: number,
+): { start: number; end: number; canPrev: boolean; canNext: boolean } {
+  const first = Math.min(Math.max(0, start), Math.max(0, total - shown));
+  const end = Math.min(total, first + shown);
+  return { start: first, end, canPrev: first > 0, canNext: end < total };
+}

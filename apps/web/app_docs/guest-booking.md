@@ -30,6 +30,11 @@ The Stripe payment webhook confirms a paid booking (M4.4, see "The payment webho
 sees it on `/dashboard/bookings` and the guest on `/trips`. The whole flow is behind
 `BOOKINGS_ENABLED`, off by default.
 
+The stay page booking card (`src/app/stay/[unitId]/booking-card.tsx`, issue #255) is a second
+entry point: it does a GET to `bookPath` with the chosen dates and guests, computes no pricing,
+and is shown only when `showBookingCard` is true (`BOOKINGS_ENABLED` on and the viewer is not the
+unit's host). See `stay-listing.md`.
+
 ## The booking page `/book/[unitId]`
 
 `src/app/book/[unitId]/page.tsx`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
+import { CHAT_OFF_TEXT, OWN_PROPERTY_TEXT, showBookingCard, stayChatView } from "@/lib/stay-view";
 
 describe("stayChatView", () => {
   it.each([
@@ -17,5 +17,16 @@ describe("stayChatView", () => {
 
   it("names the chat-off note", () => {
     expect(CHAT_OFF_TEXT).toBe("Chat is not available for this unit right now.");
+  });
+});
+
+describe("showBookingCard", () => {
+  it.each([
+    [{ bookingsEnabled: true, isOwnUnit: false }, true],
+    [{ bookingsEnabled: true, isOwnUnit: true }, false],
+    [{ bookingsEnabled: false, isOwnUnit: false }, false],
+    [{ bookingsEnabled: false, isOwnUnit: true }, false],
+  ] as const)("decides the card for %o", (input, shown) => {
+    expect(showBookingCard(input)).toBe(shown);
   });
 });

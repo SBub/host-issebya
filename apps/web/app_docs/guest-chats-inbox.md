@@ -71,6 +71,8 @@ app.
 nothing (`none`). The button's server action `startChat` (`src/app/stay/[unitId]/actions.ts`)
 calls `ensure_guest` and `ensure_conversation` and redirects to `/chats/<conversationId>`; a 42501
 from `ensure_conversation` still redirects back to the stay page.
+"Chat with us" sits in the page header when the booking card is shown and in the right column
+otherwise (see `stay-listing.md`).
 
 ## Files
 

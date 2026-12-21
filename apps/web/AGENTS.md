@@ -45,6 +45,7 @@
   enforces it under `src/` (`apps/web/eslint.config.mjs`). This also applies to `vi.mock` and
   `await import` specifiers in unit tests, which lint does not check.
 - UI uses `@radix-ui/themes` components only: no Tailwind, no other UI library, no CSS file beyond
-  the `styles.css` import in the root layout. Page titles go through `PageHeader`. Never change a
+  the `styles.css` import in the root layout. The single exception is `lucide-react`, for the stay
+  page's amenity icons only, imported only in `src/app/stay/[unitId]/amenity-icon.tsx`. Page titles go through `PageHeader`. Never change a
   user-visible text, field name or accessible role while restyling. Details:
   `app_docs/ui-shell.md`.
