@@ -1,7 +1,9 @@
 -- Local-only seed, run by `supabase db reset` after the migrations (config.toml [db.seed]).
 -- No real data, no secrets. A clickable demo tenant (issue #19), fixed UUIDs:
 --   host user         5eed0000-0000-4000-8000-0000000000a1  host@test.local (logs in by email OTP)
---   tenant            5eed0000-0000-4000-8000-000000000001  "Demo Host", plan 'pro'
+--   tenant            5eed0000-0000-4000-8000-000000000001  "Demo Host", plan 'free' (the demo
+--                     shows the upgrade to Pro through Stripe test Checkout; until then the
+--                     Sea View chat is switched on but not available)
 --   property          5eed0000-0000-4000-8000-000000000011  "Demo House", Europe/Lisbon
 --   unit with chat    5eed0000-0000-4000-8000-000000000021  "Sea View Apartment", chat_enabled
 --   unit without chat 5eed0000-0000-4000-8000-000000000022  "Garden Apartment"
@@ -61,7 +63,7 @@ insert into auth.identities (
 );
 
 insert into public.tenant (id, name, plan) values
-  ('5eed0000-0000-4000-8000-000000000001', 'Demo Host', 'pro'),
+  ('5eed0000-0000-4000-8000-000000000001', 'Demo Host', 'free'),
   ('5eed0000-0000-4000-8000-000000000002', 'Second Host', 'pro');
 
 insert into public.tenant_member (tenant_id, user_id, role) values

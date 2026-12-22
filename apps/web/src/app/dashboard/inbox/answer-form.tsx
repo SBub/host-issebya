@@ -1,17 +1,7 @@
 "use client";
 
-import {
-  Box,
-  Button,
-  Callout,
-  Card,
-  Checkbox,
-  Flex,
-  Text,
-  TextArea,
-  TextField,
-} from "@radix-ui/themes";
-import { useActionState, useState } from "react";
+import { Box, Button, Callout, Checkbox, Flex, Text, TextArea, TextField } from "@radix-ui/themes";
+import { useActionState, useState, type ReactNode } from "react";
 import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
 import {
   faqTitlePrefill,
@@ -20,7 +10,14 @@ import {
   MAX_FAQ_TITLE,
   WHOLE_PROPERTY_SCOPE,
 } from "@/lib/inbox-form";
-import { looksLikeCodes, TICKED_SHARED_NOTICE, wholePropertyCodesWarning } from "@/lib/kb-warnings";
+import {
+  looksLikeCodes,
+  SECRET_CHECKBOX_HINT,
+  SECRET_CHECKBOX_LABEL,
+  TICKED_SHARED_NOTICE,
+  wholePropertyCodesWarning,
+} from "@/lib/kb-warnings";
+import { CheckboxField } from "@/app/dashboard/checkbox-field";
 import { FormMessage } from "@/app/dashboard/form-message";
 import { FormSelect } from "@/app/dashboard/form-select";
 
@@ -44,12 +41,15 @@ export function AnswerForm({
   unit,
   onDraftChange,
   closed = false,
+  secondary,
 }: {
   action: Action;
   question: string;
   unit: { id: string; name: string } | null;
   onDraftChange?: (hasDraft: boolean) => void;
   closed?: boolean;
+  // Rendered next to "Send answer" (Dismiss or Remove): plain buttons, not submits.
+  secondary?: ReactNode;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const [clientMessageId] = useState(() => crypto.randomUUID());
@@ -69,11 +69,13 @@ export function AnswerForm({
       <Flex direction="column" gap="3">
         <Text as="label" size="2" weight="medium">
           <Flex direction="column" gap="1">
-            Answer
+            Your reply to the guest
             <TextArea
               name="answer"
               required
+              rows={3}
               maxLength={MAX_ANSWER}
+              placeholder="Write your answer. The guest sees it in the chat."
               value={answer}
               onChange={(event) => {
                 setAnswer(event.target.value);
@@ -82,94 +84,93 @@ export function AnswerForm({
             />
           </Flex>
         </Text>
-        <Text as="label" size="2">
-          <Flex gap="2" align="center">
-            <Checkbox
-              name="save_to_kb"
-              checked={saveToKb}
-              onCheckedChange={(checked) => setSaveToKb(checked === true)}
-            />
-            Save to knowledge base
-          </Flex>
-        </Text>
-        {saveToKb ? (
-          <Card variant="surface" asChild>
-            <fieldset>
-              <legend>
-                <Text weight="bold" size="2">
-                  FAQ
-                </Text>
-              </legend>
-              <Flex direction="column" gap="3">
-                <Text as="label" size="2" weight="medium">
-                  <Flex direction="column" gap="1">
-                    Question
-                    <TextField.Root
-                      name="faq_title"
-                      required
-                      maxLength={MAX_FAQ_TITLE}
-                      value={faqTitle}
-                      onChange={(event) => setFaqTitle(event.target.value)}
-                    />
-                  </Flex>
-                </Text>
-                <Text as="label" size="2" weight="medium">
-                  <Flex direction="column" gap="1">
-                    Answer
-                    <TextArea
-                      name="faq_body"
-                      required
-                      maxLength={MAX_FAQ_BODY}
-                      value={faqBody}
-                      onChange={(event) => setEditedFaqBody(event.target.value)}
-                    />
-                  </Flex>
-                </Text>
-                <FormSelect
-                  label="Applies to"
-                  name="faq_scope"
-                  value={scope}
-                  onValueChange={setScope}
-                  options={[
-                    { value: WHOLE_PROPERTY_SCOPE, label: "Whole property" },
-                    ...(unit ? [{ value: unit.id, label: unit.name }] : []),
-                  ]}
-                />
-                <Text as="label" size="2">
-                  <Flex gap="2" align="start">
-                    <Checkbox
-                      name="faq_secret"
-                      checked={secret}
-                      onCheckedChange={(checked) => setSecretChoice(checked === true)}
-                    />
-                    <span>
-                      Contains codes or passwords (only this unit&apos;s guests get them; a
-                      whole-property entry with this ticked is never sent)
-                    </span>
-                  </Flex>
-                </Text>
-                {unit &&
-                scope === WHOLE_PROPERTY_SCOPE &&
-                !secret &&
-                looksLikeCodes(faqBody, [unit]) ? (
-                  <Callout.Root color="amber" role="status" size="1">
-                    <Callout.Text>{wholePropertyCodesWarning(unit.name)}</Callout.Text>
-                  </Callout.Root>
-                ) : null}
-                {scope === WHOLE_PROPERTY_SCOPE && secret ? (
-                  <Callout.Root color="gray" role="status" size="1">
-                    <Callout.Text>{TICKED_SHARED_NOTICE}</Callout.Text>
-                  </Callout.Root>
-                ) : null}
-              </Flex>
-            </fieldset>
-          </Card>
-        ) : null}
-        <Box>
+        <Box p="3" style={{ background: "var(--gray-a2)", borderRadius: "var(--radius-3)" }}>
+          <CheckboxField
+            checkbox={
+              <Checkbox
+                name="save_to_kb"
+                checked={saveToKb}
+                onCheckedChange={(checked) => setSaveToKb(checked === true)}
+                mt="1"
+              />
+            }
+            label="Teach the assistant this answer"
+            hint="Saved to the knowledge base, so next time the assistant answers by itself."
+          />
+          {saveToKb ? (
+            <Flex direction="column" gap="3" mt="3" pl="5">
+              <Text as="label" size="2" weight="medium">
+                <Flex direction="column" gap="1">
+                  Question
+                  <TextField.Root
+                    name="faq_title"
+                    required
+                    maxLength={MAX_FAQ_TITLE}
+                    value={faqTitle}
+                    onChange={(event) => setFaqTitle(event.target.value)}
+                  />
+                </Flex>
+              </Text>
+              <Text as="label" size="2" weight="medium">
+                <Flex direction="column" gap="1">
+                  Answer to save
+                  <TextArea
+                    name="faq_body"
+                    required
+                    rows={2}
+                    maxLength={MAX_FAQ_BODY}
+                    value={faqBody}
+                    onChange={(event) => setEditedFaqBody(event.target.value)}
+                  />
+                  <Text size="1" color="gray" weight="regular">
+                    Same as your reply unless you change it here.
+                  </Text>
+                </Flex>
+              </Text>
+              <FormSelect
+                label="Applies to"
+                name="faq_scope"
+                value={scope}
+                onValueChange={setScope}
+                options={[
+                  { value: WHOLE_PROPERTY_SCOPE, label: "Whole property" },
+                  ...(unit ? [{ value: unit.id, label: unit.name }] : []),
+                ]}
+              />
+              <CheckboxField
+                checkbox={
+                  <Checkbox
+                    name="faq_secret"
+                    checked={secret}
+                    onCheckedChange={(checked) => setSecretChoice(checked === true)}
+                    mt="1"
+                  />
+                }
+                label={SECRET_CHECKBOX_LABEL}
+                hint={SECRET_CHECKBOX_HINT}
+              />
+              {unit &&
+              scope === WHOLE_PROPERTY_SCOPE &&
+              !secret &&
+              looksLikeCodes(faqBody, [unit]) ? (
+                <Callout.Root color="amber" role="status" size="1">
+                  <Callout.Text>{wholePropertyCodesWarning(unit.name)}</Callout.Text>
+                </Callout.Root>
+              ) : null}
+              {scope === WHOLE_PROPERTY_SCOPE && secret ? (
+                <Callout.Root color="gray" role="status" size="1">
+                  <Callout.Text>{TICKED_SHARED_NOTICE}</Callout.Text>
+                </Callout.Root>
+              ) : null}
+            </Flex>
+          ) : null}
+        </Box>
+        <Flex gap="3" align="center" wrap="wrap">
           <Button type="submit" disabled={pending || closed}>
             Send answer
           </Button>
-        </Box>
+          {secondary}
+        </Flex>
         <FormMessage state={state} />
       </Flex>
     </form>
