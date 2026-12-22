@@ -1,4 +1,5 @@
 import { senderLabel } from "@/lib/chat-thread";
+import { plainText } from "@/lib/plain-text";
 
 // The guest's two-pane inbox (/chats): one row per conversation, newest activity first, each with
 // an avatar letter, the unit name, the date of the last message and a one-line preview. Pure, so
@@ -39,7 +40,7 @@ export type ChatListRow = {
 // "You: ...", "Assistant: ..." or "Host: ..." on one line; the list truncates it visually.
 export function previewText(lastMessage: LastMessage | null): string {
   if (!lastMessage) return NO_MESSAGES_TEXT;
-  const content = lastMessage.content.replace(/\s+/g, " ").trim();
+  const content = plainText(lastMessage.content).replace(/\s+/g, " ").trim();
   return `${senderLabel(lastMessage.role)}: ${content}`;
 }
 

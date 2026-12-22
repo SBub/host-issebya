@@ -46,10 +46,10 @@ export function accountMenuItems({
       : { label: "List your property", href: "/host/start" },
   ];
   if (hasGuest) {
-    items.push({ label: "My chats", href: "/chats" });
+    items.push({ label: "Messages", href: "/chats" });
   }
   if (hasGuest && bookingsEnabled) {
-    items.push({ label: "My trips", href: tripsPath });
+    items.push({ label: "Trips", href: tripsPath });
   }
   return items;
 }

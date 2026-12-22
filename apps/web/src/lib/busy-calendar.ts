@@ -5,7 +5,7 @@ const DAY_MS = 86_400_000;
 
 const CALENDAR_MONTHS = 6;
 
-type CalendarDay = { date: string; day: number; busy: boolean; past: boolean };
+export type CalendarDay = { date: string; day: number; busy: boolean; past: boolean };
 
 export type CalendarMonth = { label: string; weeks: (CalendarDay | null)[][] };
 

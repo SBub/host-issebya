@@ -35,7 +35,8 @@ export const HOLD_TOO_OLD_TEXT = "This took too long. Please press Pay again.";
 export const HOLD_ENDED_TEXT = "This hold has ended. Please start a new booking.";
 export const CALENDAR_GAVE_UP_TEXT =
   "We could not confirm the host's calendars. Please try again later.";
-export const NO_CANCELLATION_POLICY_TEXT = "The host has not set a cancellation policy.";
+export const NO_CANCELLATION_POLICY_TEXT =
+  "Non-refundable. You cannot cancel this booking yourself. If the host cancels it, you get a full refund.";
 export const OWN_HOLD_TEXT = "You already hold these dates.";
 export const OWN_HOLD_LINK_TEXT = "Go to your booking";
 

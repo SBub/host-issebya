@@ -77,7 +77,7 @@ describe("/trips", () => {
   it("links each trip to its page with its status", async () => {
     use();
     const html = await render();
-    expect(html).toMatch(/<h1[^>]*>My trips<\/h1>/);
+    expect(html).toMatch(/<h1[^>]*>Trips<\/h1>/);
     expect(html).toContain(`href="/trips/${CONFIRMED_ID}"`);
     expect(html).toContain(`href="/trips/${HOLD_ID}"`);
     expect(html).toContain("Sea View");

@@ -17,8 +17,26 @@ export function unitTypeLabel(type: string): string {
   return (UNIT_TYPE_LABELS as Record<string, string>)[type] ?? type;
 }
 
-export function formatPrice(cents: number, currency: string): string {
-  return new Intl.NumberFormat("en", { style: "currency", currency }).format(cents / 100);
+// "€120.50". With wholeWithoutCents, a whole amount drops its cents: "€29".
+export function formatPrice(
+  cents: number,
+  currency: string,
+  { wholeWithoutCents = false }: { wholeWithoutCents?: boolean } = {},
+): string {
+  return new Intl.NumberFormat("en", {
+    style: "currency",
+    currency,
+    ...(wholeWithoutCents && cents % 100 === 0 ? { minimumFractionDigits: 0 } : {}),
+  }).format(cents / 100);
+}
+
+// The unit's nightly price, "from €120.00" when seasonal prices may change it.
+export function nightlyPriceText(unit: {
+  nightly_price_cents: number;
+  currency: string;
+  has_seasonal_prices: boolean;
+}): string {
+  return `${unit.has_seasonal_prices ? "from " : ""}${formatPrice(unit.nightly_price_cents, unit.currency)}`;
 }
 
 // "15:00:00" (Postgres time) to "15:00"; null stays null.

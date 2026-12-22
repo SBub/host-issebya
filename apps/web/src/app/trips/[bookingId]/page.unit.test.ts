@@ -131,9 +131,9 @@ describe("/trips/[bookingId]", () => {
   });
 
   it.each([
-    ["confirmed", "Confirmed"],
-    ["expired", "Expired"],
-    ["cancelled", "Cancelled"],
+    ["confirmed", "Your booking is confirmed"],
+    ["expired", "This hold has expired"],
+    ["cancelled", "This booking was cancelled"],
   ])("shows %s", async (status, text) => {
     use([booking({ status, hold_expires_at: null })]);
     const html = await render();
@@ -144,10 +144,11 @@ describe("/trips/[bookingId]", () => {
   it("shows a paid booking as Confirmed with its stay and no Pay now", async () => {
     use([booking({ status: "confirmed", hold_expires_at: null, payment_status: "paid" })]);
     const html = await render("success");
-    expect(html).toContain("Confirmed");
-    expect(html).toContain("Check-in Tue, 5 Jan 2027, check-out Fri, 8 Jan 2027");
+    expect(html).toContain("Your booking is confirmed");
+    expect(html).toContain(">Tue, 5 Jan 2027<");
+    expect(html).toContain(">Fri, 8 Jan 2027<");
     expect(html).toContain("2 guests");
-    expect(html).toContain("Total €400.02");
+    expect(html).toMatch(/>Total<\/span><span[^>]*>€400.02</);
     expect(html).not.toContain("Pay now");
   });
 

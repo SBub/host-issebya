@@ -27,7 +27,7 @@ export function PayForm({
       <input type="hidden" name="from" value={stay.from} />
       <input type="hidden" name="to" value={stay.to} />
       <input type="hidden" name="guests" value={String(stay.guests)} />
-      <Button type="submit" size="4" disabled={pending}>
+      <Button type="submit" size="4" disabled={pending} style={{ width: "100%" }}>
         {pending ? "Opening payment..." : `Pay ${totalText}`}
       </Button>
       {state.message ? (

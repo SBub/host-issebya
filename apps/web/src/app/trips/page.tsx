@@ -33,7 +33,7 @@ export default async function TripsPage() {
 
   return (
     <main>
-      <PageHeader title="My trips" />
+      <PageHeader title="Trips" />
       {trips.length === 0 ? (
         <Text as="p" color="gray">
           No trips yet.
