@@ -1,4 +1,5 @@
 import "@radix-ui/themes/styles.css";
+import "@/app/theme.css";
 import { Container, Flex, Link, Separator, Theme } from "@radix-ui/themes";
 import type { Metadata } from "next";
 import NextLink from "next/link";
@@ -15,7 +16,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <Theme accentColor="teal" grayColor="slate" radius="medium" scaling="100%">
+        <Theme accentColor="gray" grayColor="gray" radius="medium" scaling="100%">
           <header>
             <Container size="3" px="4" py="3">
               <Flex justify="between" align="center" gap="3" wrap="wrap">
