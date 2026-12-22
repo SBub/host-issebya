@@ -29,7 +29,7 @@ export function UnitForm({
       {view.updatedAt !== undefined ? (
         <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
       ) : null}
-      <Flex direction="column" gap="3" maxWidth="640px">
+      <Flex direction="column" gap="3">
         <Text as="label" size="2" weight="medium">
           <Flex direction="column" gap="1">
             Name

@@ -125,21 +125,6 @@ export function CalendarsSection({
           Export
         </Heading>
         <ExportLink url={exportUrl} />
-        <Box mt="3">
-          <details>
-            <summary>
-              <Text size="2">Make a new link</Text>
-            </summary>
-            <Text as="p" size="2" my="2">
-              The current link stops working right away. Update it on every platform that uses it.
-            </Text>
-            <form action={rotateIcalExportTokenAction.bind(null, unitId)}>
-              <Button type="submit" size="1" color="red" variant="soft">
-                Yes, make a new link
-              </Button>
-            </form>
-          </details>
-        </Box>
       </section>
     </Card>
   );

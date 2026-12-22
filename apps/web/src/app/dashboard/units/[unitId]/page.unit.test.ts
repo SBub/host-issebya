@@ -128,14 +128,15 @@ describe("/dashboard/units/[unitId]", () => {
     expect(UNIT_DELETE_CONFIRM_TEXT).toBe(
       "Guests will no longer be able to message about this unit.",
     );
-    expect(html).toContain(UNIT_DELETE_CONFIRM_TEXT);
-    expect(html).toContain("Yes, delete this unit");
+    // The confirmation text and the final button live in the dialog, rendered on click.
+    expect(html).toContain("Delete this unit");
+    expect(html).toContain(">Delete unit<");
   });
 
   it("shows staff the form but no delete", async () => {
     const html = await render("staff");
     expect(html).toContain("Save unit");
-    expect(html).not.toContain(UNIT_DELETE_CONFIRM_TEXT);
+    expect(html).not.toContain(">Delete unit<");
     expect(html).not.toContain("Yes, delete this unit");
   });
 
@@ -198,7 +199,7 @@ describe("/dashboard/units/[unitId]", () => {
     expect(html).toContain("No seasonal prices yet.");
   });
 
-  it("shows members the export link and the rotate confirmation", async () => {
+  it("shows members the export link and no way to make a new one", async () => {
     vi.stubEnv("WEB_APP_URL", "https://app.test/");
     try {
       for (const role of ["owner", "staff"] as const) {
@@ -206,11 +207,7 @@ describe("/dashboard/units/[unitId]", () => {
         expect(html).toContain("Export link for other platforms");
         expect(html).toContain(`value="https://app.test/ical/${EXPORT_TOKEN}.ics"`);
         expect(html).toContain("Copy");
-        expect(html).toContain("Make a new link");
-        expect(html).toContain(
-          "The current link stops working right away. Update it on every platform that uses it.",
-        );
-        expect(html).toContain("Yes, make a new link");
+        expect(html).not.toContain("Make a new link");
       }
     } finally {
       vi.unstubAllEnvs();

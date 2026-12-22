@@ -8,7 +8,7 @@ import { INITIAL_FORM_STATE, type FormState } from "@/lib/form-state";
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 
 // One button of the booking page (cancel and refund, or keep), with its outcome line. The
-// destructive one (cancel and refund) is red, keep is neutral.
+// main one (cancel and refund) is a plain solid dark button, keep is a soft grey one.
 export function BookingActionForm({
   action,
   label,
@@ -24,7 +24,8 @@ export function BookingActionForm({
       <Flex direction="column" gap="2" align="start">
         <Button
           type="submit"
-          color={destructive ? "red" : "gray"}
+          color="gray"
+          highContrast={destructive}
           variant={destructive ? "solid" : "soft"}
           disabled={pending || state.status === "saved"}
         >

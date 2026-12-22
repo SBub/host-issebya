@@ -104,7 +104,8 @@ describe("/dashboard/bookings", () => {
     expect(html).toContain("Ana");
     expect(html).toContain("Guest");
     expect(html).toContain("Waiting for payment");
-    expect(html).toContain("Confirmed");
+    expect(html).not.toContain("Confirmed");
+    expect(html).not.toMatch(/<th[^>]*>Status<\/th>/);
     expect(html).toContain("Tue, 5 Jan 2027");
     expect(html).toContain("€400.02");
     expect(html).not.toMatch(/cs_|pi_|acct_/);

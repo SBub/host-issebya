@@ -29,6 +29,9 @@ function show(state: PayoutsState, linkExpired = false) {
   });
 }
 
+// The status icon is an inline SVG; its namespace URL is not a leaked link.
+const SVG_NS = 'xmlns="http://www.w3.org/2000/svg"';
+
 describe("PayoutsStatus", () => {
   afterEach(() => {
     cleanup();
@@ -68,6 +71,6 @@ describe("PayoutsStatus", () => {
     expect(screen.queryByRole("button", { name: /Set up payouts|Continue setup/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open Stripe dashboard" })).toBeTruthy();
-    expect(container.innerHTML).not.toMatch(/acct_|sk_|https?:/);
+    expect(container.innerHTML.replaceAll(SVG_NS, "")).not.toMatch(/acct_|sk_|https?:/);
   });
 });

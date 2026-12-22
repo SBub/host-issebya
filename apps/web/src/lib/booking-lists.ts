@@ -316,3 +316,18 @@ export async function loadGuestTrips(supabase: SupabaseClient): Promise<LoadResu
   }
   return { rows: parseGuestTrips(result.data) };
 }
+
+// The host's list order: stays not over yet first, the closest check-in on top; then past stays,
+// the most recent first. Dates are YYYY-MM-DD strings, so they compare as text.
+export function sortForHost<T extends { start_date: string; end_date: string }>(
+  rows: T[],
+  today: string,
+): T[] {
+  const upcoming = rows
+    .filter((row) => row.end_date >= today)
+    .sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const past = rows
+    .filter((row) => row.end_date < today)
+    .sort((a, b) => b.start_date.localeCompare(a.start_date));
+  return [...upcoming, ...past];
+}
