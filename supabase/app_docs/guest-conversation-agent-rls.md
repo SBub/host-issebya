@@ -18,6 +18,8 @@
 - `specs/patch/patch-adw-d0c8f3fa-complete-step-9-docs.md`
 - `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
+- `specs/issue-279-adw-d745eeb0-sdlc_planner-kb-review-confirmations.md`
+- `specs/patch/patch-adw-d745eeb0-complete-step-7-docs.md`
 
 ## Overview
 
@@ -51,6 +53,8 @@ Migrations, in order:
   sweeper index (issue #32, see below).
 - `supabase/migrations/20261223115704_free_plan_guest_messaging.sql`: guest messages on every plan,
   `message.to_host` and the guest rate limits (issue #267, see below).
+- `supabase/migrations/20261223141059_kb_document_confirmed_at.sql`: `kb_document.confirmed_at`, the
+  review rule, `confirm_kb_entry` and the monthly email's functions (issue #279, see below).
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
@@ -115,7 +119,8 @@ belong to the same tenant and the same property. The M0.2b migration also adds
 - `kb_document`: a host's private knowledge base entry for a property, or for one unit
   (`property_unit_id` null means the whole property). `kind` is `entry` (default) or `faq`;
   `title` 1 to 200 visible characters; `body` not blank; `embedding vector(1536)`, `content_hash`
-  (set by `kb_document_write_guard`), `embedded_hash`; `updated_at` maintained by `kb_document_set_updated_at`. The same two composite
+  (set by `kb_document_write_guard`), `embedded_hash`; `updated_at` maintained by `kb_document_set_updated_at`;
+  `confirmed_at` (not null, default `now()`, set by triggers, see below). The same two composite
   foreign keys as `conversation`, except that both cascade: deleting a unit removes its entries.
   UNIQUE `source_unanswered_question_id` (the question a host
   answered to create the FAQ, D9): one knowledge base entry per answered question, even after a
@@ -218,7 +223,8 @@ is revoked and granted back on the editable columns only:
   `embedded_hash`) to `authenticated`. Nobody but the trigger sets `content_hash`. Members edit
   content and scope inside their tenant; the immutability trigger and the composite foreign keys
   hold the tenant. Migration `20261217102704` adds `secret` to the `authenticated` insert and
-  update grants, so members may set it.
+  update grants, so members may set it. Migration `20261223141059` adds `confirmed_at` to the
+  `authenticated` update grant, with no insert grant: a new entry takes the default.
 
 Why `message_turn` is a separate table: guests, members and the agent token all connect as the
 role `authenticated`, so `revoke select (turn_messages) ... from authenticated` would hide the
@@ -354,7 +360,8 @@ max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the n
   update, sorts after `kb_document_set_updated_at`):
   - always recomputes `content_hash`, so a forged value is overwritten;
   - the tenant token (agent tenant id, no conversation id) gets `42501` if it changes `title`,
-    `body`, `kind`, `property_id`, `property_unit_id` or `source_unanswered_question_id`;
+    `body`, `kind`, `property_id`, `property_unit_id` or `source_unanswered_question_id`, and since
+    later migrations `secret` or `confirmed_at`;
   - a member or a conversation token gets `42501` if it changes `embedding` or `embedded_hash`;
   - `service_role` and `postgres` pass;
   - an update that changes only the embedding columns keeps `updated_at`, so the dashboard's
@@ -468,6 +475,36 @@ Lock order, to keep when changing any of these functions:
   unit. Details in
   `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`.
 - Tests: `supabase/tests/kb_document_secret.test.sql`.
+
+## kb_document.confirmed_at (migration 20261223141059)
+
+- Migration `supabase/migrations/20261223141059_kb_document_confirmed_at.sql` (issue #279) adds
+  `kb_document.confirmed_at timestamptz not null default now()`: when a host last edited the entry
+  or confirmed that it is still true. Existing rows were backfilled from `updated_at` with
+  `kb_document_set_updated_at` disabled.
+- Trigger `kb_document_confirm_on_edit` (before update of `title`, `body`, `kind`,
+  `property_unit_id`, `secret`) confirms on every edit, even with unchanged values. It is a column
+  list, so an embedding save and the set null on `source_unanswered_question_id` do not confirm.
+- Trigger `kb_document_still_true` (`before update of confirmed_at`) replaces the value with
+  `now()` for `authenticated`, and keeps `updated_at` unless the entry itself changed in the same
+  request.
+- Triggers of the same timing fire in name order, and the names rely on it:
+  `kb_document_confirm_on_edit`, `kb_document_set_updated_at`, `kb_document_still_true` (restores
+  what `set_updated_at` wrote), `kb_document_tenant_id_immutable`, `kb_document_write_guard` (sees
+  the final `confirmed_at`). Do not rename them.
+- The tenant token may not change it: `confirmed_at` is in the forbidden list of
+  `private.kb_document_before_write` (`42501`).
+- Functions and grants:
+  - `private.kb_review_due(confirmed_at, as_of default now())`: the only place with the 6 months.
+    Execute to `authenticated` and `service_role`.
+  - `public.kb_review_due(kb_document)`: its PostgREST computed field. Security invoker, execute to
+    `authenticated`.
+  - `public.confirm_kb_entry(uuid)`: the Still true button. Security invoker, execute to
+    `authenticated`. Returns the property id, null when the entry is not found or not the caller's.
+  - `private.queue_kb_review_emails(as_of)`, its wrapper `public.queue_kb_review_emails()` and
+    `public.outbox_kb_review_email(tenant_id)` (security definer, for `auth.users`): service role
+    only. Details in `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+- Tests: `supabase/tests/kb_review.test.sql` and `supabase/tests/kb_review_backfill.test.sql`.
 
 ## match_kb exclusion and match_kb_private_shared (migration 20261217173805)
 

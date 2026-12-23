@@ -15,6 +15,8 @@
 - specs/issue-160-adw-4e21d490-sdlc_planner-booking-table-busy-nights-ical-export.md
 - specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md
 - specs/issue-263-adw-94c3ecfe-sdlc_planner-platform-fee-payout-preview.md
+- specs/issue-279-adw-d745eeb0-sdlc_planner-kb-review-confirmations.md
+- specs/patch/patch-adw-d745eeb0-complete-step-7-docs.md
 
 ## Overview
 
@@ -198,8 +200,48 @@ hosts there; `src/lib/kb-warnings.ts` is web-only.
   codes in that unit's own entry." (the tick advice is gone, since ticking hides the entry from
   every guest). The property page shows it as before.
 
+### Knowledge base review (issue #279)
+
+An entry no host has confirmed for 6 months is due for review: the dashboard marks it, and the
+hosts get one email a month about it.
+
+- `updated_at` is when the text or settings last changed; optimistic locking and the embedding
+  sweeper's order depend on it. `confirmed_at` is when a host last edited or confirmed the entry.
+  Triggers set it, never the client (see `supabase/app_docs/guest-conversation-agent-rls.md`).
+- What sets each:
+
+  | action                             | `updated_at` | `confirmed_at` |
+  | ---------------------------------- | ------------ | -------------- |
+  | Create                             | now          | now (default)  |
+  | Save, even without a change        | now          | now            |
+  | Still true                         | kept         | now            |
+  | Embedding save                     | kept         | kept           |
+  | Source question of the FAQ deleted | now          | kept           |
+
+- The rule: an entry is due when `confirmed_at` is 6 months old or older. The interval is written
+  only in `private.kb_review_due`. The pages read it as the PostgREST computed field
+  `kb_review_due`, and the monthly email uses the same helper. Never copy it to TypeScript.
+- **Still true** (owners and staff): `confirmKbAction` calls `confirmKbEntry`, which calls the RPC
+  `confirm_kb_entry` (security invoker, so RLS decides). It returns the entry's property id; null
+  is a 404. It sends no `kb/changed`, because there is nothing to embed. An edit form opened before
+  the confirmation still saves.
+- `KbEntryList` (`src/app/dashboard/kb-entry-list.tsx`) is shared by the property page and
+  `/dashboard/kb` (`kbListPath`). Due entries sort first, then by title. A due row has the
+  "To review" badge, "Last confirmed 14 March 2026" (en-GB, UTC) and Still true next to Edit. The
+  count ("3 entries to review") is above the list, and is not shown at zero.
+- `/dashboard/kb` lists every entry of the caller's tenants (`loadKbEntries`), never selects the
+  body, and has no Add or Delete. It is linked from "Your listings" on the dashboard and from the
+  email.
+- The entry edit page always shows "Last confirmed ...", due or not.
+- The monthly email (`host_kb_review`): see
+  `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+
 Files:
 
+- `supabase/migrations/20261223141059_kb_document_confirmed_at.sql`: `confirmed_at`, its triggers,
+  the review rule, `confirm_kb_entry` and the monthly email's functions (issue #279).
+- `apps/web/src/lib/kb-review.ts`: the "Last confirmed ..." and count texts, no rule.
+- `apps/web/src/app/dashboard/kb-entry-list.tsx`: the shared entry list with Still true.
 - `supabase/migrations/20261214124533_property_updated_at_unique_unit_name.sql`: `property.updated_at`
   with the `moddatetime` trigger, and `property_unit_property_id_name_key` UNIQUE `(property_id, name)`.
   Fails clearly (23505, lists the pairs) if duplicates exist.
@@ -240,6 +282,8 @@ check_out_time, amenities, house_rules`. Never returns `ical_export_token`, `con
 2. Create a property (owner), then add units and knowledge base entries from the property page.
 3. Edit any item and save. On a conflict, click Reload: the form shows the latest saved version; reapply the change and save.
 4. Open `/stay/<unitId>` to see the public listing.
+5. Open Knowledge base next to "Your listings" (`/dashboard/kb`) to review entries: click Still true
+   when an entry marked "To review" is still correct, or Edit to change it. Saving confirms it too.
 
 ## Configuration
 
@@ -284,6 +328,14 @@ None. The time zone defaults to the browser's zone on create.
   no saved entry, only the missing code lines listed, the direct delete when every code line is
   saved, a discarded draft's code counted as missing, and Split into unit entries hidden while a
   split is open.
+- Issue #279: pgTAP `supabase/tests/kb_review.test.sql` (what confirms, who may, the rule, the
+  email, the grants) and `kb_review_backfill.test.sql`; `src/lib/kb-review.unit.test.ts` (the
+  texts); `src/app/dashboard/kb-entry-list.dom.test.tsx` (badge, date, count, Still true, Delete);
+  `src/app/dashboard/kb/page.unit.test.ts` (`/dashboard/kb`); new cases in
+  `src/app/dashboard/kb/actions.unit.test.ts` (`confirmKbAction`), the property page test and
+  `host-content.integration.test.ts` (the computed field, and a form opened before Still true
+  still saves). A due entry is covered by pgTAP only, because no client can write an old
+  `confirmed_at`.
 - `apps/web/src/app/dashboard/properties/[propertyId]/page.unit.test.ts`: the warning only for an
   unticked mixed whole-property entry.
 - `apps/web/tests/integration/host-content.integration.test.ts`: real lost-update race, duplicate name,
