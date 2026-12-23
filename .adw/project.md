@@ -23,7 +23,6 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 | ------------------------- | -------------------------------- | ---------------------------------------------- | ------------- | ------------ | ------------------------ | -------------- |
 | guest-communication-agent | `apps/guest-communication-agent` | `yarn workspace guest-communication-agent dev` | none          | 3005         | none (Inngest functions) | never          |
 | web                       | `apps/web`                       | `yarn workspace web dev`                       | `PORT`        | 3011         | `/`                      | no (until E2E) |
-| pricing                   | `packages/pricing`               | none (library)                                 | -             | -            | -                        | no             |
 | dev-stack                 | `packages/dev-stack`             | none (it is root `yarn dev`)                   | -             | -            | -                        | never          |
 | test-utils                | `packages/test-utils`            | none (library)                                 | -             | -            | -                        | no             |
 | unit-names                | `packages/unit-names`            | none (library)                                 | -             | -            | -                        | no             |
@@ -152,7 +151,7 @@ push. Never bypass it.
 - Read before planning: root `AGENTS.md`, `docs/design/multi-tenant.md` (the decisions the issue
   names), the target workspace's `AGENTS.md`, then the matching `docs/conditional-docs.md` entries.
 - Commits: Conventional Commits with the workspace name as scope (`guest-communication-agent`,
-  `pricing`, `db` for `supabase/`); no scope for `specs/`, `docs/`, root config or a
+  `db` for `supabase/`); no scope for `specs/`, `docs/`, root config or a
   multi-workspace change. No `Co-Authored-By`, "Generated with" or "Authored by" lines.
 - Required trailer: none. The engine's `Deploy-Preview: yes` trailer is harmless here (no Vercel
   project yet); slash commands never add or strip it.

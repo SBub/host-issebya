@@ -127,7 +127,7 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
 
 ## 4. Single-tenant assumptions in today's code
 
-This table describes the original single-tenant code, removed in issue #281.
+This table describes the original single-tenant code, removed in issues #281 and #284.
 
 | Today                                                        | Where                                                                        | Change needed                                                  |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |

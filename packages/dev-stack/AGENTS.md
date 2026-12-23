@@ -10,6 +10,6 @@
 - Keep the preflight logic pure (inputs are file contents and payloads) in `src/preflight.ts`,
   with unit tests. I/O belongs in `src/main.ts`.
 - A new service is one entry in `SERVICES` in `src/services.ts`; do not special-case it elsewhere.
-- No `lint` script, like `packages/pricing`: the shared ESLint base config needs the
+- No `lint` script, like the other packages: the shared ESLint base config needs the
   `eslint-config-next` import plugin (`import/no-cycle`), which a non-Next package does not load.
 - ADW never runs `yarn dev` (it starts dev servers).
