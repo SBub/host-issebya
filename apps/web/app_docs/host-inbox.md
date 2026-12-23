@@ -14,12 +14,14 @@
 - `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
 - `specs/issue-175-adw-8b22b6b3-sdlc_planner-kb-split-never-copy-unnamed-codes.md`
 - `specs/issue-264-adw-d7600ada-sdlc_planner-host-question-digest-reminders.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
 Issue #51, D9. Questions the agent could not answer land in the host's inbox. A member answers
 in the guest's conversation, optionally saving the answer as an FAQ so the agent can answer it
-next time, or dismisses the question. Database side: `supabase/app_docs/unanswered-question-inbox.md`.
+next time, or dismisses the question. Since issue #267 the inbox also holds the messages guests send
+while the tenant is on Free (see "Direct items"). Database side: `supabase/app_docs/unanswered-question-inbox.md`.
 
 ## Navigation and badge
 
@@ -79,6 +81,22 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
   card kept for its draft shows none. `page.tsx` passes the server's clock as `loadedAt`, so server
   and browser render the same first text; an interval then updates it every minute.
 
+## Direct items (issue #267)
+
+On Free no assistant runs, so a guest message goes straight to the inbox (`message.to_host`). An item
+opened by such a message is a direct item (`unanswered_question.direct`).
+
+- The first message opens one item. Later messages attach to it, and the card shows them all in the
+  recent conversation (`context` of `inbox_questions`).
+- An answer or a dismissal closes the item. The next message opens a new one.
+- The hosts get one `host_new_question` email per item and none for an attached message.
+- After a downgrade, a message attaches to the agent question that is still open in the conversation,
+  if there is one, instead of opening a direct item.
+- The question of a direct item is the fixed text "New message from the guest", never the guest's
+  words.
+- Live refresh: each attached message changes `last_direct_message_at`, so the existing
+  `unanswered_question` subscription refreshes the list. The web app needs no second subscription.
+
 ## Reminder emails
 
 While questions stay open every member gets one digest email per tenant (issue #264): 2 hours after
@@ -107,6 +125,8 @@ Details: `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`
 - The FAQ question starts as the agent's question (`faqTitlePrefill`, cut to 200 characters); the
   FAQ answer mirrors the answer until the host edits it; the scope defaults to the conversation's
   unit when the conversation has one, else the whole property (the database checks it again).
+- For a direct item the FAQ question starts as the fixed text "New message from the guest". The host
+  rewrites it before saving, or unticks "Save to knowledge base".
 - The `faq_secret` box "Contains codes or passwords" is pre-ticked while the FAQ answer looks like
   codes (`looksLikeCodes`) and the scope is the unit; once the host clicks it, the host's choice
   wins. On a whole-property FAQ with the box ticked the form shows `TICKED_SHARED_NOTICE` ("A
@@ -151,14 +171,17 @@ without a unit) (issue #175).
 
 ## Manual steps
 
-For humans only; ADW never starts a dev server.
+For humans only; ADW never starts a dev server. Steps 3 to 9 need the demo tenant on Pro
+(`yarn workspace web admin:set-plan`, see `login.md`): on Free the message goes straight to the inbox
+and no assistant replies.
 
 1. `yarn supabase start`.
 2. Outside ADW, start the agent stack as `apps/guest-communication-agent/README.md` describes, and
    the web app (`yarn workspace web dev`).
 3. As the demo guest, open a chat-enabled unit and ask a question the facts and the knowledge base
    do not cover.
-4. See the agent's holding reply: the host will reply in this chat.
+4. See the agent's holding reply: it says the host will reply here, or the fixed text "The host has
+   been asked. We'll email you when they answer."
 5. Log in as the host and see the Inbox badge "1".
 6. Open `/dashboard/inbox` and answer with "Save to knowledge base" ticked.
 7. See the guest chat update without a reload, the answer labelled "Host".

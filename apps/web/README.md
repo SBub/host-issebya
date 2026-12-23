@@ -6,14 +6,15 @@ a 6-digit code (Supabase Auth email OTP).
 ## Pages
 
 - `/login`: email, then the 6-digit code; `?next=` returns to a same-site path after login.
-- `/dashboard`: the host's tenants (RLS decides which) and their units, each with an AI chat
-  on/off toggle; a login with no tenant goes to `/host/start`.
+- `/dashboard`: the host's tenants (RLS decides which) and their units, each with a guest
+  messages switch (on Free the host answers, on a paid plan the AI assistant answers first); a
+  login with no tenant goes to `/host/start`.
 - `/host/start`: "List your property", creates the login's one host tenant.
 - `/dashboard/plan`: owner only, the plan and usage, "Upgrade to Pro" (Stripe Checkout) and
   "Manage billing" (Customer Portal).
 - `/chats`: "My chats", the login's own conversations as a guest.
-- `/stay/<unitId>`: public unit and property name; "Chat with us" (only when the host turned chat
-  on and the plan includes it) logs the visitor in first, then opens their conversation with the
+- `/stay/<unitId>`: public unit and property name; "Chat with us" (only when the host turned
+  guest messages on, on any plan) logs the visitor in first, then opens their conversation with the
   property (an empty thread until M1).
 - The account menu on every page (when logged in) switches between hosting and "My chats" and
   logs out.
@@ -43,7 +44,8 @@ Billing needs `STRIPE_SECRET_KEY` (a test key), `STRIPE_PRICE_PRO`, `STRIPE_WEBH
 yarn workspace web admin:set-plan --tenant <uuid> --plan free|pro
 ```
 
-Sets a tenant's plan on the local Supabase (`free` has no AI chat). Local only: it reads the
+Sets a tenant's plan on the local Supabase (on `free` the host answers guests in the Inbox, on
+`pro` the AI assistant answers first). Local only: it reads the
 service role key from `yarn supabase status -o env` and refuses any non-local URL.
 
 ## Tests

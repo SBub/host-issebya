@@ -13,6 +13,7 @@ function row(id: string): MessageRow {
     created_at: "2026-12-14T10:00:00Z",
     client_message_id: null,
     reply_to_message_id: null,
+    to_host: false,
   };
 }
 

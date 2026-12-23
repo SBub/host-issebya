@@ -66,6 +66,7 @@ describe("Reload after a conflict", () => {
         initialUpdatedAt="v1"
         submitLabel="Save"
         feeBps={1000}
+        plan="pro"
       />,
       { wrapper: Theme },
     );
@@ -93,6 +94,7 @@ describe("Reload after a conflict", () => {
         initialUpdatedAt="v2"
         submitLabel="Save"
         feeBps={1000}
+        plan="pro"
       />,
     );
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Loft 2");

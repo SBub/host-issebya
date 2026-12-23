@@ -11,6 +11,7 @@
 - `specs/issue-59-adw-aec11964-sdlc_planner-cost-tracking-plan-limits.md`
 - `specs/patch/patch-adw-aec11964-complete-step-18-docs.md`
 - `specs/issue-182-adw-348dc1e8-sdlc_planner-update-guest-reply-guard-doc.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
@@ -24,11 +25,14 @@ id-level reads (the sweepers and `kb_document_tenant`).
 - Event from `apps/web`: `tenant-agent/guest-message.sent`, id `msg-<message_id>`, data
   `tenant_id`, `conversation_id`, `message_id` (`events.ts`, zod-validated; invalid data skips).
   The name and id rule are duplicated in `apps/web/src/lib/agent-events.ts`; change both together.
+  The web app sends no event for a message with `to_host` true (sent on Free, issue #267).
 - Function `guest-reply` (`src/tenant-agent/guest-reply.ts`), `retries: 3`, concurrency 1 per
   `conversation_id` and 5 per `tenant_id` (`GUEST_REPLY_CONCURRENCY`). Steps:
   - `start-trace`: opens the trace root.
-  - `check`: skips on `chat_off`, `newer_message`, `already_answered` or `not_found`, with no
-    model call.
+  - `check`: skips on `not_found`, `sent_to_host`, `already_answered`, `newer_message` or
+    `chat_off` (`SkipReason` in `agent-db.ts`), with no model call. `sent_to_host` means the message
+    was sent while the tenant was on Free, so the host answers it, also after an upgrade. It is
+    checked right after `not_found` and before `reserve`, so there is no reservation either.
   - `reserve`: `reserve_reply` reserves one reply of the monthly allowance before any model call
     (idempotent per guest message). At the limit the step `limit-reply` escalates with
     `LIMIT_QUESTION_TEXT`, saves `LIMIT_REPLY_TEXT` ("The host will reply to you personally.") and
@@ -67,11 +71,11 @@ id-level reads (the sweepers and `kb_document_tenant`).
     reservation (`charge_reply`) in the same transaction.
 - `onFailure` (all retries failed): step `save-fallback-reply` (`handleGuestReplyFailure`) saves
   a fixed reply with `turn.fallback = true`, unless there is a newer guest message, an existing
-  reply or no message. A conversation whose chat was turned off still gets it: the guest is
+  reply, no message or a `to_host` message (`sent_to_host`). A conversation whose chat was turned off still gets it: the guest is
   already waiting. Which text (issue #58): the handler calls `AgentStore.isEscalated(message_id)`,
   which reads `unanswered_question` by `message_id` (`onFailure` is a fresh run, so the database
-  tells). An escalated question gets `HOLDING_REPLY_TEXT` ("The host has been asked and will reply
-  here.", `src/tenant-agent/prompt.ts`), any other `FALLBACK_REPLY_TEXT`. The step first calls
+  tells). An escalated question gets `HOLDING_REPLY_TEXT` ("The host has been asked. We'll
+  email you when they answer.", `src/tenant-agent/prompt.ts`), any other `FALLBACK_REPLY_TEXT`. The step first calls
   `release_reply` (always, even when the fallback is then skipped), so the fallback is never
   charged.
 - Prompt rules (`prompt.ts`): for any question about the property or the stay, call
@@ -100,7 +104,8 @@ id-level reads (the sweepers and `kb_document_tenant`).
 
 `sweeper.ts`, function `guest-reply-sweeper`, cron `*/2 * * * *`. With the service role it reads
 `unanswered_guest_messages` (ids only) and re-sends each event with the same id, so Inngest drops
-the ones that already arrived. Service role uses in `src/tenant-agent/` are id-level reads only:
+the ones that already arrived. It never re-sends a `to_host` message: the function returns nothing for
+a conversation whose newest guest message is one (issue #267). Service role uses in `src/tenant-agent/` are id-level reads only:
 this sweeper, `stale_kb_documents` (`kb-embedding-sweeper`), `kb_document_tenant`
 (`embed-kb-entry`) and `sweep_stale_reservations` (`reservation-sweeper`, counts only).
 

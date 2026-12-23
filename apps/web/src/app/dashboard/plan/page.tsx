@@ -18,6 +18,7 @@ import { PageHeader } from "@/app/page-header";
 // What each plan gives, in plain words. The Pro reply count comes from the plan table.
 const FREE_FEATURES = [
   "Listings, calendars and bookings",
+  "Guest messages in your Inbox",
   "Guest payments and payouts through Stripe",
   "Calendar sync with other booking sites (iCal)",
 ];

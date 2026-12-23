@@ -23,6 +23,7 @@ const MESSAGES = [
     created_at: "2026-12-14T10:00:00Z",
     client_message_id: "00000000-0000-0000-0007-00000000000a",
     reply_to_message_id: null,
+    to_host: false,
   },
 ];
 const HOST_REPLY = {

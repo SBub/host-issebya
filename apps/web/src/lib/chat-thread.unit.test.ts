@@ -5,6 +5,8 @@ import {
   newClientMessageId,
   replyIndicator,
   senderLabel,
+  SENT_TO_HOST_TEXT,
+  sentToHostNoteKey,
   SLOW_REPLY_AFTER_MS,
   STATUS_TEXT,
   threadReducer,
@@ -23,6 +25,7 @@ const HELLO: MessageRow = {
   created_at: "2026-12-14T10:00:00Z",
   client_message_id: "00000000-0000-0000-0008-000000000000",
   reply_to_message_id: null,
+  to_host: false,
 };
 
 function queued(state: ThreadMessage[], clientMessageId: string, content: string) {
@@ -46,6 +49,7 @@ describe("threadReducer", () => {
       clientMessageId: ID_A,
       id: "m2",
       createdAt: "2026-12-14T10:01:00Z",
+      toHost: false,
     });
     expect(state[1]).toMatchObject({ status: "sent", id: "m2", clientMessageId: ID_A });
     expect(STATUS_TEXT[state[1].status]).toBeNull();
@@ -106,6 +110,7 @@ describe("threadReducer", () => {
       created_at: "2026-12-14T10:01:00Z",
       client_message_id: ID_A,
       reply_to_message_id: null,
+      to_host: false,
     };
     state = threadReducer(state, { type: "received", row: echo });
     expect(state).toHaveLength(1);
@@ -116,6 +121,7 @@ describe("threadReducer", () => {
       clientMessageId: ID_A,
       id: "m2",
       createdAt: echo.created_at,
+      toHost: false,
     });
     expect(state).toHaveLength(1);
     expect(state[0]).toMatchObject({ id: "m2", status: "sent" });
@@ -132,6 +138,7 @@ describe("threadReducer", () => {
       clientMessageId: ID_A,
       id: "m2",
       createdAt: HELLO.created_at,
+      toHost: false,
     });
     expect(state.filter((message) => message.id === "m2")).toHaveLength(1);
     expect(state).toHaveLength(1);
@@ -144,12 +151,14 @@ describe("deliver", () => {
       status: "sent",
       id: "m2",
       createdAt: "t",
+      toHost: false,
     }));
     expect(await deliver({ clientMessageId: ID_A, content: "Hi" }, send)).toEqual({
       type: "sent",
       clientMessageId: ID_A,
       id: "m2",
       createdAt: "t",
+      toHost: false,
     });
     expect(send).toHaveBeenCalledWith(ID_A, "Hi");
   });
@@ -166,7 +175,7 @@ describe("deliver", () => {
     const send = vi
       .fn<(clientMessageId: string, content: string) => Promise<SendMessageResult>>()
       .mockRejectedValueOnce(new Error("network"))
-      .mockResolvedValueOnce({ status: "sent", id: "m2", createdAt: "t" });
+      .mockResolvedValueOnce({ status: "sent", id: "m2", createdAt: "t", toHost: false });
 
     let state = queued([], ID_A, "Hi");
     state = threadReducer(state, await deliver(state[0], send));
@@ -204,6 +213,7 @@ describe("replyIndicator", () => {
       created_at: createdAt,
       client_message_id: null,
       reply_to_message_id: replyTo,
+      to_host: false,
     };
   }
 
@@ -213,6 +223,7 @@ describe("replyIndicator", () => {
       clientMessageId,
       id,
       createdAt: at,
+      toHost: false,
     });
   }
 
@@ -228,6 +239,7 @@ describe("replyIndicator", () => {
       clientMessageId: ID_A,
       id: "m2",
       createdAt: "2026-12-14T10:00:01Z",
+      toHost: false,
     });
     expect(replyIndicator(sent, T0, T0 + 1000)).toBe("typing");
   });
@@ -259,6 +271,7 @@ describe("replyIndicator", () => {
       created_at: "2026-12-14T10:00:01Z",
       client_message_id: ID_A,
       reply_to_message_id: null,
+      to_host: false,
     };
     for (const row of [HELLO, guestRow, reply("r2", "m2", "2026-12-14T10:00:03Z")]) {
       state = threadReducer(state, { type: "received", row });
@@ -279,6 +292,88 @@ describe("replyIndicator", () => {
     expect(replyIndicator(refused, T0, T0)).toBeNull();
     const failed = threadReducer(sending, { type: "failed", clientMessageId: ID_A });
     expect(replyIndicator(failed, T0, T0)).toBeNull();
+  });
+});
+
+describe("messages sent to the host (Free plan)", () => {
+  const ID_B = "00000000-0000-0000-0008-00000000000b";
+  const row = (id: string, minute: number, over: Partial<MessageRow> = {}): MessageRow => ({
+    ...HELLO,
+    id,
+    client_message_id: null,
+    created_at: `2026-12-14T10:${String(minute).padStart(2, "0")}:00Z`,
+    to_host: true,
+    ...over,
+  });
+  const host = (id: string, minute: number) => row(id, minute, { role: "host", to_host: false });
+
+  it("takes toHost from the loaded rows, the action result and the Realtime echo", () => {
+    expect(initialThread([row("m1", 1)])[0].toHost).toBe(true);
+    const pending = queued([], ID_A, "Hi");
+    expect(pending[0].toHost).toBe(false);
+    const sent = threadReducer(pending, {
+      type: "sent",
+      clientMessageId: ID_A,
+      id: "m2",
+      createdAt: "t",
+      toHost: true,
+    });
+    expect(sent[0]).toMatchObject({ id: "m2", toHost: true });
+    const echoed = threadReducer(pending, {
+      type: "received",
+      row: row("m2", 2, { client_message_id: ID_A }),
+    });
+    expect(echoed[0]).toMatchObject({ id: "m2", toHost: true });
+  });
+
+  it("carries toHost and the limit through deliver", async () => {
+    const message = { clientMessageId: ID_A, content: "Hi" };
+    expect(
+      await deliver(message, async () => ({
+        status: "sent",
+        id: "m2",
+        createdAt: "t",
+        toHost: true,
+      })),
+    ).toEqual({ type: "sent", clientMessageId: ID_A, id: "m2", createdAt: "t", toHost: true });
+    expect(
+      await deliver(message, async () => ({ status: "limited", retryAfterSeconds: 90 })),
+    ).toEqual({ type: "limited", clientMessageId: ID_A, retryAfterSeconds: 90 });
+  });
+
+  it("removes only the limited message", () => {
+    let state = queued(initialThread([HELLO]), ID_A, "One");
+    state = queued(state, ID_B, "Two");
+    state = threadReducer(state, { type: "limited", clientMessageId: ID_A, retryAfterSeconds: 90 });
+    expect(state.map((message) => message.content)).toEqual(["Hello", "Two"]);
+  });
+
+  it("puts the note under the first message since the host last wrote", () => {
+    expect(SENT_TO_HOST_TEXT).toBe(
+      "Your message was sent to the host. We'll email you when they answer.",
+    );
+    expect(sentToHostNoteKey([])).toBeNull();
+    expect(sentToHostNoteKey(initialThread([HELLO]))).toBeNull();
+    const waiting = [row("m1", 1), row("m2", 2)];
+    expect(sentToHostNoteKey(initialThread(waiting))).toBe("m1");
+    const answered = [...waiting, host("h1", 3)];
+    expect(sentToHostNoteKey(initialThread(answered))).toBeNull();
+    expect(sentToHostNoteKey(initialThread([...answered, row("m3", 4), row("m4", 5)]))).toBe("m3");
+    expect(sentToHostNoteKey(queued(initialThread(answered), ID_A, "Hi"))).toBeNull();
+  });
+
+  it("never types for a message sent to the host, nor for a pending one after it", () => {
+    const free = initialThread([row("m1", 1)]);
+    expect(replyIndicator(free, 0, 0)).toBeNull();
+    expect(replyIndicator(queued(free, ID_A, "Again"), 0, 0)).toBeNull();
+  });
+
+  it("types for the first message only once it is stored for the assistant", () => {
+    const pending = queued([], ID_A, "Hi");
+    expect(replyIndicator(pending, 0, 0)).toBeNull();
+    const sent = { type: "sent", clientMessageId: ID_A, id: "m2", createdAt: "t" } as const;
+    expect(replyIndicator(threadReducer(pending, { ...sent, toHost: false }), 0, 0)).toBe("typing");
+    expect(replyIndicator(threadReducer(pending, { ...sent, toHost: true }), 0, 0)).toBeNull();
   });
 });
 

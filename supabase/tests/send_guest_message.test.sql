@@ -1,6 +1,6 @@
 -- public.send_guest_message saves a guest message once per (conversation_id, client_message_id)
 -- and returns the stored row; tenant_id comes from the conversation; RLS message_insert_guest
--- decides (another guest, chat off, free plan, membership); public.message is in the
+-- decides (another guest, chat off, membership); a free plan sends it to the host; public.message is in the
 -- supabase_realtime publication and public.message_turn is not (issue #28, D3).
 begin;
 select plan(26);
@@ -148,11 +148,11 @@ update public.property_unit set chat_enabled = true
 -- Free plan --------------------------------------------------------------------------------------
 update public.tenant set plan = 'free' where id = '00000000-0000-0000-0000-00000000000a';
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
-select throws_ok(
-  $$select public.send_guest_message('00000000-0000-0000-0004-00000000000a',
-    '00000000-0000-0000-0008-000000000005', 'free plan')$$,
-  '42501', null,
-  'a free plan refuses a new message'
+select is(
+  (public.send_guest_message('00000000-0000-0000-0004-00000000000a',
+    '00000000-0000-0000-0008-000000000005', 'free plan')).to_host,
+  true,
+  'a free plan accepts a new message and sends it to the host'
 );
 select tests.clear_authentication();
 update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a';
@@ -215,8 +215,8 @@ select tests.clear_authentication();
 select is(
   (select count(*)::int from public.message
     where conversation_id = '00000000-0000-0000-0004-00000000000a'),
-  6,
-  'conversation A holds the two seeded rows plus the four accepted inserts'
+  7,
+  'conversation A holds the two seeded rows plus the five accepted inserts'
 );
 select is(
   (select count(*)::int from public.message

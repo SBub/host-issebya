@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
 import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
+import { RATE_LIMIT_CODE, retryAfterSeconds } from "@/lib/rate-limit";
 import { chatPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
@@ -29,9 +30,10 @@ export async function startChat(unitId: string): Promise<void> {
     return failOnDbError(guest, "Could not create the guest profile");
   }
   const conversation = await supabase.rpc("ensure_conversation", { property_unit_id: unitId });
-  if (conversation.error?.code === "42501") {
+  if (conversation.error?.code === "42501" || conversation.error?.code === RATE_LIMIT_CODE) {
     // Chat is not available for the unit, or the caller is a member of its tenant: the page
-    // reads the unit again and shows no chat or "This is your property".
+    // reads the unit again and shows no chat or "This is your property". Too many new chats: the
+    // page's chat panel tells the guest when to try again.
     redirect(stayPath);
   }
   if (conversation.error) {
@@ -46,6 +48,7 @@ export async function startChat(unitId: string): Promise<void> {
 export type StayChatResult =
   | { kind: "login"; href: string }
   | { kind: "unavailable" }
+  | { kind: "limited"; retryAfterSeconds: number }
   | { kind: "open"; conversationId: string; messages: MessageRow[] };
 
 // The listing's chat panel: the same get-or-create as startChat, but the guest stays on the page.
@@ -71,6 +74,9 @@ export async function openStayChat(unitId: string): Promise<StayChatResult> {
   const conversation = await supabase.rpc("ensure_conversation", { property_unit_id: unitId });
   if (conversation.error?.code === "42501") {
     return { kind: "unavailable" };
+  }
+  if (conversation.error?.code === RATE_LIMIT_CODE) {
+    return { kind: "limited", retryAfterSeconds: retryAfterSeconds(conversation.error) };
   }
   if (conversation.error) {
     return failOnDbError(conversation, "Could not open the conversation");

@@ -1,6 +1,6 @@
 -- Chat opt-in per unit (issue #19, docs/design/multi-tenant.md section 9 "Hosts and guests", D8):
--- public.unit_chat_available and get_public_unit.chat_available are true only for a unit with
--- chat_enabled of a tenant on a plan other than 'free'; owners and staff toggle the flag, never
+-- public.unit_chat_available and get_public_unit.chat_available are true for a unit with
+-- chat_enabled, on every plan (issue #267); owners and staff toggle the flag, never
 -- the plan; ensure_conversation and a direct guest insert refuse a unit without chat.
 begin;
 select plan(28);
@@ -43,12 +43,12 @@ select lives_ok(
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
 select is(
   public.unit_chat_available('00000000-0000-0000-0002-00000000000a'),
-  false,
-  'free plan, chat on: not available (a guest may ask)'
+  true,
+  'free plan, chat on: available (a guest may ask)'
 );
 select is(
   (select chat_available from public.get_public_unit('00000000-0000-0000-0002-00000000000a')),
-  false,
+  true,
   'get_public_unit agrees: free plan, chat on'
 );
 
@@ -60,16 +60,17 @@ select throws_ok(
   'owner A cannot change the plan'
 );
 
--- Tenant A on free, unit A chat on: ensure_conversation refuses.
+-- Tenant A on free, unit A chat on: ensure_conversation opens a thread. It is removed again for the
+-- direct insert below.
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000c1');
-select throws_ok(
+select lives_ok(
   $$select public.ensure_conversation('00000000-0000-0000-0002-00000000000a')$$,
-  '42501', 'chat is not available for this unit',
-  'a free plan refuses a conversation even with chat on'
+  'a free plan opens a conversation when chat is on'
 );
 
 -- pro plan, chat on
 select tests.clear_authentication();
+delete from public.conversation where guest_id = '00000000-0000-0000-0003-0000000000c1';
 update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a';
 select tests.authenticate_as_anon();
 select is(

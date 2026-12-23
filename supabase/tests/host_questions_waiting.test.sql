@@ -6,6 +6,10 @@
 begin;
 select plan(44);
 select tests.seed_two_tenants();
+-- The agent's questions belong to a paid plan: on Free a guest message opens its own Inbox item.
+update public.tenant set plan = 'pro' where id in (
+  '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b'
+);
 
 -- Helpers -------------------------------------------------------------------------------------
 

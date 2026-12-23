@@ -20,7 +20,7 @@ select columns_are(
   'public', 'unanswered_question',
   array[
     'id', 'tenant_id', 'conversation_id', 'message_id', 'question', 'status', 'answered_by',
-    'answered_at', 'created_at'
+    'answered_at', 'created_at', 'direct', 'last_direct_message_at'
   ],
   'unanswered_question has exactly the planned columns'
 );

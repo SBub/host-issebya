@@ -112,7 +112,7 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
     expect(unit.error).toBeNull();
     const unitId = unit.data?.id as string;
 
-    // Guest 1: public read of host A's unit, chat not available on a free plan.
+    // Guest 1: public read of host A's unit, chat not available while it is off.
     const guest1 = await freshLogin(env, "guest-1");
     const publicUnit = await guest1.rpc("get_public_unit", { unit_id: unitId });
     expect(publicUnit.error).toBeNull();
@@ -138,7 +138,15 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
       },
     ]);
 
-    // Host A turns chat on: still unavailable on the free plan, and the guest is refused.
+    const firstGuest = await guest1.rpc("ensure_guest", { name: null });
+    const secondGuest = await guest1.rpc("ensure_guest", { name: null });
+    expect(firstGuest.error).toBeNull();
+    expect(secondGuest.data?.id).toBe(firstGuest.data?.id);
+
+    const refused = await guest1.rpc("ensure_conversation", { property_unit_id: unitId });
+    expect(refused.error?.code).toBe("42501");
+
+    // Host A turns chat on: available, on the free plan too.
     const toggled = await hostA
       .from("property_unit")
       .update({ chat_enabled: true })
@@ -147,16 +155,8 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
       .single();
     expect(toggled.error).toBeNull();
     expect(toggled.data?.chat_enabled).toBe(true);
-    const stillFree = await guest1.rpc("get_public_unit", { unit_id: unitId });
-    expect(stillFree.data?.[0]?.chat_available).toBe(false);
-
-    const firstGuest = await guest1.rpc("ensure_guest", { name: null });
-    const secondGuest = await guest1.rpc("ensure_guest", { name: null });
-    expect(firstGuest.error).toBeNull();
-    expect(secondGuest.data?.id).toBe(firstGuest.data?.id);
-
-    const refused = await guest1.rpc("ensure_conversation", { property_unit_id: unitId });
-    expect(refused.error?.code).toBe("42501");
+    const nowOn = await guest1.rpc("get_public_unit", { unit_id: unitId });
+    expect(nowOn.data?.[0]?.chat_available).toBe(true);
 
     // Guests chat on the fixture unit (pro tenant, chat on): one conversation each.
     const firstConversation = await guest1.rpc("ensure_conversation", {

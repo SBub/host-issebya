@@ -196,9 +196,12 @@ begin
   perform tests.create_user('00000000-0000-0000-0000-0000000000b1', 'owner-b@test.local');
   perform tests.create_user('00000000-0000-0000-0000-0000000000c1', 'stranger@test.local');
 
-  insert into public.tenant (id, name) values
-    ('00000000-0000-0000-0000-00000000000a', 'Tenant A'),
-    ('00000000-0000-0000-0000-00000000000b', 'Tenant B');
+  -- On pro while the fixture is written: a guest message inserted on Free opens its own Inbox item
+  -- (message_guest_to_inbox), which would collide with the fixture's questions below. Back to free
+  -- at the end.
+  insert into public.tenant (id, name, plan) values
+    ('00000000-0000-0000-0000-00000000000a', 'Tenant A', 'pro'),
+    ('00000000-0000-0000-0000-00000000000b', 'Tenant B', 'pro');
 
   insert into public.tenant_member (tenant_id, user_id, role) values
     ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000a1', 'owner'),
@@ -302,6 +305,9 @@ begin
     ('00000000-0000-0000-000a-00000000000b', '00000000-0000-0000-0000-00000000000b',
       '00000000-0000-0000-0002-00000000000b', '00000000-0000-0000-0009-00000000000b', 'uid-b',
       '2030-01-10', '2030-01-12');
+
+  update public.tenant set plan = 'free'
+    where id in ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000b');
 end;
 $$;
 

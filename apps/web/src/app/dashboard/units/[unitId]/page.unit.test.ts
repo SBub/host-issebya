@@ -89,6 +89,7 @@ async function render(
     if (call.table === "ical_feed") return ok(calendars.feeds);
     if (call.table === "blocked_date") return ok(calendars.blocked);
     if (call.table === "price_period") return ok(periods);
+    if (call.table === "tenant") return ok({ plan: "free" });
     if (call.table === "tenant_member") return ok([{ tenant_id: TENANT_ID, role }]);
     if (call.table === "property_unit" && call.columns === "ical_export_token") {
       return ok({ ical_export_token: EXPORT_TOKEN });

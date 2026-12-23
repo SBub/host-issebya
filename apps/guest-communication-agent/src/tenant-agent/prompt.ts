@@ -5,7 +5,7 @@ import { buildDateTable } from "@/tenant-agent/stay-dates";
 export const FALLBACK_REPLY_TEXT =
   "Sorry, I can't answer right now. Please try again in a few minutes.";
 
-export const HOLDING_REPLY_TEXT = "The host has been asked and will reply here.";
+export const HOLDING_REPLY_TEXT = "The host has been asked. We'll email you when they answer.";
 
 // The monthly reply limit is reached: no model call, the host answers personally.
 export const LIMIT_REPLY_TEXT = "The host will reply to you personally.";

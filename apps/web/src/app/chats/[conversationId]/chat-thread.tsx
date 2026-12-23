@@ -20,6 +20,8 @@ import {
   replyIndicator,
   RETRY_TEXT,
   senderLabel,
+  SENT_TO_HOST_TEXT,
+  sentToHostNoteKey,
   SLOW_REPLY_AFTER_MS,
   SLOW_REPLY_TEXT,
   STATUS_TEXT,
@@ -30,6 +32,7 @@ import {
 } from "@/lib/chat-thread";
 import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
 import { plainText } from "@/lib/plain-text";
+import { messageLimitText } from "@/lib/rate-limit";
 import { createReadMarker, watchVisibility } from "@/lib/read-receipts";
 import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
@@ -66,6 +69,8 @@ export function ChatThread({
 }) {
   const [messages, dispatch] = useReducer(threadReducer, initialMessages, initialThread);
   const [draft, setDraft] = useState("");
+  const [limitText, setLimitText] = useState<string | null>(null);
+  const noteKey = sentToHostNoteKey(messages);
   // Each Send or Retry starts a new wait (0: none since the page loaded). The indicator is derived
   // from the thread; time only matters through the slow-reply timer of the current wait.
   const [wait, setWait] = useState(0);
@@ -77,11 +82,11 @@ export function ChatThread({
   );
 
   // The DOM is an external system: keep the newest message in view on mount and whenever a
-  // message or the reply indicator appears.
+  // message, the reply indicator or the sent-to-host note appears.
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, indicator]);
+  }, [messages.length, indicator, noteKey]);
 
   // A timer is an external system: one per wait, cleared when the guest sends again or leaves.
   useEffect(() => {
@@ -120,7 +125,16 @@ export function ChatThread({
   }, [readMarker]);
 
   async function send(message: Pick<ThreadMessage, "clientMessageId" | "content">) {
-    dispatch(await deliver(message, (id, text) => sendMessage(conversationId, id, text)));
+    setLimitText(null);
+    setWait((current) => current + 1);
+    const action = await deliver(message, (id, text) => sendMessage(conversationId, id, text));
+    dispatch(action);
+    if (action.type === "limited") {
+      // Nothing was sent: undo the wait, and give the text back before anything typed since.
+      setWait((current) => current - 1);
+      setLimitText(messageLimitText(action.retryAfterSeconds));
+      setDraft((current) => (current ? `${message.content}\n${current}` : message.content));
+    }
   }
 
   // Enter sends, Shift+Enter adds a line break.
@@ -137,7 +151,6 @@ export function ChatThread({
     if (!content) return;
     const clientMessageId = newClientMessageId();
     dispatch({ type: "queued", clientMessageId, content });
-    setWait((current) => current + 1);
     setDraft("");
     void send({ clientMessageId, content });
   }
@@ -145,7 +158,6 @@ export function ChatThread({
   function handleRetry(message: ThreadMessage) {
     if (!message.clientMessageId) return;
     dispatch({ type: "retry", clientMessageId: message.clientMessageId });
-    setWait((current) => current + 1);
     void send(message);
   }
 
@@ -162,7 +174,9 @@ export function ChatThread({
                     <Flex
                       asChild
                       key={message.key}
-                      justify={message.role === "guest" ? "end" : "start"}
+                      direction="column"
+                      gap="1"
+                      align={message.role === "guest" ? "end" : "start"}
                     >
                       <li data-role={message.role}>
                         <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
@@ -190,6 +204,11 @@ export function ChatThread({
                             </Button>
                           ) : null}
                         </Box>
+                        {message.key === noteKey ? (
+                          <Text as="p" role="status" color="gray" size="1">
+                            {SENT_TO_HOST_TEXT}
+                          </Text>
+                        ) : null}
                       </li>
                     </Flex>
                   );
@@ -213,6 +232,11 @@ export function ChatThread({
         <Box p="3" style={{ borderTop: "1px solid var(--gray-a5)" }}>
           {canSend ? (
             <form onSubmit={handleSubmit}>
+              {limitText ? (
+                <Text as="p" role="status" color="gray" size="2" mb="2">
+                  {limitText}
+                </Text>
+              ) : null}
               <Box
                 p="3"
                 style={{

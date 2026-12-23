@@ -45,6 +45,7 @@ const openQuestion: HostQuestionContext = {
   question: "Is there a crib?",
   unitName: "Unit A",
   questionStatus: "open",
+  direct: false,
 };
 
 const unreadAnswer: GuestAnswerContext = {

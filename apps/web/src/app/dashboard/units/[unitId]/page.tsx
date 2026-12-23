@@ -14,6 +14,7 @@ import { webAppUrl } from "@/lib/env";
 import { canDelete, roleFor } from "@/lib/permissions";
 import { loadPlatformFeeBps } from "@/lib/platform-fee-loader";
 import { loadPricePeriods } from "@/lib/price-periods";
+import { loadTenantPlan } from "@/lib/profiles";
 import { loadUnitPhotos } from "@/lib/unit-photo-loader";
 import { propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
@@ -52,6 +53,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
   const photos = await loadUnitPhotos(supabase, unit.id);
   const periods = await loadPricePeriods(supabase, unit.id);
   const feeBps = await loadPlatformFeeBps(supabase);
+  const plan = await loadTenantPlan(supabase, unit.tenant_id);
   const feeds = await loadIcalFeeds(supabase, unit.id);
   const blocked = await loadUpcomingBlockedDates(
     supabase,
@@ -84,6 +86,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
           initialUpdatedAt={unit.updated_at}
           submitLabel="Save unit"
           feeBps={feeBps}
+          plan={plan}
         />
       </Card>
       <PhotosSection unit={unit} photos={photos} />

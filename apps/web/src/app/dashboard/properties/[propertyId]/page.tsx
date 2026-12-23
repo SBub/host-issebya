@@ -1,10 +1,12 @@
 import { Box, Button, Callout, Card, Flex, Grid, Heading, Link, Text } from "@radix-ui/themes";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { chatSwitchLabel } from "@/lib/chat-switch-label";
 import { propertyFormValues } from "@/lib/form-values";
 import { loadMemberships, loadPropertyForEdit, type KbSummary } from "@/lib/host-content";
 import { mixedUnitCodesWarning, otherUnitsWarning } from "@/lib/kb-warnings";
 import { canCreateKb, canCreateUnit, canDelete, roleFor } from "@/lib/permissions";
+import { loadTenantPlan } from "@/lib/profiles";
 import { kbPath, newKbPath, newUnitPath, propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -53,6 +55,7 @@ export default async function PropertyPage({
     notFound();
   }
   const { property, units, kb } = loaded;
+  const chatLabel = chatSwitchLabel(await loadTenantPlan(supabase, property.tenant_id));
   const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
 
   return (
@@ -78,7 +81,8 @@ export default async function PropertyPage({
             Units
           </Heading>
           <Text as="p" size="2" color="gray" mb="4">
-            The places guests book. Each unit has its own price, calendar, photos and AI chat.
+            The places guests book. Each unit has its own price, calendar, photos and guest
+            messages.
           </Text>
           {units.length > 0 ? (
             <Grid
@@ -98,7 +102,7 @@ export default async function PropertyPage({
                           <NextLink href={unitPath(unit.id)}>{unit.name}</NextLink>
                         </Link>
                         <Text size="2" color="gray">
-                          AI chat: {unit.chat_enabled ? "on" : "off"}
+                          {chatLabel}: {unit.chat_enabled ? "on" : "off"}
                         </Text>
                       </Flex>
                     </Card>

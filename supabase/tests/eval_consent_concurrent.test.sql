@@ -75,8 +75,8 @@ select extensions.dblink_exec(
     '00000000-0000-0000-0000-0000000000c7', 'eval-consent-race@test.local', 'authenticated',
     'authenticated', '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, now(), now()
   );
-  insert into public.tenant (id, name, eval_consent) values
-    ('00000000-0000-0000-0000-0000000000c7', 'Eval consent race test', true);
+  insert into public.tenant (id, name, plan, eval_consent) values
+    ('00000000-0000-0000-0000-0000000000c7', 'Eval consent race test', 'pro', true);
   insert into public.property (id, tenant_id, name, timezone) values
     ('00000000-0000-0000-0001-0000000000c7', '00000000-0000-0000-0000-0000000000c7',
       'Eval consent race property', 'Europe/Lisbon');
