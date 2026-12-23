@@ -3,7 +3,6 @@ import { judgeEscalation } from "@/judges/escalation";
 import { judgeGroundedness } from "@/judges/groundedness";
 import { factsBlock } from "@/judges/inputs";
 import { inngest } from "@/lib/inngest";
-import { startTraceRoot, steppedSpan } from "@/lib/tracing";
 import { type OnlineEvalConfig, readOnlineEvalConfig } from "@/online-evals/config";
 import {
   createEvalReadStore,
@@ -65,18 +64,6 @@ export async function runScoreReply({
     return { status: "skipped", reason: "stale_version" };
   }
 
-  const attributes = {
-    "gca.tenant_id": data.tenant_id,
-    "gca.conversation_id": data.conversation_id,
-    "gca.message_id": data.message_id,
-    "gca.eval_judge": data.judge,
-  };
-
-  const traceAnchor = await step.run("start-trace", async () => {
-    const { anchor } = await startTraceRoot("online_eval.score", attributes, async () => {});
-    return anchor;
-  });
-
   // Re-checked here: the cap may be reached between the sampler's plan and this run.
   async function checkReply(): Promise<SkipReason | null> {
     if (await deps.scoreStore.isScored(data.message_id, data.judge, data.judge_version)) {
@@ -91,14 +78,7 @@ export async function runScoreReply({
     }
     return null;
   }
-  const skip = await steppedSpan(
-    step,
-    "check",
-    traceAnchor,
-    "online_eval.check",
-    attributes,
-    checkReply,
-  );
+  const skip = await step.run("check", checkReply);
   if (skip) {
     return { status: "skipped", reason: skip };
   }
@@ -106,14 +86,7 @@ export async function runScoreReply({
   async function loadInputs(): Promise<JudgeInputs | null> {
     return deps.readStore.loadJudgeInputs(data.message_id);
   }
-  const inputs = await steppedSpan(
-    step,
-    "load",
-    traceAnchor,
-    "online_eval.load",
-    attributes,
-    loadInputs,
-  );
+  const inputs = await step.run("load", loadInputs);
   if (!inputs) {
     return { status: "skipped", reason: "not_eligible" };
   }
@@ -196,14 +169,7 @@ export async function runScoreReply({
       llmCallId,
     };
   }
-  const verdict = await steppedSpan(
-    step,
-    "judge",
-    traceAnchor,
-    "online_eval.judge",
-    attributes,
-    judgeReply,
-  );
+  const verdict = await step.run("judge", judgeReply);
 
   async function saveScore(): Promise<null> {
     await deps.scoreStore.insertScore({
@@ -216,7 +182,7 @@ export async function runScoreReply({
     });
     return null;
   }
-  await steppedSpan(step, "save", traceAnchor, "online_eval.save", attributes, saveScore);
+  await step.run("save", saveScore);
 
   return { status: "scored", verdict: verdict.verdict, llmCallId: verdict.llmCallId };
 }

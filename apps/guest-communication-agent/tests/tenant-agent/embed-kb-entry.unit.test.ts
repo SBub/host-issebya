@@ -115,7 +115,7 @@ describe("runEmbedKbEntry", () => {
     expect(h.embedText).toHaveBeenCalledWith("Parking\n\nBehind the house.");
     expect(h.saveEmbedding).toHaveBeenCalledWith(KB_ID, "h1", VECTOR);
     expect(h.state.row).toMatchObject({ embedded_hash: "h1", embedding: JSON.stringify(VECTOR) });
-    expect([...memo.keys()]).toEqual(["start-trace", "lookup-tenant", "embed", "save"]);
+    expect([...memo.keys()]).toEqual(["lookup-tenant", "embed", "save"]);
   });
 
   it("never overwrites an edit made during embedding, and the next event embeds it", async () => {

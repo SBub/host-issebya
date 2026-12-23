@@ -1,5 +1,4 @@
 import { serve } from "inngest/next";
-import { after } from "next/server";
 import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
 import { bookingRefundFunction } from "@/bookings/booking-refund";
 import { bookingTransfersFunction } from "@/bookings/booking-transfers";
@@ -11,7 +10,6 @@ import {
 } from "@/connect/stripe-connect-account";
 import { icalFeedSyncFunction } from "@/ical/ical-feed-sync";
 import { icalSchedulerFunction } from "@/ical/ical-scheduler";
-import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
 import { onlineEvalSamplerFunction } from "@/online-evals/sampler";
 import { onlineEvalScoreFunction } from "@/online-evals/score-reply";
@@ -28,11 +26,7 @@ import { guestReplySweeperFunction } from "@/tenant-agent/sweeper";
 // Inngest Cloud (prod) both call this to find and invoke registered
 // functions. Must live at /api/inngest for auto-discovery to work (see the
 // inngest-setup skill's "Common Gotcha").
-const {
-  GET,
-  POST: servePost,
-  PUT,
-} = serve({
+export const { GET, POST, PUT } = serve({
   client: inngest,
   functions: [
     guestReplyFunction,
@@ -56,14 +50,3 @@ const {
     icalFeedSyncFunction,
   ],
 });
-
-export { GET, PUT };
-
-// The functions' steps run and emit spans inside this handler. after()
-// schedules the flush to run once the response is sent (Vercel keeps the
-// function alive until it resolves; see flushTracing's own comment in
-// src/instrumentation.ts), instead of blocking the response on it.
-export const POST: typeof servePost = (req, res) => {
-  after(() => flushTracing());
-  return servePost(req, res);
-};

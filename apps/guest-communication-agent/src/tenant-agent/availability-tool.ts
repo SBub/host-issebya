@@ -1,15 +1,13 @@
-import type { Span } from "@opentelemetry/api";
 import { tool } from "ai";
 import type { GetStepTools } from "inngest";
 import type { inngest } from "@/lib/inngest";
 import { addDays } from "@/lib/local-date";
-import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, AvailabilityResult, StayErrorCode } from "@/tenant-agent/agent-db";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 // Whether the conversation's unit is free for a stay (issue #95, D5, D7). Read only, so one
-// steppedSpan (see AGENTS.md, tool tiers). The model passes only the dates: the unit comes from the
+// step (see AGENTS.md, tool tiers). The model passes only the dates: the unit comes from the
 // conversation on the server (AgentStore.checkAvailability).
 
 export const CHECK_AVAILABILITY = "check_availability";
@@ -111,8 +109,6 @@ export interface RunCheckAvailabilityParams {
   input: unknown;
   step: GetStepTools<typeof inngest>;
   stepId: string;
-  traceAnchor: TraceAnchor;
-  attributes: Record<string, string>;
   now: Date;
   deps: AvailabilityToolDeps;
 }
@@ -121,35 +117,16 @@ export async function runCheckAvailability({
   input,
   step,
   stepId,
-  traceAnchor,
-  attributes,
   now,
   deps,
 }: RunCheckAvailabilityParams): Promise<string> {
-  async function checkAvailability(span: Span): Promise<string> {
+  async function checkAvailability(): Promise<string> {
     const parsed = stayDatesSchema.safeParse(input);
     if (!parsed.success) {
       return INVALID_DATES_TEXT;
     }
     const result = await deps.store.checkAvailability(parsed.data.checkIn, parsed.data.checkOut);
-    if (result.ok) {
-      span.setAttribute("gca.available", result.available);
-      span.setAttribute("gca.calendar_stale", isCalendarStale(result, now));
-    } else {
-      span.setAttribute("gca.stay_error", result.error);
-    }
     return formatAvailability(parsed.data, result, now);
   }
-  return steppedSpan(
-    step,
-    stepId,
-    traceAnchor,
-    `gen_ai.tool.${CHECK_AVAILABILITY}`,
-    {
-      ...attributes,
-      "gen_ai.tool.name": CHECK_AVAILABILITY,
-      "gen_ai.operation.name": "execute_tool",
-    },
-    checkAvailability,
-  );
+  return step.run(stepId, checkAvailability);
 }

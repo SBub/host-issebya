@@ -127,10 +127,8 @@ connectors, segments and unit mentions are gone.
   `body`). RLS limits both reads to the tenant (`kb_document_select_agent` and the property_unit
   agent policy). Every read error throws.
 - `runGuestReply` (`guest-reply.ts`) runs one step, `secret-check`, after the model loop and the
-  empty-text check and before `save-reply`, inside one `steppedSpan` named
-  `tenant_agent.secret_check`. It calls `store.readSecretSources()` then
-  `findOtherUnitSecrets(text, sources)`, sets `gca.reply_withheld` and
-  `gca.private_entry_matched` (booleans) on the span, and returns only
+  empty-text check and before `save-reply`. It calls `store.readSecretSources()` then
+  `findOtherUnitSecrets(text, sources)`, and returns only
   `{ withheld, privateEntry, unitIds, entryIds }`. `withheld` is true on an output check hit or a
   rank-1 private shared match in this turn (`privateEntry`).
 - Withheld path:
@@ -150,7 +148,7 @@ connectors, segments and unit mentions are gone.
 
 ## Never logged or memoized
 
-The step result (Inngest memo), the span attributes and the log line hold only ids and booleans:
+The step result (Inngest memo) and the log line hold only ids and booleans:
 no secret value and no reply text.
 
 ## Known limits
@@ -166,8 +164,8 @@ no secret value and no reply text.
   recognise (no digit and no password keyword before it), or one in an unticked entry, is not
   checked. A letters-only password after `code`, `pin` or `código` is not recognised.
 - A code a host puts in the wrong unit's entry belongs to that unit: the owner is the unit field.
-- The model's raw text is still in the model-call step output and its `braintrust.output` span
-  attribute, as before; the check only stops it reaching the guest.
+- The model's raw text is still in the model-call step output (Inngest memo); the check only
+  stops it reaching the guest.
 - A withheld reply is still charged as an AI reply (the model was called).
 
 ## Existing data

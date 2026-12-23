@@ -25,7 +25,6 @@ vi.mock("@/tenant-agent/embeddings", () => ({
 
 const OTHER_PROPERTY = "00000000-0000-0000-0001-00000000000b";
 const OTHER_UNIT = "00000000-0000-0000-0002-00000000000b";
-const traceAnchor = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 
 function decodeClaims(token: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(token.split(".")[1] as string, "base64url").toString("utf8"));
@@ -58,8 +57,6 @@ function harness(state: FakeState = happyState()) {
       input,
       step: memoizingStep().step,
       stepId: "tool-0-0",
-      traceAnchor,
-      attributes: {},
       runId: "run-1",
       conversationId: IDS.conversationId,
       deps: { store, embedText },

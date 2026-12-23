@@ -8,8 +8,6 @@ import {
 import { IDS } from "./fake-agent-db";
 import { memoizingStep } from "./memoizing-step";
 
-const traceAnchor = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
-
 function harness() {
   const escalate = vi.fn(async () => IDS.questionId);
   const store = { escalate } as unknown as AgentStore;
@@ -20,8 +18,6 @@ function harness() {
       messageId,
       step: memo.step,
       stepId: "tool-1-0",
-      traceAnchor,
-      attributes: {},
       deps: { store },
     });
   return { run, escalate, memo };

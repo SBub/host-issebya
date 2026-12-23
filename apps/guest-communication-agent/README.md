@@ -21,8 +21,7 @@ guest messages and sends events, and this app does the work as Inngest functions
 
 Stack: Next.js (one API route) + TypeScript, Vercel AI SDK for the model calls, OpenRouter as the
 model gateway, Inngest for durable execution, Supabase/Postgres + pgvector for storage and
-retrieval, Stripe for payments, Resend for email, OpenTelemetry to Axiom and (optionally)
-Braintrust for tracing, Sentry for errors, PostHog for product analytics.
+retrieval, Stripe for payments, Resend for email, PostHog for product analytics.
 
 See `ENGINEERING.md` for the technical walkthrough: the reply flow, the durability model, database
 access, evaluation and observability.
@@ -39,7 +38,7 @@ Vercel previews: a preview deployment runs with `NODE_ENV=production`, so the
 boot checks that guard production apply to it too. Set these in the Vercel
 **Preview** environment, not only Production: `EMAIL_PROVIDER=resend`,
 `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` (the preview's own web URL or
-a staging one), and the Axiom config (`AXIOM_TOKEN`, `AXIOM_DATASET`).
+a staging one).
 Otherwise the preview fails at startup. See
 `app_docs/outbox-email-notifications.md` and `ENGINEERING.md` section 6.
 

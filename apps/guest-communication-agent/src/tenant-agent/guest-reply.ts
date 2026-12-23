@@ -1,9 +1,7 @@
-import type { Span } from "@opentelemetry/api";
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import type { GetStepTools } from "inngest";
 import { inngest } from "@/lib/inngest";
 import { todayIn } from "@/lib/local-date";
-import { startTraceRoot, steppedSpan } from "@/lib/tracing";
 import {
   type AgentStore,
   type CheckResult,
@@ -48,7 +46,6 @@ import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import { bookingLinkBaseFromEnv } from "@/tenant-agent/booking-link";
 import { GET_QUOTE, QUOTE_HEADING, runGetQuote } from "@/tenant-agent/quote-tool";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
-import type { AvailabilityClaim } from "@/tenant-agent/reply-tool";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 import { findOtherUnitSecrets } from "@/tenant-agent/unit-secrets";
@@ -96,15 +93,6 @@ interface GuardStepResult {
   ownStays: StayDates[];
 }
 
-// The span value of the availability-guard step: a missing or invalid structured reply is its own
-// value, so a provider that ignores the forced tool call is told apart from a wrong claim.
-export function guardSpanValue(
-  claims: AvailabilityClaim[] | null,
-  decision: GuardDecision,
-): GuardDecision["action"] | "invalid_structured" {
-  return claims === null ? "invalid_structured" : decision.action;
-}
-
 type StepTools = GetStepTools<typeof inngest>;
 
 export interface GuestReplyDeps {
@@ -136,47 +124,19 @@ export async function runGuestReply({
   step,
   deps,
 }: GuestReplyParams): Promise<GuestReplyResult> {
-  const attributes = {
-    "gca.tenant_id": data.tenant_id,
-    "gca.conversation_id": data.conversation_id,
-    "gca.message_id": data.message_id,
-  };
-
-  const traceAnchor = await step.run("start-trace", async () => {
-    const { anchor } = await startTraceRoot("tenant_agent.guest_reply", attributes, async () => {});
-    return anchor;
-  });
-
   async function checkMessage(): Promise<CheckResult> {
     return deps.store.check(data.message_id);
   }
-  const checked = await steppedSpan(
-    step,
-    "check",
-    traceAnchor,
-    "tenant_agent.check",
-    attributes,
-    checkMessage,
-  );
+  const checked = await step.run("check", checkMessage);
   if (checked.outcome === "skip") {
     return { status: "skipped", reason: checked.reason };
   }
 
   // Before any model call: one reply of the monthly allowance per guest message (D8).
-  async function reserveReply(span: Span): Promise<ReserveResult> {
-    const reserved = await deps.store.reserveReply(data.message_id);
-    span.setAttribute("gca.quota_used", reserved.used);
-    span.setAttribute("gca.quota_included", reserved.included);
-    return reserved;
+  async function reserveReply(): Promise<ReserveResult> {
+    return deps.store.reserveReply(data.message_id);
   }
-  const reserved = await steppedSpan(
-    step,
-    "reserve",
-    traceAnchor,
-    "tenant_agent.reserve",
-    attributes,
-    reserveReply,
-  );
+  const reserved = await step.run("reserve", reserveReply);
   if (reserved.status === "limit_reached") {
     // Both writes are idempotent per guest message (UNIQUE message_id, partial UNIQUE reply). The
     // usage event is already released, so save_assistant_reply charges nothing.
@@ -192,28 +152,14 @@ export async function runGuestReply({
         fallback: true,
       });
     }
-    const limitReplyId = await steppedSpan(
-      step,
-      "limit-reply",
-      traceAnchor,
-      "tenant_agent.limit_reply",
-      attributes,
-      saveLimitReply,
-    );
+    const limitReplyId = await step.run("limit-reply", saveLimitReply);
     return { status: "limit_reached", replyId: limitReplyId };
   }
 
   async function loadContext(): Promise<ReplyContext> {
     return deps.store.load();
   }
-  const context = await steppedSpan(
-    step,
-    "load",
-    traceAnchor,
-    "tenant_agent.load",
-    attributes,
-    loadContext,
-  );
+  const context = await step.run("load", loadContext);
 
   const bookingLinkBase = deps.bookingLinkBase ?? null;
   const system = buildSystemPrompt(context.facts, deps.now(), {
@@ -242,8 +188,6 @@ export async function runGuestReply({
         input: call.input,
         step,
         stepId,
-        traceAnchor,
-        attributes,
         runId,
         conversationId: data.conversation_id,
         deps: { store: deps.store, embedText: deps.embedText },
@@ -256,8 +200,6 @@ export async function runGuestReply({
         input: call.input,
         step,
         stepId,
-        traceAnchor,
-        attributes,
         now: deps.now(),
         deps: { store: deps.store },
       });
@@ -273,8 +215,6 @@ export async function runGuestReply({
         input: call.input,
         step,
         stepId,
-        traceAnchor,
-        attributes,
         now: deps.now(),
         deps: { store: deps.store, bookingLinkBase },
       });
@@ -296,8 +236,6 @@ export async function runGuestReply({
         messageId: data.message_id,
         step,
         stepId,
-        traceAnchor,
-        attributes,
         deps: { store: deps.store },
       });
       if (text === ESCALATED_TEXT) {
@@ -317,15 +255,14 @@ export async function runGuestReply({
   }
 
   // warnUnstructured: the guard's regeneration, which no later step inspects, logs a reply without
-  // structured data and sets its span's gca.availability_guard inside its own step, so an Inngest
-  // replay does not log it again.
+  // structured data inside its own step, so an Inngest replay does not log it again.
   async function modelStep(
     stepId: string,
     toolChoice: "any" | "reply",
     warnUnstructured: boolean,
     lastAttempt: boolean,
   ): Promise<GeneratedReply> {
-    async function callModel(span: Span): Promise<GeneratedReply> {
+    async function callModel(): Promise<GeneratedReply> {
       const reply = await withLlmCallRecord(
         {
           conversationId: data.conversation_id,
@@ -343,18 +280,16 @@ export async function runGuestReply({
         }),
         deps.now,
       );
-      span.setAttribute("braintrust.output", reply.text);
       if (
         warnUnstructured &&
         reply.availabilityClaims === null &&
         (lastAttempt || !reply.truncated)
       ) {
         warnInvalidStructured(reply);
-        span.setAttribute("gca.availability_guard", "invalid_structured");
       }
       return reply;
     }
-    return steppedSpan(step, stepId, traceAnchor, "tenant_agent.model_call", attributes, callModel);
+    return step.run(stepId, callModel);
   }
 
   // A reply cut by the output limit is retried once as its own step (one llm_call row per paid
@@ -418,7 +353,7 @@ export async function runGuestReply({
   const loopClaims = last.availabilityClaims ?? null;
   const latestGuestText =
     context.messages.filter((row) => row.role === "guest").at(-1)?.content ?? "";
-  async function decideGuard(span: Span): Promise<GuardStepResult> {
+  async function decideGuard(): Promise<GuardStepResult> {
     const today = todayIn(context.facts.timezone, deps.now());
     const ownStays = await deps.store.guestStays();
     const decision = decideAvailabilityGuard({
@@ -434,7 +369,6 @@ export async function runGuestReply({
     if (loopClaims === null) {
       warnInvalidStructured(last);
     }
-    span.setAttribute("gca.availability_guard", guardSpanValue(loopClaims, decision));
     return { decision, today, ownStays };
   }
   // Runs stored before the step result held { decision, today } hold { action } at the top level;
@@ -463,12 +397,8 @@ export async function runGuestReply({
       ownStays: [],
     };
   }
-  const stored: StoredGuardStep | StoredDecision = await steppedSpan(
-    step,
+  const stored: StoredGuardStep | StoredDecision = await step.run(
     "availability-guard",
-    traceAnchor,
-    "tenant_agent.availability_guard",
-    attributes,
     decideGuard,
   );
   const guard = readGuardStep(stored);
@@ -484,8 +414,6 @@ export async function runGuestReply({
         input: stay,
         step,
         stepId: toolCallId,
-        traceAnchor,
-        attributes,
         now: deps.now(),
         deps: { store: deps.store },
       });
@@ -547,12 +475,10 @@ export async function runGuestReply({
   // Before anything is saved: a reply to a question whose top match is a host-only entry, or with
   // another unit's secret value, never reaches the guest (unit-secrets.ts). A read error throws,
   // so the run fails closed into the fallback reply.
-  async function checkSecrets(span: Span): Promise<SecretCheckResult> {
+  async function checkSecrets(): Promise<SecretCheckResult> {
     const sources = await deps.store.readSecretSources();
     const hit = findOtherUnitSecrets(final.text, sources);
     const withheld = privateTopMatch || hit !== null;
-    span.setAttribute("gca.reply_withheld", withheld);
-    span.setAttribute("gca.private_entry_matched", privateTopMatch);
     return {
       withheld,
       privateEntry: privateTopMatch,
@@ -560,14 +486,7 @@ export async function runGuestReply({
       entryIds: hit?.entryIds ?? [],
     };
   }
-  const secretCheck = await steppedSpan(
-    step,
-    "secret-check",
-    traceAnchor,
-    "tenant_agent.secret_check",
-    attributes,
-    checkSecrets,
-  );
+  const secretCheck = await step.run("secret-check", checkSecrets);
   if (secretCheck.privateEntry) {
     console.warn(PRIVATE_ENTRY_LOG, {
       tenant_id: data.tenant_id,
@@ -606,14 +525,7 @@ export async function runGuestReply({
     const text = hold ? HOLDING_REPLY_TEXT : final.text;
     return deps.store.saveReply(data.message_id, text, turn);
   }
-  const replyId = await steppedSpan(
-    step,
-    "save-reply",
-    traceAnchor,
-    "tenant_agent.save_reply",
-    attributes,
-    saveReply,
-  );
+  const replyId = await step.run("save-reply", saveReply);
 
   return { status: "replied", replyId };
 }

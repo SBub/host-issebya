@@ -11,7 +11,6 @@ import {
 } from "@/tenant-agent/availability-tool";
 import { memoizingStep } from "./memoizing-step";
 
-const traceAnchor = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 const NOW = new Date("2026-12-16T10:00:00Z");
 const STAY = { checkIn: "2027-02-03", checkOut: "2027-02-06" };
 
@@ -32,8 +31,6 @@ function harness(result: AvailabilityResult = FRESH) {
       input,
       step: memoizingStep().step,
       stepId: "tool-0-0",
-      traceAnchor,
-      attributes: {},
       now: NOW,
       deps: { store },
     });

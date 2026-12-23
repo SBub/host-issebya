@@ -1,9 +1,7 @@
-import type { Span } from "@opentelemetry/api";
 import { tool } from "ai";
 import type { GetStepTools } from "inngest";
 import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
-import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, QuoteErrorCode, QuoteResult } from "@/tenant-agent/agent-db";
 import { BOOKING_LINK_NOTE, bookingLink } from "@/tenant-agent/booking-link";
 import {
@@ -16,7 +14,7 @@ import { formatPrice } from "@/tenant-agent/prompt";
 import { stayDatesSchema } from "@/tenant-agent/stay-dates";
 
 // The price of a stay in the conversation's unit (issue #95, D5), computed in the database in
-// integer cents. Read only, so one steppedSpan (see AGENTS.md, tool tiers). The model passes only
+// integer cents. Read only, so one step (see AGENTS.md, tool tiers). The model passes only
 // the dates and the guest count: the unit comes from the conversation on the server
 // (AgentStore.quoteStay). Availability and calendar staleness are checked first (issue #114): busy
 // or unconfirmed dates get no price, so the tool decides, not the prompt.
@@ -150,8 +148,6 @@ export interface RunGetQuoteParams {
   input: unknown;
   step: GetStepTools<typeof inngest>;
   stepId: string;
-  traceAnchor: TraceAnchor;
-  attributes: Record<string, string>;
   now: Date;
   deps: QuoteToolDeps;
 }
@@ -160,12 +156,10 @@ export async function runGetQuote({
   input,
   step,
   stepId,
-  traceAnchor,
-  attributes,
   now,
   deps,
 }: RunGetQuoteParams): Promise<string> {
-  async function getQuote(span: Span): Promise<string> {
+  async function getQuote(): Promise<string> {
     const parsed = quoteInputSchema.safeParse(input);
     if (!parsed.success) {
       return INVALID_QUOTE_INPUT_TEXT;
@@ -173,12 +167,9 @@ export async function runGetQuote({
     const { checkIn, checkOut, guests } = parsed.data;
     const availability = await deps.store.checkAvailability(checkIn, checkOut);
     if (!availability.ok) {
-      span.setAttribute("gca.stay_error", availability.error);
       return stayErrorText(availability.error);
     }
     const stale = isCalendarStale(availability, now);
-    span.setAttribute("gca.available", availability.available);
-    span.setAttribute("gca.calendar_stale", stale);
     if (stale) {
       return STALE_CALENDAR_TEXT;
     }
@@ -187,36 +178,21 @@ export async function runGetQuote({
     }
     const result = await deps.store.quoteStay(checkIn, checkOut, guests);
     if (!result.ok) {
-      span.setAttribute("gca.quote_error", result.error);
       return formatQuote(parsed.data, result);
     }
-    span.setAttribute("gca.quote_total_cents", result.totalCents);
     if (deps.bookingLinkBase === null) {
       return formatQuote(parsed.data, result);
     }
     const { unitId, bookable } = await deps.store.unitBookable();
-    span.setAttribute("gca.bookable", bookable);
     if (!bookable) {
       return formatQuote(parsed.data, result);
     }
     const horizon = await deps.store.bookingHorizon();
-    span.setAttribute("gca.booking_horizon", horizon);
     // ISO dates compare as strings; the same rule as the page's too_far_ahead_for_booking.
     if (checkOut > horizon) {
       return formatQuote(parsed.data, result, null, true);
     }
     return formatQuote(parsed.data, result, bookingLink(deps.bookingLinkBase, unitId, parsed.data));
   }
-  return steppedSpan(
-    step,
-    stepId,
-    traceAnchor,
-    `gen_ai.tool.${GET_QUOTE}`,
-    {
-      ...attributes,
-      "gen_ai.tool.name": GET_QUOTE,
-      "gen_ai.operation.name": "execute_tool",
-    },
-    getQuote,
-  );
+  return step.run(stepId, getQuote);
 }
