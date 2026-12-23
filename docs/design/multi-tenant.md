@@ -270,31 +270,32 @@ Tables:
 
 **UNIQUE constraints and what each one prevents:**
 
-| UNIQUE on                                               | Prevents                                                                                   |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `message (conversation_id, client_message_id)`          | a retried send creating two guest messages                                                 |
-| `conversation (guest_id, property_unit_id)`             | more than one thread per guest per unit                                                    |
-| `message.reply_to_message_id` (assistant rows)          | two AI replies to one guest message after a retry                                          |
-| `usage_event.message_id`                                | charging a tenant twice for one reply                                                      |
-| `payment.stripe_checkout_session_id`                    | recording one payment twice                                                                |
-| `stripe_event.event_id`                                 | processing a redelivered Stripe webhook twice                                              |
-| `tenant.stripe_customer_id`                             | two tenants billed to one Stripe customer                                                  |
-| `tenant_subscription.stripe_subscription_id`            | one subscription granting a plan to two tenants                                            |
-| `review (property_unit_id, guest_id)`                   | more than one review per guest per unit                                                    |
-| `tenant_member (tenant_id, user_id)`                    | duplicate memberships                                                                      |
-| `tenant_member (user_id) where role = 'owner'`          | a login owning more than one tenant                                                        |
-| `guest.user_id`                                         | two guest profiles for one login                                                           |
-| `ical_feed (property_unit_id, url)`                     | importing the same calendar twice                                                          |
-| `blocked_date (ical_feed_id, ical_uid)`                 | duplicate blocks; a re-sync upserts by the iCal UID                                        |
-| `unanswered_question.message_id`                        | two open questions for one guest message                                                   |
-| `property_unit.ical_export_token`                       | two units sharing one export URL                                                           |
-| `kb_document.source_unanswered_question_id`             | one knowledge base entry per answered question                                             |
-| `eval_score (message_id, judge, judge_version)`         | scoring one reply twice with the same judge version                                        |
-| `eval_candidate.unanswered_question_id`                 | two candidate cases for one answered question                                              |
-| `booking (id, guest_id, property_unit_id)`              | needed so `review` can reference all three together                                        |
-| `booking (guest_id, client_request_id)`                 | a double-pressed Pay creating two bookings                                                 |
-| `booking (tenant_id, id)`                               | target of `payment` and `booking_event`, so their rows stay in the booking's tenant        |
-| `booking_conflict (booking_id, ical_feed_id, ical_uid)` | two alerts for one imported block over one booking; a resolved conflict is never re-opened |
+| UNIQUE on                                                                | Prevents                                                                                   |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `message (conversation_id, client_message_id)`                           | a retried send creating two guest messages                                                 |
+| `conversation (guest_id, property_unit_id)`                              | more than one thread per guest per unit                                                    |
+| `message.reply_to_message_id` (assistant rows)                           | two AI replies to one guest message after a retry                                          |
+| `usage_event.message_id`                                                 | charging a tenant twice for one reply                                                      |
+| `payment.stripe_checkout_session_id`                                     | recording one payment twice                                                                |
+| `stripe_event.event_id`                                                  | processing a redelivered Stripe webhook twice                                              |
+| `tenant.stripe_customer_id`                                              | two tenants billed to one Stripe customer                                                  |
+| `tenant_subscription.stripe_subscription_id`                             | one subscription granting a plan to two tenants                                            |
+| `review (property_unit_id, guest_id)`                                    | more than one review per guest per unit                                                    |
+| `tenant_member (tenant_id, user_id)`                                     | duplicate memberships                                                                      |
+| `tenant_member (user_id) where role = 'owner'`                           | a login owning more than one tenant                                                        |
+| `guest.user_id`                                                          | two guest profiles for one login                                                           |
+| `ical_feed (property_unit_id, url)`                                      | importing the same calendar twice                                                          |
+| `blocked_date (ical_feed_id, ical_uid)`                                  | duplicate blocks; a re-sync upserts by the iCal UID                                        |
+| `unanswered_question.message_id`                                         | two open questions for one guest message                                                   |
+| `unanswered_question (conversation_id) where status = 'open' and direct` | two open Inbox items for one conversation on Free                                          |
+| `property_unit.ical_export_token`                                        | two units sharing one export URL                                                           |
+| `kb_document.source_unanswered_question_id`                              | one knowledge base entry per answered question                                             |
+| `eval_score (message_id, judge, judge_version)`                          | scoring one reply twice with the same judge version                                        |
+| `eval_candidate.unanswered_question_id`                                  | two candidate cases for one answered question                                              |
+| `booking (id, guest_id, property_unit_id)`                               | needed so `review` can reference all three together                                        |
+| `booking (guest_id, client_request_id)`                                  | a double-pressed Pay creating two bookings                                                 |
+| `booking (tenant_id, id)`                                                | target of `payment` and `booking_event`, so their rows stay in the booking's tenant        |
+| `booking_conflict (booking_id, ical_feed_id, ical_uid)`                  | two alerts for one imported block over one booking; a resolved conflict is never re-opened |
 
 Other database rules:
 
@@ -928,10 +929,13 @@ property", which calls `create_tenant` and makes them the owner (a host profile)
 creates the `guest` row (a guest profile). The app switches between the two views; no second
 account. A login owns at most one tenant (partial UNIQUE on `tenant_member (user_id)` where
 `role = 'owner'`); it can still be staff in others. `/dashboard` without a membership sends the
-user to "List your property". Listing is open and goes live at once: unit pages are public. The
-AI chat is opt-in per unit (`property_unit.chat_enabled`) and works only while the tenant's plan
-includes it (`tenant.plan` other than `free`, changed only by the platform, later by billing). The
-agent, `ensure_conversation` and the unit page all check both, so a stranger who lists a property
-cannot spend model budget. A member (owner or staff) of a tenant cannot open a guest conversation
+user to "List your property". Listing is open and goes live at once: unit pages are public.
+Guest messaging is opt-in per unit (`property_unit.chat_enabled`) and works on every plan
+(`tenant.plan`, changed only by the platform or by billing). On Free a guest message goes to the
+host's Inbox and no AI runs; on a paid plan the AI assistant answers first. `ensure_conversation` and
+the unit page check only `chat_enabled`. The agent never runs for a message sent on Free
+(`message.to_host`), so a stranger who lists a property on Free cannot spend model budget. The
+database limits every guest to 20 messages per conversation per hour and 3 new conversations per 24
+hours, on every plan. A member (owner or staff) of a tenant cannot open a guest conversation
 on that tenant's units; `ensure_conversation` and the guest insert policy refuse it and the unit
 page shows "This is your property". Testing one's own agent is a later host-side preview.

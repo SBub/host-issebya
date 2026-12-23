@@ -17,6 +17,7 @@
 - `specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md`
 - `specs/patch/patch-adw-111dcee8-refund-disputed-docs.md`
 - `specs/issue-264-adw-d7600ada-sdlc_planner-host-question-digest-reminders.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
@@ -67,7 +68,21 @@ test scope).
 | `host_refund_disputed`    | `public.record_booking_refund_disputed` (refund job found a disputed charge)    | `refund-disputed-<booking_id>`                           | `{tenant_id, booking_id}`                   | now             |
 | `host_questions_waiting`  | `private.queue_waiting_question_reminders` (job `waiting-questions-reminder`)   | `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>` | `{tenant_id}`                               | now             |
 
-The payload holds ids only, never message text. Guest and assistant messages write no row.
+The payload holds ids only, never message text. Assistant messages write no row.
+A guest message writes none itself, but one sent on Free that opens an Inbox item causes one through
+the `unanswered_question` insert (issue #267).
+
+`host_new_question` covers two kinds of item. Its context reader `outbox_host_question_email` returns
+`direct`, and `hostNewQuestionEmail` (`src/outbox/emails.ts`) picks the text. Subject and link are the
+same for both:
+
+- An agent question: "A guest asked a question about <unit> that the assistant could not answer." and
+  a "Question:" line with the agent's summary.
+- A direct item (a guest message sent on Free, issue #267): "A guest sent you a message about
+  <unit>." and no "Question:" line. Without a unit it reads "A guest sent you a message."
+
+Neither ever holds the guest's text. A later message that attaches to an open item writes no row, so
+the hosts get one email per item.
 
 `host_quota_warning` is queued by `reserve_reply`, not a trigger (see
 `supabase/app_docs/plan-limits-cost-tracking.md`). Its context reader is
@@ -303,7 +318,7 @@ The worker uses the service role (`createAdminClient`).
 ## Recipients and links
 
 - Host email: to every member of the tenant (owner and staff, distinct emails). Subject
-  `New guest question for <tenant>`, the agent's question summary, link
+  `New guest question for <tenant>`, the agent's question summary (none for a direct item), link
   `<WEB_APP_URL>/dashboard/inbox`.
 - Guest email: to the guest's login email. Subject `<host> answered your question`, link
   `/stay/<unit id>`, or `/chats/<conversation id>` when the unit is gone.

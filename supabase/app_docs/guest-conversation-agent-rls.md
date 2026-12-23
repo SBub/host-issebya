@@ -17,6 +17,7 @@
 - `specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md`
 - `specs/patch/patch-adw-d0c8f3fa-complete-step-9-docs.md`
 - `specs/issue-51-adw-2e8527d0-sdlc_planner-unanswered-questions-host-inbox.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
@@ -48,6 +49,8 @@ Migrations, in order:
 - `supabase/migrations/20261214204355_agent_conversation_token_reply.sql`: per-conversation agent
   token, narrowed agent policies, `save_assistant_reply`, `unanswered_guest_messages` and the
   sweeper index (issue #32, see below).
+- `supabase/migrations/20261223115704_free_plan_guest_messaging.sql`: guest messages on every plan,
+  `message.to_host` and the guest rate limits (issue #267, see below).
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
@@ -78,13 +81,16 @@ belong to the same tenant and the same property. The M0.2b migration also adds
   property (D3). UNIQUE (`tenant_id`, `id`) as the target for `message`.
 - `message`: one message from the guest, the AI assistant or the host (`role` is `guest`,
   `assistant` or `host`). Append-only. Columns `content`, `client_message_id` (made by the
-  browser with `crypto.randomUUID()` on send), `reply_to_message_id`, `read_at`, `created_at`.
+  browser with `crypto.randomUUID()` on send), `reply_to_message_id`, `read_at`, `created_at`,
+  `to_host` (not null, default false: the guest message was sent while the tenant was on Free, so the
+  host answers it and the agent never does; set by a trigger, issue #267).
   - Check `message_content_length`: `content` is 1 to 4000 characters for `guest`, 1 to 20000
     for other roles.
   - Check `message_assistant_has_reply_to`: an `assistant` row must carry `reply_to_message_id`,
     so the partial one-reply UNIQUE below always applies (it treats nulls as distinct).
   - Check `message_guest_has_client_message_id`: a guest message must carry a client id, or it
     would bypass the retry UNIQUE.
+  - Check `message_to_host_is_guest`: only a guest message can be `to_host`.
   - UNIQUE (`conversation_id`, `client_message_id`): a retried send never creates a second guest
     message. Nulls are distinct, so assistant rows without a client id never collide.
   - Partial UNIQUE index `message_assistant_reply_to_message_id_key` on `reply_to_message_id`
@@ -96,7 +102,9 @@ belong to the same tenant and the same property. The M0.2b migration also adds
     tenant (MATCH SIMPLE, skipped while null). UNIQUE (`tenant_id`, `conversation_id`, `id`) is
     that foreign key's target.
   - Indexes on (`tenant_id`, `conversation_id`, `created_at`) for thread loading, and on
-    (`tenant_id`, `conversation_id`, `reply_to_message_id`) where it is not null.
+    (`tenant_id`, `conversation_id`, `reply_to_message_id`) where it is not null. Partial index
+    `message_guest_conversation_id_created_at_idx` on (`conversation_id`, `created_at`) where
+    `role = 'guest'`, for the rate count.
 - `message_turn`: the model tool calls and results of one assistant message, replayed into the
   next model call. It can hold a door code read from `kb_document`. Columns `message_id` (primary
   key), `tenant_id`, `conversation_id`, `turn_messages jsonb not null`, `created_at`. Composite
@@ -164,7 +172,7 @@ policy has both `using` and `with check`.
 | `property_unit` | (part 1)                                           | (part 1)    | none                                                                                                                                                                                                                                                                            | select                                                                    |
 | `guest`         | select guests with a conversation in their tenants | -           | select, insert, update own row (`user_id = (select auth.uid())`)                                                                                                                                                                                                                | select the guest of the token's conversation (through `conversation` RLS) |
 | `guest_memory`  | select                                             | delete      | none                                                                                                                                                                                                                                                                            | select, insert, update only for the guest of the token's conversation     |
-| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`, a unit with chat available, not in a tenant the caller is a member of                                                                                                                                                            | select, update the token's conversation only                              |
+| `conversation`  | select, update                                     | delete      | select own; insert own with `status = 'open'`, `created_at = now()`, a unit with chat available, not in a tenant the caller is a member of                                                                                                                                      | select, update the token's conversation only                              |
 | `message`       | select; insert with `role = 'host'`                | -           | select own conversations; insert `role = 'guest'` into an own conversation (any status) while `unit_chat_available` holds for the conversation's unit (not null) and the caller is not a member of its tenant, `reply_to_message_id` null, `read_at` null, `created_at = now()` | select the token's conversation; insert `role = 'assistant'` into it      |
 | `message_turn`  | select                                             | -           | none                                                                                                                                                                                                                                                                            | select the token's conversation; insert for an `assistant` message of it  |
 | `kb_document`   | select, insert, update                             | delete      | none                                                                                                                                                                                                                                                                            | select                                                                    |
@@ -183,7 +191,9 @@ policy has both `using` and `with check`.
   `guest_id`, `status = 'open'`, `property_unit_id is not null` and
   `public.unit_chat_available(property_unit_id)` (migration `20261214081135`) and, since migration
   `20261214094327`, `tenant_id not in (select private.member_tenant_ids())`, so a member cannot
-  open a guest conversation on their own tenant's units through a direct PostgREST insert.
+  open a guest conversation on their own tenant's units through a direct PostgREST insert. Since
+  migration `20261223115704` it also requires `created_at = now()`, so a guest cannot backdate a
+  conversation past the 24 hour count.
 - The agent `guest_memory` select, insert and update policies check `conversation` for the
   token's conversation (migration `20261214204355`): only the guest of that thread. There is no recursion: `conversation` policies never read
   `guest_memory`.
@@ -254,8 +264,8 @@ The foreign key from `kb_document.source_unanswered_question_id` now exists (mig
   - `property_unit.chat_enabled boolean not null default false`. No grant change: owners and
     staff flip it through the existing `property_unit_update_member` policy.
   - `public.unit_chat_available(uuid)`: `security definer`, `search_path = ''`, granted to `anon`
-    and `authenticated`. True only for an enabled unit of a tenant whose plan is not `free`; false
-    for an unknown unit. It returns one boolean for one id and lists nothing, so a guest (who
+    and `authenticated`. True for a unit with `chat_enabled`, on every plan (until migration
+    `20261223115704` the plan also had to be other than `free`); false for an unknown unit. It returns one boolean for one id and lists nothing, so a guest (who
     cannot read `property_unit` or `tenant`) learns nothing else.
   - `public.get_public_unit` also returns `chat_available`. The return type changed, so it was
     dropped and recreated (same grants).
@@ -293,9 +303,10 @@ The foreign key from `kb_document.source_unanswered_question_id` now exists (mig
 - Besides the earlier conditions, the conversation's `property_unit_id` must be not null and
   `public.unit_chat_available` must hold for it, and
   `tenant_id not in (select private.member_tenant_ids())`.
-- So a guest can no longer post into an existing thread after chat is turned off, the plan drops
-  to `free`, the unit is deleted (null unit) or the guest becomes a member of the tenant. Reading
-  old messages is unchanged.
+- So a guest can no longer post into an existing thread after chat is turned off, the unit is
+  deleted (null unit) or the guest becomes a member of the tenant. Reading old messages is
+  unchanged. A plan change to `free` does not close the thread (since migration `20261223115704`):
+  the message goes to the host.
 - Both helpers are security definer and read no table whose policy reads `message`, so there is
   no recursion.
 
@@ -325,7 +336,9 @@ max_rows default 100)` returns `(tenant_id, conversation_id, message_id)`: the n
   message per conversation aged between `min_age` and `max_age`, with no assistant reply, on a
   unit with `unit_chat_available`, at most `least(max_rows, 500)` rows, ids only. Security
   invoker; execute granted to `service_role` only (revoked from `public`, `anon` and
-  `authenticated`). Used by the GCA sweeper.
+  `authenticated`). Used by the GCA sweeper. Since migration `20261223115704` a conversation whose
+  newest guest message is `to_host` is skipped, also after an upgrade. The check is on the newest
+  message only, so an older message sent on a paid plan never surfaces behind it.
 - Index `message_guest_created_at_idx` on `message (created_at) where role = 'guest'`, for the
   sweeper.
 
@@ -399,11 +412,46 @@ is described in `apps/web/app_docs/guest-messages.md`.
   the stored row, so a retry never duplicates or errors.
 - It raises 42501 when there is no logged-in user, when the conversation is not visible to the
   caller ("conversation not found"), or when the `message_insert_guest` policy refuses the insert.
+- Since migration `20261223115704` the insert can also raise `PT429` (the message limit). A retry
+  returns the stored row first, so it is never limited.
 - `public.message` is in the `supabase_realtime` publication. Realtime evaluates the SELECT
   policies (`message_select_guest`, `message_select_member`, `message_select_agent`) for each
   subscriber, so a subscriber only receives rows they could read.
 - `public.message_turn` (the agent's tool results) is deliberately not published; see "Why guests
   neither read nor write message_turn" above.
+
+## Guest messaging on every plan and the rate limit (migration 20261223115704)
+
+`supabase/migrations/20261223115704_free_plan_guest_messaging.sql` (issue #267, D3, D8). The web side
+is in `apps/web/app_docs/guest-messages.md`. All trigger functions here are security definer with an
+empty `search_path`.
+
+- `message_guest_before_insert` (`private.guest_message_before_insert()`, before insert of a `guest`
+  message):
+  1. Locks the conversation.
+  2. Refuses the 21st guest message of the conversation in one hour. A client id that is already
+     stored is left to the UNIQUE, not counted.
+  3. Sets `to_host` to whether the tenant's plan is `free` at that moment, whatever the caller sent.
+- `conversation_guest_before_insert` (`private.guest_conversation_before_insert()`, before insert of a
+  conversation): refuses a guest's 4th new conversation in 24 hours. An existing thread is never
+  refused.
+- `message_guest_to_inbox` (after insert of a `to_host` message) puts the message in the host's Inbox:
+  see `unanswered-question-inbox.md`.
+
+A refusal is SQLSTATE `PT429`, which PostgREST answers as HTTP 429. `DETAIL` holds the whole seconds
+to wait.
+
+Who is counted: only the thread's own guest. Another user falls through to the RLS refusal (42501) and
+learns nothing about the thread. The service role has no `auth.uid()` and is not limited, but its
+guest messages still get `to_host`.
+
+Lock order, to keep when changing any of these functions:
+
+- Conversation, then question. `answer_unanswered_question` locks the question and then inserts a host
+  message, whose foreign key takes a key share lock on the conversation.
+- Unit (`for key share`), then guest. This is the order of `create_booking_hold`.
+- The conversation and guest locks are `FOR NO KEY UPDATE`, never `FOR UPDATE`. `FOR UPDATE` conflicts
+  with a key share lock, so a host answer and a guest message at the same moment could deadlock.
 
 ## kb_document.secret (migration 20261217102704)
 
@@ -492,9 +540,9 @@ New test files:
   guest insert is stored with `now()` and null `read_at`; content limits per role; an assistant
   row without `reply_to_message_id` is refused; `closed` is refused by the status CHECK and a
   guest posts into a `human` thread.
-- `guest_message_chat_rules.test.sql` (issue #24): chat turned off, a `free` plan, a deleted unit,
-  a conversation without a unit and a new staff membership each refuse the guest message insert;
-  reading the thread still works.
+- `guest_message_chat_rules.test.sql` (issues #24, #267): chat turned off, a deleted unit, a
+  conversation without a unit and a new staff membership each refuse the guest message insert;
+  reading the thread still works. A `free` plan accepts the insert and sends it to the host.
 - `message_turn.test.sql`: guests read nothing; members and the agent read only their tenant's
   turn data; only the agent writes it, and only for an assistant message; no update or delete;
   tenant isolation.
@@ -511,8 +559,8 @@ its `<table>_tenant_id_immutable` trigger. It and `agent_token.test.sql` cover `
 `property_unit.test.sql` (part 1) gains a line: `type = 'castle'` is refused.
 
 Migration `20261214081135` adds `chat_availability.test.sql`: `chat_enabled` defaults to false;
-`unit_chat_available` and `get_public_unit.chat_available` over flag and plan, for `anon` and an
-unknown unit; `ensure_conversation` and a direct guest insert (also one without a unit) refused
+`unit_chat_available` and `get_public_unit.chat_available` follow the flag on `free` and `pro` (issue
+#267), for `anon` and an unknown unit; a `free` plan opens a conversation when chat is on; `ensure_conversation` and a direct guest insert (also one without a unit) refused
 for a unit without chat; owners and staff flip `chat_enabled` only in their own tenant and never
 the plan; the function is security definer with an empty `search_path`. Adapted files:
 `conversation.test.sql`, `ensure_conversation.test.sql` (`human` and `waiting_for_host` stay as
@@ -559,6 +607,20 @@ conversation, two units of one property give two, another guest on the same unit
 the `(guest_id, property_unit_id)` UNIQUE, and the duplicate guard raises. Adapted:
 `conversation.test.sql` and `ensure_conversation.test.sql` assert the new UNIQUE (another unit of
 the same property now returns a different conversation).
+
+Migration `20261223115704` adds:
+
+- `guest_rate_limit.test.sql`: both limits on Free and Pro, the seconds in `DETAIL`, only the last
+  hour counts, a retry at the limit returns the stored row, a backdated conversation is refused, and
+  another guest gets the RLS refusal.
+- `free_plan_guest_messages.test.sql`: `to_host` per message, one Inbox item and one email for several
+  messages, a new item after an answer or a dismissal, nothing for the agent or its sweeper, and the
+  upgrade and downgrade cases.
+- `guest_messages_concurrent.test.sql` (real overlaps through `dblink`): two first messages make one
+  item, two messages at 19 of 20 or two chats at 2 of 3 never both pass, and there is no deadlock with
+  a host answer or a booking hold.
+
+`send_guest_message.test.sql` and `unanswered_guest_messages.test.sql` were adapted to `to_host`.
 
 ## Running the tests
 

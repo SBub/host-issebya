@@ -13,6 +13,7 @@
 - `specs/issue-149-adw-6cbb98d2-sdlc_planner-unit-secrets-without-parsing.md`
 - `specs/patch/patch-adw-6cbb98d2-write-step-14-documentation.md`
 - `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
@@ -141,7 +142,7 @@ connectors, segments and unit mentions are gone.
     trimmed and cut to 1000 characters (the `escalate_to_host` limit), or "A guest asked about
     another unit's access details." when empty. It is idempotent per message, so an escalation the
     model already made in the same turn is reused (one `unanswered_question`).
-  - Then `HOLDING_REPLY_TEXT` ("The host has been asked and will reply here.") is saved as the
+  - Then `HOLDING_REPLY_TEXT` ("The host has been asked. We'll email you when they answer.") is saved as the
     reply with the normal turn data (`fallback: false`).
 - Not withheld: the model's reply is saved unchanged.
 - A read error throws, the step retries and, once retries are spent, the run fails closed into the

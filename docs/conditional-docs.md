@@ -57,7 +57,8 @@ procedures, not code documentation) and anything gitignored.
     - When reading or writing `message_turn` (agent turn data)
     - When touching chat availability (`chat_enabled`, `unit_chat_available`, `conversation_insert_guest`)
     - When changing the reply trigger, the conversation status set or who may open a conversation (members refused on their own units)
-    - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, free plan, deleted unit, member)
+    - When changing `message_insert_guest` or asking why a guest cannot post into an old thread (chat off, deleted unit, member, or the rate limit `PT429`)
+    - When changing `message.to_host`, `guest_message_before_insert` or `guest_conversation_before_insert` (who answers, the rate limits, the lock order)
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
     - When relying on the conversation UNIQUE (one per guest per unit)
     - When changing `send_guest_message` or the `supabase_realtime` publication for `message`
@@ -66,6 +67,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `unanswered_question`, its RLS, guard trigger or Realtime publication
     - When changing `record_unanswered_question`, `answer_unanswered_question`, `inbox_questions` or `conversation_host_name`
     - When touching `kb_document.source_unanswered_question_id` or its foreign key
+    - When changing direct items (`direct`, `last_direct_message_at`, `unanswered_question_open_direct_key`, `guest_message_to_inbox`)
     - When changing `queue_waiting_question_reminders`, `outbox_questions_waiting_email` or what sets `answered_at`
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
@@ -155,6 +157,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/chats/[conversationId]`
     - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
     - When changing `/chats/[conversationId]` (the thread page, read-only when chat is off or the unit was deleted) or the Realtime reload
+    - When changing who answers a guest message (`to_host`), the "sent to the host" note or the rate limit line (`rate-limit.ts`)
 - `apps/web/app_docs/host-inbox.md`
   - Conditions:
     - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
@@ -165,6 +168,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
     - When a live refresh removes or keeps an inbox card (`mergeInboxCards`, drafts)
     - When changing the waiting time on an inbox card (`waitingText`) or the `host_questions_waiting` reminder schedule
+    - When changing direct items (messages sent on Free) or how later messages attach to an open item
 - `apps/web/app_docs/integration-test-fixture.md`
   - Conditions:
     - When writing an integration test that signs up users or creates guests, conversations or messages
@@ -273,6 +277,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the tenant agent in `src/tenant-agent/` or its Inngest functions (`guest-reply`, `guest-reply-sweeper`, `reservation-sweeper`)
     - When minting or verifying the agent token, or generating or rotating the signing key
     - When changing `save_assistant_reply`, the sweeper or the fallback reply
+    - When changing why a run skips a message (`SkipReason`, including `sent_to_host`)
     - When changing the reply model's tool choice or the structured final reply (`reply-model.ts`, `reply-tool.ts`)
 - `apps/guest-communication-agent/app_docs/tenant-agent-kb-search.md`
   - Conditions:

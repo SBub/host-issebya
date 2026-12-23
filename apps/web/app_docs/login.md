@@ -7,6 +7,7 @@
 - specs/issue-24-adw-20e1288c-sdlc_planner-guest-message-insert-recheck-chat-rules.md
 - specs/issue-21-adw-5dbe6c7d-sdlc_planner-handle-auth-errors-jwt-skew.md
 - specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md
+- specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md
 
 ## Overview
 
@@ -23,10 +24,11 @@ read and write. Design references: D2, D3 and D4 in `docs/design/multi-tenant.md
 - `/dashboard` (`src/app/dashboard/`): the host view. Lists the caller's tenants through
   `loadMemberTenants` (`src/lib/profiles.ts`), a `from("tenant").select()` with no tenant filter:
   RLS returns only the tenants the caller belongs to. A login with no tenant is redirected to
-  `/host/start` (`hostHomePath(0)`). Each tenant shows its plan ("AI chat needs a paid plan." on
-  `free`) and its units, each with an "AI chat: on/off" state and a "Turn chat on" / "Turn chat
-  off" button. The button is the server action `setChatEnabled` (`src/app/dashboard/actions.ts`),
-  which sends only the unit id and updates `property_unit.chat_enabled` as the logged-in user; RLS
+  `/host/start` (`hostHomePath(0)`). Each tenant shows its plan and its units, each with a
+  guest messages switch (`src/app/dashboard/chat-switch.tsx`) that works on every plan. Its label
+  (`chatSwitchLabel`, `src/lib/chat-switch-label.ts`) says who answers: "Guest messages (you answer
+  in your Inbox)" on `free`, "AI assistant" on every other plan. The switch calls the server action
+  `setChatEnabled` (`src/app/dashboard/actions.ts`), which sends only the unit id and updates `property_unit.chat_enabled` as the logged-in user; RLS
   lets only owners and staff of the unit's tenant change it.
 - `/host/start` (`src/app/host/start/`): "List your property". A form takes a business name (1 to
   200 characters) and the server action `listProperty` calls `create_tenant`, then redirects to
@@ -45,8 +47,9 @@ read and write. Design references: D2, D3 and D4 in `docs/design/multi-tenant.md
   server action that sends a visitor without a session to `/login?next=/stay/<unitId>`, then
   calls `ensure_guest` and `ensure_conversation`; when `ensure_conversation` answers any 42501
   (matched by code, not by message text: chat not available for the unit, or the caller is a
-  member of its tenant) it redirects back to the stay page, which reads the unit again and shows
-  no chat or "This is your property". A logged-in guest with a conversation sees its messages;
+  member of its tenant) or `PT429` (a 4th new conversation in 24 hours, issue #267) it redirects
+  back to the stay page, which reads the unit again and shows no chat, "This is your property" or
+  the chat button. A logged-in guest with a conversation sees its messages;
   sending arrives in M1.
 - The proxy (`src/proxy.ts`, the Next 16 successor of `middleware.ts`, calling
   `updateSession` in `src/lib/supabase/proxy.ts`): refreshes the session cookies on every request
@@ -84,7 +87,8 @@ profile.
 yarn workspace web admin:set-plan --tenant <uuid> --plan free|pro
 ```
 
-- Plans are `free` and `pro`; any plan other than `free` includes chat (`unit_chat_available`).
+- Plans are `free` and `pro`. The plan decides who answers a guest, not whether chat is available: on
+  `free` the host answers in the Inbox, on any other plan the AI assistant answers first.
 - `scripts/admin-set-plan.ts` is the only place in `apps/web` that uses the service role key. It
   reads it only from `yarn supabase status -o env` (through `scripts/local-supabase-env.ts`),
   never from an env file, and refuses a URL that is not `127.0.0.1` or `localhost`.
@@ -114,8 +118,7 @@ Click-through:
 1. `yarn supabase db reset`.
 2. Log in as `host@test.local` with the code from Mailpit (`http://127.0.0.1:54534`).
 3. Open `/dashboard`: "Demo Host", plan `free`, both units with their chat toggles.
-4. Open `/stay/5eed0000-0000-4000-8000-000000000021` (shows "Chat with us" only after the tenant
-   is upgraded to Pro, see "Admin plan script") and
+4. Open `/stay/5eed0000-0000-4000-8000-000000000021` (shows "Chat with us", also on `free`) and
    `/stay/5eed0000-0000-4000-8000-000000000022` (no chat).
 5. Log out, log in as `guest@test.local` and press "Chat with us" on the first unit.
 
@@ -152,7 +155,9 @@ M0.2 guest policies decide what the caller may insert and read.
 them:
 
 - `get_public_unit` also returns `chat_available` (the unit has `chat_enabled` and its tenant's
-  plan is not `free`). The return type changed, so the function was dropped and recreated.
+  plan was not `free`). The return type changed, so the function was dropped and recreated. Since
+  `supabase/migrations/20261223115704_free_plan_guest_messaging.sql` (issue #267) it is the unit's
+  `chat_enabled` alone, on every plan.
 - `ensure_conversation` refuses a unit without chat available with 42501 "chat is not available
   for this unit".
 
@@ -164,7 +169,8 @@ unit through RLS, which only members can) and skips the guest reads for a member
 (`src/lib/stay-view.ts`) picks `own`, `none` or `start`, and `own` shows "This is your property"
 (`OWN_PROPERTY_TEXT`) instead of the chat. `startChat` redirects to `/chats/<conversationId>` on
 success (issue #253) and back to the stay page on any 42501 from `ensure_conversation`, matched by code and not by message text (issue #24), so a
-reworded or new 42501 refusal needs no web change.
+reworded or new 42501 refusal needs no web change. `PT429`, the limit on new conversations (issue
+#267), also redirects back to the stay page; see `guest-messages.md`.
 
 `supabase/migrations/20261216225247_availability_quote_follow_ups.sql` (issue #114) recreates
 `get_public_unit` adding `timezone` (the property's IANA zone, used by `/stay/<unitId>` for

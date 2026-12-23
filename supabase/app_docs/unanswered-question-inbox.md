@@ -12,27 +12,31 @@
 - `specs/patch/patch-adw-7a9798cc-complete-step-9-docs.md`
 - `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
 - `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
 Migration `supabase/migrations/20261215154834_unanswered_question_inbox.sql` (issue #51,
-`docs/design/multi-tenant.md` D2, D3, D4, D9). One row per guest message the agent could not
-answer. The agent records it, a member of the tenant answers it from the host inbox (the answer is
+`docs/design/multi-tenant.md` D2, D3, D4, D9). A row is a guest message the agent could not
+answer, or a direct item: opened by a guest message sent while the tenant was on Free (issue #267, see
+"Direct items"). The agent or the database records it, a member of the tenant answers it from the host inbox (the answer is
 a `host` message in the guest's conversation, optionally saved as an FAQ) or dismisses it.
 
 ## Table public.unanswered_question
 
-| column            | type          | notes                                                           |
-| ----------------- | ------------- | --------------------------------------------------------------- |
-| `id`              | `uuid`        | primary key                                                     |
-| `tenant_id`       | `uuid`        | not null, immutable (`unanswered_question_tenant_id_immutable`) |
-| `conversation_id` | `uuid`        | not null                                                        |
-| `message_id`      | `uuid`        | not null, the guest message                                     |
-| `question`        | `text`        | 1 to 1000 characters after trim                                 |
-| `status`          | `text`        | `open` (default), `answered` or `dismissed`                     |
-| `answered_by`     | `uuid`        | references `auth.users`, on delete set null                     |
-| `answered_at`     | `timestamptz` | null while open                                                 |
-| `created_at`      | `timestamptz` | default `now()`                                                 |
+| column                   | type          | notes                                                           |
+| ------------------------ | ------------- | --------------------------------------------------------------- |
+| `id`                     | `uuid`        | primary key                                                     |
+| `tenant_id`              | `uuid`        | not null, immutable (`unanswered_question_tenant_id_immutable`) |
+| `conversation_id`        | `uuid`        | not null                                                        |
+| `message_id`             | `uuid`        | not null, the guest message                                     |
+| `question`               | `text`        | 1 to 1000 characters after trim                                 |
+| `status`                 | `text`        | `open` (default), `answered` or `dismissed`                     |
+| `answered_by`            | `uuid`        | references `auth.users`, on delete set null                     |
+| `answered_at`            | `timestamptz` | null while open                                                 |
+| `created_at`             | `timestamptz` | default `now()`                                                 |
+| `direct`                 | `boolean`     | not null, default false; opened by a guest message sent on Free |
+| `last_direct_message_at` | `timestamptz` | null; when the newest `to_host` message was attached            |
 
 - Check `unanswered_question_closed_fields`: `answered_at` is null exactly when the status is
   `open`. `answered_by` is null on a closed row only after its user was deleted.
@@ -46,6 +50,9 @@ a `host` message in the guest's conversation, optionally saved as an FAQ) or dis
 - Indexes: `unanswered_question_tenant_id_status_created_at_idx` (the inbox),
   `unanswered_question_tenant_id_conversation_id_idx`, `unanswered_question_answered_by_idx`
   (partial, `answered_by is not null`).
+- Partial UNIQUE index `unanswered_question_open_direct_key` on `(conversation_id)` where
+  `status = 'open' and direct`: one open direct item per conversation. It covers direct items only,
+  because on a paid plan one conversation may hold several open agent questions.
 
 ## Deviation from the design doc
 
@@ -88,7 +95,24 @@ Also `unanswered_question_tenant_id_immutable` (`private.prevent_tenant_id_chang
 
 Privileges: insert, update and delete are revoked from `anon` and `authenticated`; then
 `grant insert (tenant_id, conversation_id, message_id, question)` and `grant update (status)` to
-`authenticated`.
+`authenticated`. `direct` and `last_direct_message_at` have no grant, so neither a member nor the agent
+can write them.
+
+## Direct items (migration 20261223115704)
+
+`supabase/migrations/20261223115704_free_plan_guest_messaging.sql` (issue #267, D9). The trigger
+`message_guest_to_inbox` (`private.guest_message_to_inbox()`, security definer) runs after the insert
+of a guest message with `to_host` true, in the same transaction, so a message is never stored without
+reaching the host.
+
+- Attach: when the conversation has an open item, it sets `last_direct_message_at` on the newest one
+  (direct items first). After a downgrade that can be an agent question.
+- Open: otherwise it inserts a direct item with the fixed question `New message from the guest`. The
+  question appears in emails and lists, so it never holds the guest's words.
+- Lock order: conversation (`message_guest_before_insert`), then question. Why, and the lock strength:
+  `guest-conversation-agent-rls.md`.
+- Answering a direct item makes no `eval_candidate` (trigger `unanswered_question_eval_candidate`): it
+  says nothing about the assistant.
 
 ## Functions
 
@@ -135,7 +159,8 @@ faq_body, faq_unit_id, faq_secret boolean default false)`: the host's answer in 
 - `inbox_questions(max_rows default 50)`: the open questions of the caller's tenants, newest
   first, capped at 200, with `tenant_name`, `unit_name` (null for a deleted unit),
   `guest_message`, `question` and `context` (the last 6 messages of the conversation up to and
-  including the guest message, oldest first). RLS decides every row.
+  including the guest message, plus every `to_host` message since, each once, oldest first). RLS
+  decides every row.
 - `conversation_host_name(conversation_id)`: security definer with an empty `search_path`
   (guests cannot read `tenant`). Returns the tenant name only to the conversation's guest or a
   member of its tenant, null otherwise.
@@ -144,7 +169,8 @@ faq_body, faq_unit_id, faq_secret boolean default false)`: the host's answer in 
 
 Inserting a question also writes one `host_new_question` outbox row (dedupe key `uq-notify-<id>`)
 through the AFTER INSERT trigger `unanswered_question_outbox` (security definer, same transaction:
-a rolled back question leaves no row). Migration `20261215164115_outbox_notifications.sql`; see
+a rolled back question leaves no row). A direct item gets one row like any other question; a message
+attached to an open item writes none. Migration `20261215164115_outbox_notifications.sql`; see
 `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
 While questions stay open, `private.queue_waiting_question_reminders(as_of)` (issue #264, migration
@@ -159,7 +185,8 @@ are executable by `service_role` only. Tests: `supabase/tests/host_questions_wai
 ## Realtime
 
 `unanswered_question` is in the `supabase_realtime` publication. Realtime applies the select
-policies per subscriber, so the dashboard inbox badge only hears about the caller's tenants.
+policies per subscriber, so the dashboard inbox badge only hears about the caller's tenants. Each
+attached message updates `last_direct_message_at`, so an open inbox refreshes for it too.
 
 ## The kb_document foreign key
 
@@ -190,6 +217,11 @@ deleting a question keeps the FAQ.
 - `supabase/tests/inbox_questions.test.sql`: only the caller's tenants' open questions, newest
   first, with context; `conversation_host_name` reaches only the thread's guest and the tenant's
   members.
+- `supabase/tests/free_plan_guest_messages.test.sql` (issue #267): several messages make one item and
+  one email, who sees the item and who cannot write the new columns, a new item after an answer or a
+  dismissal, no `eval_candidate`, and a message attached to an open agent question.
+- `supabase/tests/guest_messages_concurrent.test.sql` (issue #267): two first messages at once make one
+  item, and a guest message during a host answer does not deadlock and opens a new item.
 - `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` seeds one open question
   per tenant. The table lists in `agent_token.test.sql`, `agent_conversation_token.test.sql` and
   `rls_enabled.test.sql` include `unanswered_question`.
