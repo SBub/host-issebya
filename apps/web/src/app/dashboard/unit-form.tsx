@@ -2,6 +2,7 @@
 
 import { Box, Button, Checkbox, Flex, Grid, Text, TextArea, TextField } from "@radix-ui/themes";
 import { useActionState } from "react";
+import { chatSwitchLabel } from "@/lib/chat-switch-label";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import { UNIT_TYPES, UNIT_TYPE_LABELS } from "@/lib/unit-display";
@@ -17,6 +18,7 @@ export function UnitForm({
   initialUpdatedAt,
   submitLabel,
   feeBps,
+  plan,
 }: {
   action: Action;
   initial: RawValues;
@@ -24,6 +26,8 @@ export function UnitForm({
   submitLabel: string;
   // The platform fee in basis points, from loadPlatformFeeBps.
   feeBps: number;
+  // The tenant's plan: it decides who answers guest messages.
+  plan: string;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const view = formView(state, initial, initialUpdatedAt);
@@ -118,7 +122,7 @@ export function UnitForm({
         <Text as="label" size="2">
           <Flex gap="2" align="center">
             <Checkbox name="chat_enabled" defaultChecked={view.values.chat_enabled === "on"} />
-            AI chat on
+            {chatSwitchLabel(plan)}
           </Flex>
         </Text>
         <Box>

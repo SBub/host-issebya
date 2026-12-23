@@ -31,7 +31,9 @@ export function createAgentClient(token: string): SupabaseClient {
   });
 }
 
-export type SkipReason = "chat_off" | "newer_message" | "already_answered" | "not_found";
+// sent_to_host: sent while the tenant was on Free, so the host answers it, also after an upgrade.
+export type SkipReason =
+  "chat_off" | "newer_message" | "already_answered" | "not_found" | "sent_to_host";
 
 export type CheckResult = { outcome: "reply" } | { outcome: "skip"; reason: SkipReason };
 
@@ -291,13 +293,16 @@ export function createAgentStore(
 
     const target = await db
       .from("message")
-      .select("id")
+      .select("id, to_host")
       .eq("id", messageId)
       .eq("role", "guest")
       .maybeSingle();
     failOn(target.error, "reading the guest message");
     if (!target.data) {
       return { outcome: "skip", reason: "not_found" };
+    }
+    if (target.data.to_host === true) {
+      return { outcome: "skip", reason: "sent_to_host" };
     }
 
     const reply = await db

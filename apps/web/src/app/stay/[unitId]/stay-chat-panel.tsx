@@ -6,6 +6,7 @@ import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { avatarLetter } from "@/lib/guest-chats";
+import { conversationLimitText } from "@/lib/rate-limit";
 import { chatPath } from "@/lib/routes";
 import { CHAT_OFF_TEXT } from "@/lib/stay-view";
 import { ChatThread } from "@/app/chats/[conversationId]/chat-thread";
@@ -21,7 +22,8 @@ export function StayChatPanel({ unitId, unitName }: { unitId: string; unitName: 
   const [pending, startTransition] = useTransition();
   const [chat, setChat] = useState<Open | null>(null);
   const [open, setOpen] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
+  // Why there is no chat to show; the next open asks again.
+  const [notice, setNotice] = useState<string | null>(null);
 
   function handleOpen() {
     if (chat) {
@@ -33,7 +35,10 @@ export function StayChatPanel({ unitId, unitName }: { unitId: string; unitName: 
       if (result.kind === "login") {
         router.push(result.href);
       } else if (result.kind === "unavailable") {
-        setUnavailable(true);
+        setNotice(CHAT_OFF_TEXT);
+        setOpen(true);
+      } else if (result.kind === "limited") {
+        setNotice(conversationLimitText(result.retryAfterSeconds));
         setOpen(true);
       } else {
         setChat(result);
@@ -109,10 +114,10 @@ export function StayChatPanel({ unitId, unitName }: { unitId: string; unitName: 
                   initialMessages={chat.messages}
                   canSend
                 />
-              ) : unavailable ? (
+              ) : notice ? (
                 <Box p="4">
                   <Text as="p" color="gray" size="2">
-                    {CHAT_OFF_TEXT}
+                    {notice}
                   </Text>
                 </Box>
               ) : null}

@@ -3,6 +3,7 @@ import NextLink from "next/link";
 import { notFound } from "next/navigation";
 import { loadPropertyForEdit } from "@/lib/host-content";
 import { loadPlatformFeeBps } from "@/lib/platform-fee-loader";
+import { loadTenantPlan } from "@/lib/profiles";
 import { propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -35,6 +36,7 @@ export default async function NewUnitPage({ params }: { params: Promise<{ proper
     notFound();
   }
   const feeBps = await loadPlatformFeeBps(supabase);
+  const plan = await loadTenantPlan(supabase, loaded.property.tenant_id);
 
   return (
     <main>
@@ -50,6 +52,7 @@ export default async function NewUnitPage({ params }: { params: Promise<{ proper
           initial={NEW_UNIT_VALUES}
           submitLabel="Create unit"
           feeBps={feeBps}
+          plan={plan}
         />
       </Card>
     </main>

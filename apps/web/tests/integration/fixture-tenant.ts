@@ -6,7 +6,7 @@ import { DEMO_SEED } from "./demo-seed";
 // Test-only, local-only: the single file under apps/web/tests/ that uses the service role key. It
 // reads the key from `yarn supabase status -o env`, never from an env file or process.env, refuses
 // a non-local API URL and never logs the key. The service client only sets up and tears down: it
-// creates a fresh pro tenant with an owner, a property and a chat-enabled unit, and deletes the
+// creates a fresh tenant with an owner, a property and a chat-enabled unit, and deletes the
 // tenants and users a test created, and flips the local database switch for bookings
 // (setBookingsEnabled). The code under test keeps using the anon key and the user's session.
 // Nothing under src/ ever imports this file.
@@ -131,11 +131,12 @@ async function populate(
   service: SupabaseClient,
   stack: Stack,
   fixture: FixtureTenant,
+  plan: "free" | "pro",
 ): Promise<void> {
   const { tenantId, tenantName, propertyId, unitId, host } = fixture;
   const short = tenantId.slice(0, 8);
   check(
-    (await service.from("tenant").insert({ id: tenantId, name: tenantName, plan: "pro" })).error,
+    (await service.from("tenant").insert({ id: tenantId, name: tenantName, plan })).error,
     "creating the tenant",
   );
   check(
@@ -185,11 +186,12 @@ async function populate(
   );
 }
 
-// A fresh pro tenant with a chat-enabled unit. On any failure the partial fixture is deleted
+// A fresh tenant (plan pro by default) with a chat-enabled unit. On any failure the partial fixture is deleted
 // before the error is rethrown.
 export async function createFixtureTenant(
   service: SupabaseClient,
   stack: Stack,
+  { plan = "pro" }: { plan?: "free" | "pro" } = {},
 ): Promise<FixtureTenant> {
   const email = `fixture-host-${randomUUID()}@test.local`;
   const password = randomUUID();
@@ -208,7 +210,7 @@ export async function createFixtureTenant(
     host: { email, password, userId },
   };
   try {
-    await populate(service, stack, fixture);
+    await populate(service, stack, fixture, plan);
   } catch (error) {
     await deleteFixture(service, { tenantIds: [fixture.tenantId], userIds: [userId] });
     throw error;

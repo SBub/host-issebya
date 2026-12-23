@@ -19,6 +19,19 @@ export async function loadMemberTenants(supabase: SupabaseClient): Promise<Membe
   return data;
 }
 
+// The plan of a tenant the caller belongs to; "free" when RLS hides it.
+export async function loadTenantPlan(supabase: SupabaseClient, tenantId: string): Promise<string> {
+  const { data, error, status } = await supabase
+    .from("tenant")
+    .select("plan")
+    .eq("id", tenantId)
+    .maybeSingle();
+  if (error) {
+    return failOnDbError({ status, error }, "Could not load the plan");
+  }
+  return data?.plan ?? "free";
+}
+
 // The user_id filter is required: members see every membership of their tenants.
 export async function isMember(supabase: SupabaseClient, userId: string): Promise<boolean> {
   const { data, error, status } = await supabase

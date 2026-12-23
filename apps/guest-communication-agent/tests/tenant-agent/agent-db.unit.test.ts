@@ -56,6 +56,14 @@ describe("createAgentStore check", () => {
     ).toEqual({ outcome: "skip", reason: "not_found" });
   });
 
+  it("skips a message sent to the host before every other check", async () => {
+    const state = { ...happyState(), toHost: true, chatAvailable: false, answered: true };
+    expect(await storeFor(state).store.check(IDS.messageId)).toEqual({
+      outcome: "skip",
+      reason: "sent_to_host",
+    });
+  });
+
   it("throws on a database error so the step retries", async () => {
     const store = createAgentStore(ids, key, () =>
       fakeClient(() => ({ data: null, error: { message: "JWT expired" } })),

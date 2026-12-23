@@ -4,7 +4,10 @@ const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 const STAY_PATH = `/stay/${UNIT_ID}`;
 const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
 
-type RpcResult = { data: unknown; error: { code: string; message: string } | null };
+type RpcResult = {
+  data: unknown;
+  error: { code: string; message: string; details?: string } | null;
+};
 
 const state = vi.hoisted(() => ({
   ensureConversation: { data: null, error: null } as RpcResult,
@@ -39,7 +42,24 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-const { startChat } = await import("@/app/stay/[unitId]/actions");
+const { openStayChat, startChat } = await import("@/app/stay/[unitId]/actions");
+
+const LIMITED: RpcResult = {
+  data: null,
+  error: { code: "PT429", message: "too many new conversations", details: "18000" },
+};
+
+describe("openStayChat", () => {
+  it("returns the conversation limit with the seconds to wait", async () => {
+    state.ensureConversation = LIMITED;
+    expect(await openStayChat(UNIT_ID)).toEqual({ kind: "limited", retryAfterSeconds: 18_000 });
+  });
+
+  it("returns unavailable on 42501", async () => {
+    state.ensureConversation = { data: null, error: { code: "42501", message: "chat off" } };
+    expect(await openStayChat(UNIT_ID)).toEqual({ kind: "unavailable" });
+  });
+});
 
 describe("startChat", () => {
   beforeEach(() => {
@@ -48,6 +68,12 @@ describe("startChat", () => {
 
   it("redirects back to the stay page on any 42501, whatever the wording", async () => {
     state.ensureConversation = { data: null, error: { code: "42501", message: "any wording" } };
+    await expect(startChat(UNIT_ID)).rejects.toThrow(`REDIRECT:${STAY_PATH}`);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("redirects back to the stay page on the conversation limit", async () => {
+    state.ensureConversation = LIMITED;
     await expect(startChat(UNIT_ID)).rejects.toThrow(`REDIRECT:${STAY_PATH}`);
     expect(revalidatePath).not.toHaveBeenCalled();
   });

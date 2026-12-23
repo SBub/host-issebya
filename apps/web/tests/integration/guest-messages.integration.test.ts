@@ -3,10 +3,12 @@ import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GUEST_CHAT_SELECT } from "@/lib/guest-chats";
 import { sendGuestMessage } from "@/lib/guest-messages";
+import { loadInboxQuestions } from "@/lib/inbox";
 import {
   cleanupFixture,
   createFixtureTenant,
   localServiceClient,
+  signedInClient,
   type FixtureTenant,
 } from "./fixture-tenant";
 import { localSupabase, loginWithOtp, type LocalSupabase, skipOrFail } from "./local-supabase";
@@ -226,7 +228,8 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
       channels.push([guest2, await subscribeToInserts(guest2, conversationId, strangerReceived)]);
 
       // Realtime starts reading changes lazily on the first subscription after a restart, so an
-      // insert right after SUBSCRIBED can be missed. Send until the owner's channel is live.
+      // insert right after SUBSCRIBED can be missed. Send until the owner's channel is live, slowly
+      // enough to stay under 20 messages an hour.
       const send = async (content: string): Promise<string> => {
         const result = await sendGuestMessage(guest1, {
           conversationId,
@@ -240,7 +243,7 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
       let warm = false;
       while (!warm && Date.now() < deadline) {
         await send("Warm-up");
-        warm = await waitFor(() => ownerReceived.length > 0, 1_000);
+        warm = await waitFor(() => ownerReceived.length > 0, 2_000);
       }
       expect(warm).toBe(true);
 
@@ -253,5 +256,52 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
         await client.removeChannel(channel);
       }
     }
+  });
+
+  it("sends a Free tenant's messages to the Inbox and limits them through the API", async () => {
+    if (!env || !service) return;
+    const free = await createFixtureTenant(service, env, { plan: "free" });
+    createdTenants.push(free.tenantId);
+    createdUsers.push(free.host.userId);
+
+    const guest = await freshLogin(env, "guest-msg-free");
+    expect((await guest.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const conversation = await guest.rpc("ensure_conversation", { property_unit_id: free.unitId });
+    expect(conversation.error).toBeNull();
+    const conversationId = conversation.data?.id as string;
+    const send = (content: string) =>
+      sendGuestMessage(guest, { conversationId, clientMessageId: randomUUID(), content });
+
+    expect(await send("Is there parking?")).toMatchObject({ status: "sent", toHost: true });
+    expect(await send("And a crib?")).toMatchObject({ status: "sent", toHost: true });
+
+    const owner = await signedInClient(env, free.host);
+    const questions = await loadInboxQuestions(owner);
+    expect(questions).toHaveLength(1);
+    expect(questions[0].context.map((message) => message.content)).toEqual([
+      "Is there parking?",
+      "And a crib?",
+    ]);
+
+    for (let n = 3; n <= 20; n++) {
+      expect((await send(`Message ${n}`)).status).toBe("sent");
+    }
+    const limited = await send("Message 21");
+    expect(limited.status).toBe("limited");
+    const seconds = limited.status === "limited" ? limited.retryAfterSeconds : 0;
+    expect(seconds).toBeGreaterThan(3000);
+    expect(seconds).toBeLessThanOrEqual(3600);
+
+    const direct = await guest.from("message").insert({
+      tenant_id: free.tenantId,
+      conversation_id: conversationId,
+      role: "guest",
+      content: "Message 21, straight through the API",
+      client_message_id: randomUUID(),
+    });
+    expect(direct.status).toBe(429);
+    expect(direct.error?.code).toBe("PT429");
+    // The seconds themselves survive PostgREST, so the app never needs its fallback.
+    expect(direct.error?.details).toMatch(/^3[0-6]\d\d$/);
   });
 });

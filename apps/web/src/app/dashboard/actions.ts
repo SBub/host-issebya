@@ -6,7 +6,7 @@ import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 
-// Turns the AI chat on or off for one unit. Only the unit id leaves the browser; RLS lets owners
+// Turns guest messages on or off for one unit. Only the unit id leaves the browser; RLS lets owners
 // and staff of the unit's tenant change it and nobody else.
 export async function setChatEnabled(unitId: string, enabled: boolean): Promise<void> {
   if (!isUuid(unitId)) {

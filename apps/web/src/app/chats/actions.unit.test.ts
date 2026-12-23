@@ -6,11 +6,15 @@ const TENANT_ID = "00000000-0000-0000-0000-00000000000a";
 const STORED_ROW = {
   id: "m1",
   created_at: "2026-12-14T10:00:00Z",
+  to_host: false,
   tenant_id: TENANT_ID,
   conversation_id: CONVERSATION_ID,
 };
 
-type RpcResult = { data: unknown; error: { code: string; message: string } | null };
+type RpcResult = {
+  data: unknown;
+  error: { code: string; message: string; details?: string } | null;
+};
 
 const state = vi.hoisted(() => ({
   sendGuestMessage: { data: null, error: null } as RpcResult,
@@ -52,6 +56,7 @@ describe("sendMessage", () => {
       status: "sent",
       id: "m1",
       createdAt: "2026-12-14T10:00:00Z",
+      toHost: false,
     });
     expect(state.rpcCalls).toEqual([
       [
@@ -64,7 +69,12 @@ describe("sendMessage", () => {
   it("notifies the agent once with the stored row's ids and returns no tenant id", async () => {
     state.sendGuestMessage = { data: STORED_ROW, error: null };
     const result = await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello");
-    expect(result).toEqual({ status: "sent", id: "m1", createdAt: "2026-12-14T10:00:00Z" });
+    expect(result).toEqual({
+      status: "sent",
+      id: "m1",
+      createdAt: "2026-12-14T10:00:00Z",
+      toHost: false,
+    });
     expect(result).not.toHaveProperty("tenantId");
     expect(notifyGuestMessage).toHaveBeenCalledTimes(1);
     expect(notifyGuestMessage).toHaveBeenCalledWith(
@@ -78,6 +88,29 @@ describe("sendMessage", () => {
     await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello");
     expect(notifyGuestMessage).toHaveBeenCalledTimes(2);
     expect(notifyGuestMessage.mock.calls.map(([row]) => row.id)).toEqual(["m1", "m1"]);
+  });
+
+  it("never notifies the agent of a message sent to the host", async () => {
+    state.sendGuestMessage = { data: { ...STORED_ROW, to_host: true }, error: null };
+    expect(await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello")).toEqual({
+      status: "sent",
+      id: "m1",
+      createdAt: "2026-12-14T10:00:00Z",
+      toHost: true,
+    });
+    expect(notifyGuestMessage).not.toHaveBeenCalled();
+  });
+
+  it("returns the rate limit and notifies nobody", async () => {
+    state.sendGuestMessage = {
+      data: null,
+      error: { code: "PT429", message: "too many messages", details: "90" },
+    };
+    expect(await sendMessage(CONVERSATION_ID, CLIENT_ID, "Hello")).toEqual({
+      status: "limited",
+      retryAfterSeconds: 90,
+    });
+    expect(notifyGuestMessage).not.toHaveBeenCalled();
   });
 
   it("returns refused on 42501 and notifies nobody", async () => {

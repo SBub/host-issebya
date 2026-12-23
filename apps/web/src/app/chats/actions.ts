@@ -10,7 +10,8 @@ import { isUuid } from "@/lib/uuid";
 // it again on every retry, so a retry returns the stored message instead of a duplicate. No
 // revalidatePath: the thread updates from the result and from Realtime.
 // Every sent result, a retry included, notifies the agent with the same event id; Inngest drops the
-// duplicate. Only the status, id and time go back to the browser.
+// duplicate. A message sent on the Free plan (toHost) is already in the host's Inbox and never
+// reaches the agent. Only the status, id, time and toHost go back to the browser.
 export async function sendMessage(
   conversationId: string,
   clientMessageId: string,
@@ -27,8 +28,15 @@ export async function sendMessage(
   if (outcome.status !== "sent") {
     return outcome;
   }
-  await notifyGuestMessage(outcome);
-  return { status: "sent", id: outcome.id, createdAt: outcome.createdAt };
+  if (!outcome.toHost) {
+    await notifyGuestMessage(outcome);
+  }
+  return {
+    status: "sent",
+    id: outcome.id,
+    createdAt: outcome.createdAt,
+    toHost: outcome.toHost,
+  };
 }
 
 // Marks the assistant and host messages of the guest's own conversation read (issue #52), so the

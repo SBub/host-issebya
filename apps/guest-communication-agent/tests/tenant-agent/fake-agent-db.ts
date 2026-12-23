@@ -81,6 +81,8 @@ export interface FakeState {
   newestGuestMessageId: string;
   answered: boolean;
   messageExists: boolean;
+  // Whether the message was sent on the Free plan; false by default.
+  toHost?: boolean;
   escalated?: boolean;
   kbMatches?: { id: string; title: string; body: string; similarity: number }[];
   // The rows of match_kb_private_shared; none by default.
@@ -166,7 +168,9 @@ export function resolverFor(state: FakeState) {
           property_unit_id: state.unitId,
         });
       case "message":
-        if ("id" in f) return ok(state.messageExists ? { id: f.id } : null);
+        if ("id" in f) {
+          return ok(state.messageExists ? { id: f.id, to_host: state.toHost ?? false } : null);
+        }
         if ("reply_to_message_id" in f) return ok(state.answered ? [{ id: IDS.replyId }] : []);
         if (f.role === "guest") return ok([{ id: state.newestGuestMessageId }]);
         return ok([

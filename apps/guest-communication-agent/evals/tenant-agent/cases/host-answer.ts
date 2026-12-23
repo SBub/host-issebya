@@ -1,6 +1,6 @@
 import type { EvalCase } from "../types";
 
-const ASKED = "The host has been asked and will reply here.";
+const ASKED = "The host has been asked. We'll email you when they answer.";
 
 export const HOST_ANSWER: EvalCase[] = [
   {

@@ -221,7 +221,10 @@ export default async function DashboardPage() {
                   link={{ label: "See bookings", href: bookingsPath }}
                 />
               ) : (
-                <Stat label="Units with AI chat on" value={`${chatOn} of ${tenantUnits.length}`} />
+                <Stat
+                  label="Units with guest messages on"
+                  value={`${chatOn} of ${tenantUnits.length}`}
+                />
               )}
             </Grid>
 
@@ -286,7 +289,7 @@ export default async function DashboardPage() {
                                     unitId={unit.id}
                                     unitName={unit.name}
                                     enabled={unit.chat_enabled}
-                                    disabled={tenant.plan === "free" && !unit.chat_enabled}
+                                    plan={tenant.plan}
                                   />
                                   <IconButton asChild variant="ghost" color="gray">
                                     <NextLink

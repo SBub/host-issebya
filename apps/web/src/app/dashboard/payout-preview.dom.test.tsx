@@ -39,9 +39,12 @@ function savingAction() {
 }
 
 function renderUnitForm({ feeBps = 1000, action = savingAction() } = {}) {
-  render(<UnitForm action={action} initial={initial} submitLabel="Save" feeBps={feeBps} />, {
-    wrapper: Theme,
-  });
+  render(
+    <UnitForm action={action} initial={initial} submitLabel="Save" feeBps={feeBps} plan="pro" />,
+    {
+      wrapper: Theme,
+    },
+  );
   return action;
 }
 

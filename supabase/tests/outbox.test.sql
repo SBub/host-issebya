@@ -246,10 +246,10 @@ values (
 
 select set_config('role', 'service_role', true);
 select results_eq(
-  $$select recipients, tenant_name, question, unit_name, question_status
+  $$select recipients, tenant_name, question, unit_name, question_status, direct
     from public.outbox_host_question_email('00000000-0000-0000-0008-00000000000a')$$,
   $$values (array['owner-a@test.local', 'staff-a@test.local'], 'Tenant A'::text,
-    'Is there a crib?'::text, 'Unit A'::text, 'answered'::text)$$,
+    'Is there a crib?'::text, 'Unit A'::text, 'answered'::text, false)$$,
   'the host email of question A goes to owner A and staff A only'
 );
 select results_eq(

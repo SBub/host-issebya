@@ -65,6 +65,8 @@ async function render(role: "owner" | "staff", propertyId = PROPERTY_ID): Promis
             { id: "k4", title: "Safes", property_unit_id: null, body: MIXED_BODY, secret: true },
           ].map((row) => ({ ...row, kind: "entry", updated_at: "v" })),
         );
+      case "tenant":
+        return ok({ plan: "free" });
       case "tenant_member":
         return ok([{ tenant_id: TENANT_ID, role }]);
       default:
@@ -87,6 +89,7 @@ describe("/dashboard/properties/[propertyId]", () => {
     expect(html).toContain(">Delete<");
     expect(html).toContain("Whole property");
     expect(html).toContain("Sea View");
+    expect(html).toContain("Guest messages (you answer in your Inbox): on");
   });
 
   it("shows staff the edit form and Add entry, but no Delete and no Add unit", async () => {

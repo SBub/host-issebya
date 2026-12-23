@@ -1,7 +1,7 @@
 -- A guest message insert re-checks chat availability and membership; reads are unaffected (issue
 -- #24, docs/design/multi-tenant.md section 9 "Hosts and guests" and D8). Chat off on the unit, a
--- free plan, a deleted unit, a conversation without a unit and a new membership of the
--- conversation's tenant each refuse the insert, while the guest still reads the thread.
+-- deleted unit, a conversation without a unit and a new membership of the conversation's tenant each
+-- refuse the insert, while the guest still reads the thread. A free plan accepts it (issue #267).
 begin;
 select plan(10);
 select tests.seed_two_tenants();
@@ -46,12 +46,12 @@ update public.property_unit set chat_enabled = true
 update public.tenant set plan = 'free' where id = '00000000-0000-0000-0000-00000000000a';
 
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000d1');
-select throws_ok(
+select results_eq(
   $$insert into public.message (tenant_id, conversation_id, role, content, client_message_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0004-00000000000a',
-      'guest', 'free plan', gen_random_uuid())$$,
-  '42501', null,
-  'a free plan refuses the guest insert'
+      'guest', 'free plan', gen_random_uuid()) returning to_host$$,
+  array[true],
+  'a free plan accepts the guest insert and sends it to the host'
 );
 
 -- 4. Chat available again ------------------------------------------------------------------------
@@ -97,7 +97,7 @@ select throws_ok(
 select is(
   (select count(*) from public.message
     where conversation_id = '00000000-0000-0000-0004-00000000000a'),
-  4::bigint,
+  5::bigint,
   'guest X still reads the thread after the unit is deleted'
 );
 
@@ -116,8 +116,8 @@ select tests.clear_authentication();
 select is(
   (select count(*) from public.message
     where conversation_id = '00000000-0000-0000-0004-00000000000a' and role = 'guest'),
-  3::bigint,
-  'conversation A holds the seeded guest message plus the two accepted inserts'
+  4::bigint,
+  'conversation A holds the seeded guest message plus the three accepted inserts'
 );
 
 select * from finish();

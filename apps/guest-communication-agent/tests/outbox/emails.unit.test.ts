@@ -21,6 +21,7 @@ const hostCtx = {
   question: `Is there a "crib"?`,
   unitName: "Unit 'A'",
   questionStatus: "open",
+  direct: false,
 };
 
 const guestCtx = {
@@ -48,6 +49,22 @@ describe("hostNewQuestionEmail", () => {
     expect(email.html).toContain("Unit &#39;A&#39;");
     expect(email.html).not.toContain("<Sol>");
     expect(email.text).toContain("Unit 'A'");
+  });
+
+  it("says a guest sent a message for a direct item, without any question text", () => {
+    const email = hostNewQuestionEmail(
+      { ...hostCtx, direct: true, question: "Words of the guest" },
+      "https://app.test",
+    );
+    expect(email.text).toBe(
+      "A guest sent you a message about Unit 'A'.\n\n" +
+        "Answer it in your inbox: https://app.test/dashboard/inbox\n",
+    );
+    for (const body of [email.subject, email.text, email.html]) {
+      expect(body).not.toContain("Words of the guest");
+      expect(body).not.toContain("Question:");
+      expect(body).not.toContain("assistant");
+    }
   });
 
   it("does not double a trailing slash", () => {

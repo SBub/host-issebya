@@ -6,7 +6,10 @@ import { sendGuestMessage } from "@/lib/guest-messages";
 const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
 const CLIENT_ID = "00000000-0000-0000-0008-000000000001";
 
-type RpcResult = { data: unknown; error: { code?: string; message: string } | null };
+type RpcResult = {
+  data: unknown;
+  error: { code?: string; message: string; details?: string } | null;
+};
 
 function client(result: RpcResult) {
   const rpc = vi.fn(async () => result);
@@ -19,6 +22,7 @@ const STORED = {
   data: {
     id: "m1",
     created_at: "2026-12-14T10:00:00Z",
+    to_host: true,
     tenant_id: TENANT_ID,
     conversation_id: CONVERSATION_ID,
   },
@@ -75,6 +79,20 @@ describe("sendGuestMessage", () => {
     ).toEqual({ status: "refused" });
   });
 
+  it("maps the rate limit to limited with the seconds to wait", async () => {
+    const { supabase } = client({
+      data: null,
+      error: { code: "PT429", message: "too many messages", details: "2400" },
+    });
+    expect(
+      await sendGuestMessage(supabase, {
+        conversationId: CONVERSATION_ID,
+        clientMessageId: CLIENT_ID,
+        content: "Hi",
+      }),
+    ).toEqual({ status: "limited", retryAfterSeconds: 2400 });
+  });
+
   it("throws on any other error", async () => {
     const { supabase } = client({ data: null, error: { code: "23514", message: "check" } });
     await expect(
@@ -98,6 +116,7 @@ describe("sendGuestMessage", () => {
       status: "sent",
       id: "m1",
       createdAt: "2026-12-14T10:00:00Z",
+      toHost: true,
       tenantId: TENANT_ID,
       conversationId: CONVERSATION_ID,
     });

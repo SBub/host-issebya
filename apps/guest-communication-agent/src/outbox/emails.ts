@@ -6,6 +6,8 @@ export interface HostQuestionContext {
   question: string;
   unitName: string | null;
   questionStatus: string;
+  // A guest message sent on the Free plan, not a question from the assistant.
+  direct: boolean;
 }
 
 export interface GuestAnswerContext {
@@ -158,17 +160,22 @@ function htmlPage(paragraphs: string[], link: string, linkLabel: string): string
   return `${body}\n<p><a href="${escapeHtml(link)}">${escapeHtml(linkLabel)}</a></p>`;
 }
 
-// Never the guest's message text: only the agent's summary of the question.
+// Never the guest's message text: only the agent's summary of the question, and for a direct
+// message (no agent involved) only that there is one.
 export function hostNewQuestionEmail(ctx: HostQuestionContext, webAppUrl: string): Email {
   const link = `${baseUrl(webAppUrl)}/dashboard/inbox`;
   const where = ctx.unitName ? ` about ${ctx.unitName}` : "";
-  const intro = `A guest asked a question${where} that the assistant could not answer.`;
-  const question = `Question: ${ctx.question}`;
+  const paragraphs = ctx.direct
+    ? [`A guest sent you a message${where}.`]
+    : [
+        `A guest asked a question${where} that the assistant could not answer.`,
+        `Question: ${ctx.question}`,
+      ];
   return {
     to: ctx.recipients,
     subject: `New guest question for ${ctx.tenantName}`,
-    text: `${intro}\n\n${question}\n\nAnswer it in your inbox: ${link}\n`,
-    html: htmlPage([intro, question], link, "Open your inbox"),
+    text: `${paragraphs.join("\n\n")}\n\nAnswer it in your inbox: ${link}\n`,
+    html: htmlPage(paragraphs, link, "Open your inbox"),
   };
 }
 

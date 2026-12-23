@@ -224,6 +224,19 @@ describe("runGuestReply", () => {
     expect(h.saveReply).not.toHaveBeenCalled();
   });
 
+  it("does nothing for a message sent to the host: no reservation, model call or write", async () => {
+    h = harness({ ...happyState(), toHost: true });
+    const { step } = memoizingStep();
+    expect(await runGuestReply({ data, runId: RUN_ID, step, deps: h.deps })).toEqual({
+      status: "skipped",
+      reason: "sent_to_host",
+    });
+    expect(h.reserveReply).not.toHaveBeenCalled();
+    expect(h.generateReply).not.toHaveBeenCalled();
+    expect(h.escalate).not.toHaveBeenCalled();
+    expect(h.saveReply).not.toHaveBeenCalled();
+  });
+
   it("skips without a model call when a newer guest message exists", async () => {
     h = harness({ ...happyState(), newestGuestMessageId: "00000000-0000-0000-0005-0000000000ff" });
     const { step } = memoizingStep();
@@ -1755,6 +1768,19 @@ describe("handleGuestReplyFailure", () => {
       }),
     ).toEqual({ status: "skipped", reason: "newer_message" });
     expect(h.releaseReply).toHaveBeenCalledWith(IDS.messageId);
+    expect(h.saveReply).not.toHaveBeenCalled();
+  });
+
+  it("saves no fallback for a message sent to the host", async () => {
+    h = harness({ ...happyState(), toHost: true });
+    expect(
+      await handleGuestReplyFailure({
+        data,
+        runId: RUN_ID,
+        step: memoizingStep().step,
+        deps: h.deps,
+      }),
+    ).toEqual({ status: "skipped", reason: "sent_to_host" });
     expect(h.saveReply).not.toHaveBeenCalled();
   });
 

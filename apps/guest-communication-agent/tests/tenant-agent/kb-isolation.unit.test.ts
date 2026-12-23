@@ -145,7 +145,7 @@ function databaseFor(token: string) {
       }
       case "message":
         if (conversations.length === 0) return ok("id" in f ? null : []);
-        if ("id" in f) return ok({ id: f.id });
+        if ("id" in f) return ok({ id: f.id, to_host: false });
         if ("reply_to_message_id" in f) return ok([]);
         if (f.role === "guest") return ok([{ id: B.messageId }]);
         return ok([

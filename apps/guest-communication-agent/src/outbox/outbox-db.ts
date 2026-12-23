@@ -79,6 +79,7 @@ export async function hostQuestionEmailContext(
           question: string;
           unit_name: string | null;
           question_status: string;
+          direct: boolean;
         }[]
       | null
   )?.[0];
@@ -91,6 +92,7 @@ export async function hostQuestionEmailContext(
     question: row.question,
     unitName: row.unit_name,
     questionStatus: row.question_status,
+    direct: row.direct,
   };
 }
 

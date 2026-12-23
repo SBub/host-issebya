@@ -2,7 +2,7 @@
 -- each conversation, older than min_age and younger than max_age, without an assistant reply, on a
 -- unit with chat available; ids only; for the service role sweeper, never for users.
 begin;
-select plan(9);
+select plan(11);
 select tests.seed_two_tenants();
 -- Rows other suites left on other tenants (the seed tenant) must not reach this cross-tenant
 -- function's output: chat off on every unit outside tenant A. The transaction rolls it back.
@@ -93,12 +93,35 @@ select set_eq(
   'a longer max_age includes the 2 hour old message'
 );
 
--- Plan back to free: chat is off for every unit of tenant A.
+-- Plan back to free: a message sent on pro stays the agent's; one sent on free is the host's, and
+-- the older pro message behind it does not surface.
 update public.tenant set plan = 'free' where id = '00000000-0000-0000-0000-00000000000a';
-select is_empty(
+select set_eq(
   $$select message_id from public.unanswered_guest_messages()$$,
-  'nothing is returned when the tenant has no chat'
+  array[
+    '00000000-0000-0000-0005-0000000e0011'::uuid, '00000000-0000-0000-0005-0000000e0052'::uuid
+  ],
+  'after a downgrade the messages sent on pro are still returned'
 );
+savepoint free_message;
+insert into public.message (id, tenant_id, conversation_id, role, content, client_message_id, created_at)
+values (
+  '00000000-0000-0000-0005-0000000e0012', '00000000-0000-0000-0000-00000000000a',
+  '00000000-0000-0000-0004-0000000000e1', 'guest', 'Sent on free',
+  '00000000-0000-0000-0007-0000000e0012', now() - interval '90 seconds'
+);
+select set_eq(
+  $$select message_id from public.unanswered_guest_messages()$$,
+  array['00000000-0000-0000-0005-0000000e0052'::uuid],
+  'a message sent on free is not returned, nor the older one behind it'
+);
+update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a';
+select set_eq(
+  $$select message_id from public.unanswered_guest_messages()$$,
+  array['00000000-0000-0000-0005-0000000e0052'::uuid],
+  'an upgrade does not hand a message sent on free to the agent'
+);
+rollback to savepoint free_message;
 update public.tenant set plan = 'pro' where id = '00000000-0000-0000-0000-00000000000a';
 
 -- Who may call it ----------------------------------------------------------------------------
