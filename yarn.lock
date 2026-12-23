@@ -8862,14 +8862,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pricing@workspace:packages/pricing":
-  version: 0.0.0-use.local
-  resolution: "pricing@workspace:packages/pricing"
-  dependencies:
-    typescript: "npm:^5.9.3"
-  languageName: unknown
-  linkType: soft
-
 "proc-log@npm:^7.0.0":
   version: 7.0.0
   resolution: "proc-log@npm:7.0.0"

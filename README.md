@@ -420,7 +420,6 @@ The full guide, with expected results and what each step proves, is
 | `apps/web`                       | The Next.js web app: guest pages, chat, booking and trips, host dashboard, Stripe webhooks, the iCal export feed.                                   |
 | `apps/guest-communication-agent` | The Inngest functions: the AI agent, iCal sync, refunds, payouts, the outbox email worker, sweepers, online evals. Also the eval suite in `evals/`. |
 | `packages/dev-stack`             | Root `yarn dev`: preflight checks, local Supabase, all services in one log stream.                                                                  |
-| `packages/pricing`               | Pricing helpers.                                                                                                                                    |
 | `packages/unit-names`            | Unit-name normalisation shared by the web app and the agent.                                                                                        |
 | `packages/test-utils`            | Shared test helpers (only imported by tests).                                                                                                       |
 | `supabase/migrations`            | The database schema: tables, constraints, row-level security, functions, the outbox.                                                                |

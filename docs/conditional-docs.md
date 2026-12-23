@@ -372,16 +372,6 @@ Out of scope for this index: anything gitignored.
 
 ---
 
-## packages/pricing
-
-- `packages/pricing/AGENTS.md` - always, for any change under that package
-- `packages/pricing/README.md`
-  - Conditions:
-    - When anything reads or changes a price, a tourist tax, or a fee
-    - This package is one exported constant; read the README rather than guessing at the shape
-
----
-
 ## packages/test-utils
 
 - `packages/test-utils/AGENTS.md` - always, for any change under that package
