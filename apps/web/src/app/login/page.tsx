@@ -1,5 +1,7 @@
-import { Box, Card, Flex } from "@radix-ui/themes";
+import { Box, Card, Flex, Link } from "@radix-ui/themes";
+import NextLink from "next/link";
 import { redirect } from "next/navigation";
+import { privacyPath } from "@/lib/routes";
 import { safeNextPath } from "@/lib/safe-next";
 import { createClient } from "@/lib/supabase/server";
 import { LoginForm } from "@/app/login/login-form";
@@ -28,6 +30,11 @@ export default async function LoginPage({
           <Card size="3">
             <PageHeader title="Log in" />
             <LoginForm next={next} />
+            <Box mt="4">
+              <Link asChild size="1" color="gray">
+                <NextLink href={privacyPath}>Privacy</NextLink>
+              </Link>
+            </Box>
           </Card>
         </Box>
       </Flex>

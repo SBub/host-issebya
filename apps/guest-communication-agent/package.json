@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.22.0"
   },
   "scripts": {
     "dev": "INNGEST_DEV=1 next dev --port 3005",
@@ -45,6 +45,7 @@
     "inngest": "^4.15.0",
     "next": "^16.2.1",
     "nodemailer": "^10.6.7",
+    "posthog-node": "^6.13.4",
     "pricing": "workspace:*",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",

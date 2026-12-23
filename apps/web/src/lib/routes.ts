@@ -73,9 +73,25 @@ export function unitPath(unitId: string): string {
   return `/dashboard/units/${unitId}`;
 }
 
+// Where a successful create lands. The create action redirects, so the browser learns of the success
+// from this parameter only; the page counts it once and removes it (CaptureOnMount).
+export const UNIT_CREATED_PARAM = "created";
+export const KB_SAVED_PARAM = "kb";
+
+export function unitCreatedPath(unitId: string): string {
+  return `${unitPath(unitId)}?${UNIT_CREATED_PARAM}=1`;
+}
+
+export function kbSavedPath(propertyId: string): string {
+  return `${propertyPath(propertyId)}?${KB_SAVED_PARAM}=saved`;
+}
+
 export function kbPath(kbId: string): string {
   return `/dashboard/kb/${kbId}`;
 }
+
+// The public privacy note, where anyone can change their analytics choice (issue #270).
+export const privacyPath = "/privacy";
 
 // The host inbox of questions the agent could not answer (issue #51).
 export const inboxPath = "/dashboard/inbox";

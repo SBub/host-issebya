@@ -31,6 +31,8 @@ import {
 // while a split has drafts on screen, and when a code line of the original is in no saved draft
 // body, Delete original entry first lists those lines and asks before deleting.
 
+const capture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ capture }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const { KbForm } = await import("@/app/dashboard/kb-form");
@@ -39,6 +41,7 @@ afterEach(() => {
   cleanup();
   action.mockClear();
   splitAction.mockClear();
+  capture.mockClear();
   deleteAction.mockClear();
 });
 
@@ -614,5 +617,39 @@ describe("KbForm secret checkbox", () => {
     typeBody("Code 5813. Safe 7239.");
     expect(isTicked(secretBox())).toBe(false);
     expect(await submittedSecret()).toBeNull();
+  });
+});
+
+describe("KbForm analytics", () => {
+  const plain = { title: "Wifi", body: "In the hall.", applies_to: "" };
+
+  async function saveWith(status: "saved" | "error"): Promise<void> {
+    action.mockImplementationOnce(async (prev: FormState) => ({ ...prev, status }));
+    renderForm(plain, "v1");
+    await act(async () => {
+      fireEvent.submit(document.querySelector("form") as HTMLFormElement);
+    });
+  }
+
+  it("counts a saved update once, without its content", async () => {
+    await saveWith("saved");
+    expect(capture.mock.calls).toEqual([["kb_entry_saved"]]);
+  });
+
+  it("counts nothing when the save fails", async () => {
+    await saveWith("error");
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("counts a saved split draft once", async () => {
+    splitAction.mockImplementationOnce(async (prev: FormState) => ({ ...prev, status: "saved" }));
+    renderForm(MIXED, "v1", true);
+    fireEvent.click(screen.getByRole("button", { name: "Split into unit entries" }));
+    const section = screen.getByRole("region", { name: "New unit entries" });
+    await act(async () => {
+      fireEvent.submit(section.querySelector("form") as HTMLFormElement);
+    });
+    expect(capture.mock.calls).toEqual([["kb_entry_saved"]]);
   });
 });

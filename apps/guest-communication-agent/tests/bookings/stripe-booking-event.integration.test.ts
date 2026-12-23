@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadPaidBooking } from "@/analytics/booking-paid";
 import { releaseBookingHoldSystemRpc } from "@/bookings/booking-db";
 import {
   applyBookingPaymentEvent,
@@ -36,6 +37,7 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
   const serviceReady = service as Extract<typeof service, { ready: true }>;
   const run = randomUUID().slice(0, 8);
   const eventIds: string[] = [];
+  const tracked: string[] = [];
   const bookingId = randomUUID();
   const mismatchBookingId = randomUUID();
   const sessionId = `cs_it_${run}`;
@@ -165,6 +167,7 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
       release: (args) => releaseBookingHoldSystemRpc(admin, args),
       refundTarget: async () => null,
       requestRefund: async () => undefined,
+      trackPaid: async (id) => tracked.push(id),
       log: () => undefined,
       warn: () => undefined,
     });
@@ -172,6 +175,7 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
 
   it("confirms the hold with its payment and queues both emails", async () => {
     await expect(deliver("a")).resolves.toBe("confirmed");
+    expect(tracked).toEqual([bookingId]);
 
     const booking = await admin.from("booking").select("status").eq("id", bookingId).single();
     expect(booking.data?.status).toBe("confirmed");
@@ -207,11 +211,36 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
   it("treats a redelivery as a duplicate and a second event id as already_confirmed", async () => {
     await expect(deliver("a")).resolves.toBe("duplicate");
     await expect(deliver("b")).resolves.toBe("already_confirmed");
+    expect(tracked).toEqual([bookingId]);
     const { count } = await admin
       .from("outbox")
       .select("id", { count: "exact", head: true })
       .eq("tenant_id", fixture.tenantId);
     expect(count).toBe(2);
+  });
+
+  it("names the guest's login for analytics only with a stored consent", async () => {
+    const anonymous = { unitId: fixture.unitId, nights: 2, consentedUserId: null };
+    await expect(loadPaidBooking(admin, bookingId)).resolves.toEqual(anonymous);
+
+    const choose = async (analytics_consent: string) =>
+      check(
+        (
+          await admin.from("user_profile").upsert({
+            user_id: guestUserId,
+            analytics_consent,
+            analytics_consent_at: new Date().toISOString(),
+          })
+        ).error,
+        "storing the analytics choice",
+      );
+    await choose("granted");
+    await expect(loadPaidBooking(admin, bookingId)).resolves.toEqual({
+      ...anonymous,
+      consentedUserId: guestUserId,
+    });
+    await choose("denied");
+    await expect(loadPaidBooking(admin, bookingId)).resolves.toEqual(anonymous);
   });
 
   it("never confirms a session whose amount differs, and refunds it", async () => {
@@ -222,6 +251,7 @@ describe.skipIf(skipReason !== null)("stripe booking event against the local sta
         amount: 19999,
       }),
     ).resolves.toBe("refund_required");
+    expect(tracked).not.toContain(mismatchBookingId);
     const booking = await admin
       .from("booking")
       .select("status")

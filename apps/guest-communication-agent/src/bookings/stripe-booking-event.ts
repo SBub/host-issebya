@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NonRetriableError } from "inngest";
+import { sendBookingPaid } from "@/analytics/booking-paid";
 import {
   type ReleaseArgs,
   type ReleaseOutcome,
@@ -63,6 +64,10 @@ type Log = (message: string, fields: Record<string, unknown>) => void;
 const defaultLog: Log = (message, fields) => console.info(message, fields);
 const defaultWarn: Log = (message, fields) => console.warn(message, fields);
 
+// The outcomes of the one delivery that confirmed the booking. A repeated webhook gives duplicate or
+// already_confirmed, so booking_paid is counted once.
+const PAID_OUTCOMES: readonly string[] = ["confirmed", "reconfirmed"];
+
 const WARN_OUTCOMES: readonly string[] = ["unknown_booking", "refund_required"];
 
 export async function applyBookingPaymentEvent({
@@ -72,6 +77,7 @@ export async function applyBookingPaymentEvent({
   release,
   refundTarget,
   requestRefund,
+  trackPaid,
   log = defaultLog,
   warn = defaultWarn,
 }: {
@@ -81,6 +87,8 @@ export async function applyBookingPaymentEvent({
   release: (args: ReleaseArgs) => Promise<ReleaseOutcome>;
   refundTarget: (checkoutSessionId: string) => Promise<string | null>;
   requestRefund: (event: BookingRefundEvent) => Promise<unknown>;
+  // Product analytics only: runs last, and its failure never changes the outcome.
+  trackPaid: (bookingId: string, paidAt: string) => Promise<unknown>;
   log?: Log;
   warn?: Log;
 }): Promise<BookingStripeEventOutcome> {
@@ -124,6 +132,17 @@ export async function applyBookingPaymentEvent({
 
   const write = WARN_OUTCOMES.includes(outcome) ? warn : log;
   write(`[bookings] stripe booking event ${outcome}`, fields);
+
+  if (PAID_OUTCOMES.includes(outcome)) {
+    try {
+      await trackPaid(event.booking_id, event.created);
+    } catch (error) {
+      warn("[analytics] booking_paid failed", {
+        booking_id: event.booking_id,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
   return outcome;
 }
 
@@ -175,5 +194,8 @@ export const stripeBookingEventFunction = inngest.createFunction(
       refundTarget: (id) =>
         step.run("refund-target", () => bookingOfCheckoutSessionRpc(createAdminClient(), id)),
       requestRefund: (refund) => step.sendEvent("request-refund", refund),
+      // A step, so a replay of the run does not send again.
+      trackPaid: (bookingId, paidAt) =>
+        step.run("analytics-booking-paid", () => sendBookingPaid({ bookingId, paidAt })),
     }),
 );

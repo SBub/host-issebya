@@ -13,7 +13,7 @@ import {
   STALE_FORM_TEXT,
   readLoadedVersion,
 } from "@/lib/optimistic-update";
-import { kbPath, propertyPath } from "@/lib/routes";
+import { kbPath, kbSavedPath, propertyPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -78,7 +78,7 @@ export async function createKbAction(
   prev: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  return createKb(propertyId, prev, formData, () => redirect(propertyPath(propertyId)));
+  return createKb(propertyId, prev, formData, () => redirect(kbSavedPath(propertyId)));
 }
 
 // One of the split drafts (Split into unit entries): saves without leaving the page, so the other

@@ -18,7 +18,7 @@ import {
   STALE_FORM_TEXT,
   readLoadedVersion,
 } from "@/lib/optimistic-update";
-import { propertyPath, unitPath } from "@/lib/routes";
+import { propertyPath, unitCreatedPath, unitPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { removeUnitPhotoObjects, unitPhotoPaths } from "@/lib/unit-photos";
@@ -50,7 +50,7 @@ export async function createUnitAction(
     case "created":
       revalidatePath("/dashboard");
       revalidatePath(propertyPath(propertyId));
-      redirect(unitPath(result.id));
+      redirect(unitCreatedPath(result.id));
     case "error":
       return nextFormState(prev, {
         status: "error",

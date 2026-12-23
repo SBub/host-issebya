@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildBusyMonths } from "@/lib/busy-calendar";
 import { chooseOption, optionValues } from "@/testing/radix";
 
+const capture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ capture }));
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
@@ -41,6 +43,7 @@ function openPicker() {
 describe("BookingCard", () => {
   beforeEach(() => {
     push.mockClear();
+    capture.mockClear();
   });
   afterEach(cleanup);
 
@@ -67,7 +70,9 @@ describe("BookingCard", () => {
     renderCard();
     openPicker();
     fireEvent.click(day("Tue, 22 Dec 2026"));
+    expect(capture).not.toHaveBeenCalled();
     fireEvent.click(day("Thu, 24 Dec 2026"));
+    expect(capture.mock.calls).toEqual([["dates_selected", { unit_id: UNIT_ID, nights: 2 }]]);
     chooseOption(screen.getByRole("combobox"), "2");
     fireEvent.click(screen.getByRole("button", { name: "Check availability" }));
     expect(push).toHaveBeenCalledWith(`/book/${UNIT_ID}?from=2026-12-22&to=2026-12-24&guests=2`);

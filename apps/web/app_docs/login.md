@@ -8,6 +8,7 @@
 - specs/issue-21-adw-5dbe6c7d-sdlc_planner-handle-auth-errors-jwt-skew.md
 - specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md
 - specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md
+- specs/issue-270-adw-4eb9e5a1-sdlc_planner-posthog-analytics-consent.md
 
 ## Overview
 
@@ -131,6 +132,18 @@ Click-through:
 3. The action redirects to `safeNextPath(next, "/dashboard")`.
 
 Everything runs in server actions; no client component writes to Supabase.
+
+## Analytics consent at login and sign-out
+
+Issue #270; the consent states and the events are in [analytics.md](analytics.md).
+
+- After `verifyOtp` succeeds, `verifyCode` calls `syncConsentAtLogin`
+  (`src/lib/analytics-consent-store.ts`): a choice on the profile is copied to the
+  `analytics_consent` cookie; without one, the cookie's choice is saved to the profile.
+- `signOut` and the proxy's `/auth/session-expired` both delete the `analytics_consent` cookie, so
+  the next person on a shared device is asked again and never inherits the choice.
+- Failures are logged and never block a login or a sign-out.
+- The login card links to `/privacy`.
 
 ## Migration and its four functions
 

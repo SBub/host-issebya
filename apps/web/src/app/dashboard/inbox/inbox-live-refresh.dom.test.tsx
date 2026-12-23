@@ -12,11 +12,15 @@ import { ANSWERED_BY_TEAMMATE_TEXT } from "@/lib/inbox-live";
 
 type QuestionChange = { id: string; status: string } | null;
 
-const { refresh, captured, dismissQuestionAction } = vi.hoisted(() => ({
-  refresh: vi.fn(),
-  captured: { onChange: (_change: QuestionChange) => {} },
-  dismissQuestionAction: vi.fn(),
-}));
+const { capture, refresh, captured, answerQuestionAction, dismissQuestionAction } = vi.hoisted(
+  () => ({
+    capture: vi.fn(),
+    answerQuestionAction: vi.fn(),
+    refresh: vi.fn(),
+    captured: { onChange: (_change: QuestionChange) => {} },
+    dismissQuestionAction: vi.fn(),
+  }),
+);
 vi.mock("next/navigation", async (importOriginal) => {
   const router = { refresh };
   return {
@@ -24,6 +28,7 @@ vi.mock("next/navigation", async (importOriginal) => {
     useRouter: () => router,
   };
 });
+vi.mock("@/lib/analytics", () => ({ capture }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/open-questions-subscription", () => ({
   subscribeToQuestionChanges: vi.fn(
@@ -34,7 +39,7 @@ vi.mock("@/lib/open-questions-subscription", () => ({
   ),
 }));
 vi.mock("@/app/dashboard/inbox/actions", () => ({
-  answerQuestionAction: vi.fn(),
+  answerQuestionAction,
   dismissQuestionAction,
 }));
 
@@ -130,6 +135,30 @@ describe("InboxLiveRefresh in a DOM", () => {
     fireEvent.click(within(kept).getByRole("button", { name: "Remove" }));
     expect(container.querySelectorAll("article")).toHaveLength(1);
     expect(card(container, q2.question)).toBeTruthy();
+  });
+
+  it.each([
+    ["saved", 90 * 60_000 + 59_000, [["inbox_answered", { question_age_minutes: 90 }]]],
+    ["saved", -5 * 60_000, [["inbox_answered", { question_age_minutes: 0 }]]],
+    ["error", 90 * 60_000, []],
+  ] as const)("counts an answer that is %s after %i ms", async (status, age, expected) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(q1.created_at) + age);
+    try {
+      answerQuestionAction.mockResolvedValueOnce({ status, version: 1 });
+      const { container } = render(
+        <InboxLiveRefresh questions={[q1]} showTenantName={false} loadedAt={LOADED_AT} />,
+        { wrapper: Theme },
+      );
+      const article = card(container, q1.question);
+      fireEvent.change(answerBox(article), { target: { value: DRAFT } });
+      await act(async () => {
+        fireEvent.submit(article.querySelector("form") as HTMLFormElement);
+      });
+      expect(answerQuestionAction).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls).toEqual(expected);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("moves the waiting text on while the page stays open", () => {

@@ -7,6 +7,8 @@ import type { SendMessageResult } from "@/lib/guest-messages";
 
 // The guest chat's rate limit line, the kept draft and the "sent to the host" note (issue #267).
 
+const capture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ capture }));
 const sendMessage = vi.hoisted(() =>
   vi.fn<
     (conversationId: string, clientId: string, content: string) => Promise<SendMessageResult>
@@ -28,10 +30,13 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   sendMessage.mockReset();
+  capture.mockClear();
 });
 
-function renderChat() {
-  render(<ChatThread conversationId="c1" initialMessages={[]} canSend />, { wrapper: Theme });
+function renderChat(unitId: string | null = "u1") {
+  render(<ChatThread conversationId="c1" unitId={unitId} initialMessages={[]} canSend />, {
+    wrapper: Theme,
+  });
 }
 
 const input = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
@@ -108,5 +113,27 @@ describe("ChatThread and who answers", () => {
     await send("Hello")(sent(false));
     expect(screen.getByText(TYPING_TEXT)).toBeTruthy();
     expect(screen.queryByText(SENT_TO_HOST_TEXT)).toBeNull();
+  });
+});
+
+describe("ChatThread analytics", () => {
+  it("counts a stored question by ids only, and a refusal at the limit", async () => {
+    renderChat();
+    await send("Is there a crib?")(sent(true));
+    expect(capture.mock.calls).toEqual([
+      ["question_asked", { unit_id: "u1", conversation_id: "c1" }],
+    ]);
+    capture.mockClear();
+    await send("Hello?")({ status: "limited", retryAfterSeconds: 60 });
+    expect(capture.mock.calls).toEqual([["chat_limit_hit", { unit_id: "u1" }]]);
+  });
+
+  it("counts nothing when the message was refused, or the unit was deleted", async () => {
+    renderChat();
+    await send("Hello")({ status: "refused" });
+    cleanup();
+    renderChat(null);
+    await send("Hello")(sent(true));
+    expect(capture).not.toHaveBeenCalled();
   });
 });

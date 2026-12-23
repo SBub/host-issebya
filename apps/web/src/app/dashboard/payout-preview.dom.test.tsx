@@ -8,12 +8,17 @@ import { chooseOption } from "@/testing/radix";
 
 // The live "Guests see / You receive" line and the "I want to receive" helper (issue #263).
 
+const capture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ capture }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const { UnitForm } = await import("@/app/dashboard/unit-form");
 const { PricePeriodForm } = await import("@/app/dashboard/units/[unitId]/prices/price-period-form");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  capture.mockClear();
+});
 
 const initial: RawValues = {
   name: "Loft",
@@ -108,6 +113,16 @@ describe("unit form", () => {
       "Guests see €111.11 per night · You receive €100.00 per night after the 10% platform fee.",
     );
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it("counts the first valid amount once, never the amount itself", () => {
+    renderUnitForm();
+    type(receive(), "abc");
+    type(price(), "120");
+    expect(capture).not.toHaveBeenCalled();
+    type(receive(), "100");
+    type(receive(), "110");
+    expect(capture.mock.calls).toEqual([["price_preview_used"]]);
   });
 
   it("offers no price when none pays the amount", () => {

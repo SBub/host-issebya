@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { syncConsentAtLogin } from "@/lib/analytics-consent-store";
 import { safeNextPath } from "@/lib/safe-next";
 import { createClient } from "@/lib/supabase/server";
 
@@ -49,5 +50,6 @@ export async function verifyCode(_prev: LoginState, formData: FormData): Promise
   if (error) {
     return { step: "code", email, next, error: error.message };
   }
+  await syncConsentAtLogin(supabase);
   redirect(safeNextPath(next, "/dashboard"));
 }

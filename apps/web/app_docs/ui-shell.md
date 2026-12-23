@@ -5,6 +5,7 @@
 - specs/issue-244-adw-b499bbfb-sdlc_planner-radix-themes-app-shell.md
 - specs/issue-245-adw-8158f85e-sdlc_planner-restyle-guest-pages-radix.md
 - specs/issue-246-adw-5e6ebdbc-sdlc_planner-restyle-host-dashboard-radix.md
+- specs/issue-270-adw-4eb9e5a1-sdlc_planner-posthog-analytics-consent.md
 
 Issues #244 (UI 1/3), #245 (UI 2/3) and #246 (UI 3/3).
 
@@ -27,11 +28,27 @@ Issues #244 (UI 1/3), #245 (UI 2/3) and #246 (UI 3/3).
   the product name `host-issebya` (a Radix `Link asChild` around `next/link` to `/`) on the left,
   `<AccountMenu />` on the right;
 - a `Separator size="4"`;
-- a `Container size="3" px="4" py="5"` around the page.
+- a `Container size="3" px="4" py="5"` around the page;
+- `<AnalyticsRoot />` (`src/app/analytics/analytics-root.tsx`, issue #270) as the last child. It
+  renders the `ConsentBanner` only with a PostHog key, no choice yet and a readable profile; see
+  `analytics.md`.
+
+The banner is a fixed `region` named "Analytics consent" that does not block the page:
+
+- `zIndex` 15: above the stay page's "Chat with us" button (10), below the open chat panel (20).
+- From `sm` it sits at the bottom left, at most 440px wide. On a phone it is 88px from the bottom, so
+  the chat button stays in reach.
+- Accept and Decline have the same size and variant: refusing is as easy as accepting.
 
 Pages render their own `<main>`; the layout adds no second `main` landmark.
 
 ## Account menu
+
+Today the links sit in `src/app/header-nav.tsx`, and the avatar opens the profile menu
+(`src/app/profile-menu.tsx`, a `DropdownMenu`). With a PostHog key the profile menu has "Analytics
+choice", linking to `/privacy` (issue #270).
+
+The original issue #244 design, a single row without a menu, since replaced:
 
 - `src/app/account-menu.tsx` keeps its logic: `getUser`, nothing without a session,
   `isMember`/`hasGuestProfile`, `accountMenuItems` and `signOut`.

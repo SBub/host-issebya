@@ -4,6 +4,7 @@ import NextLink from "next/link";
 import { PageHeader } from "@/app/page-header";
 import { supabaseEnv } from "@/lib/env";
 import { avatarLetter } from "@/lib/guest-chats";
+import { privacyPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { guestsText, nightlyPriceText, unitTypeLabel } from "@/lib/unit-display";
@@ -97,6 +98,11 @@ export default async function HomePage() {
           })}
         </Grid>
       )}
+      <Box mt="7">
+        <Link asChild size="1" color="gray">
+          <NextLink href={privacyPath}>Privacy</NextLink>
+        </Link>
+      </Box>
     </main>
   );
 }

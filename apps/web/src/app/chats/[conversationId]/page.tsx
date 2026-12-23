@@ -96,6 +96,7 @@ export default async function ConversationPage({
             <ChatThread
               key={conversationId}
               conversationId={conversationId}
+              unitId={unitId}
               initialMessages={messages}
               canSend={canSend}
               footer={

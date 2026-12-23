@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { capture } from "@/lib/analytics";
 import {
   deliver,
   initialThread,
@@ -58,11 +59,14 @@ function bubbleStyle(role: string): CSSProperties {
 // box (or the read-only footer) stays at the bottom.
 export function ChatThread({
   conversationId,
+  unitId,
   initialMessages,
   canSend,
   footer,
 }: {
   conversationId: string;
+  // For analytics only; null when the unit was deleted.
+  unitId: string | null;
   initialMessages: MessageRow[];
   canSend: boolean;
   footer?: ReactNode;
@@ -129,6 +133,11 @@ export function ChatThread({
     setWait((current) => current + 1);
     const action = await deliver(message, (id, text) => sendMessage(conversationId, id, text));
     dispatch(action);
+    if (unitId && action.type === "sent") {
+      capture("question_asked", { unit_id: unitId, conversation_id: conversationId });
+    } else if (unitId && action.type === "limited") {
+      capture("chat_limit_hit", { unit_id: unitId });
+    }
     if (action.type === "limited") {
       // Nothing was sent: undo the wait, and give the text back before anything typed since.
       setWait((current) => current - 1);

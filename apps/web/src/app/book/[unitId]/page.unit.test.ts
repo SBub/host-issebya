@@ -14,6 +14,13 @@ const QUERY = { from: "2027-01-05", to: "2027-01-08", guests: "2" };
 const state = vi.hoisted(() => ({ client: null as unknown }));
 const send = vi.hoisted(() => vi.fn(async (_event: unknown) => ({})));
 
+const captured = vi.hoisted(() => [] as unknown[]);
+vi.mock("@/app/analytics/capture-on-mount", () => ({
+  CaptureOnMount: (props: unknown) => {
+    captured.push(props);
+    return null;
+  },
+}));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
 vi.mock("inngest", () => ({
   Inngest: class {
@@ -180,6 +187,33 @@ describe("/book/[unitId]", () => {
   it("ignores a failed refresh RPC", async () => {
     use(ok(page()), { data: null, error: { code: "XX000", message: "boom" } });
     expect(await render()).toContain("Pay €400.02");
+  });
+
+  it.each([
+    ["a free stay", {}, true],
+    ["a taken stay", { bookable: false, reason: "unavailable" }, false],
+  ])("counts the opened page and the result of %s", async (_name, patch, available) => {
+    captured.length = 0;
+    use(ok(page(patch)));
+    await render();
+    expect(captured).toEqual([
+      { event: "booking_page_opened", properties: { unit_id: UNIT } },
+      { event: "availability_checked", properties: { unit_id: UNIT, available } },
+    ]);
+  });
+
+  it("counts no check for the guest's own hold, and nothing for the host or a bad link", async () => {
+    captured.length = 0;
+    const holdId = "00000000-0000-0000-000b-0000000000a1";
+    use(ok(page({ bookable: false, reason: "unavailable", own_hold_id: holdId })));
+    await render();
+    expect(captured).toEqual([{ event: "booking_page_opened", properties: { unit_id: UNIT } }]);
+
+    captured.length = 0;
+    use(ok(page({ bookable: false, reason: "own_unit" })));
+    await render();
+    await render({ from: "2027-01-05" });
+    expect(captured).toEqual([]);
   });
 
   it("is a 404 for an unknown unit or a bad id", async () => {

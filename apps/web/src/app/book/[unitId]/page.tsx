@@ -32,6 +32,7 @@ import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { formatPrice } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
+import { CaptureOnMount } from "@/app/analytics/capture-on-mount";
 import { PageHeader } from "@/app/page-header";
 import { payForStay } from "@/app/book/[unitId]/actions";
 import { CalendarRecheck } from "@/app/book/[unitId]/calendar-recheck";
@@ -121,12 +122,26 @@ export default async function BookPage({
   const { unit, quote } = page;
   const totalText = quote ? formatPrice(quote.total_cents, quote.currency) : null;
 
+  // Analytics only: hosts opening their own unit are not guests, and a stay the guest already holds
+  // was not checked again.
+  const ownUnit = page.reason === "own_unit";
+
   const guestsLabel = stay.guests === 1 ? "1 guest" : `${stay.guests} guests`;
 
   // Two columns like a checkout: the trip and the policy on the left, a summary card with the
   // price and the Pay button on the right (stacked on a phone, card first).
   return (
     <main>
+      {ownUnit ? null : (
+        <CaptureOnMount event="booking_page_opened" properties={{ unit_id: unit.id }} />
+      )}
+      {ownUnit || page.own_hold_id ? null : (
+        <CaptureOnMount
+          key={`${stay.from}:${stay.to}:${stay.guests}:${page.bookable}`}
+          event="availability_checked"
+          properties={{ unit_id: unit.id, available: page.bookable }}
+        />
+      )}
       <PageHeader title="Confirm and pay" />
       <Grid
         columns={{ initial: "1", md: "3fr 2fr" }}

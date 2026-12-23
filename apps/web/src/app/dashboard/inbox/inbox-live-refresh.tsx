@@ -13,6 +13,7 @@ import {
 } from "@radix-ui/themes";
 import { unstable_rethrow, useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
+import { capture } from "@/lib/analytics";
 import type { FormState } from "@/lib/form-state";
 import type { InboxContextMessage, InboxQuestion } from "@/lib/inbox";
 import { closedQuestionNote, mergeInboxCards, type InboxCard } from "@/lib/inbox-live";
@@ -88,6 +89,11 @@ function ContextThread({ messages }: { messages: InboxContextMessage[] }) {
       })}
     </Flex>
   );
+}
+
+// Whole minutes, never negative when the browser's clock is behind.
+function minutesSince(createdAt: string): number {
+  return Math.max(0, Math.floor((Date.now() - Date.parse(createdAt)) / 60_000));
 }
 
 function withId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
@@ -173,10 +179,11 @@ export function InboxLiveRefresh({
     setCards((prev) => prev.filter((card) => card.question.id !== id));
   }
 
-  function answerAction(id: string) {
+  function answerAction({ id, created_at }: InboxQuestion) {
     return async (prev: FormState, formData: FormData): Promise<FormState> => {
       const next = await answerQuestionAction(id, prev, formData);
       if (next.status === "saved") {
+        capture("inbox_answered", { question_age_minutes: minutesSince(created_at) });
         closeHere(id);
         // The refreshed list may have been merged before this tab knew it answered.
         removeCard(id);
@@ -259,7 +266,7 @@ export function InboxLiveRefresh({
             </Box>
             <Separator size="4" my="3" />
             <AnswerForm
-              action={answerAction(question.id)}
+              action={answerAction(question)}
               question={question.guest_message || question.question}
               unit={
                 question.property_unit_id && question.unit_name

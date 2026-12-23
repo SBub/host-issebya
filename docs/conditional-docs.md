@@ -127,6 +127,10 @@ procedures, not code documentation) and anything gitignored.
     - When changing `unit_photo`, its constraints, `unit_photo_before_insert` or its RLS
     - When changing `move_unit_photo`, `get_public_unit_photos` or `private.unit_photo_path_unit` / `private.unit_photo_path_orphan`
     - When writing pgTAP tests for unit photos or the `unit-photos` storage policies
+- `apps/web/app_docs/analytics.md` (the `user_profile` part of analytics)
+  - Conditions:
+    - When changing `user_profile`, its RLS or `set_analytics_consent`
+    - When adding a setting that belongs to a login, not to a guest or a tenant
 
 ## apps/web
 
@@ -239,6 +243,11 @@ procedures, not code documentation) and anything gitignored.
     - When changing unit photo uploads, reordering, alt text or deletion on the host unit page
     - When changing the `unit-photos` bucket, its object paths or its storage policies
     - When changing the stay page photo grid, `images.remotePatterns` or the loopback `unoptimized` rule
+- `apps/web/app_docs/analytics.md`
+  - Conditions:
+    - When adding or changing an analytics event, `capture`, `CaptureOnMount` or the PostHog settings
+    - When changing the consent banner, `/privacy`, the `analytics_consent` cookie or what login and sign-out do with it
+    - When setting up the PostHog project, or asking why event counts differ from the database
 
 ## apps/guest-communication-agent
 
@@ -360,6 +369,11 @@ procedures, not code documentation) and anything gitignored.
     - When touching `claim_due_transfers`, `record_transfer` or the transfer idempotency and group-mismatch guards
     - When changing the charge check before a transfer, the group lookup order or the `failed` state after 3 attempts
     - When changing which reconcile errors count toward `failed` (`NonRetriableError` name check) or a booking stays `pending` after a Stripe outage
+
+- `apps/web/app_docs/analytics.md` (the `booking_paid` part)
+  - Conditions:
+    - When changing `src/analytics/booking-paid.ts` or the `trackPaid` step of `stripe-booking-event`
+    - When a paid booking is missing in PostHog
 
 ---
 

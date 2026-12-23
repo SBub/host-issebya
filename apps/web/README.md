@@ -16,6 +16,8 @@ a 6-digit code (Supabase Auth email OTP).
 - `/stay/<unitId>`: public unit and property name; "Chat with us" (only when the host turned
   guest messages on, on any plan) logs the visitor in first, then opens their conversation with the
   property (an empty thread until M1).
+- `/privacy`: public privacy note; with a PostHog key it also shows the analytics choice and lets
+  anyone change it.
 - The account menu on every page (when logged in) switches between hosting and "My chats" and
   logs out.
 - Every page has a top bar (the product name and the account menu); dashboard pages also have the
@@ -33,6 +35,10 @@ a 6-digit code (Supabase Auth email OTP).
 Billing needs `STRIPE_SECRET_KEY` (a test key), `STRIPE_PRICE_PRO`, `STRIPE_WEBHOOK_SECRET` and
 `WEB_APP_URL` in `.env.development`; the steps are in
 [`app_docs/host-billing.md`](app_docs/host-billing.md).
+
+Product analytics (PostHog) uses `NEXT_PUBLIC_POSTHOG_KEY` and `NEXT_PUBLIC_POSTHOG_HOST`. An empty
+key means analytics is off, with no consent banner; the PostHog setup and the event list are in
+[`app_docs/analytics.md`](app_docs/analytics.md).
 
 `yarn supabase db reset` loads a local demo tenant from `supabase/seed.sql`: log in as
 `host@test.local`. The fixed UUIDs and a click-through are in

@@ -1,6 +1,6 @@
 import { Button, Flex, Link } from "@radix-ui/themes";
 import NextLink from "next/link";
-import { bookingsEnabled } from "@/lib/env";
+import { bookingsEnabled, posthogConfig } from "@/lib/env";
 import { loadMemberships } from "@/lib/host-content";
 import { countOpenQuestions } from "@/lib/open-questions-subscription";
 import { canManageBilling, canManagePayouts } from "@/lib/permissions";
@@ -76,6 +76,7 @@ export async function AccountMenu() {
         hostLinks={hostLinks}
         hostMenuLinks={hostMenuLinks}
         openCount={openCount}
+        analyticsChoice={posthogConfig() !== null}
         signOut={signOut}
       />
     </nav>
