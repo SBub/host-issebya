@@ -5,6 +5,7 @@ import {
   markSent,
   type OutboxRow,
   payoutBlockedEmailContext,
+  kbReviewEmailContext,
   questionsWaitingEmailContext,
 } from "@/outbox/outbox-db";
 
@@ -176,6 +177,41 @@ describe("questions waiting email context", () => {
     fake.rpcResult.error = { message: "boom" };
     await expect(questionsWaitingEmailContext("tenant-a")).rejects.toThrow(
       "[outbox] outbox_questions_waiting_email failed: boom",
+    );
+  });
+});
+
+describe("knowledge base review email context", () => {
+  afterEach(() => {
+    fake.rpcResult.data = null;
+    fake.rpcResult.error = null;
+  });
+
+  it("maps the row of outbox_kb_review_email", async () => {
+    fake.rpcResult.data = [
+      {
+        recipients: ["owner@test.local"],
+        due_count: 12,
+        entries: [{ title: "Parking", property_name: "Sea House" }],
+      },
+    ];
+    await expect(kbReviewEmailContext("tenant-a")).resolves.toEqual({
+      recipients: ["owner@test.local"],
+      dueCount: 12,
+      entries: [{ title: "Parking", propertyName: "Sea House" }],
+    });
+    expect(fake.rpc).toHaveBeenCalledWith("outbox_kb_review_email", { tenant_id: "tenant-a" });
+  });
+
+  it("returns null for an unknown tenant", async () => {
+    fake.rpcResult.data = [];
+    await expect(kbReviewEmailContext("tenant-x")).resolves.toBeNull();
+  });
+
+  it("throws on a database error", async () => {
+    fake.rpcResult.error = { message: "boom" };
+    await expect(kbReviewEmailContext("tenant-a")).rejects.toThrow(
+      "[outbox] outbox_kb_review_email failed: boom",
     );
   });
 });

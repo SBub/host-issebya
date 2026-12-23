@@ -437,10 +437,10 @@ select is(
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
   array['apply_booking_payment', 'blocked_date_is_echo', 'confirm_booking_payment',
-    'expire_stale_unit_holds', 'is_own_unit_export_uid', 'open_booking_conflicts',
-    'queue_waiting_question_reminders', 'settle_late_payment', 'tenant_can_take_bookings',
-    'unit_local_today']::text[],
-  'the service role may execute only these ten private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210, queue_waiting_question_reminders since #264)'
+    'expire_stale_unit_holds', 'is_own_unit_export_uid', 'kb_review_due', 'open_booking_conflicts',
+    'queue_kb_review_emails', 'queue_waiting_question_reminders', 'settle_late_payment',
+    'tenant_can_take_bookings', 'unit_local_today']::text[],
+  'the service role may execute only these twelve private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210, queue_waiting_question_reminders since #264, kb_review_due and queue_kb_review_emails since #279)'
 );
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(

@@ -9,11 +9,13 @@ import {
   type UnitValue,
 } from "@/lib/form-values";
 import {
+  confirmKbEntry,
   createKbEntry,
   createProperty,
   createUnit,
   deleteKbEntry,
   deleteUnit,
+  loadKbEntries,
   loadKbForEdit,
   loadPropertyForEdit,
   loadUnitForEdit,
@@ -153,6 +155,21 @@ describe.skipIf(!env || !service)("host content editing against local Supabase",
       ].sort(),
     );
 
+    // The computed field, its sort and the embedded names through the real API. A due entry is
+    // covered by supabase/tests/kb_review.test.sql: no client can write an old confirmed_at.
+    expect(loaded?.kb.map((entry) => entry.kb_review_due)).toEqual([false, false]);
+    expect(
+      (await loadKbEntries(owner)).map((entry) => [
+        entry.title,
+        entry.property?.name,
+        entry.property_unit?.name,
+        entry.kb_review_due,
+      ]),
+    ).toEqual([
+      ["Parking", "Race House", undefined, false],
+      ["Wi-Fi", "Race House", "Loft", false],
+    ]);
+
     // Lost update on the unit: the version has microseconds and +00:00, passed as is.
     const unit = await loadUnitForEdit(owner, unitId);
     expect(unit).not.toBeNull();
@@ -211,6 +228,13 @@ describe.skipIf(!env || !service)("host content editing against local Supabase",
 
     const kb = await loadKbForEdit(owner, wholeKbId);
     const kbVersion = kb?.entry.updated_at as string;
+    // Still true moves confirmed_at only: the form loaded before it still saves below.
+    expect(await confirmKbEntry(owner, wholeKbId)).toEqual({ status: "confirmed", propertyId });
+    const confirmed = (await loadKbForEdit(owner, wholeKbId))?.entry;
+    expect(confirmed?.updated_at).toBe(kbVersion);
+    expect(Date.parse(confirmed?.confirmed_at as string)).toBeGreaterThan(
+      Date.parse(kb?.entry.confirmed_at as string),
+    );
     expect((await updateKbEntry(owner, wholeKbId, kbVersion, kbValue("First kb"))).status).toBe(
       "saved",
     );
@@ -280,6 +304,7 @@ describe.skipIf(!env || !service)("host content editing against local Supabase",
     ).toBe("not_found");
     expect((await deleteUnit(hostB, unitId)).status).toBe("not_found");
     expect((await deleteKbEntry(hostB, unitKbId)).status).toBe("not_found");
+    expect((await confirmKbEntry(hostB, unitKbId)).status).toBe("not_found");
     expect((await createUnit(hostB, propertyId, unitValue("Sneaky"))).status).toBe("not_found");
     expect((await createKbEntry(hostB, propertyId, kbValue("Sneaky"))).status).toBe("not_found");
     expect(await loadPropertyForEdit(hostB, DEMO_SEED.hostBPropertyId)).not.toBeNull();

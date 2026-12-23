@@ -11,9 +11,10 @@ const KB_ID = "00000000-0000-0000-0006-00000000000a";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
 const notifyKbChanged = vi.hoisted(() => vi.fn(async () => undefined));
+const revalidatePath = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/kb-events", () => ({ notifyKbChanged }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
@@ -24,7 +25,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { createKbAction, createKbDraftAction, deleteKbAction, updateKbAction } =
+const { confirmKbAction, createKbAction, createKbDraftAction, deleteKbAction, updateKbAction } =
   await import("@/app/dashboard/kb/actions");
 
 function use(handler: FakeHandler): FakeCall[] {
@@ -45,6 +46,7 @@ describe("kb actions", () => {
   beforeEach(() => {
     state.client = null;
     notifyKbChanged.mockClear();
+    revalidatePath.mockClear();
   });
 
   it("stores property_unit_id null for the whole property, tenant from the parent row", async () => {
@@ -180,6 +182,41 @@ describe("kb actions", () => {
     use(() => ok([]));
     await expect(deleteKbAction(KB_ID)).rejects.toThrow("NOT_FOUND");
     expect(notifyKbChanged).not.toHaveBeenCalled();
+  });
+
+  it("confirms an entry through the RPC without sending kb/changed", async () => {
+    const calls = use(() => ok(PROPERTY_ID));
+    await confirmKbAction(KB_ID);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      table: "rpc:confirm_kb_entry",
+      payload: { kb_document_id: KB_ID },
+    });
+    expect(notifyKbChanged).not.toHaveBeenCalled();
+    for (const path of [
+      "/dashboard/kb",
+      `/dashboard/kb/${KB_ID}`,
+      `/dashboard/properties/${PROPERTY_ID}`,
+    ]) {
+      expect(revalidatePath).toHaveBeenCalledWith(path);
+    }
+  });
+
+  it("is a 404 when the entry to confirm is gone or not the host's", async () => {
+    use(() => ok(null));
+    await expect(confirmKbAction(KB_ID)).rejects.toThrow("NOT_FOUND");
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("is a 404 for a bad id, before any database call", async () => {
+    const calls = use(() => ok(PROPERTY_ID));
+    await expect(confirmKbAction("not-a-uuid")).rejects.toThrow("NOT_FOUND");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("throws when the confirmation fails", async () => {
+    use(() => ({ data: null, error: { code: "XX000", message: "boom" } }));
+    await expect(confirmKbAction(KB_ID)).rejects.toThrow("Could not confirm the entry");
   });
 
   it("sends nothing after a delete", async () => {

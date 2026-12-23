@@ -49,6 +49,7 @@ export type KbRow = {
   body: string;
   secret: boolean;
   updated_at: string;
+  confirmed_at: string;
 };
 
 export type UnitSummary = { id: string; name: string; chat_enabled: boolean; updated_at: string };
@@ -60,6 +61,19 @@ export type KbSummary = {
   body: string;
   secret: boolean;
   updated_at: string;
+  confirmed_at: string;
+  kb_review_due: boolean;
+};
+
+// An entry on the knowledge base page of every property. Never the body.
+export type KbListEntry = {
+  id: string;
+  title: string;
+  property_unit_id: string | null;
+  confirmed_at: string;
+  kb_review_due: boolean;
+  property: { name: string } | null;
+  property_unit: { name: string } | null;
 };
 
 const PROPERTY_COLUMNS = "id, tenant_id, name, address, timezone, updated_at";
@@ -67,7 +81,7 @@ const PROPERTY_COLUMNS = "id, tenant_id, name, address, timezone, updated_at";
 const UNIT_COLUMNS =
   "id, tenant_id, property_id, name, type, description, max_guests, nightly_price_cents, currency, check_in_time, check_out_time, amenities, house_rules, chat_enabled, updated_at";
 const KB_COLUMNS =
-  "id, tenant_id, property_id, property_unit_id, kind, title, body, secret, updated_at";
+  "id, tenant_id, property_id, property_unit_id, kind, title, body, secret, updated_at, confirmed_at";
 // content_hash (set by the database from title and body) is read back after a save only to name
 // the kb/changed event, together with updated_at; members may read the hash of their own text.
 const KB_SAVED_COLUMNS = `${KB_COLUMNS}, content_hash`;
@@ -84,6 +98,11 @@ export type CreateResult =
 export type KbCreateResult =
   | Exclude<CreateResult, { status: "created" }>
   | { status: "created"; id: string; contentHash: string; updatedAt: string };
+
+export type ConfirmResult =
+  | { status: "confirmed"; propertyId: string }
+  | { status: "not_found" }
+  | { status: "error"; error: DbError };
 
 export type DeleteResult =
   | { status: "deleted"; propertyId: string }
@@ -131,8 +150,11 @@ export async function loadPropertyForEdit(
   }
   const kb = await supabase
     .from("kb_document")
-    .select("id, title, property_unit_id, kind, body, secret, updated_at")
+    .select(
+      "id, title, property_unit_id, kind, body, secret, updated_at, confirmed_at, kb_review_due",
+    )
     .eq("property_id", propertyId)
+    .order("kb_review_due", { ascending: false })
     .order("title");
   if (kb.error) {
     return failOnDbError(kb, "Could not load the knowledge base");
@@ -142,6 +164,22 @@ export async function loadPropertyForEdit(
     units: units.data as UnitSummary[],
     kb: kb.data as KbSummary[],
   };
+}
+
+// Every entry of the caller's tenants, those due for review first. kb_review_due is a computed field:
+// the database holds the rule (private.kb_review_due).
+export async function loadKbEntries(supabase: SupabaseClient): Promise<KbListEntry[]> {
+  const { data, error, status } = await supabase
+    .from("kb_document")
+    .select(
+      "id, title, property_unit_id, confirmed_at, kb_review_due, property(name), property_unit(name)",
+    )
+    .order("kb_review_due", { ascending: false })
+    .order("title");
+  if (error) {
+    return failOnDbError({ status, error }, "Could not load the knowledge base");
+  }
+  return data as unknown as KbListEntry[];
 }
 
 export async function loadUnitForEdit(
@@ -442,6 +480,20 @@ export async function updateKbEntry(
     kbPatch(value),
     KB_SAVED_COLUMNS,
   );
+}
+
+// "Still true": sets confirmed_at only, so an edit form loaded before still saves. Null means not
+// found or not allowed.
+export async function confirmKbEntry(
+  supabase: SupabaseClient,
+  kbId: string,
+): Promise<ConfirmResult> {
+  const { data, error } = await supabase.rpc("confirm_kb_entry", { kb_document_id: kbId });
+  if (error) {
+    return { status: "error", error };
+  }
+  const propertyId = data as string | null;
+  return propertyId ? { status: "confirmed", propertyId } : { status: "not_found" };
 }
 
 // Zero rows means not found or not allowed: RLS turns a staff delete into a silent 0.

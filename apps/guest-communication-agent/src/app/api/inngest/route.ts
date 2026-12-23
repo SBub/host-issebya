@@ -16,6 +16,7 @@ import { flushTracing } from "@/instrumentation";
 import { inngest } from "@/lib/inngest";
 import { onlineEvalSamplerFunction } from "@/online-evals/sampler";
 import { onlineEvalScoreFunction } from "@/online-evals/score-reply";
+import { kbReviewEmailFunction } from "@/outbox/kb-review-email";
 import { outboxWorkerFunction } from "@/outbox/outbox-worker";
 import { waitingQuestionsReminderFunction } from "@/outbox/waiting-questions-reminder";
 import { embedKbEntryFunction } from "@/tenant-agent/embed-kb-entry";
@@ -43,6 +44,7 @@ const {
     kbEmbeddingSweeperFunction,
     outboxWorkerFunction,
     waitingQuestionsReminderFunction,
+    kbReviewEmailFunction,
     stripeBillingEventFunction,
     stripeConnectAccountFunction,
     stripeConnectEventFunction,

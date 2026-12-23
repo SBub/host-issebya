@@ -5,6 +5,7 @@ import type {
   BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
+  HostKbReviewContext,
   HostPaymentCheckStuckContext,
   HostPayoutBlockedContext,
   HostQuestionContext,
@@ -30,7 +31,8 @@ type OutboxKind =
   | "guest_booking_cancelled"
   | "host_payment_check_stuck"
   | "host_refund_disputed"
-  | "host_questions_waiting";
+  | "host_questions_waiting"
+  | "host_kb_review";
 
 export interface OutboxRow {
   id: string;
@@ -535,6 +537,35 @@ export async function questionsWaitingEmailContext(
       question: item.question,
       unitName: item.unit_name,
       createdAt: item.created_at,
+    })),
+  };
+}
+
+export async function kbReviewEmailContext(tenantId: string): Promise<HostKbReviewContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_kb_review_email", {
+    tenant_id: tenantId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_kb_review_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          recipients: string[] | null;
+          due_count: number;
+          entries: { title: string; property_name: string }[];
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    recipients: row.recipients ?? [],
+    dueCount: row.due_count,
+    entries: row.entries.map((entry) => ({
+      title: entry.title,
+      propertyName: entry.property_name,
     })),
   };
 }

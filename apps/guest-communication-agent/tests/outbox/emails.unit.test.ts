@@ -10,6 +10,7 @@ import {
   hostNewBookingEmail,
   hostNewQuestionEmail,
   hostPayoutBlockedEmail,
+  hostKbReviewEmail,
   hostQuestionsWaitingEmail,
   hostQuotaWarningEmail,
   hostRefundDisputedEmail,
@@ -71,6 +72,45 @@ describe("hostNewQuestionEmail", () => {
     const email = hostNewQuestionEmail(hostCtx, "https://app.test/");
     expect(email.text).toContain("https://app.test/dashboard/inbox");
     expect(email.text).not.toContain("//dashboard");
+  });
+});
+
+describe("hostKbReviewEmail", () => {
+  const ctx = {
+    recipients: ["owner@test.local", "staff@test.local"],
+    dueCount: 1,
+    entries: [{ title: "Parking", propertyName: "Sea House" }],
+  };
+
+  it("lists the entry with its property and links to the knowledge base page", () => {
+    const email = hostKbReviewEmail(ctx, "https://app.test/");
+    expect(email.to).toEqual(["owner@test.local", "staff@test.local"]);
+    expect(email.subject).toBe("1 knowledge base entry to review");
+    expect(email.text).toContain("\n\nParking, Sea House\n\n");
+    expect(email.text).toContain("Review your knowledge base: https://app.test/dashboard/kb\n");
+    expect(email.html).toContain(
+      '<a href="https://app.test/dashboard/kb">Review your knowledge base</a>',
+    );
+  });
+
+  it("counts every entry due in the subject, also those not listed", () => {
+    const entries = Array.from({ length: 10 }, (_, i) => ({
+      title: `Entry ${i + 1}.`,
+      propertyName: "Sea House",
+    }));
+    const email = hostKbReviewEmail({ ...ctx, dueCount: 12, entries }, "https://app.test");
+    expect(email.subject).toBe("12 knowledge base entries to review");
+    const titles = entries.map((entry) => entry.title);
+    expect(email.text.match(/Entry \d+\./g)).toEqual(titles);
+    expect(email.html.match(/Entry \d+\./g)).toEqual(titles);
+  });
+
+  it("escapes every value in the HTML", () => {
+    const entries = [{ title: "<b>Parking</b>", propertyName: "Sea & <i>Sun</i>" }];
+    const email = hostKbReviewEmail({ ...ctx, entries }, "https://app.test");
+    expect(email.html).toContain("&lt;b&gt;Parking&lt;/b&gt;, Sea &amp; &lt;i&gt;Sun&lt;/i&gt;");
+    expect(email.html).not.toContain("<b>");
+    expect(email.html).not.toContain("<i>");
   });
 });
 
