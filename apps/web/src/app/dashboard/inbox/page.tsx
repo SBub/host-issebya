@@ -27,7 +27,11 @@ export default async function InboxPage() {
   return (
     <main>
       <PageHeader title="Inbox" />
-      <InboxLiveRefresh questions={questions} showTenantName={tenants.length > 1} />
+      <InboxLiveRefresh
+        questions={questions}
+        showTenantName={tenants.length > 1}
+        loadedAt={new Date().toISOString()}
+      />
     </main>
   );
 }

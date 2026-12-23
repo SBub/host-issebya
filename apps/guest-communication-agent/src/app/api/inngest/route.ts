@@ -17,6 +17,7 @@ import { inngest } from "@/lib/inngest";
 import { onlineEvalSamplerFunction } from "@/online-evals/sampler";
 import { onlineEvalScoreFunction } from "@/online-evals/score-reply";
 import { outboxWorkerFunction } from "@/outbox/outbox-worker";
+import { waitingQuestionsReminderFunction } from "@/outbox/waiting-questions-reminder";
 import { embedKbEntryFunction } from "@/tenant-agent/embed-kb-entry";
 import { guestReplyFunction } from "@/tenant-agent/guest-reply";
 import { kbEmbeddingSweeperFunction } from "@/tenant-agent/kb-sweeper";
@@ -41,6 +42,7 @@ const {
     embedKbEntryFunction,
     kbEmbeddingSweeperFunction,
     outboxWorkerFunction,
+    waitingQuestionsReminderFunction,
     stripeBillingEventFunction,
     stripeConnectAccountFunction,
     stripeConnectEventFunction,

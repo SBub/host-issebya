@@ -777,8 +777,9 @@ Detecting "no answer":
   Anything else I can help with meanwhile?" The turn finishes. Nothing waits.
 - The tenant is told: a dashboard badge (Realtime) and an email through the outbox,
   **UNIQUE `dedupe_key`** `uq-notify-<id>`, written by a trigger on `unanswered_question` insert
-  (built in M2.2). Later: a digest every 15 minutes instead of one email
-  per question.
+  (built in M2.2). While questions stay open, one digest email per tenant reminds the
+  host 2 and 12 hours after the last answer or the oldest open question, then once a day for up to 7
+  days, **UNIQUE `dedupe_key`** `host-waiting-<tenant_id>-<anchor>-<step>` (issue #264).
 
 Tenant answers (one transaction):
 

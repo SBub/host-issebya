@@ -121,6 +121,15 @@ export interface HostRefundDisputedContext {
   endDate: string;
 }
 
+// What the host_questions_waiting digest needs, read at send time.
+export interface HostQuestionsWaitingContext {
+  recipients: string[];
+  // Guests, not questions: one guest may have several open questions.
+  guestCount: number;
+  // The questions open now, oldest first.
+  questions: { question: string; unitName: string | null; createdAt: string }[];
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -160,6 +169,52 @@ export function hostNewQuestionEmail(ctx: HostQuestionContext, webAppUrl: string
     subject: `New guest question for ${ctx.tenantName}`,
     text: `${intro}\n\n${question}\n\nAnswer it in your inbox: ${link}\n`,
     html: htmlPage([intro, question], link, "Open your inbox"),
+  };
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+// "waiting 5 hours", rounded down. Mirrors apps/web/src/lib/waiting-text.ts.
+function waitingText(since: string, now: Date): string {
+  const waited = Math.max(0, now.getTime() - Date.parse(since));
+  if (waited < MINUTE_MS) {
+    return "waiting less than a minute";
+  }
+  const [unit, unitMs] =
+    waited < HOUR_MS
+      ? (["minute", MINUTE_MS] as const)
+      : waited < DAY_MS
+        ? (["hour", HOUR_MS] as const)
+        : (["day", DAY_MS] as const);
+  const format = new Intl.NumberFormat("en-GB", { style: "unit", unit, unitDisplay: "long" });
+  return `waiting ${format.format(Math.floor(waited / unitMs))}`;
+}
+
+const WAITING_QUESTIONS_MAX = 10;
+
+// Like hostNewQuestionEmail: the agent's summaries, never the guests' message text.
+export function hostQuestionsWaitingEmail(
+  ctx: HostQuestionsWaitingContext,
+  webAppUrl: string,
+  now: Date = new Date(),
+): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/inbox`;
+  const lines = ctx.questions
+    .slice(0, WAITING_QUESTIONS_MAX)
+    .map(
+      ({ question, unitName, createdAt }) =>
+        `${unitName ?? "Deleted unit"}, ${waitingText(createdAt, now)}: ${question}`,
+    );
+  return {
+    to: ctx.recipients,
+    subject:
+      ctx.guestCount === 1
+        ? "A guest is waiting for your answer"
+        : `${ctx.guestCount} guests are waiting for your answer`,
+    text: `${lines.join("\n")}\n\nAnswer in your Inbox: ${link}\n`,
+    html: htmlPage(lines, link, "Answer in your Inbox"),
   };
 }
 
@@ -203,8 +258,6 @@ const ICAL_SOURCE_LABELS: Record<string, string> = {
   vrbo: "VRBO",
   other: "external",
 };
-
-const DAY_MS = 86_400_000;
 
 function utcMinute(iso: string): string {
   return new Date(iso).toISOString().slice(0, 16).replace("T", " ");

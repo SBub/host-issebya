@@ -10,6 +10,7 @@ import {
   type HostRefundDisputedContext,
   type HostPayoutBlockedContext,
   type HostQuestionContext,
+  type HostQuestionsWaitingContext,
   type HostQuotaContext,
   guestBookingCancelledEmail,
   guestBookingConfirmedEmail,
@@ -22,6 +23,7 @@ import {
   hostPaymentCheckStuckEmail,
   hostRefundDisputedEmail,
   hostPayoutBlockedEmail,
+  hostQuestionsWaitingEmail,
   hostQuotaWarningEmail,
 } from "@/outbox/emails";
 import type { OutboxRow } from "@/outbox/outbox-db";
@@ -39,6 +41,7 @@ export interface OutboxDeps {
   payoutBlockedContext: (tenantId: string) => Promise<HostPayoutBlockedContext | null>;
   paymentCheckStuckContext: (bookingId: string) => Promise<HostPaymentCheckStuckContext | null>;
   refundDisputedContext: (bookingId: string) => Promise<HostRefundDisputedContext | null>;
+  questionsWaitingContext: (tenantId: string) => Promise<HostQuestionsWaitingContext | null>;
   bookingConflictContext: (ref: {
     bookingId: string;
     bookingConflictId: string | null;
@@ -277,6 +280,24 @@ async function planHostRefundDisputed(row: OutboxRow, deps: OutboxDeps): Promise
   return { email: hostRefundDisputedEmail(ctx, deps.webAppUrl) };
 }
 
+async function planHostQuestionsWaiting(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const tenantId = payloadId(row, "tenant_id");
+  if (!tenantId) {
+    return { fail: "payload has no tenant_id" };
+  }
+  const ctx = await deps.questionsWaitingContext(tenantId);
+  if (!ctx) {
+    return { skip: "tenant_gone" };
+  }
+  if (ctx.questions.length === 0) {
+    return { skip: "no_open_questions" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostQuestionsWaitingEmail(ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -303,6 +324,8 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planHostPaymentCheckStuck(row, deps);
     case "host_refund_disputed":
       return planHostRefundDisputed(row, deps);
+    case "host_questions_waiting":
+      return planHostQuestionsWaiting(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

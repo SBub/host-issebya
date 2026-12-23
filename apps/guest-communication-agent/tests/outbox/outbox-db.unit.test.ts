@@ -5,6 +5,7 @@ import {
   markSent,
   type OutboxRow,
   payoutBlockedEmailContext,
+  questionsWaitingEmailContext,
 } from "@/outbox/outbox-db";
 
 const fake = vi.hoisted(() => {
@@ -132,6 +133,49 @@ describe("payout blocked email context", () => {
     fake.rpcResult.error = { message: "boom" };
     await expect(payoutBlockedEmailContext("tenant-a")).rejects.toThrow(
       "[outbox] outbox_payout_blocked_email failed: boom",
+    );
+  });
+});
+
+describe("questions waiting email context", () => {
+  afterEach(() => {
+    fake.rpcResult.data = null;
+    fake.rpcResult.error = null;
+  });
+
+  it("maps the row of outbox_questions_waiting_email", async () => {
+    fake.rpcResult.data = [
+      {
+        recipients: ["owner@test.local"],
+        guest_count: 2,
+        questions: [
+          { question: "A crib?", unit_name: "Unit A", created_at: "2026-12-14T10:00:00+00:00" },
+          { question: "A pool?", unit_name: null, created_at: "2026-12-14T11:00:00+00:00" },
+        ],
+      },
+    ];
+    await expect(questionsWaitingEmailContext("tenant-a")).resolves.toEqual({
+      recipients: ["owner@test.local"],
+      guestCount: 2,
+      questions: [
+        { question: "A crib?", unitName: "Unit A", createdAt: "2026-12-14T10:00:00+00:00" },
+        { question: "A pool?", unitName: null, createdAt: "2026-12-14T11:00:00+00:00" },
+      ],
+    });
+    expect(fake.rpc).toHaveBeenCalledWith("outbox_questions_waiting_email", {
+      tenant_id: "tenant-a",
+    });
+  });
+
+  it("returns null for an unknown tenant", async () => {
+    fake.rpcResult.data = [];
+    await expect(questionsWaitingEmailContext("tenant-x")).resolves.toBeNull();
+  });
+
+  it("throws on a database error", async () => {
+    fake.rpcResult.error = { message: "boom" };
+    await expect(questionsWaitingEmailContext("tenant-a")).rejects.toThrow(
+      "[outbox] outbox_questions_waiting_email failed: boom",
     );
   });
 });

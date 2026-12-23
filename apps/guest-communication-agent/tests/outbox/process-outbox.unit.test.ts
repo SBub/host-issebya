@@ -9,6 +9,7 @@ import type {
   HostRefundDisputedContext,
   HostPayoutBlockedContext,
   HostQuestionContext,
+  HostQuestionsWaitingContext,
   HostQuotaContext,
 } from "@/outbox/emails";
 import type { OutboxRow } from "@/outbox/outbox-db";
@@ -187,6 +188,23 @@ const disputedRow: OutboxRow = {
   kind: "host_refund_disputed",
 };
 
+const questionsWaiting: HostQuestionsWaitingContext = {
+  recipients: ["owner@test.local", "staff@test.local"],
+  guestCount: 1,
+  questions: [
+    { question: "Is there a crib?", unitName: "Unit A", createdAt: "2026-12-14T10:00:00Z" },
+  ],
+};
+
+const waitingRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-0000000000f1",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_questions_waiting",
+  payload: { tenant_id: "00000000-0000-0000-0000-00000000000a" },
+  attempts: 1,
+  status: "sending",
+};
+
 const icalConflict: BookingConflictEmailContext = {
   bookingId: "00000000-0000-0000-000b-0000000000b1",
   booking: confirmedBooking,
@@ -241,6 +259,9 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     refundDisputedContext: vi.fn(
       async (): Promise<HostRefundDisputedContext | null> => refundDisputed,
     ),
+    questionsWaitingContext: vi.fn(
+      async (): Promise<HostQuestionsWaitingContext | null> => questionsWaiting,
+    ),
     bookingConflictContext: vi.fn(
       async (): Promise<BookingConflictEmailContext | null> => icalConflict,
     ),
@@ -292,6 +313,40 @@ describe("processOutboxRow", () => {
     const row = { ...quotaRow, payload: { tenant_id: quotaRow.tenant_id } };
     await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
     expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id or period_start");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends the waiting questions digest to every member", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(waitingRow, deps)).resolves.toBe("sent");
+    expect(deps.questionsWaitingContext).toHaveBeenCalledWith(waitingRow.tenant_id);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyKey: waitingRow.id,
+        to: ["owner@test.local", "staff@test.local"],
+        subject: "A guest is waiting for your answer",
+      }),
+    );
+    expect(deps.markSent).toHaveBeenCalledWith(waitingRow, "provider-1");
+  });
+
+  it.each([
+    ["tenant_gone", null],
+    // Nothing open wins over a tenant without a member email.
+    ["no_open_questions", { recipients: [], guestCount: 0, questions: [] }],
+    ["no_recipients", { ...questionsWaiting, recipients: [] }],
+  ])("skips the waiting questions digest: %s", async (reason, ctx) => {
+    const { deps, send } = fakeDeps({ questionsWaitingContext: vi.fn(async () => ctx) });
+    await expect(processOutboxRow(waitingRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(waitingRow, reason);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fails a waiting questions digest without a tenant in its payload", async () => {
+    const { deps, send } = fakeDeps();
+    const row = { ...waitingRow, payload: {} };
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id");
     expect(send).not.toHaveBeenCalled();
   });
 

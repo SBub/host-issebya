@@ -147,6 +147,15 @@ through the AFTER INSERT trigger `unanswered_question_outbox` (security definer,
 a rolled back question leaves no row). Migration `20261215164115_outbox_notifications.sql`; see
 `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
+While questions stay open, `private.queue_waiting_question_reminders(as_of)` (issue #264, migration
+`20261223095217_host_questions_waiting_reminder.sql`) queues at most one `host_questions_waiting` row
+per tenant and step (dedupe key `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>`). The anchor
+is the oldest open question's `created_at` or the tenant's `max(answered_at)`, whichever is newer.
+The status trigger sets `answered_at` on dismiss too, so a dismissal restarts the schedule like an
+answer. `public.queue_waiting_question_reminders()` is the wrapper the agent's job calls, and
+`public.outbox_questions_waiting_email(tenant_id)` reads the questions open at send time; all three
+are executable by `service_role` only. Tests: `supabase/tests/host_questions_waiting.test.sql`.
+
 ## Realtime
 
 `unanswered_question` is in the `supabase_realtime` publication. Realtime applies the select

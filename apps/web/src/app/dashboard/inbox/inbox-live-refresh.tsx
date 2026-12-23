@@ -19,8 +19,11 @@ import { closedQuestionNote, mergeInboxCards, type InboxCard } from "@/lib/inbox
 import { subscribeToQuestionChanges } from "@/lib/open-questions-subscription";
 import { plainText } from "@/lib/plain-text";
 import { createClient } from "@/lib/supabase/client";
+import { waitingText } from "@/lib/waiting-text";
 import { answerQuestionAction, dismissQuestionAction } from "@/app/dashboard/inbox/actions";
 import { AnswerForm } from "@/app/dashboard/inbox/answer-form";
+
+const WAITING_TEXT_REFRESH_MS = 60_000;
 
 const EMPTY_INBOX_TEXT = "No open questions.";
 const DELETED_UNIT_TEXT = "Deleted unit";
@@ -108,9 +111,12 @@ function withoutId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
 export function InboxLiveRefresh({
   questions,
   showTenantName,
+  loadedAt,
 }: {
   questions: InboxQuestion[];
   showTenantName: boolean;
+  // The server's clock at render: the first waiting texts match on server and browser.
+  loadedAt: string;
 }) {
   const router = useRouter();
   // A redirect thrown from a transition of this hook reaches the router, like a form action's.
@@ -119,6 +125,7 @@ export function InboxLiveRefresh({
   const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissFailed, setDismissFailed] = useState<ReadonlySet<string>>(() => new Set());
   const [closedStatus, setClosedStatus] = useState<Record<string, string | null>>({});
+  const [now, setNow] = useState(() => new Date(loadedAt));
   const [lastQuestions, setLastQuestions] = useState(questions);
   const [cards, setCards] = useState<InboxCard<InboxQuestion>[]>(() =>
     questions.map((question) => ({ question, closed: false })),
@@ -146,6 +153,12 @@ export function InboxLiveRefresh({
       ),
     [router],
   );
+
+  // The page stays open for hours: keep the waiting texts current.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), WAITING_TEXT_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   function closeHere(id: string) {
     setClosedHere((prev) => withId(prev, id));
@@ -216,6 +229,12 @@ export function InboxLiveRefresh({
                 <time dateTime={question.created_at}>
                   {formatCreatedAt(question.created_at)} UTC
                 </time>
+                {closed ? null : (
+                  <>
+                    {", "}
+                    <span>{waitingText(question.created_at, now)}</span>
+                  </>
+                )}
               </Text>
             </Flex>
             {closed ? (

@@ -13,6 +13,7 @@
 - `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
 - `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
 - `specs/issue-175-adw-8b22b6b3-sdlc_planner-kb-split-never-copy-unnamed-codes.md`
+- `specs/issue-264-adw-d7600ada-sdlc_planner-host-question-digest-reminders.md`
 
 ## Overview
 
@@ -73,6 +74,18 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 - A redirect thrown by the Dismiss action (an expired session) is not a failure: the catch in
   `inbox-live-refresh.tsx` rethrows it with `unstable_rethrow` (`next/navigation`), so the host
   goes to login instead of seeing the error line. Covered by `inbox-live-refresh.dom.test.tsx`.
+- Each open card shows how long the guest has waited next to the time ("waiting 3 hours", issue
+  #264): `waitingText` (`src/lib/waiting-text.ts`), rounded down to minutes, hours or days. A closed
+  card kept for its draft shows none. `page.tsx` passes the server's clock as `loadedAt`, so server
+  and browser render the same first text; an interval then updates it every minute.
+
+## Reminder emails
+
+While questions stay open every member gets one digest email per tenant (issue #264): 2 hours after
+the anchor, at 12 hours, then once a day, never later than 7 days. The anchor is the oldest open
+question, or the last answer or dismissal when that is newer, so closing a question in the inbox
+restarts the schedule. The dedupe key is `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>`.
+Details: `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
 ## Answer and dismiss
 
@@ -125,7 +138,10 @@ next time, or dismisses the question. Database side: `supabase/app_docs/unanswer
 `subscribeToQuestionChanges`, including `skipFirstJoin` and the payload passed to the callback),
 `src/lib/inbox-live.unit.test.ts` (`mergeInboxCards`, `closedQuestionNote`),
 `src/app/dashboard/inbox/inbox-live-refresh.unit.test.tsx` (cards, tenant name and empty state
-from props),
+from props, the waiting text),
+`src/lib/waiting-text.unit.test.ts` (rounding, plurals, a clock behind the server),
+`src/app/dashboard/inbox/inbox-live-refresh.dom.test.tsx` (also: the waiting text moves on, none on a
+closed card),
 `src/app/dashboard/inbox/actions.unit.test.ts`, `src/lib/chat-thread.unit.test.ts`, and the stay
 and chats page tests. Tenant isolation itself is proven in pgTAP.
 

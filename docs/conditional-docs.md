@@ -66,6 +66,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `unanswered_question`, its RLS, guard trigger or Realtime publication
     - When changing `record_unanswered_question`, `answer_unanswered_question`, `inbox_questions` or `conversation_host_name`
     - When touching `kb_document.source_unanswered_question_id` or its foreign key
+    - When changing `queue_waiting_question_reminders`, `outbox_questions_waiting_email` or what sets `answered_at`
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
@@ -162,6 +163,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
     - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
     - When a live refresh removes or keeps an inbox card (`mergeInboxCards`, drafts)
+    - When changing the waiting time on an inbox card (`waitingText`) or the `host_questions_waiting` reminder schedule
 - `apps/web/app_docs/integration-test-fixture.md`
   - Conditions:
     - When writing an integration test that signs up users or creates guests, conversations or messages
@@ -292,6 +294,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the `host_payout_blocked` email or `outbox_payout_blocked_email`
     - When changing the `host_booking_conflict` or `guest_booking_cancelled` emails
     - When changing the `host_refund_disputed` email or `outbox_refund_disputed_email`
+    - When changing the `host_questions_waiting` digest, its schedule (`queue_waiting_question_reminders`), `outbox_questions_waiting_email` or the `waiting-questions-reminder` job
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
