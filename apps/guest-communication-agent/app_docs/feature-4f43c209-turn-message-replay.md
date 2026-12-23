@@ -1,5 +1,7 @@
 # Each turn's tool calls and results are stored and replayed as history
 
+Historical: describes code removed in issue #281.
+
 **ADW ID:** 4f43c209
 **Date:** 2026-09-22
 **Specification:** `specs/issue-113-adw-4f43c209-sdlc_planner-persist-turn-messages-for-replay.md`

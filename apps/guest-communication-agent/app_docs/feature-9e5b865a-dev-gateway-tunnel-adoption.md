@@ -1,5 +1,7 @@
 # Dev script adopts an existing webhook gateway and ngrok tunnel
 
+Historical: describes code removed in issue #281.
+
 **ADW ID:** 9e5b865a
 **Date:** 2026-09-21
 **Specification:** `specs/issue-90-adw-9e5b865a-sdlc_planner-adopt-existing-gateway-tunnel.md`

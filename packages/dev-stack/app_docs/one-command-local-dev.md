@@ -70,5 +70,4 @@ including `MIGRATION_FAILED_HINT` and the step order of `supabaseSteps`.
 
 - ADW never runs `yarn dev`, `yarn dev:web`, `yarn dev:agent` or `yarn dev:inngest` (see
   `.adw/project.md`).
-- `yarn dev:whatsapp` remains the opt-in for the webhook gateway and ngrok tunnel.
 - To add a service (iCal sync worker, Stripe CLI forwarding), add one `SERVICES` entry.

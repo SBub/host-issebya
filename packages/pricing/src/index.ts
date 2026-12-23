@@ -1,6 +1,5 @@
 /**
- * Single source of truth for room pricing. Read by both the website
- * (booking engine UI) and the guest-communication-agent (getPricing tool).
+ * Room pricing of issebya.homes. Nothing in this repo imports it now.
  * Flat rate, no per-room or seasonal differentiation.
  */
 

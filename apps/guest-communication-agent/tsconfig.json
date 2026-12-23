@@ -1,6 +1,5 @@
 {
-  // Deliberately NOT extending ../../tsconfig.base.json, same reasoning as
-  // apps/finance, apps/social-media, apps/telegram-router's tsconfig.json.
+  // Deliberately NOT extending ../../tsconfig.base.json: this app sets every option itself.
   "compilerOptions": {
     "target": "ES2017",
     "lib": ["dom", "dom.iterable", "esnext"],

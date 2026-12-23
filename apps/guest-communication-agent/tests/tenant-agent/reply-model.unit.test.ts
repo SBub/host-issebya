@@ -7,7 +7,6 @@ vi.mock("ai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("ai")>()),
   generateText: vi.fn(),
 }));
-vi.mock("@/agent/run-model", () => ({ MODEL: "test/reply-model" }));
 vi.mock("@/lib/openrouter", () => ({
   openrouter: { chat: vi.fn((model: string) => ({ model, client: "plain" })) },
   openrouterToolChoice: { chat: vi.fn((model: string) => ({ model, client: "tool-choice" })) },

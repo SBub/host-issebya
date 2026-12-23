@@ -3,11 +3,10 @@
   "workspaces": {
     "apps/guest-communication-agent": {
       "next": true,
-      "entry": ["tests/**/*.test.ts", "scripts/**/*.ts"],
+      "entry": ["tests/**/*.test.ts"],
       "project": [
         "src/**/*.ts",
         "tests/**/*.ts",
-        "scripts/**/*.ts",
         "evals/tenant-agent/**/*.ts",
         "evals/online/**/*.ts"
       ],
@@ -39,6 +38,5 @@
       "entry": ["src/**/*.unit.test.ts"],
       "project": ["src/**/*.ts"]
     }
-  },
-  "ignoreBinaries": ["ngrok"]
+  }
 }

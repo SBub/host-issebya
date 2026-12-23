@@ -117,7 +117,7 @@ re-checked). Since #230 a `check` is returned when either list is non-empty.
   `usage.include`. Since issue #228 only `openrouterToolChoice`, used by the guest reply calls in
   `reply-model.ts`, adds `provider.require_parameters: true`, so OpenRouter routes those calls only
   to providers that honour every sent parameter, `tool_choice` included (issue #215 had added it to
-  every request). Embeddings, the M1 agent, the judges and the evals use the plain `openrouter`
+  every request). Embeddings, the judges and the evals use the plain `openrouter`
   client, without `require_parameters`. If a provider rejects
   `required` or a named tool choice, every reply holds (fail closed). The prompt rule and the
   `send_reply` description ask the model to list EVERY stay the reply says is free or taken,
