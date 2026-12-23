@@ -39,6 +39,10 @@
   and deletes them in `afterAll` with `cleanupFixture` (or `deleteFixture` when no email lookup is
   needed), asserting no leftovers. A seeded user never calls `ensure_guest` or
   `ensure_conversation`.
+- Integration tests never assert values a person can change by using the app locally (a seeded
+  tenant's plan, a seeded unit's `chat_enabled`, the bookings switch): create a fixture tenant and
+  assert its values. Details:
+  [app_docs/integration-test-fixture.md](app_docs/integration-test-fixture.md#never-assert-mutable-demo-data).
 - Integration tests report a skip through `skipOrFail` (`tests/integration/local-supabase.ts`),
   which fails instead under `REQUIRE_LOCAL_STACK=1` (CI). `localSupabase()` probes the stack
   through `probeFetch` (`test-utils`, retries), never a single short-timeout fetch.

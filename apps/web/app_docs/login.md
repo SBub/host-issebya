@@ -102,7 +102,7 @@ tenant with fixed UUIDs, mirrored in `tests/integration/demo-seed.ts`:
 | What              | UUID                                   | Details                                   |
 | ----------------- | -------------------------------------- | ----------------------------------------- |
 | host user         | `5eed0000-0000-4000-8000-0000000000a1` | `host@test.local`, logs in by email OTP   |
-| tenant            | `5eed0000-0000-4000-8000-000000000001` | "Demo Host", plan `pro`                   |
+| tenant            | `5eed0000-0000-4000-8000-000000000001` | "Demo Host", plan `free`                  |
 | property          | `5eed0000-0000-4000-8000-000000000011` | "Demo House", `Europe/Lisbon`             |
 | unit with chat    | `5eed0000-0000-4000-8000-000000000021` | "Sea View Apartment", `chat_enabled` true |
 | unit without chat | `5eed0000-0000-4000-8000-000000000022` | "Garden Apartment", `chat_enabled` false  |
@@ -113,8 +113,9 @@ Click-through:
 
 1. `yarn supabase db reset`.
 2. Log in as `host@test.local` with the code from Mailpit (`http://127.0.0.1:54534`).
-3. Open `/dashboard`: "Demo Host", plan `pro`, both units with their chat toggles.
-4. Open `/stay/5eed0000-0000-4000-8000-000000000021` (shows "Chat with us") and
+3. Open `/dashboard`: "Demo Host", plan `free`, both units with their chat toggles.
+4. Open `/stay/5eed0000-0000-4000-8000-000000000021` (shows "Chat with us" only after the tenant
+   is upgraded to Pro, see "Admin plan script") and
    `/stay/5eed0000-0000-4000-8000-000000000022` (no chat).
 5. Log out, log in as `guest@test.local` and press "Chat with us" on the first unit.
 
@@ -247,12 +248,11 @@ are in `supabase/app_docs/guest-conversation-agent-rls.md`.
   (protected paths, host landing, account menu), `scripts/admin-set-plan.unit.test.ts` (argument
   parsing) and `scripts/local-supabase-env.unit.test.ts` (status parsing, local URL check).
 - Integration: `tests/integration/login.integration.test.ts`, with helpers in
-  `tests/integration/local-supabase.ts` and the seed ids in `tests/integration/demo-seed.ts`.
+  `tests/integration/local-supabase.ts`.
   Covers OTP login end to end, host tenant isolation, the guest flow, routing a new login to
-  "List your property", the seeded demo host and log out, through the real API and session.
-  The guest flow and the other chat flows run on a fixture tenant created by
-  `tests/integration/fixture-tenant.ts` and deleted in `afterAll`, not on the seeded Sea View
-  unit; the seed is only read (demo host login).
+  "List your property", an existing host's login and log out, through the real API and session.
+  The host login, the guest flow and the other chat flows run on a fixture tenant created by
+  `tests/integration/fixture-tenant.ts` and deleted in `afterAll`; the file reads no seeded row.
 - How the integration test finds the stack: it uses `NEXT_PUBLIC_SUPABASE_URL` and
   `NEXT_PUBLIC_SUPABASE_ANON_KEY` when both are set (for example from `apps/web/.env.development`);
   otherwise it reads `API_URL`, `ANON_KEY` and the Mailpit URL from `yarn supabase status -o env`
@@ -262,8 +262,7 @@ are in `supabase/app_docs/guest-conversation-agent-rls.md`.
   [integration-test-fixture.md](integration-test-fixture.md)). It runs only when the API and
   Mailpit URLs are local (`127.0.0.1` or `localhost`) and
   `/auth/v1/health` answers; otherwise it skips with "Skipping web integration test: local
-  Supabase is not running (yarn supabase start)". When the stack runs but the demo seed is
-  missing, it fails and asks for `yarn supabase db reset`. Codes are read from Mailpit
+  Supabase is not running (yarn supabase start)". Codes are read from Mailpit
   (`http://127.0.0.1:54534` by default, `SUPABASE_MAILPIT_URL` overrides it).
 - `turbo.json` sets `web#test` to `cache: false`: the result depends on whether local Supabase is
   running, which Turborepo cannot see, so a cached skip must never stand in for a real run.

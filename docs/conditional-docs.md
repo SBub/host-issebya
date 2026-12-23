@@ -170,6 +170,7 @@ procedures, not code documentation) and anything gitignored.
     - When writing an integration test that signs up users or creates guests, conversations or messages
     - When changing `tests/integration/fixture-tenant.ts` or the service role exception for tests
     - When a test run changes the local database hashes
+    - When an integration test reads or asserts seeded demo data (plan, `chat_enabled`, bookings switch)
     - When changing `REQUIRE_LOCAL_STACK` / `REQUIRE_OTP_CODE` or the CI integration step
 - `apps/web/app_docs/host-billing.md`
   - Conditions:
