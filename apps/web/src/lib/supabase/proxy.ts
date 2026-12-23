@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { ANALYTICS_CONSENT_COOKIE } from "@/lib/analytics-consent";
 import { supabaseEnv } from "@/lib/env";
 import { CURRENT_PATH_HEADER, SESSION_EXPIRED_PATH, loginRedirectFor } from "@/lib/routes";
 import { safeNextPath } from "@/lib/safe-next";
@@ -64,10 +65,13 @@ export async function updateSession(request: NextRequest): Promise<NextResponse>
   if (pathname === SESSION_EXPIRED_PATH) {
     await supabase.auth.signOut({ scope: "local" });
     const next = safeNextPath(request.nextUrl.searchParams.get("next"), "/dashboard");
-    return redirectWithCookies(
+    const redirect = redirectWithCookies(
       new URL(`/login?next=${encodeURIComponent(next)}`, request.nextUrl),
       response,
     );
+    // Like the sign-out action: the next login on this device never inherits the analytics choice.
+    redirect.cookies.delete(ANALYTICS_CONSENT_COOKIE);
+    return redirect;
   }
 
   const loginPath = loginRedirectFor(pathname, search, Boolean(user));

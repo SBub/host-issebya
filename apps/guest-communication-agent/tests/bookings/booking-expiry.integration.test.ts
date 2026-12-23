@@ -213,6 +213,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
         release: (args) => releaseBookingHoldSystemRpc(admin, args),
         refundTarget: async () => null,
         requestRefund: async () => undefined,
+        trackPaid: async () => undefined,
         log: () => undefined,
         warn: () => undefined,
       }),
@@ -331,6 +332,7 @@ describe.skipIf(skipReason !== null)("hold expiry lanes against the local stack"
         requestRefund: async (event) => {
           refunds.push(event.data.booking_id);
         },
+        trackPaid: async () => undefined,
         log: () => undefined,
         warn: () => undefined,
       }),

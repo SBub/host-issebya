@@ -3,7 +3,9 @@
 import { Button, Card, Flex, Text } from "@radix-ui/themes";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { capture } from "@/lib/analytics";
 import type { CalendarMonth } from "@/lib/busy-calendar";
+import { nightsBetween } from "@/lib/date-range";
 import { bookingCardHref } from "@/lib/stay-listing";
 import { FormSelect } from "@/app/dashboard/form-select";
 import { DateRangePicker } from "@/app/stay/[unitId]/date-range-picker";
@@ -64,6 +66,12 @@ export function BookingCard({
               onChange={(range) => {
                 setFrom(range.from);
                 setTo(range.to);
+                if (range.from && range.to && (range.from !== from || range.to !== to)) {
+                  capture("dates_selected", {
+                    unit_id: unitId,
+                    nights: nightsBetween(range.from, range.to),
+                  });
+                }
               }}
             />
             <input type="hidden" name="from" value={from} />

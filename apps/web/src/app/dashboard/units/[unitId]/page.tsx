@@ -16,9 +16,10 @@ import { loadPlatformFeeBps } from "@/lib/platform-fee-loader";
 import { loadPricePeriods } from "@/lib/price-periods";
 import { loadTenantPlan } from "@/lib/profiles";
 import { loadUnitPhotos } from "@/lib/unit-photo-loader";
-import { propertyPath, unitPath } from "@/lib/routes";
+import { UNIT_CREATED_PARAM, propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
+import { CaptureOnMount } from "@/app/analytics/capture-on-mount";
 import { UnitForm } from "@/app/dashboard/unit-form";
 import { deleteUnitAction, updateUnitAction } from "@/app/dashboard/units/actions";
 import { DeleteUnitForm } from "@/app/dashboard/units/delete-unit-form";
@@ -27,7 +28,13 @@ import { CalendarsSection } from "@/app/dashboard/units/[unitId]/calendars/calen
 import { SeasonalPricesSection } from "@/app/dashboard/units/[unitId]/prices/seasonal-prices-section";
 import { PageHeader } from "@/app/page-header";
 
-export default async function UnitPage({ params }: { params: Promise<{ unitId: string }> }) {
+export default async function UnitPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ unitId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { unitId } = await params;
   if (!isUuid(unitId)) {
     notFound();
@@ -66,8 +73,11 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
     notFound();
   }
 
+  const justCreated = (await searchParams)[UNIT_CREATED_PARAM] === "1";
+
   return (
     <main>
+      {justCreated ? <CaptureOnMount event="unit_created" clearParam={UNIT_CREATED_PARAM} /> : null}
       <Box mb="3">
         <Link asChild size="2">
           <NextLink href={propertyPath(unit.property_id)}>Back to the property</NextLink>

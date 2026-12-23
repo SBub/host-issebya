@@ -5,6 +5,7 @@ import { MessageCircle, X } from "lucide-react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { capture } from "@/lib/analytics";
 import { avatarLetter } from "@/lib/guest-chats";
 import { conversationLimitText } from "@/lib/rate-limit";
 import { chatPath } from "@/lib/routes";
@@ -38,6 +39,7 @@ export function StayChatPanel({ unitId, unitName }: { unitId: string; unitName: 
         setNotice(CHAT_OFF_TEXT);
         setOpen(true);
       } else if (result.kind === "limited") {
+        capture("chat_limit_hit", { unit_id: unitId });
         setNotice(conversationLimitText(result.retryAfterSeconds));
         setOpen(true);
       } else {
@@ -111,6 +113,7 @@ export function StayChatPanel({ unitId, unitName }: { unitId: string; unitName: 
                 <ChatThread
                   key={chat.conversationId}
                   conversationId={chat.conversationId}
+                  unitId={unitId}
                   initialMessages={chat.messages}
                   canSend
                 />

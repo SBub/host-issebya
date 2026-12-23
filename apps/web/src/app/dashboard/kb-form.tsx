@@ -13,6 +13,7 @@ import {
   TextField,
 } from "@radix-ui/themes";
 import { useActionState, useState } from "react";
+import { capture } from "@/lib/analytics";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
 import {
@@ -84,7 +85,7 @@ export function KbForm({
   // hidden while a split has unsaved drafts, and the Delete original entry offer after a split.
   deleteAction?: () => Promise<void>;
 }) {
-  const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
+  const [state, formAction, pending] = useActionState(savingAction, INITIAL_FORM_STATE);
   const [split, setSplit] = useState<SplitState | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const view = formView(state, initial, initialUpdatedAt);
@@ -93,6 +94,16 @@ export function KbForm({
   // A new entry that saved without leaving the page (a split draft): a second click would
   // create it twice.
   const created = initialUpdatedAt === undefined && state.status === "saved";
+
+  // Counts a save that stays on the page: an update, or a split draft (each draft is a KbForm of its
+  // own). A create from the new-entry page redirects and is counted by the property page.
+  async function savingAction(prev: FormState, formData: FormData): Promise<FormState> {
+    const next = await action(prev, formData);
+    if (next.status === "saved") {
+      capture("kb_entry_saved");
+    }
+    return next;
+  }
 
   // Only reachable while no split has drafts on screen (the Split button is hidden otherwise), so
   // nothing saved is ever reset and shown as unsaved again.

@@ -23,6 +23,7 @@ export function HeaderNav({
   hostLinks,
   hostMenuLinks,
   openCount,
+  analyticsChoice,
   signOut,
 }: {
   email: string;
@@ -31,6 +32,8 @@ export function HeaderNav({
   hostLinks: DashboardNavItem[];
   hostMenuLinks: DashboardNavItem[];
   openCount: number;
+  // Whether analytics is on, so there is a choice to change.
+  analyticsChoice: boolean;
   signOut: () => Promise<void>;
 }) {
   const pathname = usePathname() ?? "";
@@ -64,6 +67,7 @@ export function HeaderNav({
         email={email}
         menuLinks={hosting ? hostMenuLinks : []}
         switchItem={hosting ? { label: "Switch to travelling", href: "/" } : hostItem}
+        analyticsChoice={analyticsChoice}
         signOut={signOut}
       />
     </Flex>

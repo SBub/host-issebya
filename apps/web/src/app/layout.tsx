@@ -5,12 +5,14 @@ import type { Metadata } from "next";
 import NextLink from "next/link";
 import type { ReactNode } from "react";
 import { AccountMenu } from "@/app/account-menu";
+import { AnalyticsRoot } from "@/app/analytics/analytics-root";
 
 export const metadata: Metadata = {
   title: "host-issebya",
 };
 
-// The app shell: the Radix theme, a top bar (product name, account menu) and the page container.
+// The app shell: the Radix theme, a top bar (product name, account menu), the page container and
+// analytics with its consent banner.
 // Pages render their own <main>.
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
@@ -31,6 +33,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Container size="3" px="4" py="5">
             {children}
           </Container>
+          <AnalyticsRoot />
         </Theme>
       </body>
     </html>

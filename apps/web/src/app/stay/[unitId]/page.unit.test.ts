@@ -98,6 +98,13 @@ function query(table: string) {
   return chain;
 }
 
+const captured = vi.hoisted(() => [] as unknown[]);
+vi.mock("@/app/analytics/capture-on-mount", () => ({
+  CaptureOnMount: (props: unknown) => {
+    captured.push(props);
+    return null;
+  },
+}));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     rpc: async (name: string, args: { unit_id: string }) => {
@@ -534,6 +541,14 @@ describe("/stay/[unitId]", () => {
         expect(html).not.toContain("/book/");
         expect(html).toContain("Chat with us");
       }
+    });
+
+    it("counts a view, except by a member of the unit's tenant", async () => {
+      captured.length = 0;
+      await render({ chatAvailable: true, tables: { property_unit: { id: UNIT_ID } } });
+      expect(captured).toEqual([]);
+      await render({ chatAvailable: true, tables: {}, loggedOut: true });
+      expect(captured).toEqual([{ event: "unit_viewed", properties: { unit_id: UNIT_ID } }]);
     });
 
     it("shows no card on the host's own unit", async () => {

@@ -13,6 +13,13 @@ const WARNING_START = "This entry is shown to guests of every unit.";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
 
+const captured = vi.hoisted(() => [] as unknown[]);
+vi.mock("@/app/analytics/capture-on-mount", () => ({
+  CaptureOnMount: (props: unknown) => {
+    captured.push(props);
+    return null;
+  },
+}));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
 vi.mock("@/app/dashboard/properties/actions", () => ({ updatePropertyAction: vi.fn() }));
 vi.mock("@/app/dashboard/kb/actions", () => ({ deleteKbAction: vi.fn() }));
@@ -27,7 +34,11 @@ vi.mock("next/navigation", () => ({
 
 const { default: PropertyPage } = await import("@/app/dashboard/properties/[propertyId]/page");
 
-async function render(role: "owner" | "staff", propertyId = PROPERTY_ID): Promise<string> {
+async function render(
+  role: "owner" | "staff",
+  propertyId = PROPERTY_ID,
+  query: Record<string, string> = {},
+): Promise<string> {
   state.client = fakeSupabase((call) => {
     switch (call.table) {
       case "property":
@@ -74,11 +85,27 @@ async function render(role: "owner" | "staff", propertyId = PROPERTY_ID): Promis
     }
   }).client;
   return renderToStaticMarkup(
-    createElement(Theme, null, await PropertyPage({ params: Promise.resolve({ propertyId }) })),
+    createElement(
+      Theme,
+      null,
+      await PropertyPage({
+        params: Promise.resolve({ propertyId }),
+        searchParams: Promise.resolve(query),
+      }),
+    ),
   );
 }
 
 describe("/dashboard/properties/[propertyId]", () => {
+  it("counts a saved entry only on the exact parameter of the create redirect", async () => {
+    captured.length = 0;
+    await render("owner");
+    await render("owner", undefined, { kb: "1" });
+    expect(captured).toEqual([]);
+    await render("owner", undefined, { kb: "saved" });
+    expect(captured).toEqual([{ event: "kb_entry_saved", clearParam: "kb" }]);
+  });
+
   it("shows the owner the edit form, Add unit, Add entry and Delete", async () => {
     const html = await render("owner");
     expect(html).toContain('value="Demo House"');

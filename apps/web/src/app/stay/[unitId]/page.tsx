@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatTime, guestsText, nightlyPriceText, unitTypeLabel } from "@/lib/unit-display";
 import { type UnitPhotoRow, publicPhotos } from "@/lib/unit-photos";
 import { isUuid } from "@/lib/uuid";
+import { CaptureOnMount } from "@/app/analytics/capture-on-mount";
 import { PageHeader } from "@/app/page-header";
 import { AmenitiesSection } from "@/app/stay/[unitId]/amenities-section";
 import { BookingCard } from "@/app/stay/[unitId]/booking-card";
@@ -181,6 +182,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
 
   return (
     <main>
+      {ownUnit ? null : <CaptureOnMount event="unit_viewed" properties={{ unit_id: unit.id }} />}
       <PageHeader title={unit.name} description={unit.property_name} />
       <PhotoGrid photos={photos} />
       {/* DOM order summary, aside, details: on a phone the card follows the summary. */}

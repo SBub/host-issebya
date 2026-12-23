@@ -75,10 +75,18 @@ function fakeTarget(bookingId: string | null = null) {
   });
 }
 
+function fakeTrack() {
+  return vi.fn(async (bookingId: string, paidAt: string) => {
+    void bookingId;
+    void paidAt;
+  });
+}
+
 const lanes = () => ({
   release: fakeRelease(),
   refundTarget: fakeTarget(),
   requestRefund: fakeRefund(),
+  trackPaid: fakeTrack(),
 });
 
 function fakeCharge(chargeId: string | null = "ch_1") {
@@ -155,6 +163,7 @@ describe("applyBookingPaymentEvent", () => {
           release,
           refundTarget: fakeTarget(),
           requestRefund: fakeRefund(),
+          trackPaid: fakeTrack(),
         }),
       ).rejects.toBeInstanceOf(NonRetriableError);
       expect(retrieveChargeId).not.toHaveBeenCalled();
@@ -255,6 +264,7 @@ describe("applyBookingPaymentEvent", () => {
       release: fakeRelease(),
       refundTarget,
       requestRefund,
+      trackPaid: fakeTrack(),
       warn: vi.fn(),
     });
     expect(refundTarget).toHaveBeenCalledWith("cs_test_1");
@@ -276,6 +286,7 @@ describe("applyBookingPaymentEvent", () => {
       release: fakeRelease(),
       refundTarget: fakeTarget(PAYMENT_BOOKING),
       requestRefund,
+      trackPaid: fakeTrack(),
       warn: vi.fn(),
     });
     expect(requestRefund).toHaveBeenCalledTimes(1);
@@ -295,6 +306,7 @@ describe("applyBookingPaymentEvent", () => {
       release: fakeRelease(),
       refundTarget: fakeTarget(null),
       requestRefund,
+      trackPaid: fakeTrack(),
       warn: vi.fn(),
     });
     expect(requestRefund).toHaveBeenCalledWith(
@@ -313,6 +325,7 @@ describe("applyBookingPaymentEvent", () => {
         release: fakeRelease(),
         refundTarget: fakeTarget(),
         requestRefund,
+        trackPaid: fakeTrack(),
         log: vi.fn(),
         warn: vi.fn(),
       });
@@ -334,6 +347,7 @@ describe("applyBookingPaymentEvent", () => {
         release,
         refundTarget: fakeTarget(),
         requestRefund,
+        trackPaid: fakeTrack(),
         log,
       }),
     ).resolves.toBe("released");
@@ -364,9 +378,83 @@ describe("applyBookingPaymentEvent", () => {
       release,
       refundTarget: fakeTarget(),
       requestRefund: fakeRefund(),
+      trackPaid: fakeTrack(),
     });
     await expect(result).rejects.toThrow("boom");
     await expect(result).rejects.not.toBeInstanceOf(NonRetriableError);
+  });
+
+  it.each(["confirmed", "reconfirmed"] as const)(
+    "tracks %s once, last, with the Stripe event time",
+    async (outcome) => {
+      const log = vi.fn();
+      const trackPaid = fakeTrack();
+      await applyBookingPaymentEvent({
+        data: eventData(),
+        retrieveChargeId: fakeCharge(),
+        apply: fakeApply(outcome),
+        log,
+        ...lanes(),
+        trackPaid,
+      });
+      expect(trackPaid.mock.calls).toEqual([[BOOKING, "2026-12-01T10:00:00.000Z"]]);
+      expect(trackPaid.mock.invocationCallOrder[0]).toBeGreaterThan(
+        log.mock.invocationCallOrder[0] as number,
+      );
+    },
+  );
+
+  it.each([
+    "duplicate",
+    "already_confirmed",
+    "refund_required",
+    "already_refunded",
+    "unknown_booking",
+  ] as const)("tracks nothing for %s", async (outcome) => {
+    const trackPaid = fakeTrack();
+    await applyBookingPaymentEvent({
+      data: eventData(),
+      retrieveChargeId: fakeCharge(),
+      apply: fakeApply(outcome),
+      log: vi.fn(),
+      warn: vi.fn(),
+      ...lanes(),
+      trackPaid,
+    });
+    expect(trackPaid).not.toHaveBeenCalled();
+  });
+
+  it("tracks nothing for an expired session", async () => {
+    const trackPaid = fakeTrack();
+    await applyBookingPaymentEvent({
+      data: expiredData(),
+      retrieveChargeId: fakeCharge(),
+      apply: fakeApply("confirmed"),
+      log: vi.fn(),
+      ...lanes(),
+      trackPaid,
+    });
+    expect(trackPaid).not.toHaveBeenCalled();
+  });
+
+  it("still returns confirmed when tracking throws, and warns", async () => {
+    const warn = vi.fn();
+    await expect(
+      applyBookingPaymentEvent({
+        data: eventData(),
+        retrieveChargeId: fakeCharge(),
+        apply: fakeApply("confirmed"),
+        log: vi.fn(),
+        warn,
+        ...lanes(),
+        trackPaid: vi.fn(async () => {
+          throw new TypeError("posthog down");
+        }),
+      }),
+    ).resolves.toBe("confirmed");
+    expect(warn.mock.calls).toEqual([
+      ["[analytics] booking_paid failed", { booking_id: BOOKING, error: "TypeError" }],
+    ]);
   });
 
   it("runs one event per booking at a time", () => {

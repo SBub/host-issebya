@@ -4,19 +4,22 @@ import { Avatar, DropdownMenu, Flex, IconButton, Text } from "@radix-ui/themes";
 import NextLink from "next/link";
 import { useRef } from "react";
 import { avatarLetter } from "@/lib/guest-chats";
+import { privacyPath } from "@/lib/routes";
 
 // The avatar at the top right: a round letter that opens the profile menu (who is signed in, the
-// host's account pages while hosting, the switch between hosting and travelling, Log out). Log out
-// stays a form posting to the signOut server action.
+// host's account pages while hosting, the switch between hosting and travelling, the analytics
+// choice while analytics is on, Log out). Log out stays a form posting to the signOut server action.
 export function ProfileMenu({
   email,
   menuLinks = [],
   switchItem,
+  analyticsChoice,
   signOut,
 }: {
   email: string;
   menuLinks?: { label: string; href: string }[];
   switchItem: { label: string; href: string };
+  analyticsChoice: boolean;
   signOut: () => Promise<void>;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -48,6 +51,11 @@ export function ProfileMenu({
           <DropdownMenu.Item asChild>
             <NextLink href={switchItem.href}>{switchItem.label}</NextLink>
           </DropdownMenu.Item>
+          {analyticsChoice ? (
+            <DropdownMenu.Item asChild>
+              <NextLink href={privacyPath}>Analytics choice</NextLink>
+            </DropdownMenu.Item>
+          ) : null}
           <DropdownMenu.Separator />
           <DropdownMenu.Item onSelect={() => formRef.current?.requestSubmit()}>
             Log out

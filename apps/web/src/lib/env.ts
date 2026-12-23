@@ -23,3 +23,17 @@ export function webAppUrl(): string | null {
 export function bookingsEnabled(): boolean {
   return process.env.BOOKINGS_ENABLED === "true";
 }
+
+export type PosthogConfig = { key: string; host: string };
+
+// PostHog's public project key and host, or null without a key: then no analytics loads at all.
+export function posthogConfig(): PosthogConfig | null {
+  const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
+  if (!key) {
+    return null;
+  }
+  return {
+    key,
+    host: process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || "https://eu.i.posthog.com",
+  };
+}

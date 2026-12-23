@@ -94,7 +94,7 @@ describe("unit actions", () => {
         INITIAL_FORM_STATE,
         unitForm({ tenant_id: FORGED, property_id: FORGED }),
       ),
-    ).rejects.toThrow(`REDIRECT:/dashboard/units/${UNIT_ID}`);
+    ).rejects.toThrow(`REDIRECT:/dashboard/units/${UNIT_ID}?created=1`);
     const insert = calls.find((call) => call.op === "insert");
     expect(insert?.payload).toMatchObject({
       tenant_id: TENANT_ID,

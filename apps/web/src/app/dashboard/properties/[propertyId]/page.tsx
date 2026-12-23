@@ -7,9 +7,17 @@ import { loadMemberships, loadPropertyForEdit, type KbSummary } from "@/lib/host
 import { mixedUnitCodesWarning, otherUnitsWarning } from "@/lib/kb-warnings";
 import { canCreateKb, canCreateUnit, canDelete, roleFor } from "@/lib/permissions";
 import { loadTenantPlan } from "@/lib/profiles";
-import { kbPath, newKbPath, newUnitPath, propertyPath, unitPath } from "@/lib/routes";
+import {
+  KB_SAVED_PARAM,
+  kbPath,
+  newKbPath,
+  newUnitPath,
+  propertyPath,
+  unitPath,
+} from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
+import { CaptureOnMount } from "@/app/analytics/capture-on-mount";
 import { deleteKbAction } from "@/app/dashboard/kb/actions";
 import { PropertyForm } from "@/app/dashboard/property-form";
 import { updatePropertyAction } from "@/app/dashboard/properties/actions";
@@ -30,8 +38,10 @@ function existingEntryWarning(entry: KbSummary, units: { id: string; name: strin
 
 export default async function PropertyPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ propertyId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { propertyId } = await params;
   if (!isUuid(propertyId)) {
@@ -58,8 +68,11 @@ export default async function PropertyPage({
   const chatLabel = chatSwitchLabel(await loadTenantPlan(supabase, property.tenant_id));
   const unitNames = new Map(units.map((unit) => [unit.id, unit.name]));
 
+  const entrySaved = (await searchParams)[KB_SAVED_PARAM] === "saved";
+
   return (
     <main>
+      {entrySaved ? <CaptureOnMount event="kb_entry_saved" clearParam={KB_SAVED_PARAM} /> : null}
       <Box mb="3">
         <Link asChild size="2">
           <NextLink href="/dashboard">Back to the dashboard</NextLink>

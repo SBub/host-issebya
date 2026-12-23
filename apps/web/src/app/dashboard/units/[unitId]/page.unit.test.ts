@@ -11,6 +11,13 @@ const UNIT_ID = "00000000-0000-0000-0002-00000000000a";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
 
+const captured = vi.hoisted(() => [] as unknown[]);
+vi.mock("@/app/analytics/capture-on-mount", () => ({
+  CaptureOnMount: (props: unknown) => {
+    captured.push(props);
+    return null;
+  },
+}));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
 vi.mock("@/app/dashboard/units/actions", () => ({
   updateUnitAction: vi.fn(),
@@ -81,6 +88,7 @@ async function render(
   calendars: { feeds: unknown[]; blocked: unknown[] } = { feeds: feedRows, blocked: blockedRows },
   periods: unknown[] = periodRows,
   photos: unknown[] = [],
+  query: Record<string, string> = {},
 ): Promise<string> {
   state.client = fakeSupabase((call) => {
     if (call.table === "rpc:platform_fee_bps") return ok(1000);
@@ -116,11 +124,25 @@ async function render(
     throw new Error(`unexpected table ${call.table}`);
   }).client;
   return renderToStaticMarkup(
-    createElement(Theme, null, await UnitPage({ params: Promise.resolve({ unitId }) })),
+    createElement(
+      Theme,
+      null,
+      await UnitPage({ params: Promise.resolve({ unitId }), searchParams: Promise.resolve(query) }),
+    ),
   );
 }
 
 describe("/dashboard/units/[unitId]", () => {
+  it("counts a create only on the exact parameter of the create redirect", async () => {
+    captured.length = 0;
+    const none = { feeds: [], blocked: [] };
+    await render("owner", UNIT_ID, none, [], []);
+    await render("owner", UNIT_ID, none, [], [], { created: "yes" });
+    expect(captured).toEqual([]);
+    await render("owner", UNIT_ID, none, [], [], { created: "1" });
+    expect(captured).toEqual([{ event: "unit_created", clearParam: "created" }]);
+  });
+
   it("shows the owner the form, the confirmation text and the delete button", async () => {
     const html = await render("owner");
     expect(html).toContain('value="Sea View"');

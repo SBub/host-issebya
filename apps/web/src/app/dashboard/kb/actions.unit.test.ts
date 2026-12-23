@@ -58,7 +58,7 @@ describe("kb actions", () => {
         INITIAL_FORM_STATE,
         kbForm({ title: "Parking", body: "Yard", applies_to: "", tenant_id: "forged" }),
       ),
-    ).rejects.toThrow(`REDIRECT:/dashboard/properties/${PROPERTY_ID}`);
+    ).rejects.toThrow(`REDIRECT:/dashboard/properties/${PROPERTY_ID}?kb=saved`);
     expect(calls.find((call) => call.op === "insert")?.payload).toEqual({
       title: "Parking",
       body: "Yard",

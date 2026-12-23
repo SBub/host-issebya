@@ -1,7 +1,8 @@
 "use client";
 
 import { Box, Button, Flex, Grid, Text, TextField } from "@radix-ui/themes";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { capture } from "@/lib/analytics";
 import { payoutLineText, priceSuggestion } from "@/lib/platform-fee";
 import { CURRENCIES, priceInputValue } from "@/lib/unit-display";
 import { FormSelect } from "@/app/dashboard/form-select";
@@ -22,10 +23,20 @@ export function UnitPriceFields({
   const [price, setPrice] = useState(defaultPrice);
   const [currency, setCurrency] = useState(defaultCurrency);
   const [receive, setReceive] = useState("");
+  const previewCounted = useRef(false);
   const lineId = useId();
   const receiveHintId = useId();
   const hasLine = payoutLineText(price, currency, feeBps) !== null;
   const suggestion = priceSuggestion(receive, currency, feeBps);
+
+  function changeReceive(value: string) {
+    setReceive(value);
+    // Counted once per mounted form, and never with the amount.
+    if (!previewCounted.current && priceSuggestion(value, currency, feeBps) !== null) {
+      previewCounted.current = true;
+      capture("price_preview_used");
+    }
+  }
 
   return (
     <>
@@ -65,7 +76,7 @@ export function UnitPriceFields({
               inputMode="decimal"
               autoComplete="off"
               value={receive}
-              onChange={(event) => setReceive(event.target.value)}
+              onChange={(event) => changeReceive(event.target.value)}
               onKeyDown={(event) => {
                 // Enter here must not save the unit.
                 if (event.key === "Enter") {
