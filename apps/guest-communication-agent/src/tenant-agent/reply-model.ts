@@ -1,5 +1,4 @@
 import { generateText, type ModelMessage } from "ai";
-import { MODEL } from "@/agent/run-model";
 import { openRouterCostUsd, openrouterToolChoice } from "@/lib/openrouter";
 import { PaidCallError } from "@/tenant-agent/llm-calls";
 import { CHECK_AVAILABILITY, checkAvailabilityTool } from "@/tenant-agent/availability-tool";
@@ -15,10 +14,10 @@ import {
 import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
 
 // Fits the send_reply JSON together with the reasoning tokens a reasoning model spends from the
-// same budget (see run-model.ts).
+// same budget.
 const MAX_OUTPUT_TOKENS = 2000;
 
-export const REPLY_MODEL = MODEL;
+export const REPLY_MODEL = "deepseek/deepseek-v4-pro";
 
 interface ReplyToolCall {
   toolCallId: string;

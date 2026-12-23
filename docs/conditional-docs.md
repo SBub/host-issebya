@@ -15,8 +15,7 @@ nothing repeats mistakes that were already solved and written down here.
 3. Scan the conditions below and read only what matches.
 4. Paths are relative to the repository root.
 
-Out of scope for this index: operational runbooks in `docs/*-sop.md` (human
-procedures, not code documentation) and anything gitignored.
+Out of scope for this index: anything gitignored.
 
 ---
 
@@ -260,28 +259,10 @@ procedures, not code documentation) and anything gitignored.
 
 - `apps/guest-communication-agent/ENGINEERING.md`
   - Conditions:
-    - When changing the agent loop, a tool, memory, or retrieval
-    - When touching a human-in-the-loop gate or an Inngest function
-    - IMPORTANT: read before changing anything that can suspend a run
-
-- `apps/guest-communication-agent/app_docs/feature-9e5b865a-dev-gateway-tunnel-adoption.md`
-  - Conditions:
-    - When `yarn dev:whatsapp` fails on startup with `ERR_NGROK_334`, or tears down `next dev`/`inngest dev` because a shared process it did not own exited
-    - When changing `apps/guest-communication-agent/scripts/dev.ts`, or anything about which processes `yarn dev:whatsapp` spawns, adopts, or signals on Ctrl-C
-    - When running two `yarn dev:whatsapp` stacks, or `yarn dev:whatsapp` alongside a hand-started gateway or tunnel, and wondering why one leaves the other's gateway and tunnel alone
-
-- `apps/guest-communication-agent/app_docs/feature-d7d0c40c-reject-past-dates-booking.md`
-  - Conditions:
-    - When adding or changing a tool that takes a `checkIn`/`checkOut` pair, before re-deriving its own date checks instead of importing `validateStayRange`
-    - When a tool result has to refuse the model's arguments, and you need the shape that reaches the model without tripping `detectToolSoftFailure`
-    - When editing the `checkAvailability` mirror inside `sandbox.ts`'s `buildScript`, where an untagged template literal silently eats `\d`
-    - When `send_booking_link` resolves as not approved without the owner ever seeing a Telegram nudge
-
-- `apps/guest-communication-agent/app_docs/feature-4f43c209-turn-message-replay.md`
-  - Conditions:
-    - When changing how history is loaded, grouped, trimmed or redacted in `memory.ts`/`context.ts`, or what `record-reply` stores in `whatsapp_messages.turn_messages`
-    - When the agent forgets a fact (dates, price, availability) that a tool returned in an earlier turn, or a provider rejects history with a 400 over an orphaned tool-call
-    - When adding a golden eval row that replays stored `whatsapp_messages` rows, or using `GCA_EVAL_DISABLE_TURN_REPLAY`
+    - When changing the agent loop, a tool or retrieval
+    - When adding or changing an Inngest function, a step or a sweeper
+    - When choosing between the agent or tenant token and the service role
+    - When changing tracing, `src/instrumentation.ts` or the production boot checks
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`
   - Conditions:
@@ -429,11 +410,6 @@ procedures, not code documentation) and anything gitignored.
     - When running or changing anything the ADW toolkit does in this repository (its slash commands in `.claude/commands/` read this file first: workspaces, install, build and test commands, reserved ports, protected actions, where plans and docs go)
     - When a change moves a port, adds a workspace, renames a script, or changes an env file the toolkit must copy into a worktree: the profile must change in the same pull request
     - IMPORTANT: the nine `##` headings and their order are a contract with the toolkit (`adws/PROFILE.md`); never rename or reorder them
-
-- `scripts/dev-webhook-gateway.ts` (read the file header)
-  - Conditions:
-    - IMPORTANT: before changing any app's port, or adding an inbound webhook
-    - One reserved ngrok hostname fronts the gateway on 3010 and routes by path prefix to 3005 and 3003. Ports 3003 and 3005 are a contract with Twilio and Telegram and must not move
 
 - `supabase/config.toml`
   - Conditions:

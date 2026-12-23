@@ -1,31 +1,30 @@
 // Next.js instrumentation hook (https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation),
 // register() runs once, before any other app code, in every server runtime
 // Next.js boots. Lives in src/ (not the project root) because this app puts
-// all its own code under src/ (see src/agent, src/lib, src/app), same
+// all its own code under src/ (see src/tenant-agent, src/lib, src/app), same
 // placement convention Next.js uses for src/middleware.ts.
 //
 // Wires OpenTelemetry tracing for TWO independent backends, as separate
 // SpanProcessors on one shared BasicTracerProvider/span stream:
 //
-//   - Braintrust (AI-call observability): every guest turn's full reasoning
-//     chain (system-prompt call, tool calls, the conversation summarizer
-//     call) lands in Braintrust as one trace, filtered to gen_ai.*/llm.*/
-//     ai.*/braintrust.*/traceloop.*-prefixed spans only. See
-//     src/lib/tracing.ts's withTurnSpan for the deterministic trace/span id
-//     scheme that makes this safe under Inngest's replay model.
+//   - Braintrust (AI-call observability): every guest reply's full reasoning
+//     chain (model calls and tool calls) lands in Braintrust as one trace,
+//     filtered to gen_ai.*/llm.*/ai.*/braintrust.*/traceloop.*-prefixed
+//     spans only. See
+//     src/lib/tracing.ts's steppedSpan for what makes this safe under
+//     Inngest's replay model.
 //   - Axiom (general app-health observability): unfiltered; every span,
 //     including the same AI spans Braintrust gets (same provider, same span
 //     objects, just a second sink) plus everything Braintrust drops: Next.js's
 //     own HTTP-request/API-route/fetch spans (emitted automatically once any
 //     tracer provider is registered: no extra auto-instrumentation package
-//     needed), and this app's own webhook/DB/reply-delivery spans (see
-//     src/lib/tracing.ts's withSpan, and the routes/lib files that call it).
+//     needed), and the other spans of this app's Inngest functions (see
+//     src/lib/tracing.ts's steppedSpan and startTraceRoot).
 //
 // Both are independently optional/best-effort: unset env vars for either one
-// just skips that processor, matching this app's existing convention (e.g.
-// TELEGRAM_ROUTER_API_URL in .env.example) of degrading a feature rather than
-// crashing. Deliberately built on vendor-neutral `@opentelemetry/api` with
-// each vendor's/exporter's SpanProcessor plugged into a standard OTel
+// just skips that processor instead of crashing (except Axiom in production,
+// see register() below). Deliberately built on vendor-neutral
+// `@opentelemetry/api` with each vendor's/exporter's SpanProcessor plugged into a standard OTel
 // BasicTracerProvider, NOT any vendor's proprietary logging API, so adding
 // a third processor later is just another entry in the array below, zero
 // changes to any instrumentation call site in application code.
@@ -54,8 +53,8 @@ import type {
 // pure dev-server/render-pipeline noise with zero bearing on a guest
 // turn's health (e.g. "resolve page components" is a Turbopack/webpack
 // module-resolution step, not anything this app's code did). Denylist, not
-// allowlist: this app's own span names are a small, explicit set (webhook.*,
-// gen_ai.*, db.*, etc.) that would be tedious and fragile to enumerate
+// allowlist: this app's own span names are a small, explicit set (gen_ai.*,
+// tenant_agent.*, etc.) that would be tedious and fragile to enumerate
 // positively, whereas Next.js's internal names are few, stable, and easy to
 // name directly.
 const NEXT_INTERNAL_SPAN_NAMES = new Set([
@@ -66,14 +65,13 @@ const NEXT_INTERNAL_SPAN_NAMES = new Set([
   "NextNodeServer.clientComponentLoading",
 ]);
 
-// Next's per-route request-lifecycle spans, "POST /api/webhook/whatsapp",
-// "executing api route (app) /api/webhook/whatsapp", one pair per HTTP
+// Next's per-route request-lifecycle spans, "POST /api/inngest",
+// "executing api route (app) /api/inngest", one pair per HTTP
 // method/route combination across the whole app, not just this one route,
 // hence a pattern instead of NEXT_INTERNAL_SPAN_NAMES' exact-name Set.
-// Redundant everywhere in this app specifically: every route that does
-// anything worth tracing already opens its own real root span (startTraceRoot)
-// as its first stage (e.g. webhook.turn, owner_nudges.handle_reply), so these
-// just duplicate "a request came in" one level higher for no extra signal.
+// Redundant everywhere in this app specifically: every Inngest
+// function worth tracing already opens its own real root span (startTraceRoot),
+// so these just duplicate "a request came in" for no extra signal.
 const NEXT_ROUTE_SPAN_PATTERN =
   /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/|^executing api route /;
 
@@ -148,14 +146,11 @@ function setSharedProvider(provider: BasicTracerProvider): void {
 // instant the HTTP response returns, with no guarantee a pending batch timer
 // has fired yet; under this app's low/sporadic guest traffic that timer
 // routinely loses the race, and the buffered spans are silently dropped
-// before ever reaching Braintrust/Axiom. Every route that emits spans
-// (src/app/api/inngest/route.ts's POST, src/app/api/webhook/whatsapp/route.ts)
-// schedules this via next/server's after() so Vercel keeps the process alive
-// until it resolves, without delaying the response, call it any other way
+// before ever reaching Braintrust/Axiom. The one route that emits spans
+// (src/app/api/inngest/route.ts's POST) schedules this via next/server's
+// after() so Vercel keeps the process alive until it resolves, without delaying the response, call it any other way
 // (fire-and-forget, or after the response has already gone out) and spans
-// are not guaranteed to actually export. Best-effort like this
-// app's other observability niceties (see src/lib/tracing.ts's
-// recordBestEffortFailure): a flush failure must never turn an otherwise-
+// are not guaranteed to actually export. Best-effort: a flush failure must never turn an otherwise-
 // successful request into a failed HTTP response, so this swallows and logs
 // rather than throwing.
 export async function flushTracing(): Promise<void> {
@@ -194,7 +189,7 @@ export async function register(): Promise<void> {
   const { ATTR_SERVICE_NAME } = await import("@opentelemetry/semantic-conventions");
 
   // Registers a real ContextManager so context.with(...)/context.active()
-  // (used by src/lib/tracing.ts's withTurnSpan/withSpan to make a span
+  // (used by src/lib/tracing.ts's withTurnSpan to make a span
   // "active" before starting a child span) actually propagate context across
   // the awaits inside Inngest step callbacks and Next.js route handlers,
   // instead of silently no-op'ing. Without this, @opentelemetry/api's default
@@ -225,8 +220,7 @@ export async function register(): Promise<void> {
       new BraintrustSpanProcessor({
         apiKey: braintrustApiKey,
         // issebya's Braintrust org is EU-data-plane: the US default 421s
-        // with DataPlaneRedirectError, same gotcha already documented in
-        // scripts/migrate-prompts-to-braintrust.ts and .env.example.
+        // with DataPlaneRedirectError.
         apiUrl: "https://api-eu.braintrust.dev",
         parent: `project_id:${braintrustProjectId}`,
         // Keeps to gen_ai.*/llm.*/ai.*/braintrust.*/traceloop.*-prefixed
@@ -313,7 +307,7 @@ export async function register(): Promise<void> {
   // the DEBUG_TRACING PII note above), starts flowing into Sentry too,
   // uncapped by Sentry's tracesSampleRate (that option only gates spans
   // created *through Sentry's own start-span API*; spans created via the
-  // plain @opentelemetry/api calls this app's withSpan/withTurnSpan use are
+  // plain @opentelemetry/api calls in src/lib/tracing.ts are
   // governed entirely by the provider's sampler, which this file leaves at
   // its OTel default and does not repurpose as Sentry's SentrySampler; doing
   // that would also apply Sentry's sampling decision to the Braintrust/Axiom
@@ -368,14 +362,6 @@ export async function register(): Promise<void> {
   //   Error rate by operation:
   //     summarize errors = countif(status_code == "ERROR"), total = count() by name
   //     | extend error_rate = errors / total
-  //
-  //   Guests messaged today (dedupes by phone, see webhook.record_inbound_message's
-  //   gca.phone attribute in src/app/api/webhook/whatsapp/route.ts):
-  //     where _time > ago(1d) and name == "webhook.record_inbound_message"
-  //     | summarize dcount(['attributes.gca.phone'])
-  //
-  //   Requests that died before ever reaching Inngest, traces with
-  //   webhook.record_inbound_message but no webhook.enqueue_inngest child span.
 
   if (processors.length === 0) {
     console.warn("[instrumentation] No tracing backend configured: no SpanProcessor registered");

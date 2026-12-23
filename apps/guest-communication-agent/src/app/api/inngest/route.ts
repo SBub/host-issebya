@@ -1,6 +1,5 @@
 import { serve } from "inngest/next";
 import { after } from "next/server";
-import { runGuestTurnFunction } from "@/agent/run-guest-turn";
 import { stripeBillingEventFunction } from "@/billing/stripe-billing-event";
 import { bookingRefundFunction } from "@/bookings/booking-refund";
 import { bookingTransfersFunction } from "@/bookings/booking-transfers";
@@ -36,7 +35,6 @@ const {
 } = serve({
   client: inngest,
   functions: [
-    runGuestTurnFunction,
     guestReplyFunction,
     guestReplySweeperFunction,
     reservationSweeperFunction,
@@ -61,7 +59,7 @@ const {
 
 export { GET, PUT };
 
-// This is where runAgentTurn's steps actually run and emit spans. after()
+// The functions' steps run and emit spans inside this handler. after()
 // schedules the flush to run once the response is sent (Vercel keeps the
 // function alive until it resolves; see flushTracing's own comment in
 // src/instrumentation.ts), instead of blocking the response on it.

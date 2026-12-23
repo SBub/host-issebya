@@ -19,18 +19,18 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 
 ## Workspaces
 
-| name                      | path                             | dev command                                    | port variable | default port | health URL             | ADW may start  |
-| ------------------------- | -------------------------------- | ---------------------------------------------- | ------------- | ------------ | ---------------------- | -------------- |
-| guest-communication-agent | `apps/guest-communication-agent` | `yarn workspace guest-communication-agent dev` | none          | 3005         | none (webhook service) | never          |
-| web                       | `apps/web`                       | `yarn workspace web dev`                       | `PORT`        | 3011         | `/`                    | no (until E2E) |
-| pricing                   | `packages/pricing`               | none (library)                                 | -             | -            | -                      | no             |
-| dev-stack                 | `packages/dev-stack`             | none (it is root `yarn dev`)                   | -             | -            | -                      | never          |
-| test-utils                | `packages/test-utils`            | none (library)                                 | -             | -            | -                      | no             |
-| unit-names                | `packages/unit-names`            | none (library)                                 | -             | -            | -                      | no             |
-| supabase                  | `supabase`                       | `yarn supabase start` (local Docker)           | -             | 54531 (API)  | -                      | yes, see Tests |
+| name                      | path                             | dev command                                    | port variable | default port | health URL               | ADW may start  |
+| ------------------------- | -------------------------------- | ---------------------------------------------- | ------------- | ------------ | ------------------------ | -------------- |
+| guest-communication-agent | `apps/guest-communication-agent` | `yarn workspace guest-communication-agent dev` | none          | 3005         | none (Inngest functions) | never          |
+| web                       | `apps/web`                       | `yarn workspace web dev`                       | `PORT`        | 3011         | `/`                      | no (until E2E) |
+| pricing                   | `packages/pricing`               | none (library)                                 | -             | -            | -                        | no             |
+| dev-stack                 | `packages/dev-stack`             | none (it is root `yarn dev`)                   | -             | -            | -                        | never          |
+| test-utils                | `packages/test-utils`            | none (library)                                 | -             | -            | -                        | no             |
+| unit-names                | `packages/unit-names`            | none (library)                                 | -             | -            | -                        | no             |
+| supabase                  | `supabase`                       | `yarn supabase start` (local Docker)           | -             | 54531 (API)  | -                        | yes, see Tests |
 
-- `guest-communication-agent` is the single-tenant code copied from issebya. It is the starting
-  point to refactor, not the target design.
+- `guest-communication-agent` is the multi-tenant guest agent and the background jobs (emails,
+  bookings, billing, Connect, iCal, online evals), all Inngest functions behind `/api/inngest`.
 - `web` is the browser app (Next.js App Router): email OTP login, host dashboard, public unit
   pages. It uses only the anon key and the user's session. Its dev server stays off until E2E
   exists; it is checked by build, typecheck, lint and tests.
@@ -111,7 +111,7 @@ push. Never bypass it.
 - 8288 is the Inngest Dev Server, started by root `yarn dev` or alone by `yarn dev:inngest`; ADW
   never starts it.
 - 3011 (`web`) is its default dev port (`PORT` overrides it); ADW never starts it until E2E
-  exists. 3010 belongs to the webhook gateway (`scripts/dev-webhook-gateway.ts`).
+  exists.
 - This run's port is in `.ports.env` at the worktree root (`PORT`, `BACKEND_PORT`, `FRONTEND_PORT`,
   `SERVICES_PORT`), written by the engine. Source it; never write, edit or delete it.
 
@@ -123,8 +123,8 @@ push. Never bypass it.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
 - Never start a dev server for `guest-communication-agent`.
-- Never run root `yarn dev`, `yarn dev:web`, `yarn dev:agent`, `yarn dev:inngest` or
-  `yarn dev:whatsapp` (they start dev servers).
+- Never run root `yarn dev`, `yarn dev:web`, `yarn dev:agent` or `yarn dev:inngest`
+  (they start dev servers).
 - Never use the service role key in `apps/web` app code (`src/`): anon key and the user's session
   only. The only exceptions are the local-only `scripts/admin-set-plan.ts` and
   `scripts/admin-usage.ts`, which read it from `yarn supabase status -o env` and refuse a

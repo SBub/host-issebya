@@ -127,6 +127,8 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
 
 ## 4. Single-tenant assumptions in today's code
 
+This table describes the original single-tenant code, removed in issue #281.
+
 | Today                                                        | Where                                                                        | Change needed                                                  |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | Rooms are `z.enum(["room1","room2"])`                        | `apps/guest-communication-agent/src/agent/tools/pricing.ts`                  | units come from the database per tenant                        |

@@ -2,16 +2,14 @@ import { createOpenAI } from "@ai-sdk/openai";
 
 // OpenRouter exposes an OpenAI-compatible API, so this wraps it with
 // @ai-sdk/openai's createOpenAI pointed at OpenRouter's base URL rather than
-// using a dedicated OpenRouter SDK. run-model.ts, evals/executors.ts, and
-// tool-calling.scorer.ts all import this one client: a fix here covers all
-// three, no per-call-site changes needed.
+// using a dedicated OpenRouter SDK. Every model and embedding call goes through
+// the clients below, so a fix here covers them all.
 
 // LANDMINE: StreamLake (an OpenRouter backend for deepseek/deepseek-v4-pro)
 // returns degenerate near-empty completions for this model, confirmed via
 // OpenRouter's own Activity dashboard cross-referenced against a real
 // production incident (finishReason "stop", ~90 output tokens, empty
-// text/toolCalls/content/reasoning/warnings, see run-model.ts's empty-
-// completion diagnostics). @ai-sdk/openai's providerOptions.openai is a
+// text/toolCalls/content/reasoning/warnings). @ai-sdk/openai's providerOptions.openai is a
 // closed zod schema with no passthrough for unknown keys, so OpenRouter's
 // own provider fields (https://openrouter.ai/docs/features/provider-routing)
 // can only be injected via a fetch override, not providerOptions. This
@@ -53,7 +51,7 @@ export function openRouterCostUsd(body: unknown): number | null {
 // LANDMINE: only the guest reply calls force a tool call (send_reply), so only
 // openrouterToolChoice sends provider.require_parameters: OpenRouter then
 // routes only to providers that honour every request parameter, tool_choice
-// included. Embeddings, the M1 agent, judges and evals use the plain client.
+// included. Embeddings, judges and evals use the plain client.
 function openRouterClient(requireParameters: boolean) {
   return createOpenAI({
     apiKey: process.env.OPENROUTER_API_KEY,

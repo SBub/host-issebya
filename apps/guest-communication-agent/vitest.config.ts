@@ -11,16 +11,12 @@ export default defineConfig({
     },
   },
   test: {
-    // src/agent/tools/property-question.ts creates a Supabase anon client as
-    // a module-level singleton, which throws at import time if these env
-    // vars are unset, tests that import it transitively pull this in too.
-    // It never makes a real Supabase or LLM call, so dummy values are enough
-    // (same approach the source app's own vitest.config.ts uses).
+    // Dummy values: tests never reach a real project through them. Integration tests read the
+    // local stack's own URL and keys.
     env: {
       SUPABASE_URL: "http://localhost:54331",
       SUPABASE_ANON_KEY: "test-anon-key",
       SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
-      NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
     },
   },
 });
