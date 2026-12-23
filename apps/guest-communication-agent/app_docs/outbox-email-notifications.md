@@ -26,6 +26,8 @@ nor sent twice. Each email is an `outbox` row written by a trigger in the same t
 cause (no dual write), and sent by the `outbox-worker` Inngest cron. See
 `tenant-agent-escalate-to-host.md` for how a question is escalated and
 `supabase/app_docs/unanswered-question-inbox.md` for the question table and the host inbox.
+Since issue #264 the hosts also get a digest reminder while questions stay open; its row is queued
+by a scheduled job instead of a trigger (see `host_questions_waiting` under Kinds).
 Since issue #163 (M4.4) the same outbox also carries the two booking confirmation emails, written by
 `private.confirm_booking_payment` in the payment transaction (see
 `supabase/app_docs/booking-schema.md`).
