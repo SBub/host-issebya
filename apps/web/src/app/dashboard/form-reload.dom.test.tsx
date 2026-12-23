@@ -60,7 +60,13 @@ describe("Reload after a conflict", () => {
       }),
     );
     const { container, rerender } = render(
-      <UnitForm action={action} initial={v1} initialUpdatedAt="v1" submitLabel="Save" />,
+      <UnitForm
+        action={action}
+        initial={v1}
+        initialUpdatedAt="v1"
+        submitLabel="Save"
+        feeBps={1000}
+      />,
       { wrapper: Theme },
     );
     const form = container.querySelector("form");
@@ -80,7 +86,15 @@ describe("Reload after a conflict", () => {
     fireEvent.change(input("name"), { target: { value: "Loft edited" } });
     fireEvent.change(input("max_guests"), { target: { value: "7" } });
 
-    rerender(<UnitForm action={action} initial={v2} initialUpdatedAt="v2" submitLabel="Save" />);
+    rerender(
+      <UnitForm
+        action={action}
+        initial={v2}
+        initialUpdatedAt="v2"
+        submitLabel="Save"
+        feeBps={1000}
+      />,
+    );
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Loft 2");
     expect(input("max_guests").value).toBe("3");
     expect(input("loaded_updated_at").value).toBe("v2");

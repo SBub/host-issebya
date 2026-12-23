@@ -145,6 +145,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `get_public_unit` fields or the `/stay/[unitId]` page, or the unit name UNIQUE
     - When changing how a whole-property KB entry is split into unit drafts (`unitDraftBody`, `droppedLines`) or the unit-code warnings
     - When changing the confirm before deleting the original whole-property entry (`codeLines`, `linesMissingFrom`) or when the Split button shows
+    - When changing the "Guests see / You receive" payout preview, "I want to receive" or `src/lib/platform-fee.ts`
 - `apps/web/app_docs/absolute-imports.md`
   - Conditions:
     - When adding or moving files under `apps/web/src/` and choosing import paths
@@ -183,6 +184,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing `apply_stripe_account_state`, the tenant `stripe_account_*` columns or `tenant_can_take_bookings`
     - When changing the agent's `stripe-connect-account` or `stripe-connect-event` functions (`src/connect/`)
     - When changing the Payout column on `/dashboard/bookings` or the Recent payouts list
+    - When changing the platform fee (`platform_fee_bps`) or what the host is paid
     - When changing the Connect event order (record first, `failed` outcome) or the `failed` / refund / dispute payout texts
 
 - `apps/web/app_docs/unit-calendars.md`

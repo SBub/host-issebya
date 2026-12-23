@@ -12,6 +12,7 @@ import {
 import { icalExportUrl, loadIcalExportToken } from "@/lib/ical-export";
 import { webAppUrl } from "@/lib/env";
 import { canDelete, roleFor } from "@/lib/permissions";
+import { loadPlatformFeeBps } from "@/lib/platform-fee-loader";
 import { loadPricePeriods } from "@/lib/price-periods";
 import { loadUnitPhotos } from "@/lib/unit-photo-loader";
 import { propertyPath, unitPath } from "@/lib/routes";
@@ -50,6 +51,7 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
   const timeZone = await loadPropertyTimezone(supabase, unit.property_id);
   const photos = await loadUnitPhotos(supabase, unit.id);
   const periods = await loadPricePeriods(supabase, unit.id);
+  const feeBps = await loadPlatformFeeBps(supabase);
   const feeds = await loadIcalFeeds(supabase, unit.id);
   const blocked = await loadUpcomingBlockedDates(
     supabase,
@@ -81,10 +83,16 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
           initial={unitFormValues(unit)}
           initialUpdatedAt={unit.updated_at}
           submitLabel="Save unit"
+          feeBps={feeBps}
         />
       </Card>
       <PhotosSection unit={unit} photos={photos} />
-      <SeasonalPricesSection unitId={unit.id} currency={unit.currency} periods={periods} />
+      <SeasonalPricesSection
+        unitId={unit.id}
+        currency={unit.currency}
+        periods={periods}
+        feeBps={feeBps}
+      />
       <CalendarsSection
         unitId={unit.id}
         feeds={feeds}

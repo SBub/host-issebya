@@ -2,6 +2,7 @@ import { Box, Card, Link } from "@radix-ui/themes";
 import NextLink from "next/link";
 import { notFound } from "next/navigation";
 import { loadPropertyForEdit } from "@/lib/host-content";
+import { loadPlatformFeeBps } from "@/lib/platform-fee-loader";
 import { propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -33,6 +34,7 @@ export default async function NewUnitPage({ params }: { params: Promise<{ proper
   if (!loaded) {
     notFound();
   }
+  const feeBps = await loadPlatformFeeBps(supabase);
 
   return (
     <main>
@@ -47,6 +49,7 @@ export default async function NewUnitPage({ params }: { params: Promise<{ proper
           action={createUnitAction.bind(null, propertyId)}
           initial={NEW_UNIT_VALUES}
           submitLabel="Create unit"
+          feeBps={feeBps}
         />
       </Card>
     </main>

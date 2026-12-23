@@ -405,5 +405,7 @@ Payment webhook (test mode only):
 - The sweeper re-sends a stale refund with the same event id `booking-refund-<booking_id>`, which
   Inngest drops within its 24-hour dedupe window.
 - Bookings open 90 days ahead (`too_far_ahead_for_booking`); quotes keep the 365 day window.
-- The platform fee snapshot is 0 (`private.platform_fee_bps`) until the fee is decided.
+- The platform fee snapshot is 10 percent of the total, truncated to whole cents
+  (`private.platform_fee_bps`, issue #263). The guest pays the listed price. Bookings made before the
+  fee was turned on keep 0.
 - Test mode keys only.
