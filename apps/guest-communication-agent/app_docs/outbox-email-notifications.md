@@ -16,6 +16,7 @@
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
 - `specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md`
 - `specs/patch/patch-adw-111dcee8-refund-disputed-docs.md`
+- `specs/issue-264-adw-d7600ada-sdlc_planner-host-question-digest-reminders.md`
 
 ## Overview
 
@@ -25,6 +26,8 @@ nor sent twice. Each email is an `outbox` row written by a trigger in the same t
 cause (no dual write), and sent by the `outbox-worker` Inngest cron. See
 `tenant-agent-escalate-to-host.md` for how a question is escalated and
 `supabase/app_docs/unanswered-question-inbox.md` for the question table and the host inbox.
+Since issue #264 the hosts also get a digest reminder while questions stay open; its row is queued
+by a scheduled job instead of a trigger (see `host_questions_waiting` under Kinds).
 Since issue #163 (M4.4) the same outbox also carries the two booking confirmation emails, written by
 `private.confirm_booking_payment` in the payment transaction (see
 `supabase/app_docs/booking-schema.md`).
@@ -48,20 +51,21 @@ test scope).
 
 ## Kinds
 
-| kind                      | cause                                                                           | dedupe key                                  | payload                                     | `send_after`    |
-| ------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------- | --------------- |
-| `host_new_question`       | `unanswered_question` insert                                                    | `uq-notify-<question id>`                   | `{unanswered_question_id, conversation_id}` | now             |
-| `guest_host_answer`       | `message` insert with `role = 'host'`                                           | `guest-notify-<message id>`                 | `{message_id, conversation_id}`             | now + 5 minutes |
-| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included                                 | `quota-80-<tenant>-<period>`                | `{tenant_id, period_start}`                 | now             |
-| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`                             | `ical-failing-<feed_id>-<UTC date>`         | `{ical_feed_id}`                            | now             |
-| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed)                           | `booking-confirmed-<booking_id>`            | `{booking_id}`                              | now             |
-| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed)                           | `booking-host-new-<booking_id>`             | `{booking_id}`                              | now             |
-| `host_payout_blocked`     | `public.release_transfer_claim` (host's Stripe account not ready)               | `payout-blocked-<tenant_id>-<UTC date>`     | `{tenant_id}`                               | now             |
-| `host_booking_conflict`   | `private.record_booking_conflicts` (iCal block over a confirmed booking)        | `booking-conflict-<booking_conflict_id>`    | `{booking_id, booking_conflict_id}`         | now             |
-| `host_booking_conflict`   | trigger `booking_event_conflict_alert` (payment conflict event with a `reason`) | `booking-conflict-event-<booking_event_id>` | `{booking_id, booking_event_id}`            | now             |
-| `guest_booking_cancelled` | `public.record_booking_refund` (refund recorded, booking cancelled by the host) | `booking-cancelled-<booking_id>`            | `{booking_id}`                              | now             |
-| `guest_booking_refunded`  | `public.record_booking_refund` (refund recorded, any other refund)              | `booking-refunded-<booking_id>`             | `{booking_id}`                              | now             |
-| `host_refund_disputed`    | `public.record_booking_refund_disputed` (refund job found a disputed charge)    | `refund-disputed-<booking_id>`              | `{tenant_id, booking_id}`                   | now             |
+| kind                      | cause                                                                           | dedupe key                                               | payload                                     | `send_after`    |
+| ------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------- | --------------- |
+| `host_new_question`       | `unanswered_question` insert                                                    | `uq-notify-<question id>`                                | `{unanswered_question_id, conversation_id}` | now             |
+| `guest_host_answer`       | `message` insert with `role = 'host'`                                           | `guest-notify-<message id>`                              | `{message_id, conversation_id}`             | now + 5 minutes |
+| `host_quota_warning`      | `reserve_reply` crossing 80 percent of included                                 | `quota-80-<tenant>-<period>`                             | `{tenant_id, period_start}`                 | now             |
+| `host_ical_feed_failing`  | `record_ical_fetch_failure` or `sync_blocked_dates`                             | `ical-failing-<feed_id>-<UTC date>`                      | `{ical_feed_id}`                            | now             |
+| `guest_booking_confirmed` | `private.confirm_booking_payment` (booking confirmed)                           | `booking-confirmed-<booking_id>`                         | `{booking_id}`                              | now             |
+| `host_new_booking`        | `private.confirm_booking_payment` (booking confirmed)                           | `booking-host-new-<booking_id>`                          | `{booking_id}`                              | now             |
+| `host_payout_blocked`     | `public.release_transfer_claim` (host's Stripe account not ready)               | `payout-blocked-<tenant_id>-<UTC date>`                  | `{tenant_id}`                               | now             |
+| `host_booking_conflict`   | `private.record_booking_conflicts` (iCal block over a confirmed booking)        | `booking-conflict-<booking_conflict_id>`                 | `{booking_id, booking_conflict_id}`         | now             |
+| `host_booking_conflict`   | trigger `booking_event_conflict_alert` (payment conflict event with a `reason`) | `booking-conflict-event-<booking_event_id>`              | `{booking_id, booking_event_id}`            | now             |
+| `guest_booking_cancelled` | `public.record_booking_refund` (refund recorded, booking cancelled by the host) | `booking-cancelled-<booking_id>`                         | `{booking_id}`                              | now             |
+| `guest_booking_refunded`  | `public.record_booking_refund` (refund recorded, any other refund)              | `booking-refunded-<booking_id>`                          | `{booking_id}`                              | now             |
+| `host_refund_disputed`    | `public.record_booking_refund_disputed` (refund job found a disputed charge)    | `refund-disputed-<booking_id>`                           | `{tenant_id, booking_id}`                   | now             |
+| `host_questions_waiting`  | `private.queue_waiting_question_reminders` (job `waiting-questions-reminder`)   | `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>` | `{tenant_id}`                               | now             |
 
 The payload holds ids only, never message text. Guest and assistant messages write no row.
 
@@ -179,6 +183,37 @@ The disputed refund kind (issue #225, see `booking-hold-expiry-refund.md`):
   payload without `booking_id` fails; an unknown booking is skipped as `booking_gone`, no owner
   email as `no_recipients`.
 
+The waiting questions digest (issue #264, migration
+`supabase/migrations/20261223095217_host_questions_waiting_reminder.sql`):
+
+- `host_questions_waiting`: one email per tenant that lists the guests still waiting, never one per
+  question. The Inngest cron `waiting-questions-reminder`
+  (`src/outbox/waiting-questions-reminder.ts`, every 15 minutes) calls
+  `public.queue_waiting_question_reminders()`, a wrapper around
+  `private.queue_waiting_question_reminders(as_of)`, which holds the whole rule. `as_of` is for
+  tests; the wrapper does not take it.
+- Anchor: the `created_at` of the tenant's oldest open question, or the tenant's last
+  `answered_at` when that is newer. `answered_at` is set on dismiss too, so an answer and a
+  dismissal both restart the schedule at step 1 for the questions still open.
+- Steps after the anchor: 1 from 2 hours, 2 from 12 hours, then one more each day (3 to 8 at 36,
+  60, 84, 108, 132 and 156 hours). Nothing later than 7 days.
+- Only the current step is queued, never the missed ones, so a job that was down (or a first deploy
+  with old questions) sends one digest, not a burst. The key is deterministic: a rerun or a second
+  copy of the job writes nothing.
+- The digest is built from the questions open at send time. Its context reader is
+  `outbox_questions_waiting_email(tenant_id)` (service role), read by `questionsWaitingEmailContext`
+  (`src/outbox/outbox-db.ts`): every member's email, `guest_count` (distinct guests) and the open
+  questions, oldest first. `hostQuestionsWaitingEmail` (`src/outbox/emails.ts`) has the subject
+  `A guest is waiting for your answer` or `<n> guests are waiting for your answer` (guests, not
+  questions), at most 10 lines `<unit>, waiting 5 hours: <question>` ("Deleted unit" when the unit
+  is gone) and the link `<WEB_APP_URL>/dashboard/inbox`.
+- A payload without `tenant_id` fails; the skips are `tenant_gone`, `no_open_questions` and
+  `no_recipients`, in that order.
+- Known limits: a question ignored for more than 7 days also silences the reminders of newer
+  questions until the host answers or dismisses something (each new question still sends its own
+  `host_new_question`). A job that comes back just before a step boundary can send two digests close
+  together.
+
 ## Table and statuses
 
 `public.outbox` columns: `id`, `tenant_id`, `kind`, `payload`, `dedupe_key` (UNIQUE), `status`,
@@ -234,7 +269,9 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 - `no_recipients` also covers a booking whose tenant has no member email (`host_new_booking`) or
   whose guest has no login email (`guest_booking_confirmed`), and a tenant without an owner email
   (`host_payout_blocked`).
-- `tenant_gone`: the tenant no longer exists (`host_payout_blocked`).
+- `tenant_gone`: the tenant no longer exists (`host_payout_blocked`, `host_questions_waiting`).
+- `no_open_questions`: every question was answered or dismissed before the digest went out
+  (`host_questions_waiting`).
 - `conflict_resolved`: the conflict was resolved before the email went out, or a late hold's
   booking was cancelled since (`host_booking_conflict`).
 - `not_refunded`: the payment is not `refunded` yet (`guest_booking_refunded`,
@@ -320,6 +357,13 @@ Two paths can send an email twice:
 Resend's `Idempotency-Key` (the outbox id) covers both within its 24 hour key window; with SMTP
 (local only) a rare duplicate is accepted.
 
+`host_questions_waiting` is the exception: its text changes with time, so a resend of an accepted
+email can carry a different body under the same key. Resend answers that with 409
+`invalid_idempotent_request` ("this idempotency key has already been used on a request that had a
+different payload", https://resend.com/docs/dashboard/emails/idempotency-keys) and does not process
+the request. The host gets no second email, but the row can end `failed` although the first one went
+out.
+
 ## Manual test (local)
 
 Setup:
@@ -380,8 +424,14 @@ Then:
   the owners, `booking_gone`, `no_recipients`, a payload without `booking_id`); pgTAP
   `supabase/tests/booking_refund_disputed.test.sql` (the row, its dedupe key and
   `outbox_refund_disputed_email`).
+- `host_questions_waiting` (issue #264): pgTAP `supabase/tests/host_questions_waiting.test.sql` (the
+  schedule, the restart, tenant isolation, the context reader, the grants);
+  `tests/outbox/waiting-questions-reminder.unit.test.ts` (the job), `tests/outbox/emails.unit.test.ts`
+  (subject, 10 question cap, waiting text, escaping), `tests/outbox/process-outbox.unit.test.ts`
+  (send, the three skips, a payload without `tenant_id`) and `tests/outbox/outbox-db.unit.test.ts`
+  (the context reader).
 
 ## Future
 
-Digests, preferences, unsubscribe,
+Preferences, unsubscribe,
 and a post-insert event to cut the up to one minute latency are out of scope.

@@ -10,6 +10,7 @@ import {
   hostNewBookingEmail,
   hostNewQuestionEmail,
   hostPayoutBlockedEmail,
+  hostQuestionsWaitingEmail,
   hostQuotaWarningEmail,
   hostRefundDisputedEmail,
 } from "@/outbox/emails";
@@ -53,6 +54,91 @@ describe("hostNewQuestionEmail", () => {
     const email = hostNewQuestionEmail(hostCtx, "https://app.test/");
     expect(email.text).toContain("https://app.test/dashboard/inbox");
     expect(email.text).not.toContain("//dashboard");
+  });
+});
+
+describe("hostQuestionsWaitingEmail", () => {
+  const NOW = new Date("2026-12-16T12:00:00Z");
+  const waitingFor = (ms: number, question = "Is there a crib?") => ({
+    question,
+    unitName: "Unit A",
+    createdAt: new Date(NOW.getTime() - ms).toISOString(),
+  });
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const ctx = {
+    recipients: ["owner@test.local", "staff@test.local"],
+    guestCount: 1,
+    questions: [waitingFor(5 * HOUR)],
+  };
+
+  it("lists the question with its unit and wait, and links to the inbox", () => {
+    const email = hostQuestionsWaitingEmail(ctx, "https://app.test/", NOW);
+    expect(email.to).toEqual(["owner@test.local", "staff@test.local"]);
+    expect(email.subject).toBe("A guest is waiting for your answer");
+    expect(email.text).toBe(
+      "Unit A, waiting 5 hours: Is there a crib?\n\n" +
+        "Answer in your Inbox: https://app.test/dashboard/inbox\n",
+    );
+    expect(email.html).toContain(
+      '<a href="https://app.test/dashboard/inbox">Answer in your Inbox</a>',
+    );
+  });
+
+  it("counts guests, not questions, in the subject", () => {
+    const questions = [waitingFor(5 * HOUR), waitingFor(4 * HOUR), waitingFor(3 * HOUR)];
+    const subject = (guestCount: number) =>
+      hostQuestionsWaitingEmail({ ...ctx, guestCount, questions }, "https://app.test", NOW).subject;
+    expect(subject(1)).toBe("A guest is waiting for your answer");
+    expect(subject(3)).toBe("3 guests are waiting for your answer");
+  });
+
+  it("lists only the oldest 10 questions, in order", () => {
+    const questions = Array.from({ length: 12 }, (_, i) =>
+      waitingFor((20 - i) * HOUR, `Question ${i + 1}.`),
+    );
+    const email = hostQuestionsWaitingEmail({ ...ctx, questions }, "https://app.test", NOW);
+    expect(email.text.match(/Question \d+\./g)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `Question ${i + 1}.`),
+    );
+    expect(email.html.match(/Question \d+\./g)).toHaveLength(10);
+  });
+
+  it.each([
+    [-5 * MINUTE, "waiting less than a minute"],
+    [MINUTE - 1, "waiting less than a minute"],
+    [MINUTE, "waiting 1 minute"],
+    [HOUR - 1, "waiting 59 minutes"],
+    [HOUR, "waiting 1 hour"],
+    [DAY - 1, "waiting 23 hours"],
+    [DAY, "waiting 1 day"],
+    [3 * DAY - 1, "waiting 2 days"],
+  ])("a wait of %i ms reads %s", (ms, expected) => {
+    const email = hostQuestionsWaitingEmail(
+      { ...ctx, questions: [waitingFor(ms)] },
+      "https://app.test",
+      NOW,
+    );
+    expect(email.text).toContain(`Unit A, ${expected}: Is there a crib?`);
+  });
+
+  it("names a deleted unit and escapes every value in the HTML", () => {
+    const email = hostQuestionsWaitingEmail(
+      {
+        ...ctx,
+        questions: [
+          { ...waitingFor(HOUR, "A <b>crib</b>?"), unitName: null },
+          { ...waitingFor(HOUR), unitName: "Unit <A>" },
+        ],
+      },
+      "https://app.test",
+      NOW,
+    );
+    expect(email.text).toContain("Deleted unit, waiting 1 hour: A <b>crib</b>?");
+    expect(email.html).toContain("A &lt;b&gt;crib&lt;/b&gt;?");
+    expect(email.html).toContain("Unit &lt;A&gt;");
+    expect(email.html).not.toContain("<b>");
   });
 });
 

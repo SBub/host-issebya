@@ -438,8 +438,9 @@ select is(
     where n.nspname = 'private' and has_function_privilege('service_role', p.oid, 'execute')),
   array['apply_booking_payment', 'blocked_date_is_echo', 'confirm_booking_payment',
     'expire_stale_unit_holds', 'is_own_unit_export_uid', 'open_booking_conflicts',
-    'settle_late_payment', 'tenant_can_take_bookings', 'unit_local_today']::text[],
-  'the service role may execute only these nine private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210)'
+    'queue_waiting_question_reminders', 'settle_late_payment', 'tenant_can_take_bookings',
+    'unit_local_today']::text[],
+  'the service role may execute only these ten private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210, queue_waiting_question_reminders since #264)'
 );
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(

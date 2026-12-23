@@ -8,6 +8,7 @@ import type {
   HostPaymentCheckStuckContext,
   HostPayoutBlockedContext,
   HostQuestionContext,
+  HostQuestionsWaitingContext,
   HostQuotaContext,
   HostRefundDisputedContext,
 } from "@/outbox/emails";
@@ -28,7 +29,8 @@ type OutboxKind =
   | "host_booking_conflict"
   | "guest_booking_cancelled"
   | "host_payment_check_stuck"
-  | "host_refund_disputed";
+  | "host_refund_disputed"
+  | "host_questions_waiting";
 
 export interface OutboxRow {
   id: string;
@@ -500,5 +502,37 @@ export async function refundDisputedEmailContext(
     unitName: row.unit_name,
     startDate: row.start_date,
     endDate: row.end_date,
+  };
+}
+
+export async function questionsWaitingEmailContext(
+  tenantId: string,
+): Promise<HostQuestionsWaitingContext | null> {
+  const { data, error } = await createAdminClient().rpc("outbox_questions_waiting_email", {
+    tenant_id: tenantId,
+  });
+  if (error) {
+    throw new Error(`[outbox] outbox_questions_waiting_email failed: ${error.message}`);
+  }
+  const row = (
+    data as
+      | {
+          recipients: string[] | null;
+          guest_count: number;
+          questions: { question: string; unit_name: string | null; created_at: string }[];
+        }[]
+      | null
+  )?.[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    recipients: row.recipients ?? [],
+    guestCount: row.guest_count,
+    questions: row.questions.map((item) => ({
+      question: item.question,
+      unitName: item.unit_name,
+      createdAt: item.created_at,
+    })),
   };
 }

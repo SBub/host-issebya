@@ -45,6 +45,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+// 3 hours after every question's created_at.
+const LOADED_AT = "2026-12-14T13:00:00Z";
+
 function question(id: string, text: string): InboxQuestion {
   return {
     id,
@@ -106,13 +109,13 @@ class CatchBoundary extends Component<
 describe("InboxLiveRefresh in a DOM", () => {
   it("keeps the draft when a teammate answers, and Remove drops the card", () => {
     const { container, rerender } = render(
-      <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />,
+      <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} loadedAt={LOADED_AT} />,
       { wrapper: Theme },
     );
     fireEvent.change(answerBox(card(container, q1.question)), { target: { value: DRAFT } });
     act(() => captured.onChange({ id: q1.id, status: "answered" }));
     expect(refresh).toHaveBeenCalledTimes(1);
-    rerender(<InboxLiveRefresh questions={[q2]} showTenantName={false} />);
+    rerender(<InboxLiveRefresh questions={[q2]} showTenantName={false} loadedAt={LOADED_AT} />);
 
     expect(container.querySelectorAll("article")).toHaveLength(2);
     const kept = card(container, q1.question);
@@ -121,16 +124,36 @@ describe("InboxLiveRefresh in a DOM", () => {
     expect(sendButton(kept).disabled).toBe(true);
     expect(answerBox(kept).value).toBe(DRAFT);
     expect(within(kept).queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(within(kept).queryByText(/^waiting /)).toBeNull();
+    expect(within(card(container, q2.question)).getByText("waiting 3 hours")).toBeTruthy();
 
     fireEvent.click(within(kept).getByRole("button", { name: "Remove" }));
     expect(container.querySelectorAll("article")).toHaveLength(1);
     expect(card(container, q2.question)).toBeTruthy();
   });
 
+  it("moves the waiting text on while the page stays open", () => {
+    vi.useFakeTimers({ now: new Date(LOADED_AT) });
+    try {
+      const { container, unmount } = render(
+        <InboxLiveRefresh questions={[q1]} showTenantName={false} loadedAt={LOADED_AT} />,
+        { wrapper: Theme },
+      );
+      const article = card(container, q1.question);
+      expect(within(article).getByText("waiting 3 hours")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(60 * 60_000));
+      expect(within(article).getByText("waiting 4 hours")).toBeTruthy();
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a card open after a failed Dismiss", async () => {
     dismissQuestionAction.mockRejectedValueOnce(new Error("network down"));
     const { container, rerender } = render(
-      <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />,
+      <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} loadedAt={LOADED_AT} />,
       { wrapper: Theme },
     );
     const dismiss = within(card(container, q1.question)).getByRole("button", { name: "Dismiss" });
@@ -138,7 +161,7 @@ describe("InboxLiveRefresh in a DOM", () => {
       fireEvent.click(dismiss);
     });
     expect(dismissQuestionAction).toHaveBeenCalledTimes(1);
-    rerender(<InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />);
+    rerender(<InboxLiveRefresh questions={[q1, q2]} showTenantName={false} loadedAt={LOADED_AT} />);
 
     const open = card(container, q1.question);
     expect(within(open).getByRole("button", { name: "Dismiss" })).toBeTruthy();
@@ -150,7 +173,7 @@ describe("InboxLiveRefresh in a DOM", () => {
     // Fully open again: a teammate's answer while drafting keeps the card.
     fireEvent.change(answerBox(open), { target: { value: DRAFT } });
     act(() => captured.onChange({ id: q1.id, status: "answered" }));
-    rerender(<InboxLiveRefresh questions={[q2]} showTenantName={false} />);
+    rerender(<InboxLiveRefresh questions={[q2]} showTenantName={false} loadedAt={LOADED_AT} />);
     const kept = card(container, q1.question);
     expect(within(kept).getByRole("status").textContent).toBe(ANSWERED_BY_TEAMMATE_TEXT);
     expect(answerBox(kept).value).toBe(DRAFT);
@@ -167,7 +190,7 @@ describe("InboxLiveRefresh in a DOM", () => {
     try {
       const { container } = render(
         <CatchBoundary onError={(error) => caught.push(error)}>
-          <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} />
+          <InboxLiveRefresh questions={[q1, q2]} showTenantName={false} loadedAt={LOADED_AT} />
         </CatchBoundary>,
         { wrapper: Theme },
       );

@@ -19,6 +19,9 @@ vi.mock("@/app/dashboard/inbox/actions", () => ({
 
 const { InboxLiveRefresh } = await import("@/app/dashboard/inbox/inbox-live-refresh");
 
+// 3 hours after every question's created_at.
+const LOADED_AT = "2026-12-14T13:00:00Z";
+
 function question(id: string, text: string): InboxQuestion {
   return {
     id,
@@ -45,6 +48,7 @@ describe("InboxLiveRefresh", () => {
             question("00000000-0000-0000-0008-0000000000c2", "Is there a lift?"),
           ]}
           showTenantName={false}
+          loadedAt={LOADED_AT}
         />
       </Theme>,
     );
@@ -59,12 +63,27 @@ describe("InboxLiveRefresh", () => {
     expect(html).not.toContain("No open questions.");
   });
 
+  it("shows how long each open question has waited, next to its unchanged time", () => {
+    const html = renderToStaticMarkup(
+      <Theme>
+        <InboxLiveRefresh
+          questions={[question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?")]}
+          showTenantName={false}
+          loadedAt={LOADED_AT}
+        />
+      </Theme>,
+    );
+    expect(html).toContain("waiting 3 hours");
+    expect(html).toMatch(/<time[^>]*>14 Dec 2026, 10:00 UTC<\/time>/);
+  });
+
   it("shows the tenant name when asked", () => {
     const html = renderToStaticMarkup(
       <Theme>
         <InboxLiveRefresh
           questions={[question("00000000-0000-0000-0008-0000000000c1", "Is there a sauna?")]}
           showTenantName
+          loadedAt={LOADED_AT}
         />
       </Theme>,
     );
@@ -74,7 +93,7 @@ describe("InboxLiveRefresh", () => {
   it("shows the empty state for an empty list", () => {
     const html = renderToStaticMarkup(
       <Theme>
-        <InboxLiveRefresh questions={[]} showTenantName={false} />
+        <InboxLiveRefresh questions={[]} showTenantName={false} loadedAt={LOADED_AT} />
       </Theme>,
     );
     expect(html).toContain("No open questions.");
