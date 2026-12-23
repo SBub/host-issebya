@@ -56,6 +56,9 @@ those events are counts, not unique visitors, and a funnel across page loads doe
 - **A login:** `public.user_profile`, one row per login, written only through
   `set_analytics_consent`. Only that login and the service role can read it.
 - **The profile wins** over the cookie (`effectiveConsent`).
+- **Changing it:** `/privacy` has the same Accept and Decline buttons. A signed-in user reaches it
+  through "Analytics choice" in the profile menu; anyone can use the "Privacy" link on the home page
+  or the login card.
 - `setAnalyticsConsent` saves the profile first and writes the cookie only after that succeeded, so
   the two never disagree. When the save fails, the buttons say so.
 - When the profile cannot be read, the page runs without consent and shows no banner: a choice may
