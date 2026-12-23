@@ -72,6 +72,8 @@ Use these files to implement the feature:
   `apps/web/src/app/dashboard/properties/[propertyId]/units/new/page.tsx`: the only pages that
   render the forms.
 - `apps/web/src/app/dashboard/form-reload.dom.test.tsx`: renders `UnitForm`, needs the new prop.
+- `apps/web/src/app/dashboard/units/[unitId]/page.unit.test.ts`: renders the unit page with
+  `fakeSupabase`, needs an answer for the new RPC.
 - `apps/web/src/app/dashboard/kb-form.tsx`: precedent for live state in a child of the keyed form.
 - `apps/web/tests/integration/booking.integration.test.ts`: pattern for a tenant ready for
   bookings, guests and holds.
@@ -228,7 +230,10 @@ Unit tests (`platform-fee.unit.test.ts`):
   `UnitForm` and `SeasonalPricesSection`.
 - `properties/[propertyId]/units/new/page.tsx`: load it after the property check; pass it to
   `UnitForm`.
-- Update any existing test that renders these pages or components.
+- `apps/web/src/app/dashboard/units/[unitId]/page.unit.test.ts`: its fake client throws on an
+  unexpected call, so answer the `platform_fee_bps` RPC. Add one assertion that the rendered page
+  shows the payout line for the loaded price of 120.50 (at 1000 bps: €120.50 and €108.45), which
+  proves that the page passes the loaded rate to the form.
 
 ### 8. DOM tests: `payout-preview.dom.test.tsx`
 
