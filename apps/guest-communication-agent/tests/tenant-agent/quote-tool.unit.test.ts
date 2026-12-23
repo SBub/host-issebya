@@ -12,7 +12,6 @@ import {
 } from "@/tenant-agent/quote-tool";
 import { memoizingStep } from "./memoizing-step";
 
-const traceAnchor = { traceId: "0".repeat(32), spanId: "0".repeat(16) };
 const INPUT = { checkIn: "2027-02-03", checkOut: "2027-02-06", guests: 2 };
 const NOW = new Date("2026-12-16T10:00:00Z");
 const HOUR_MS = 60 * 60 * 1000;
@@ -65,8 +64,6 @@ function harness(
       input,
       step: memoizingStep().step,
       stepId: "tool-0-1",
-      traceAnchor,
-      attributes: {},
       now: NOW,
       deps: { store, bookingLinkBase: booking.base },
     });

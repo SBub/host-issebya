@@ -7,7 +7,7 @@ type JsonWebKey = webcrypto.JsonWebKey;
 // - the conversation token (issue #32): also conversation_id; the guest-reply agent of one chat.
 // - the tenant token (issue #40): no conversation_id claim at all; tenant-wide reads and the
 //   kb_document embedding write path, never a guest's thread.
-// Never log one, put it on a span or return it from an Inngest step (step results are persisted).
+// Never log one or return it from an Inngest step (step results are persisted).
 
 export const AGENT_TOKEN_TTL_SECONDS = 300;
 

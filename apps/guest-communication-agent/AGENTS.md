@@ -1,18 +1,18 @@
 # GCA engineering conventions
 
-## Tracing/durability plumbing
+## Durability plumbing
 
-- Never hand-nest `step.run(id, () => withTurnSpan(...))`. Use `steppedSpan(step, id, traceAnchor, name, attrs, fn)` from `src/lib/tracing.ts`, collapses Inngest's step and this app's OTel span into one call.
-- Tool tiers: every tool in `src/tenant-agent/*-tool.ts` owns its `gen_ai.tool.<name>` span inside its own `run<ToolName>`, and `guest-reply.ts`'s `runTool` only dispatches, with no span-wrapping of its own. All of them are in the first tier today:
-  - One `steppedSpan` around the whole tool: read-only tools (`search-tool.ts`, `quote-tool.ts`), and a write that is idempotent in the database (`escalate-tool.ts`: the UNIQUE `message_id` makes a retry harmless).
-  - A side effect that must not double-fire and is not idempotent, or a real wait: finer-grained `step.run` / `waitForEvent` calls inside `run<ToolName>`, never nested in a `steppedSpan`. Prefer making the write idempotent.
+- Never nest a step inside another step's callback.
+- Tool tiers: every tool in `src/tenant-agent/*-tool.ts` owns its step inside its own `run<ToolName>`, and `guest-reply.ts`'s `runTool` only dispatches, with no step of its own. All of them are in the first tier today:
+  - One `step.run` around the whole tool: read-only tools (`search-tool.ts`, `availability-tool.ts`, `quote-tool.ts`), and a write that is idempotent in the database (`escalate-tool.ts`: the UNIQUE `message_id` makes a retry harmless).
+  - A side effect that must not double-fire and is not idempotent, or a real wait: finer-grained `step.run` / `waitForEvent` calls inside `run<ToolName>`, never nested in another `step.run`. Prefer making the write idempotent.
   - Adding a new tool: ask which tier it's in before writing its dispatch.
 - A tool declares its `tool()` without `execute`, validates the model's input inside its step, and returns a fixed text for invalid input instead of throwing. Tenant, property, unit and message ids come from the run, never from the model.
-- Inside a `steppedSpan` call, pass a named function for any real logic, not a trivial one-liner, declared just above the call, closing over the same locals. Keeps the wrapper call itself scannable as pure plumbing, separate from the logic.
+- To `step.run`, pass a named function for any real logic, not a trivial one-liner, declared just above the call, closing over the same locals. Keeps the wrapper call itself scannable as pure plumbing, separate from the logic.
 
 ## Comments
 
-- Only comment genuine landmines: a non-obvious constraint that breaks something if the reader doesn't know it (Inngest's step-nesting rule, its required-bounded-timeout rule, Braintrust's attribute-to-UI mapping). State each such fact once, at its canonical definition (e.g. `steppedSpan`'s doc comment), reference it tersely from other call sites instead of re-explaining it each time.
+- Only comment genuine landmines: a non-obvious constraint that breaks something if the reader doesn't know it (Inngest's step-nesting rule, its required-bounded-timeout rule). State each such fact once, at its canonical definition, reference it tersely from other call sites instead of re-explaining it each time.
 - Don't write narrative/changelog-shaped comments ("as of DATE, X replaced Y because Z", "previously this did A, now it does B"). That belongs in the commit message. If a narrative comment contains a real fact worth keeping, state the fact plainly and drop the history wrapped around it.
 
 ## Integration tests

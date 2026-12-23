@@ -31,12 +31,11 @@ inbox in `apps/web`. See `tenant-agent-guest-reply.md` for the run itself and
 
 ## Tier and idempotency
 
-`runEscalateToHost` is one `steppedSpan` named `gen_ai.tool.escalate_to_host` with step id
+`runEscalateToHost` is one `step.run` with step id
 `tool-<round>-<index>` (tier one of the tool tiers in `AGENTS.md`). The step memo makes a retried
 run reuse the result. Behind it, `AgentStore.escalate` (`agent-db.ts`) calls the RPC
 `record_unanswered_question` with a freshly minted conversation token; the UNIQUE `message_id`
-makes a repeat return the same row, and no row throws. The span carries
-`gca.unanswered_question_id`.
+makes a repeat return the same row, and no row throws.
 
 ## Holding fallback
 

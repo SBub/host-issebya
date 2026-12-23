@@ -116,47 +116,24 @@ Both use the same groundedness judge in `src/judges/`.
 
 ## 6. Observability
 
-`src/instrumentation.ts` sets up one OpenTelemetry provider with two span processors:
+There is no tracing and no error tracking vendor. What a run did is visible in:
 
-- **Axiom** gets every span except Next.js's own request and rendering noise.
-- **Braintrust** gets the AI spans only (`gen_ai.*`, `ai.*` and similar names or attributes). It
-  is optional everywhere.
+- **Inngest**: the run history, with every step's result, error and retry.
+- **Logs**: such as withheld replies and replies without structured data. The reply flow's logs carry
+  ids and the model name, never the reply text or a secret value.
+- **`llm_call`**: one row per model or embedding call with tokens, cost, status and timing, written
+  through `withLlmCallRecord`. `run_id` links it to the Inngest run.
+- **`eval_score`**: the online judges' verdicts on sampled replies (section 5).
+- **PostHog**: product events, sent from the server (`booking_paid`, `src/analytics/`). LLM
+  generations and server errors are not sent to PostHog yet.
 
-Sentry is separate: error capture only, in production only, and set up so that it does not replace
-the tracer provider.
+### Production boot check
 
-The process can freeze as soon as a response is sent, so the route's `POST` schedules
-`flushTracing()` with `after()`. Without it, buffered spans are lost.
-
-### Spans
-
-Two helpers in `src/lib/tracing.ts` cover the traced functions (`guest-reply`, `embed-kb-entry` and
-`online-eval-score`):
-
-- **`startTraceRoot`** opens a new trace in the function's first step and returns its
-  `{traceId, spanId}`, the trace anchor.
-- **`steppedSpan`** runs one Inngest step with one span under that anchor. The anchor is plain
-  JSON because no live span survives a step boundary, and the span is created inside the step, so
-  a replay does not emit it twice.
-
-The other jobs log their results and have no spans of their own.
-
-### Heartbeat
-
-Traffic can be low, so "no spans for N minutes" does not mean the app is down.
-`instrumentation.ts` emits an `instrumentation.heartbeat` span every 5 minutes while Axiom is
-configured, for an Axiom monitor to watch. The monitor lives in Axiom because a dead pipeline
-cannot report its own silence.
-
-### Production vs. development
-
-A missing Axiom config warns in development and stops the boot in production: running with no
-observability is worse than a failed deploy. Missing Braintrust config only warns, in every
-environment.
+`register()` in `src/instrumentation.ts` calls `assertEmailEnv` (`src/outbox/providers.ts`), which
+stops the boot in production when the email config is missing. No other variable is checked there.
 
 "Production" includes Vercel previews (they run with `NODE_ENV=production`), so the Vercel Preview
-environment needs the Axiom config and the email env checked by `assertEmailEnv`
-(`src/outbox/providers.ts`) as well.
+environment needs the email config as well.
 
 ## 7. Known limitations
 

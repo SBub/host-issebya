@@ -62,8 +62,7 @@ embedding columns were dropped. The guest-reply agent finds entries with the
   `<entry title="...">` blocks, or `NO_MATCHING_ENTRIES_TEXT`. When `privateShared` is not empty,
   `PRIVATE_ENTRY_NOTICE` is appended after the blocks, or replaces `NO_MATCHING_ENTRIES_TEXT`, and
   the tool reports `privateTopMatch` when one has rank 1, so `guest-reply` withholds the reply and
-  escalates; see `tenant-agent-other-unit-secrets.md`. The span gets `db.match_count` and
-  `db.private_match_count`.
+  escalates; see `tenant-agent-other-unit-secrets.md`.
 
 ## Tokens
 
@@ -72,7 +71,7 @@ embedding columns were dropped. The guest-reply agent finds entries with the
   save its embedding. It may update only `embedding` and `embedded_hash`
   (`kb_document_write_guard`, see `supabase/app_docs/guest-conversation-agent-rls.md`).
 - The conversation token (`mintAgentToken`) searches and has no write on `kb_document`.
-- Both are minted inside each store call, never returned from a step, logged or put on a span.
+- Both are minted inside each store call, never returned from a step or logged.
 - Service role in `src/tenant-agent/`: id-level reads only (`unanswered_guest_messages`,
   `stale_kb_documents`, `kb_document_tenant`).
 

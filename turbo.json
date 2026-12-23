@@ -5,7 +5,6 @@
     "build": {
       "dependsOn": ["^build"],
       "env": [
-        "SENTRY_AUTH_TOKEN",
         "ENABLE_EXPERIMENTAL_COREPACK",
         "NEXT_PUBLIC_SUPABASE_URL",
         "NEXT_PUBLIC_SUPABASE_ANON_KEY",

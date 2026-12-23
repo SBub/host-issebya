@@ -262,7 +262,7 @@ Out of scope for this index: anything gitignored.
     - When changing the agent loop, a tool or retrieval
     - When adding or changing an Inngest function, a step or a sweeper
     - When choosing between the agent or tenant token and the service role
-    - When changing tracing, `src/instrumentation.ts` or the production boot checks
+    - When changing observability, `src/instrumentation.ts` or the production boot checks
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-guest-reply.md`
   - Conditions:
@@ -325,7 +325,7 @@ Out of scope for this index: anything gitignored.
     - When changing `check_availability`, `quote_stay`, `public_busy_days` or the busy-range merge in SQL, including adding `booking` rows (M4) or seasonal prices (M3.3)
     - When the agent states a wrong availability or price, or the `/stay/[unitId]` busy calendar looks wrong
     - When changing `private.unit_busy_rows`, `private.unit_busy_runs`, `get_public_unit.timezone` / `has_calendar_feeds` or the stay page's unconfirmed calendar notice
-    - When changing the availability guard (`availability-guard.ts`, the stay parser `stay-text.ts`), the structured claims (`send_reply`, `availability_claims`, `reply-tool.ts`) or which replies need a `check_availability` call, the guest's own stays (`ownStays`, `conversation_guest_stays`), the structured-data warning or the too-many-claims log and `invalid_structured` span value, or the reply output limit and its `-length` retry, or `require_parameters` / `openrouterToolChoice` in `src/lib/openrouter.ts` (which OpenRouter calls require every parameter), or the `cannot_check` claim value
+    - When changing the availability guard (`availability-guard.ts`, the stay parser `stay-text.ts`), the structured claims (`send_reply`, `availability_claims`, `reply-tool.ts`) or which replies need a `check_availability` call, the guest's own stays (`ownStays`, `conversation_guest_stays`), the structured-data warning or the too-many-claims log, or the reply output limit and its `-length` retry, or `require_parameters` / `openrouterToolChoice` in `src/lib/openrouter.ts` (which OpenRouter calls require every parameter), or the `cannot_check` claim value
     - When changing the booking link at the end of `get_quote` (`booking-link.ts`, `BOOKINGS_ENABLED`) or `unit_bookable`
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-other-unit-secrets.md`

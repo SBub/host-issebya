@@ -1,16 +1,9 @@
 import type { ModelMessage } from "ai";
-import { trace } from "@opentelemetry/api";
-import {
-  BasicTracerProvider,
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from "@opentelemetry/sdk-trace-base";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentStore, createAgentStore, type ReplyTurn } from "@/tenant-agent/agent-db";
 import {
   GUEST_REPLY_CONCURRENCY,
   type GuestReplyDeps,
-  guardSpanValue,
   handleGuestReplyFailure,
   MAX_TOOL_ROUNDS,
   PRIVATE_ENTRY_LOG,
@@ -55,12 +48,6 @@ vi.mock("@/tenant-agent/embeddings", () => ({
   embedText: vi.fn(),
   toPgVector: (values: number[]) => JSON.stringify(values),
 }));
-
-// A real in-memory tracer provider, so span attributes set by the run are observable.
-const spanExporter = new InMemorySpanExporter();
-trace.setGlobalTracerProvider(
-  new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] }),
-);
 
 const data = {
   tenant_id: IDS.tenantId,
@@ -286,7 +273,6 @@ describe("runGuestReply", () => {
     expect(h.generateReply).toHaveBeenCalledTimes(1);
     expect(h.saveReply).toHaveBeenCalledTimes(2);
     expect([...memo.keys()]).toEqual([
-      "start-trace",
       "check",
       "reserve",
       "load",
@@ -314,7 +300,6 @@ describe("runGuestReply", () => {
     const secondMessages = h.generateReply.mock.calls[1][1];
     expect(JSON.stringify(secondMessages)).toContain("Free spot behind the house.");
     expect([...memo.keys()]).toEqual([
-      "start-trace",
       "check",
       "reserve",
       "load",
@@ -443,7 +428,6 @@ describe("runGuestReply", () => {
     expect(h.escalate).toHaveBeenCalledTimes(1);
     expect(h.escalate).toHaveBeenCalledWith(IDS.messageId, "Is there a sauna nearby?");
     expect([...memo.keys()]).toEqual([
-      "start-trace",
       "check",
       "reserve",
       "load",
@@ -1485,53 +1469,8 @@ describe("availability and quote tools", () => {
     warn.mockRestore();
   });
 
-  describe("the regenerated reply's span value (issue #228)", () => {
-    function guardRun(regenerated: GeneratedReply) {
-      h.generateReply
-        .mockResolvedValueOnce(
-          calendarReply(0, [
-            { toolCallId: "call-q", toolName: "get_quote", input: { ...stay, guests: 2 } },
-          ]),
-        )
-        .mockResolvedValueOnce(claimsReply(UNCHECKED_REPLY, [isAvailable]))
-        .mockResolvedValueOnce(regenerated);
-    }
-
-    function guardModelCallSpan() {
-      return spanExporter
-        .getFinishedSpans()
-        .filter((span) => span.name === "tenant_agent.model_call")
-        .at(-1);
-    }
-
-    beforeEach(() => {
-      spanExporter.reset();
-    });
-
-    it("marks a regenerated reply without structured data as invalid_structured", async () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-      guardRun(claimsReply(CHECKED_REPLY, null));
-
-      await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
-
-      expect(h.generateReply).toHaveBeenCalledTimes(3);
-      expect(guardModelCallSpan()?.attributes["gca.availability_guard"]).toBe("invalid_structured");
-      warn.mockRestore();
-    });
-
-    it("sets no guard value on a valid regenerated reply's span", async () => {
-      guardRun(claimsReply(CHECKED_REPLY, [isAvailable]));
-
-      await runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps });
-
-      expect(h.generateReply).toHaveBeenCalledTimes(3);
-      expect(guardModelCallSpan()?.attributes).not.toHaveProperty("gca.availability_guard");
-    });
-  });
-
   it("holds a reply with 11 claims and logs it once (issue #230)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    spanExporter.reset();
     const text = "Sorry, all of March 2027 is taken.";
     const claims = Array.from({ length: 11 }, (_, index) => ({
       checkIn: `2027-03-${String(index * 2 + 1).padStart(2, "0")}`,
@@ -1557,10 +1496,6 @@ describe("availability and quote tools", () => {
     expect(h.checkAvailability).not.toHaveBeenCalled();
     expect(h.escalate).toHaveBeenCalledTimes(1);
     expect(h.saveReply).toHaveBeenCalledWith(IDS.messageId, HOLDING_REPLY_TEXT, expect.anything());
-    const guardSpan = spanExporter
-      .getFinishedSpans()
-      .find((span) => span.name === "tenant_agent.availability_guard");
-    expect(guardSpan?.attributes["gca.availability_guard"]).toBe("invalid_structured");
   });
 
   it("accepts an availability-guard step stored in the old shape", async () => {
@@ -1624,7 +1559,6 @@ describe("plan limits and cost tracking", () => {
     expect(order).toEqual(["reserve", "model"]);
     expect(h.reserveReply).toHaveBeenCalledWith(IDS.messageId);
     expect([...memo.keys()]).toEqual([
-      "start-trace",
       "check",
       "reserve",
       "load",
@@ -1653,7 +1587,7 @@ describe("plan limits and cost tracking", () => {
       LIMIT_REPLY_TEXT,
       expect.objectContaining({ fallback: true, model: null }),
     );
-    expect([...memo.keys()]).toEqual(["start-trace", "check", "reserve", "limit-reply"]);
+    expect([...memo.keys()]).toEqual(["check", "reserve", "limit-reply"]);
     expect(h.state.llmCalls).toEqual([]);
   });
 
@@ -2063,13 +1997,5 @@ describe("the output check against other units' secrets", () => {
       runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
     ).rejects.toThrow("permission denied");
     expect(h.saveReply).not.toHaveBeenCalled();
-  });
-});
-
-describe("guardSpanValue", () => {
-  it("labels a missing structured reply apart from a wrong claim", () => {
-    expect(guardSpanValue(null, { action: "escalate" })).toBe("invalid_structured");
-    expect(guardSpanValue([], { action: "escalate" })).toBe("escalate");
-    expect(guardSpanValue([], { action: "send" })).toBe("send");
   });
 });

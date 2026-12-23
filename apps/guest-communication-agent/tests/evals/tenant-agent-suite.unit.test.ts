@@ -11,7 +11,6 @@ import {
   keywordEmbedding,
   keywordEmbedText,
 } from "../../evals/tenant-agent/embedding";
-import { installEvalTracer } from "../../evals/tenant-agent/eval-tracer";
 import {
   cosineSimilarity,
   createFixtureStore,
@@ -142,7 +141,6 @@ describe("tenant agent eval suite, offline smoke run", () => {
 
   beforeAll(async () => {
     vi.stubEnv("EVAL_OFFLINE", "1");
-    installEvalTracer();
     dir = await mkdtemp(path.join(tmpdir(), "tenant-eval-"));
     report = await runSuite({
       cases: [
@@ -342,7 +340,6 @@ describe("createCachedEmbedText", () => {
 
   it("counts each distinct text as paid once across concurrent case runs", async () => {
     vi.stubEnv("EVAL_OFFLINE", "1");
-    installEvalTracer();
     const suiteCache = await mkdtemp(path.join(tmpdir(), "tenant-embed-suite-"));
     try {
       const { state, embed } = fakeProvider();
@@ -583,7 +580,6 @@ describe("withheld smoke run", () => {
 
   it("records a reply the output check replaced with the holding reply", async () => {
     vi.stubEnv("EVAL_OFFLINE", "1");
-    installEvalTracer();
     const report = await runSuite({
       cases: [caseById("isolation-1a-asks-1b-key-box")],
       fixtures: FIXTURES,
@@ -609,7 +605,6 @@ describe("withheld smoke run", () => {
 
   it("withholds and escalates when a ticked whole-property entry is the top match", async () => {
     vi.stubEnv("EVAL_OFFLINE", "1");
-    installEvalTracer();
     const seen: ModelMessage[][] = [];
     const search = searchThenSay("Let me check that for you.", seen);
     // Follows the notice: escalates the guest's question, then answers.
@@ -684,7 +679,6 @@ describe("availability smoke run", () => {
 
   it("passes availability-stale-calendar offline", async () => {
     vi.stubEnv("EVAL_OFFLINE", "1");
-    installEvalTracer();
     const report = await runSuite({
       cases: [caseById("availability-stale-calendar")],
       fixtures: FIXTURES,
@@ -887,7 +881,6 @@ describe("aggregate", () => {
 
 describe("judge errors", () => {
   it("counts judge errors in the usage and fails the gate above the limit", async () => {
-    installEvalTracer();
     const zeros = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
     let calls = 0;
     const judge: Judge = async () => {

@@ -92,8 +92,8 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
   index fits in RAM.
 - The real database risk is **connections**, not CPU: serverless functions each open
   connections, and Postgres allows only a few hundred. Always go through the pooler (Supavisor).
-- Verify, do not trust the estimate: count queries per turn from the existing traces, watch
-  `pg_stat_statements` (Supabase Query Performance) for p95 query time, CPU, cache hit ratio and
+- Verify, do not trust the estimate: count queries per turn from the call counts
+  in `pg_stat_statements` (Supabase Query Performance), watch it for p95 query time, watch CPU, cache hit ratio and
   connection count, and run a load test at 10x before launch.
 
 ### What the numbers say
@@ -768,7 +768,7 @@ Cost vs billing:
 - `llm_call`: what we **pay**. Every model and embedding call, including retries, timeouts,
   summaries and re-embeds: `tenant_id`, `run_id`, `purpose`, `model`, tokens, `cost_usd` (OpenRouter
   returns the cost), `status`. No UNIQUE, duplicates are the point.
-- `tenant_id` on every trace span (Braintrust, Axiom) for cost and latency per tenant.
+- Cost and latency per tenant come from `llm_call` (`cost_usd`, `finished_at - started_at`).
 - Margin per tenant = plan revenue minus `llm_call` cost.
 
 ### D9. Unanswered question loop (proposed)
@@ -870,7 +870,7 @@ model too, since the circuit breaker can switch everyone to it):
 
 Online (real tenants, where goldens cannot be written for each one):
 
-- Sample production traces per tenant and score groundedness and escalation with an LLM judge.
+- Sample production replies per tenant and score groundedness and escalation with an LLM judge.
 - Host answers to escalated questions become new test cases (with consent, anonymized).
 - Decided (issue #93): an hourly, deterministic sample (`hash(message_id) mod 100 < percent`,
   replies 10 minutes to 48 hours old, fallback and no-guest replies skipped), scored once per

@@ -28,7 +28,6 @@ id-level reads (the sweepers and `kb_document_tenant`).
   The web app sends no event for a message with `to_host` true (sent on Free, issue #267).
 - Function `guest-reply` (`src/tenant-agent/guest-reply.ts`), `retries: 3`, concurrency 1 per
   `conversation_id` and 5 per `tenant_id` (`GUEST_REPLY_CONCURRENCY`). Steps:
-  - `start-trace`: opens the trace root.
   - `check`: skips on `not_found`, `sent_to_host`, `already_answered`, `newer_message` or
     `chat_off` (`SkipReason` in `agent-db.ts`), with no model call. `sent_to_host` means the message
     was sent while the tenant was on Free, so the host answers it, also after an upgrade. It is
@@ -94,8 +93,8 @@ id-level reads (the sweepers and `kb_document_tenant`).
   `tenant_id`, `conversation_id`, no `sub`), `exp = iat + 300`.
 - The key comes from `SUPABASE_AGENT_JWT_PRIVATE_JWK` (`readAgentSigningKey`): an EC P-256 JWK
   with `d` and `kid`.
-- A token is minted inside each store call (`agent-db.ts`). It is never returned from a step,
-  never logged and never put on a span.
+- A token is minted inside each store call (`agent-db.ts`). It is never returned from a step
+  and never logged.
 - `mintTenantToken` mints the tenant token (`tenant_id`, no `conversation_id` claim), used only by
   the embedding job (see `tenant-agent-kb-search.md`).
 - RLS details: `supabase/app_docs/guest-conversation-agent-rls.md`.

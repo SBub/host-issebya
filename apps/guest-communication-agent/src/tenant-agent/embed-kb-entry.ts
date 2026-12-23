@@ -1,7 +1,6 @@
 import type { GetStepTools } from "inngest";
 import { inngest } from "@/lib/inngest";
 import { createAdminClient } from "@/lib/supabase";
-import { startTraceRoot, steppedSpan } from "@/lib/tracing";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
 import {
   EMBEDDING_MODEL,
@@ -53,33 +52,14 @@ export async function runEmbedKbEntry({
   step,
   deps,
 }: EmbedKbEntryParams): Promise<EmbedKbEntryResult> {
-  const kbAttributes = { "gca.kb_document_id": data.kb_document_id };
-
-  const traceAnchor = await step.run("start-trace", async () => {
-    const { anchor } = await startTraceRoot(
-      "tenant_agent.embed_kb_entry",
-      kbAttributes,
-      async () => {},
-    );
-    return anchor;
-  });
-
   async function lookupTenant(): Promise<string | null> {
     return deps.lookupTenant(data.kb_document_id);
   }
-  const tenantId = await steppedSpan(
-    step,
-    "lookup-tenant",
-    traceAnchor,
-    "tenant_agent.kb_lookup_tenant",
-    kbAttributes,
-    lookupTenant,
-  );
+  const tenantId = await step.run("lookup-tenant", lookupTenant);
   if (!tenantId) {
     return { status: "skipped", reason: "not_found" };
   }
 
-  const attributes = { ...kbAttributes, "gca.tenant_id": tenantId };
   const store = deps.makeStore(tenantId);
 
   async function embedEntry(): Promise<EmbedOutcome> {
@@ -104,14 +84,7 @@ export async function runEmbedKbEntry({
     );
     return { done: false, hash: entry.contentHash, embedding };
   }
-  const embedded = await steppedSpan(
-    step,
-    "embed",
-    traceAnchor,
-    "tenant_agent.kb_embed",
-    attributes,
-    embedEntry,
-  );
+  const embedded = await step.run("embed", embedEntry);
   if (embedded.done) {
     return { status: "skipped", reason: embedded.reason };
   }
@@ -122,14 +95,7 @@ export async function runEmbedKbEntry({
     }
     return store.saveEmbedding(data.kb_document_id, embedded.hash, embedded.embedding);
   }
-  const saved = await steppedSpan(
-    step,
-    "save",
-    traceAnchor,
-    "tenant_agent.kb_save_embedding",
-    attributes,
-    saveEmbedding,
-  );
+  const saved = await step.run("save", saveEmbedding);
 
   return saved > 0 ? { status: "embedded" } : { status: "stale" };
 }

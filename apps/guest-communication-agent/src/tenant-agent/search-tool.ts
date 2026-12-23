@@ -1,15 +1,13 @@
-import type { Span } from "@opentelemetry/api";
 import { tool } from "ai";
 import type { GetStepTools } from "inngest";
 import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
-import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore, KbMatch, KbSearchResult } from "@/tenant-agent/agent-db";
 import { EMBEDDING_MODEL, type EmbeddingResult } from "@/tenant-agent/embeddings";
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 
 // The guest-reply agent's knowledge base tool (issue #40). No side effect worth protecting across
-// a crash, so one steppedSpan (see AGENTS.md, tool tiers). The model chooses only the query: the
+// a crash, so one step (see AGENTS.md, tool tiers). The model chooses only the query: the
 // property and unit come from the conversation on the server (AgentStore.searchKnowledgeBase), and
 // any other key the model sends is stripped by the schema and never read. A ticked whole-property
 // entry never reaches the model: the tool only appends PRIVATE_ENTRY_NOTICE when one ranked inside
@@ -71,8 +69,6 @@ export interface RunSearchParams {
   input: unknown;
   step: GetStepTools<typeof inngest>;
   stepId: string;
-  traceAnchor: TraceAnchor;
-  attributes: Record<string, string>;
   // The query embedding's llm_call row is attributed to this run and conversation.
   runId: string;
   conversationId: string;
@@ -83,13 +79,11 @@ export async function runSearchKnowledgeBase({
   input,
   step,
   stepId,
-  traceAnchor,
-  attributes,
   runId,
   conversationId,
   deps,
 }: RunSearchParams): Promise<SearchOutcome> {
-  async function searchKnowledgeBase(span: Span): Promise<SearchOutcome> {
+  async function searchKnowledgeBase(): Promise<SearchOutcome> {
     const parsed = searchInputSchema.safeParse(input);
     if (!parsed.success) {
       return { text: INVALID_QUERY_TEXT, privateTopMatch: false };
@@ -107,20 +101,7 @@ export async function runSearchKnowledgeBase({
       }),
     );
     const result = await deps.store.searchKnowledgeBase(embedding);
-    span.setAttribute("db.match_count", result.matches.length);
-    span.setAttribute("db.private_match_count", result.privateShared.length);
     return searchOutcome(result);
   }
-  return steppedSpan(
-    step,
-    stepId,
-    traceAnchor,
-    `gen_ai.tool.${SEARCH_KNOWLEDGE_BASE}`,
-    {
-      ...attributes,
-      "gen_ai.tool.name": SEARCH_KNOWLEDGE_BASE,
-      "gen_ai.operation.name": "execute_tool",
-    },
-    searchKnowledgeBase,
-  );
+  return step.run(stepId, searchKnowledgeBase);
 }

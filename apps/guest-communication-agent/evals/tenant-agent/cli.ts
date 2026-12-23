@@ -3,7 +3,6 @@ import { DEFAULT_JUDGE_MODEL } from "@/judges/groundedness";
 import { createGenerateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { CASES } from "./cases";
 import { createCachedEmbedText, keywordEmbedText } from "./embedding";
-import { installEvalTracer } from "./eval-tracer";
 import { FIXTURES } from "./fixtures";
 import { createJudge } from "./judge";
 import {
@@ -128,7 +127,6 @@ async function main(): Promise<void> {
   const cases =
     caseIds.length > 0 ? CASES.filter((evalCase) => caseIds.includes(evalCase.id)) : CASES;
 
-  installEvalTracer();
   const judgeModel = offline ? null : options["judge-model"] || DEFAULT_JUDGE_MODEL;
   const report = await runSuite({
     cases,

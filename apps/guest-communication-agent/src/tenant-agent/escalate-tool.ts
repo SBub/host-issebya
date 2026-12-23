@@ -1,12 +1,10 @@
-import type { Span } from "@opentelemetry/api";
 import { tool } from "ai";
 import type { GetStepTools } from "inngest";
 import { z } from "zod";
 import type { inngest } from "@/lib/inngest";
-import { steppedSpan, type TraceAnchor } from "@/lib/tracing";
 import type { AgentStore } from "@/tenant-agent/agent-db";
 
-// Hands a question the agent cannot answer to the host (issue #51, D9). One steppedSpan (see
+// Hands a question the agent cannot answer to the host (issue #51, D9). One step (see
 // AGENTS.md, tool tiers): the step memo plus the UNIQUE message_id of unanswered_question make a
 // retry harmless. The model chooses only the question text: the guest message id comes from the
 // run's event, never from the model.
@@ -37,8 +35,6 @@ export interface RunEscalateParams {
   messageId: string;
   step: GetStepTools<typeof inngest>;
   stepId: string;
-  traceAnchor: TraceAnchor;
-  attributes: Record<string, string>;
   deps: EscalateToolDeps;
 }
 
@@ -47,29 +43,15 @@ export async function runEscalateToHost({
   messageId,
   step,
   stepId,
-  traceAnchor,
-  attributes,
   deps,
 }: RunEscalateParams): Promise<string> {
-  async function escalateToHost(span: Span): Promise<string> {
+  async function escalateToHost(): Promise<string> {
     const parsed = escalateInputSchema.safeParse(input);
     if (!parsed.success) {
       return INVALID_QUESTION_TEXT;
     }
-    const questionId = await deps.store.escalate(messageId, parsed.data.question);
-    span.setAttribute("gca.unanswered_question_id", questionId);
+    await deps.store.escalate(messageId, parsed.data.question);
     return ESCALATED_TEXT;
   }
-  return steppedSpan(
-    step,
-    stepId,
-    traceAnchor,
-    `gen_ai.tool.${ESCALATE_TO_HOST}`,
-    {
-      ...attributes,
-      "gen_ai.tool.name": ESCALATE_TO_HOST,
-      "gen_ai.operation.name": "execute_tool",
-    },
-    escalateToHost,
-  );
+  return step.run(stepId, escalateToHost);
 }
