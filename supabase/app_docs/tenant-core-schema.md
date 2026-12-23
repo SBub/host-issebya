@@ -7,6 +7,7 @@
 - `specs/issue-1-adw-b827ac78-sdlc_planner-tenant-core-schema-rls-tests.md`
 - `specs/issue-6-adw-6d57bca7-sdlc_planner-lock-billing-immutable-tenant-owners.md`
 - `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
+- `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 
 ## Overview
 
@@ -121,7 +122,9 @@ Enforced by the database, independently of any application code:
 7. A `<table>_tenant_id_immutable` trigger:
    `before update of tenant_id on public.<table> for each row execute function private.prevent_tenant_id_change()`.
 8. Extend `tests.seed_two_tenants()` in `supabase/tests/00000-test-helpers.sql` with one row per
-   tenant.
+   tenant. The two seeded tenants are on `free` after the call (the function seeds them as `pro` and
+   switches them back), so a guest message inserted afterwards goes to the Inbox and may open a
+   direct item. A test that means the AI path sets the plan to `pro` first (issue #267).
 9. A new `supabase/tests/<table>.test.sql` copying the structure of `property_unit.test.sql`:
    cross-tenant select, insert, update and move; anon and a stranger; staff limits; each UNIQUE
    and check constraint.

@@ -6,6 +6,7 @@
 - specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md
 - specs/issue-87-adw-b163fc93-sdlc_planner-review-nits-cleanup.md
 - specs/issue-265-adw-1ad89b94-sdlc_planner-decouple-integration-tests-demo-data.md
+- specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md
 
 The web integration tests that sign up users or create guests, conversations or messages run on a
 fixture tenant they create in `beforeAll` and delete in `afterAll`, never on a seeded unit. A run
@@ -24,8 +25,8 @@ Exports:
 - `localServiceClient()`: the service role client of the local stack, or `null` when the stack is
   not running, the key is missing or the URL is not local. The tests then skip, as they do when
   the stack is down.
-- `createFixtureTenant(service, stack)`: creates a host user (`fixture-host-<uuid>@test.local`,
-  email confirmed), a `pro` tenant with that user as `owner` in `tenant_member`, then, by the
+- `createFixtureTenant(service, stack, { plan })`: creates a host user (`fixture-host-<uuid>@test.local`,
+  email confirmed), a tenant (`plan` is `pro` by default, or `free`, issue #267) with that user as `owner` in `tenant_member`, then, by the
   owner's own session (the service role may not run the timezone check), a property in
   `Europe/Lisbon` and a `chat_enabled` unit. Returns
   `{ tenantId, tenantName, propertyId, unitId, host }`. On any failure it deletes the partial
