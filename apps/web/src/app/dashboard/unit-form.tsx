@@ -4,9 +4,10 @@ import { Box, Button, Checkbox, Flex, Grid, Text, TextArea, TextField } from "@r
 import { useActionState } from "react";
 import { INITIAL_FORM_STATE, formView, type FormState } from "@/lib/form-state";
 import type { RawValues } from "@/lib/form-values";
-import { CURRENCIES, UNIT_TYPES, UNIT_TYPE_LABELS } from "@/lib/unit-display";
+import { UNIT_TYPES, UNIT_TYPE_LABELS } from "@/lib/unit-display";
 import { FormMessage } from "@/app/dashboard/form-message";
 import { FormSelect } from "@/app/dashboard/form-select";
+import { UnitPriceFields } from "@/app/dashboard/unit-price-fields";
 
 type Action = (prev: FormState, formData: FormData) => Promise<FormState>;
 
@@ -15,11 +16,14 @@ export function UnitForm({
   initial,
   initialUpdatedAt,
   submitLabel,
+  feeBps,
 }: {
   action: Action;
   initial: RawValues;
   initialUpdatedAt?: string;
   submitLabel: string;
+  // The platform fee in basis points, from loadPlatformFeeBps.
+  feeBps: number;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_FORM_STATE);
   const view = formView(state, initial, initialUpdatedAt);
@@ -67,28 +71,11 @@ export function UnitForm({
             />
           </Flex>
         </Text>
-        <Grid columns={{ initial: "1", sm: "2" }} gap="3">
-          <Text as="label" size="2" weight="medium">
-            <Flex direction="column" gap="1">
-              Nightly price
-              <TextField.Root
-                name="nightly_price"
-                type="number"
-                min={0}
-                max={100000}
-                step="0.01"
-                required
-                defaultValue={view.values.nightly_price}
-              />
-            </Flex>
-          </Text>
-          <FormSelect
-            label="Currency"
-            name="currency"
-            defaultValue={view.values.currency}
-            options={CURRENCIES.map((currency) => ({ value: currency, label: currency }))}
-          />
-        </Grid>
+        <UnitPriceFields
+          defaultPrice={view.values.nightly_price}
+          defaultCurrency={view.values.currency}
+          feeBps={feeBps}
+        />
         <Grid columns={{ initial: "1", sm: "2" }} gap="3">
           <Text as="label" size="2" weight="medium">
             <Flex direction="column" gap="1">

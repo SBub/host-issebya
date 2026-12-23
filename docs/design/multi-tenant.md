@@ -566,7 +566,8 @@ Rules:
     (`request_booking_calendar_refresh`, at most one per feed per minute) and the page re-checks.
   - Bookings open 90 days ahead (`too_far_ahead_for_booking`); quotes keep the 365 day window.
   - The platform fee is snapshotted into `booking.platform_fee_cents` from
-    `private.platform_fee_bps()`, 0 until the fee is decided.
+    `private.platform_fee_bps()`: 1000 (10 percent of the guest's price, from the host's side) since
+    issue #263. Earlier bookings keep their 0.
   - Lock order: `ical_feed` row (iCal import only), then `property_unit` row, then `booking` and
     `blocked_date` rows; `sync_blocked_dates` now locks the unit row after the feed row, and
     `create_booking_hold` never locks a feed row.

@@ -83,6 +83,7 @@ async function render(
   photos: unknown[] = [],
 ): Promise<string> {
   state.client = fakeSupabase((call) => {
+    if (call.table === "rpc:platform_fee_bps") return ok(1000);
     if (call.table === "unit_photo") return ok(photos);
     if (call.table === "property") return ok({ timezone: "Europe/Lisbon" });
     if (call.table === "ical_feed") return ok(calendars.feeds);
@@ -128,6 +129,8 @@ describe("/dashboard/units/[unitId]", () => {
     expect(UNIT_DELETE_CONFIRM_TEXT).toBe(
       "Guests will no longer be able to message about this unit.",
     );
+    // The payout line at the loaded rate.
+    expect(html).toContain("Guests see €120.50 per night · You receive €108.45 per night");
     // The confirmation text and the final button live in the dialog, rendered on click.
     expect(html).toContain("Delete this unit");
     expect(html).toContain(">Delete unit<");

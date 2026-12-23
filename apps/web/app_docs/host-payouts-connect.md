@@ -6,6 +6,7 @@
 - specs/issue-165-adw-c209992a-sdlc_planner-host-transfers-after-checkout.md
 - specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
 - specs/issue-241-adw-b31448cc-sdlc_planner-fix-connect-account-idempotency-replay.md
+- specs/issue-263-adw-94c3ecfe-sdlc_planner-platform-fee-payout-preview.md
 
 Issue #161 (M4.2). Design: `docs/design/multi-tenant.md` D4, D5 and section 8 "Payouts".
 
@@ -77,6 +78,18 @@ around it:
   null outcome is received again), `duplicate` for a finished one.
 - `public.fail_stripe_connect_event(event_id)`: ends a received event with the outcome `failed`
   (`stripe_event_outcome_check` gains it); a later redelivery is `duplicate`.
+
+## Platform fee
+
+- 10 percent of the price the guest sees, taken from the host's side (issue #263). The rate is
+  `private.platform_fee_bps()` (1000 basis points); signed-in users read it through
+  `public.platform_fee_bps()`.
+- `create_booking_hold` snapshots `floor(total_cents * bps / 10000)` into
+  `booking.platform_fee_cents`. A later rate change never touches an existing booking; bookings made
+  before the fee was turned on keep 0.
+- The transfer to the host is `total_cents - platform_fee_cents`, computed by the database.
+- Stripe's processing fees are paid by the platform, out of its fee.
+- Hosts see the fee while they set a price: `apps/web/app_docs/host-content-edits.md`.
 
 ## Bookable rule
 

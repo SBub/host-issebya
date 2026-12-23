@@ -14,10 +14,12 @@ export function SeasonalPricesSection({
   unitId,
   currency,
   periods,
+  feeBps,
 }: {
   unitId: string;
   currency: string;
   periods: PricePeriodRow[];
+  feeBps: number;
 }) {
   return (
     <Card size="3" mt="5" asChild>
@@ -32,6 +34,8 @@ export function SeasonalPricesSection({
         <PricePeriodForm
           action={addPricePeriodAction.bind(null, unitId)}
           submitLabel="Add seasonal price"
+          currency={currency}
+          feeBps={feeBps}
         />
         <Box mt="4">
           {periods.length === 0 ? (
@@ -59,6 +63,8 @@ export function SeasonalPricesSection({
                               initial={pricePeriodFormValues(period)}
                               initialUpdatedAt={period.updated_at}
                               submitLabel="Save seasonal price"
+                              currency={currency}
+                              feeBps={feeBps}
                             />
                           </Box>
                         </details>

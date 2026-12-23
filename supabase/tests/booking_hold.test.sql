@@ -4,7 +4,7 @@
 -- unit_bookable; request_booking_calendar_refresh; public.payment (UNIQUEs, foreign key, immutable
 -- tenant_id, isolation); record_booking_checkout, release_booking_hold, guest_booking; grants.
 begin;
-select plan(96);
+select plan(97);
 select tests.seed_two_tenants();
 
 -- A day relative to today in Europe/Lisbon, the seeded properties' time zone.
@@ -235,8 +235,8 @@ select is(
 select is(
   (select platform_fee_cents from public.booking
     where client_request_id = '00000000-0000-0000-000c-0000000000e2'),
-  0::bigint,
-  'the platform fee is 0 while platform_fee_bps is 0'
+  4000::bigint,
+  'the platform fee is 10 percent of the total, truncated (40002 * 1000 / 10000)'
 );
 
 -- The per-guest cap (issue #197): R2 stops being live, so R1 and R3 are guest X's two live holds.
@@ -272,8 +272,14 @@ language sql
 immutable
 set search_path = ''
 as $$
-  select 0;
+  select 1000;
 $$;
+select is(
+  (select platform_fee_cents from public.booking
+    where client_request_id = '00000000-0000-0000-000c-0000000000e3'),
+  3702::bigint,
+  'a later rate change leaves the hold''s fee snapshot alone'
+);
 
 -- Stale holds ------------------------------------------------------------------------------------
 insert into public.booking (

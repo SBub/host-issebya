@@ -14,6 +14,7 @@
 - specs/issue-185-adw-bd287073-sdlc_planner-kb-split-keep-codes-safe.md
 - specs/issue-160-adw-4e21d490-sdlc_planner-booking-table-busy-nights-ical-export.md
 - specs/patch/patch-adw-4e21d490-add-booking-ical-export-docs.md
+- specs/issue-263-adw-94c3ecfe-sdlc_planner-platform-fee-payout-preview.md
 
 ## Overview
 
@@ -45,6 +46,30 @@ real guard; the UI only hides what RLS would refuse.
   (`STALE_FORM_TEXT` in `apps/web/src/lib/optimistic-update.ts`) without a database call.
 - `tenant_id` is never read from a form: on create it comes from the caller's owned membership
   (property) or from the parent property row re-read under RLS (unit, kb entry).
+
+### Platform fee and payout preview (issue #263)
+
+- The platform fee is 10 percent of the price the guest sees, taken from the host's side: the guest
+  pays the listed price. Fee = `floor(total_cents * bps / 10000)` in whole cents, payout = total - fee.
+- Under the nightly price of the unit form and of every seasonal price form, a grey line follows the
+  typed price: "Guests see €108.00 per night · You receive €97.20 per night after the 10% platform
+  fee." It uses the unit's currency (on the unit form, the chosen one). An empty or invalid price
+  has no line.
+- "I want to receive (optional)" on the unit form suggests the smallest price that pays at least that
+  amount ("Set your price to €111.11 to receive €100.00 per night"); **Use this price** fills the
+  price field without saving. The input has no `name`, so the amount is never submitted.
+- Per-night amounts are a preview. The fee of a stay is truncated once, on its total, so nights times
+  the per-night payout can differ from the real payout by some cents. The booking page shows the
+  exact amounts.
+- The rate is never written in the app. The pages read it with `loadPlatformFeeBps`
+  (`src/lib/platform-fee-loader.ts`, RPC `public.platform_fee_bps()`) and pass `feeBps` to the forms.
+  A failed read fails the page; there is no default rate, so apply the migration before deploying.
+- The helpers are in `src/lib/platform-fee.ts` (`payoutPreview`, `priceForPayout`, the texts), integer
+  arithmetic only. `UnitPriceFields` and `PeriodPriceField` hold the typed price inside the keyed
+  form, so the line restarts with the form after a response or a Reload.
+- Tests: `platform-fee.unit.test.ts`, `platform-fee-loader.unit.test.ts`,
+  `payout-preview.dom.test.tsx`, and `tests/integration/platform-fee.integration.test.ts`, which
+  compares the helper with the fee stored by real holds.
 
 ### Codes and passwords in knowledge base entries (issue #130)
 

@@ -21,6 +21,7 @@
 - `specs/issue-224-adw-829fe7c0-sdlc_planner-guest-hold-cap-serialization-test.md`
 - `specs/issue-225-adw-111dcee8-sdlc_planner-refund-charge-state-reconcile-mismatch.md`
 - `specs/patch/patch-adw-111dcee8-refund-disputed-docs.md`
+- `specs/issue-263-adw-94c3ecfe-sdlc_planner-platform-fee-payout-preview.md`
 
 ## Overview
 
@@ -429,10 +430,16 @@ The function has no access check and stays revoked from `public`, `anon` and `au
 
 ### `private.platform_fee_bps()`
 
-- The platform fee in basis points. Returns 0 until the fee is decided (README open question).
+- The platform fee in basis points: 1000, 10 percent of the price the guest sees, taken from the
+  host's side (`20261223104031_platform_fee_ten_percent.sql`, issue #263; it was 0 before).
 - `create_booking_hold` snapshots `(total_cents * platform_fee_bps()) / 10000` (integer division,
   truncated) into `booking.platform_fee_cents`; a later migration replaces the function and
   existing bookings keep their snapshot.
+
+### `public.platform_fee_bps()`
+
+- The same rate, read-only, for the dashboard's payout preview (issue #263). Security definer,
+  because `authenticated` may not execute the private function; executable by `authenticated` only.
 
 ### `private.unit_calendar_fresh_for_booking(p_unit_id)`
 
