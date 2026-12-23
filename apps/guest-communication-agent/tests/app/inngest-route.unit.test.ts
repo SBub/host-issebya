@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import "@/app/api/inngest/route";
 
 const { serve } = vi.hoisted(() => ({
-  serve: vi.fn((_options: { functions: { id(): string }[] }) => ({
+  serve: vi.fn((_options: { client: { id: string }; functions: { id(): string }[] }) => ({
     GET: vi.fn(),
     POST: vi.fn(),
     PUT: vi.fn(),
@@ -37,4 +37,9 @@ it("registers exactly the app's Inngest functions", () => {
       "ical-feed-sync",
     ].sort(),
   );
+});
+
+// An app with the same id in the same Inngest environment replaces this one.
+it("registers under the app id host-issebya-agent", () => {
+  expect(serve.mock.calls[0]?.[0].client.id).toBe("host-issebya-agent");
 });

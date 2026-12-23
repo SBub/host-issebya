@@ -11,6 +11,10 @@ The app exposes one route, `/api/inngest`. `src/app/api/inngest/route.ts` regist
 function; `tests/app/inngest-route.unit.test.ts` pins the list, because a function missing there
 simply never runs.
 
+The app registers with Inngest as `host-issebya-agent` (`src/lib/inngest.ts`). This differs from the
+workspace name on purpose: the id must be unique in the Inngest environment, because a sync from
+another app with the same id replaces this app's functions and URL. The same test pins the id.
+
 | Area         | Functions                                                        | Detail                                                      |
 | ------------ | ---------------------------------------------------------------- | ----------------------------------------------------------- |
 | Tenant agent | `guest-reply`, `guest-reply-sweeper`, `reservation-sweeper`      | [guest reply](app_docs/tenant-agent-guest-reply.md)         |
