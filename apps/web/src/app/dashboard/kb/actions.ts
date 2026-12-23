@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { BAD_UNIT_TEXT, dbErrorText, type DbError } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
 import { parseKbForm, type RawValues } from "@/lib/form-values";
-import { createKbEntry, deleteKbEntry, updateKbEntry } from "@/lib/host-content";
+import { confirmKbEntry, createKbEntry, deleteKbEntry, updateKbEntry } from "@/lib/host-content";
 import { notifyKbChanged } from "@/lib/kb-events";
 import {
   CONFLICT_TEXT,
@@ -13,7 +13,7 @@ import {
   STALE_FORM_TEXT,
   readLoadedVersion,
 } from "@/lib/optimistic-update";
-import { kbPath, kbSavedPath, propertyPath } from "@/lib/routes";
+import { kbListPath, kbPath, kbSavedPath, propertyPath } from "@/lib/routes";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
@@ -129,6 +129,7 @@ export async function updateKbAction(
         contentHash: result.row.content_hash,
         updatedAt: result.row.updated_at,
       });
+      revalidatePath(kbListPath);
       revalidatePath(kbPath(kbId));
       revalidatePath(propertyPath(result.row.property_id));
       return nextFormState(prev, {
@@ -168,6 +169,24 @@ export async function updateKbAction(
   }
 }
 
+// "Still true" (owners and staff). No kb/changed: the text did not change, nothing to embed.
+export async function confirmKbAction(kbId: string): Promise<void> {
+  if (!isUuid(kbId)) {
+    notFound();
+  }
+  const supabase = await createClient();
+  const result = await confirmKbEntry(supabase, kbId);
+  if (result.status === "error") {
+    return failOnDbError({ error: result.error }, "Could not confirm the entry");
+  }
+  if (result.status === "not_found") {
+    notFound();
+  }
+  revalidatePath(kbListPath);
+  revalidatePath(kbPath(kbId));
+  revalidatePath(propertyPath(result.propertyId));
+}
+
 // Owner only (RLS): a staff delete removes 0 rows and is reported as not found.
 export async function deleteKbAction(kbId: string): Promise<void> {
   if (!isUuid(kbId)) {
@@ -181,6 +200,7 @@ export async function deleteKbAction(kbId: string): Promise<void> {
   if (result.status === "not_found") {
     notFound();
   }
+  revalidatePath(kbListPath);
   revalidatePath(propertyPath(result.propertyId));
   redirect(propertyPath(result.propertyId));
 }

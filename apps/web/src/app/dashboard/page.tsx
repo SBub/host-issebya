@@ -25,6 +25,7 @@ import {
   bookingsPath,
   hostHomePath,
   inboxPath,
+  kbListPath,
   planPath,
   newPropertyPath,
   newUnitPath,
@@ -229,9 +230,14 @@ export default async function DashboardPage() {
             </Grid>
 
             <Flex direction="column" gap="3">
-              <Heading as={single ? "h2" : "h3"} size="5">
-                Your listings
-              </Heading>
+              <Flex justify="between" align="baseline" gap="3" wrap="wrap">
+                <Heading as={single ? "h2" : "h3"} size="5">
+                  Your listings
+                </Heading>
+                <Link asChild size="2">
+                  <NextLink href={kbListPath}>Knowledge base</NextLink>
+                </Link>
+              </Flex>
               {tenantProperties.length === 0 ? (
                 <Text as="p" color="gray" size="2">
                   No properties yet.

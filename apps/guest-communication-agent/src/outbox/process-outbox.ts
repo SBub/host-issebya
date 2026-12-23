@@ -6,6 +6,7 @@ import {
   type Email,
   type GuestAnswerContext,
   type HostIcalFeedFailingContext,
+  type HostKbReviewContext,
   type HostPaymentCheckStuckContext,
   type HostRefundDisputedContext,
   type HostPayoutBlockedContext,
@@ -18,6 +19,7 @@ import {
   guestHostAnswerEmail,
   hostBookingConflictEmail,
   hostIcalFeedFailingEmail,
+  hostKbReviewEmail,
   hostNewBookingEmail,
   hostNewQuestionEmail,
   hostPaymentCheckStuckEmail,
@@ -42,6 +44,7 @@ export interface OutboxDeps {
   paymentCheckStuckContext: (bookingId: string) => Promise<HostPaymentCheckStuckContext | null>;
   refundDisputedContext: (bookingId: string) => Promise<HostRefundDisputedContext | null>;
   questionsWaitingContext: (tenantId: string) => Promise<HostQuestionsWaitingContext | null>;
+  kbReviewContext: (tenantId: string) => Promise<HostKbReviewContext | null>;
   bookingConflictContext: (ref: {
     bookingId: string;
     bookingConflictId: string | null;
@@ -298,6 +301,24 @@ async function planHostQuestionsWaiting(row: OutboxRow, deps: OutboxDeps): Promi
   return { email: hostQuestionsWaitingEmail(ctx, deps.webAppUrl) };
 }
 
+async function planHostKbReview(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
+  const tenantId = payloadId(row, "tenant_id");
+  if (!tenantId) {
+    return { fail: "payload has no tenant_id" };
+  }
+  const ctx = await deps.kbReviewContext(tenantId);
+  if (!ctx) {
+    return { skip: "tenant_gone" };
+  }
+  if (ctx.dueCount === 0) {
+    return { skip: "nothing_to_review" };
+  }
+  if (ctx.recipients.length === 0) {
+    return { skip: "no_recipients" };
+  }
+  return { email: hostKbReviewEmail(ctx, deps.webAppUrl) };
+}
+
 function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
   switch (row.kind) {
     case "host_new_question":
@@ -326,6 +347,8 @@ function planFor(row: OutboxRow, deps: OutboxDeps): Promise<Plan> {
       return planHostRefundDisputed(row, deps);
     case "host_questions_waiting":
       return planHostQuestionsWaiting(row, deps);
+    case "host_kb_review":
+      return planHostKbReview(row, deps);
     default:
       return Promise.resolve({ fail: `unknown outbox kind: ${row.kind}` });
   }

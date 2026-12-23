@@ -86,6 +86,9 @@ export function kbSavedPath(propertyId: string): string {
   return `${propertyPath(propertyId)}?${KB_SAVED_PARAM}=saved`;
 }
 
+// Every knowledge base entry of the host's properties (issue #279); the monthly email links here.
+export const kbListPath = "/dashboard/kb";
+
 export function kbPath(kbId: string): string {
   return `/dashboard/kb/${kbId}`;
 }

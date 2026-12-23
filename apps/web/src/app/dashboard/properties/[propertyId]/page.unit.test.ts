@@ -22,7 +22,10 @@ vi.mock("@/app/analytics/capture-on-mount", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
 vi.mock("@/app/dashboard/properties/actions", () => ({ updatePropertyAction: vi.fn() }));
-vi.mock("@/app/dashboard/kb/actions", () => ({ deleteKbAction: vi.fn() }));
+vi.mock("@/app/dashboard/kb/actions", () => ({
+  confirmKbAction: vi.fn(),
+  deleteKbAction: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -74,7 +77,13 @@ async function render(
               secret: false,
             },
             { id: "k4", title: "Safes", property_unit_id: null, body: MIXED_BODY, secret: true },
-          ].map((row) => ({ ...row, kind: "entry", updated_at: "v" })),
+          ].map((row) => ({
+            ...row,
+            kind: "entry",
+            updated_at: "v",
+            confirmed_at: "2026-03-14T10:00:00+00:00",
+            kb_review_due: row.id === "k1",
+          })),
         );
       case "tenant":
         return ok({ plan: "free" });
@@ -143,6 +152,14 @@ describe("/dashboard/properties/[propertyId]", () => {
     expect(html.split(other)).toHaveLength(2);
     expect(html.indexOf(other)).toBeGreaterThan(html.indexOf("Wi-Fi"));
     expect(html.indexOf(other)).toBeLessThan(html.indexOf("Key boxes"));
+  });
+
+  it("counts the entries due for review and offers Still true on them, to staff too", async () => {
+    const html = await render("staff");
+    expect(html).toContain("1 entry to review");
+    expect(html.split("Last confirmed 14 March 2026")).toHaveLength(2);
+    expect(html).toContain('aria-label="Still true: Parking"');
+    expect(html).not.toContain('aria-label="Still true: Wi-Fi"');
   });
 
   it("is a 404 for an invalid id", async () => {

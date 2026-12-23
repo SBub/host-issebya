@@ -3,6 +3,7 @@ import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { kbFormValues } from "@/lib/form-values";
 import { loadKbForEdit, loadMemberships } from "@/lib/host-content";
+import { lastConfirmedText } from "@/lib/kb-review";
 import { canDelete, roleFor } from "@/lib/permissions";
 import { kbPath, propertyPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
@@ -42,7 +43,7 @@ export default async function KbPage({ params }: { params: Promise<{ kbId: strin
           <NextLink href={propertyPath(entry.property_id)}>Back to the property</NextLink>
         </Link>
       </Box>
-      <PageHeader title={entry.title} />
+      <PageHeader title={entry.title} description={lastConfirmedText(entry.confirmed_at)} />
       <Card size="3" mb="5">
         <KbForm
           action={updateKbAction.bind(null, entry.id)}

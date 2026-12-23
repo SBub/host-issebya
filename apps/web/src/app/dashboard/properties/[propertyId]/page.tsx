@@ -1,4 +1,4 @@
-import { Box, Button, Callout, Card, Flex, Grid, Heading, Link, Text } from "@radix-ui/themes";
+import { Box, Button, Card, Flex, Grid, Heading, Link, Text } from "@radix-ui/themes";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { chatSwitchLabel } from "@/lib/chat-switch-label";
@@ -7,18 +7,11 @@ import { loadMemberships, loadPropertyForEdit, type KbSummary } from "@/lib/host
 import { mixedUnitCodesWarning, otherUnitsWarning } from "@/lib/kb-warnings";
 import { canCreateKb, canCreateUnit, canDelete, roleFor } from "@/lib/permissions";
 import { loadTenantPlan } from "@/lib/profiles";
-import {
-  KB_SAVED_PARAM,
-  kbPath,
-  newKbPath,
-  newUnitPath,
-  propertyPath,
-  unitPath,
-} from "@/lib/routes";
+import { KB_SAVED_PARAM, newKbPath, newUnitPath, propertyPath, unitPath } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/uuid";
 import { CaptureOnMount } from "@/app/analytics/capture-on-mount";
-import { deleteKbAction } from "@/app/dashboard/kb/actions";
+import { KbEntryList } from "@/app/dashboard/kb-entry-list";
 import { PropertyForm } from "@/app/dashboard/property-form";
 import { updatePropertyAction } from "@/app/dashboard/properties/actions";
 import { PageHeader } from "@/app/page-header";
@@ -144,51 +137,19 @@ export default async function PropertyPage({
           <Text as="p" size="2" color="gray" mb="4">
             What the AI assistant knows about this place. It answers guests from these entries.
           </Text>
-          {kb.length > 0 ? (
-            <Flex asChild direction="column" gap="3" p="0" m="0" style={{ listStyle: "none" }}>
-              <ul>
-                {kb.map((entry) => {
-                  const warning = existingEntryWarning(entry, units);
-                  return (
-                    <li key={entry.id}>
-                      <Card size="1">
-                        <Flex justify="between" align="center" gap="3" wrap="wrap">
-                          <Flex gap="2" align="baseline" wrap="wrap">
-                            <Link asChild weight="medium">
-                              <NextLink href={kbPath(entry.id)}>{entry.title}</NextLink>
-                            </Link>
-                            <Text size="2" color="gray">
-                              (
-                              {entry.property_unit_id
-                                ? (unitNames.get(entry.property_unit_id) ?? "One unit")
-                                : "Whole property"}
-                              )
-                            </Text>
-                          </Flex>
-                          {canDelete(role) ? (
-                            <form action={deleteKbAction.bind(null, entry.id)}>
-                              <Button type="submit" size="1" color="red" variant="soft">
-                                Delete
-                              </Button>
-                            </form>
-                          ) : null}
-                        </Flex>
-                        {warning ? (
-                          <Callout.Root color="amber" role="status" size="1" mt="2">
-                            <Callout.Text>{warning}</Callout.Text>
-                          </Callout.Root>
-                        ) : null}
-                      </Card>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Flex>
-          ) : (
-            <Text as="p" color="gray" size="2">
-              No entries yet.
-            </Text>
-          )}
+          <KbEntryList
+            entries={kb.map((entry) => ({
+              id: entry.id,
+              title: entry.title,
+              place: entry.property_unit_id
+                ? (unitNames.get(entry.property_unit_id) ?? "One unit")
+                : "Whole property",
+              confirmedAt: entry.confirmed_at,
+              reviewDue: entry.kb_review_due,
+              warning: existingEntryWarning(entry, units),
+            }))}
+            canDelete={canDelete(role)}
+          />
           {canCreateKb(role) ? (
             <Button asChild variant="soft" mt="3">
               <NextLink href={newKbPath(property.id)}>Add entry</NextLink>

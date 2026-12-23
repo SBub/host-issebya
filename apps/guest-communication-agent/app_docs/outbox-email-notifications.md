@@ -18,6 +18,8 @@
 - `specs/patch/patch-adw-111dcee8-refund-disputed-docs.md`
 - `specs/issue-264-adw-d7600ada-sdlc_planner-host-question-digest-reminders.md`
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
+- `specs/issue-279-adw-d745eeb0-sdlc_planner-kb-review-confirmations.md`
+- `specs/patch/patch-adw-d745eeb0-complete-step-7-docs.md`
 
 ## Overview
 
@@ -29,6 +31,8 @@ cause (no dual write), and sent by the `outbox-worker` Inngest cron. See
 `supabase/app_docs/unanswered-question-inbox.md` for the question table and the host inbox.
 Since issue #264 the hosts also get a digest reminder while questions stay open; its row is queued
 by a scheduled job instead of a trigger (see `host_questions_waiting` under Kinds).
+Since issue #279 a scheduled job also queues a monthly knowledge base review email
+(`host_kb_review`).
 Since issue #163 (M4.4) the same outbox also carries the two booking confirmation emails, written by
 `private.confirm_booking_payment` in the payment transaction (see
 `supabase/app_docs/booking-schema.md`).
@@ -67,6 +71,7 @@ test scope).
 | `guest_booking_refunded`  | `public.record_booking_refund` (refund recorded, any other refund)              | `booking-refunded-<booking_id>`                          | `{booking_id}`                              | now             |
 | `host_refund_disputed`    | `public.record_booking_refund_disputed` (refund job found a disputed charge)    | `refund-disputed-<booking_id>`                           | `{tenant_id, booking_id}`                   | now             |
 | `host_questions_waiting`  | `private.queue_waiting_question_reminders` (job `waiting-questions-reminder`)   | `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>` | `{tenant_id}`                               | now             |
+| `host_kb_review`          | `private.queue_kb_review_emails` (job `kb-review-email`)                        | `kb-review-<tenant_id>-<YYYY-MM>`                        | `{tenant_id}`                               | now             |
 
 The payload holds ids only, never message text. Assistant messages write no row.
 A guest message writes none itself, but one sent on Free that opens an Inbox item causes one through
@@ -229,6 +234,28 @@ The waiting questions digest (issue #264, migration
   `host_new_question`). A job that comes back just before a step boundary can send two digests close
   together.
 
+The monthly knowledge base review (issue #279, migration
+`supabase/migrations/20261223141059_kb_document_confirmed_at.sql`; the rule and the dashboard are in
+`apps/web/app_docs/host-content-edits.md`):
+
+- `host_kb_review`: one email per tenant with at least one entry due for review (not confirmed for
+  6 months) and per UTC month, however often the job runs. The Inngest cron `kb-review-email`
+  (`src/outbox/kb-review-email.ts`, daily at 08:00 UTC) calls `public.queue_kb_review_emails()`, a
+  wrapper around `private.queue_kb_review_emails(as_of)`. `as_of` is for tests; the wrapper does
+  not take it.
+- An entry that becomes due after this month's email goes in next month's; the dashboard badge
+  shows it at once.
+- The email is built from the entries due at send time. Its context reader is
+  `outbox_kb_review_email(tenant_id)` (service role), read by `kbReviewEmailContext`
+  (`src/outbox/outbox-db.ts`): every member's email, `due_count` and the 10 entries confirmed
+  longest ago, oldest first. `hostKbReviewEmail` (`src/outbox/emails.ts`) has the subject
+  `1 knowledge base entry to review` or `<n> knowledge base entries to review` (every due entry,
+  not only those listed), lines `<title>, <property>` and the link `<WEB_APP_URL>/dashboard/kb`.
+  Never the body: it can hold door codes.
+- A payload without `tenant_id` fails; the skips are `tenant_gone`, `nothing_to_review` and
+  `no_recipients`, in that order. A skipped row still uses the month's key, so that tenant gets no
+  other email that month.
+
 ## Table and statuses
 
 `public.outbox` columns: `id`, `tenant_id`, `kind`, `payload`, `dedupe_key` (UNIQUE), `status`,
@@ -282,11 +309,14 @@ attempt 5 (`MAX_ATTEMPTS`) marks the row `failed`.
 - `booking_gone`: the booking no longer exists (`guest_booking_confirmed`, `host_new_booking`).
 - `booking_not_confirmed`: the booking's status is no longer `confirmed` (both booking kinds).
 - `no_recipients` also covers a booking whose tenant has no member email (`host_new_booking`) or
-  whose guest has no login email (`guest_booking_confirmed`), and a tenant without an owner email
-  (`host_payout_blocked`).
-- `tenant_gone`: the tenant no longer exists (`host_payout_blocked`, `host_questions_waiting`).
+  whose guest has no login email (`guest_booking_confirmed`), a tenant without an owner email
+  (`host_payout_blocked`), and a tenant without a member email (`host_kb_review`).
+- `tenant_gone`: the tenant no longer exists (`host_payout_blocked`, `host_questions_waiting`,
+  `host_kb_review`).
 - `no_open_questions`: every question was answered or dismissed before the digest went out
   (`host_questions_waiting`).
+- `nothing_to_review`: every due entry was confirmed, edited or deleted before the email went out
+  (`host_kb_review`).
 - `conflict_resolved`: the conflict was resolved before the email went out, or a late hold's
   booking was cancelled since (`host_booking_conflict`).
 - `not_refunded`: the payment is not `refunded` yet (`guest_booking_refunded`,
@@ -372,7 +402,8 @@ Two paths can send an email twice:
 Resend's `Idempotency-Key` (the outbox id) covers both within its 24 hour key window; with SMTP
 (local only) a rare duplicate is accepted.
 
-`host_questions_waiting` is the exception: its text changes with time, so a resend of an accepted
+`host_questions_waiting` and `host_kb_review` are the exceptions: the text of the first changes with
+time, and the entry list of the second can change between two attempts, so a resend of an accepted
 email can carry a different body under the same key. Resend answers that with 409
 `invalid_idempotent_request` ("this idempotency key has already been used on a request that had a
 different payload", https://resend.com/docs/dashboard/emails/idempotency-keys) and does not process
@@ -445,6 +476,11 @@ Then:
   (subject, 10 question cap, waiting text, escaping), `tests/outbox/process-outbox.unit.test.ts`
   (send, the three skips, a payload without `tenant_id`) and `tests/outbox/outbox-db.unit.test.ts`
   (the context reader).
+- `host_kb_review` (issue #279): pgTAP `supabase/tests/kb_review.test.sql` (one row per tenant and
+  UTC month, the context reader, the grants); `tests/outbox/kb-review-email.unit.test.ts` (the job),
+  `tests/outbox/emails.unit.test.ts` (subject, count, link, escaping),
+  `tests/outbox/process-outbox.unit.test.ts` (send, the skips, a payload without `tenant_id`) and
+  `tests/outbox/outbox-db.unit.test.ts` (the context reader).
 
 ## Future
 

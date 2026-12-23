@@ -62,6 +62,7 @@ procedures, not code documentation) and anything gitignored.
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
     - When relying on the conversation UNIQUE (one per guest per unit)
     - When changing `send_guest_message` or the `supabase_realtime` publication for `message`
+    - When changing `kb_document.confirmed_at`, its triggers, `kb_review_due` or `confirm_kb_entry`
 - `supabase/app_docs/unanswered-question-inbox.md`
   - Conditions:
     - When changing `unanswered_question`, its RLS, guard trigger or Realtime publication
@@ -152,6 +153,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing how a whole-property KB entry is split into unit drafts (`unitDraftBody`, `droppedLines`) or the unit-code warnings
     - When changing the confirm before deleting the original whole-property entry (`codeLines`, `linesMissingFrom`) or when the Split button shows
     - When changing the "Guests see / You receive" payout preview, "I want to receive" or `src/lib/platform-fee.ts`
+    - When changing Still true, the To review badge, `/dashboard/kb`, `confirmed_at` or the review rule (`kb_review_due`, `confirm_kb_entry`)
 - `apps/web/app_docs/absolute-imports.md`
   - Conditions:
     - When adding or moving files under `apps/web/src/` and choosing import paths
@@ -312,6 +314,7 @@ procedures, not code documentation) and anything gitignored.
     - When changing the `host_booking_conflict` or `guest_booking_cancelled` emails
     - When changing the `host_refund_disputed` email or `outbox_refund_disputed_email`
     - When changing the `host_questions_waiting` digest, its schedule (`queue_waiting_question_reminders`), `outbox_questions_waiting_email` or the `waiting-questions-reminder` job
+    - When changing the `host_kb_review` email, `queue_kb_review_emails`, `outbox_kb_review_email` or the `kb-review-email` job
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed

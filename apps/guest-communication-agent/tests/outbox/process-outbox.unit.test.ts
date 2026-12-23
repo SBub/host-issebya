@@ -5,6 +5,7 @@ import type {
   BookingRefundEmailContext,
   GuestAnswerContext,
   HostIcalFeedFailingContext,
+  HostKbReviewContext,
   HostPaymentCheckStuckContext,
   HostRefundDisputedContext,
   HostPayoutBlockedContext,
@@ -206,6 +207,21 @@ const waitingRow: OutboxRow = {
   status: "sending",
 };
 
+const kbReview: HostKbReviewContext = {
+  recipients: ["owner@test.local", "staff@test.local"],
+  dueCount: 1,
+  entries: [{ title: "Parking", propertyName: "Sea House" }],
+};
+
+const kbReviewRow: OutboxRow = {
+  id: "00000000-0000-0000-000c-0000000000f2",
+  tenant_id: "00000000-0000-0000-0000-00000000000a",
+  kind: "host_kb_review",
+  payload: { tenant_id: "00000000-0000-0000-0000-00000000000a" },
+  attempts: 1,
+  status: "sending",
+};
+
 const icalConflict: BookingConflictEmailContext = {
   bookingId: "00000000-0000-0000-000b-0000000000b1",
   booking: confirmedBooking,
@@ -263,6 +279,7 @@ function fakeDeps(overrides: Partial<OutboxDeps> = {}) {
     questionsWaitingContext: vi.fn(
       async (): Promise<HostQuestionsWaitingContext | null> => questionsWaiting,
     ),
+    kbReviewContext: vi.fn(async (): Promise<HostKbReviewContext | null> => kbReview),
     bookingConflictContext: vi.fn(
       async (): Promise<BookingConflictEmailContext | null> => icalConflict,
     ),
@@ -346,6 +363,40 @@ describe("processOutboxRow", () => {
   it("fails a waiting questions digest without a tenant in its payload", async () => {
     const { deps, send } = fakeDeps();
     const row = { ...waitingRow, payload: {} };
+    await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
+    expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends the knowledge base review to every member", async () => {
+    const { deps, send } = fakeDeps();
+    await expect(processOutboxRow(kbReviewRow, deps)).resolves.toBe("sent");
+    expect(deps.kbReviewContext).toHaveBeenCalledWith(kbReviewRow.tenant_id);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyKey: kbReviewRow.id,
+        to: ["owner@test.local", "staff@test.local"],
+        subject: "1 knowledge base entry to review",
+      }),
+    );
+    expect(deps.markSent).toHaveBeenCalledWith(kbReviewRow, "provider-1");
+  });
+
+  it.each([
+    ["tenant_gone", null],
+    // Nothing due wins over a tenant without a member email.
+    ["nothing_to_review", { recipients: [], dueCount: 0, entries: [] }],
+    ["no_recipients", { ...kbReview, recipients: [] }],
+  ])("skips the knowledge base review: %s", async (reason, ctx) => {
+    const { deps, send } = fakeDeps({ kbReviewContext: vi.fn(async () => ctx) });
+    await expect(processOutboxRow(kbReviewRow, deps)).resolves.toBe("skipped");
+    expect(deps.markSkipped).toHaveBeenCalledWith(kbReviewRow, reason);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("fails a knowledge base review without a tenant in its payload", async () => {
+    const { deps, send } = fakeDeps();
+    const row = { ...kbReviewRow, payload: {} };
     await expect(processOutboxRow(row, deps)).resolves.toBe("failed");
     expect(deps.markFailed).toHaveBeenCalledWith(row, "payload has no tenant_id");
     expect(send).not.toHaveBeenCalled();

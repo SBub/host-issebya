@@ -132,6 +132,15 @@ export interface HostQuestionsWaitingContext {
   questions: { question: string; unitName: string | null; createdAt: string }[];
 }
 
+// What the host_kb_review email needs, read at send time. Never an entry's body.
+export interface HostKbReviewContext {
+  recipients: string[];
+  // Every entry due for review now; entries lists at most 10 of them.
+  dueCount: number;
+  // Oldest confirmation first.
+  entries: { title: string; propertyName: string }[];
+}
+
 export interface Email {
   to: string[];
   subject: string;
@@ -222,6 +231,23 @@ export function hostQuestionsWaitingEmail(
         : `${ctx.guestCount} guests are waiting for your answer`,
     text: `${lines.join("\n")}\n\nAnswer in your Inbox: ${link}\n`,
     html: htmlPage(lines, link, "Answer in your Inbox"),
+  };
+}
+
+// Titles and properties only: an entry's body can hold door codes.
+export function hostKbReviewEmail(ctx: HostKbReviewContext, webAppUrl: string): Email {
+  const link = `${baseUrl(webAppUrl)}/dashboard/kb`;
+  const intro =
+    "Nobody has confirmed these knowledge base entries for a while. The assistant still answers guests from them, so please check that they are still true.";
+  const lines = ctx.entries.map(({ title, propertyName }) => `${title}, ${propertyName}`);
+  return {
+    to: ctx.recipients,
+    subject:
+      ctx.dueCount === 1
+        ? "1 knowledge base entry to review"
+        : `${ctx.dueCount} knowledge base entries to review`,
+    text: `${intro}\n\n${lines.join("\n")}\n\nReview your knowledge base: ${link}\n`,
+    html: htmlPage([intro, ...lines], link, "Review your knowledge base"),
   };
 }
 
