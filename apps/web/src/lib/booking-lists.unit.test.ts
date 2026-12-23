@@ -7,6 +7,7 @@ import {
   parseGuestTrips,
   parseHostBookings,
   payoutText,
+  sortForHost,
   withGuestNames,
   type HostBookingRow,
 } from "@/lib/booking-lists";
@@ -332,5 +333,25 @@ describe("loadHostBookings", () => {
     await expect(loadHostBookings(fake.client)).resolves.toMatchObject({
       failed: { error: { message: "boom" } },
     });
+  });
+});
+
+describe("sortForHost", () => {
+  const row = (start_date: string, end_date: string) => ({ start_date, end_date });
+  it("puts stays not over yet first, the closest on top, then past stays, most recent first", () => {
+    const rows = [
+      row("2026-01-05", "2026-01-07"),
+      row("2027-03-10", "2027-03-13"),
+      row("2026-12-20", "2026-12-23"),
+      row("2026-11-01", "2026-11-03"),
+      row("2027-01-02", "2027-01-04"),
+    ];
+    expect(sortForHost(rows, "2026-12-21").map((r) => r.start_date)).toEqual([
+      "2026-12-20",
+      "2027-01-02",
+      "2027-03-10",
+      "2026-11-01",
+      "2026-01-05",
+    ]);
   });
 });

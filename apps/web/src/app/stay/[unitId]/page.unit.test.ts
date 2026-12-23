@@ -210,11 +210,12 @@ describe("/stay/[unitId]", () => {
   it("shows the public unit fields and no secret", async () => {
     const html = await render({ chatAvailable: false, tables: {} });
     expect(html).toContain("A bright flat by the sea.");
-    expect(html).toContain("Apartment, Up to 4 guests");
+    expect(html).toContain(">Apartment<");
+    expect(html).toContain(">Up to 4 guests<");
     expect(html).toContain("€120.50 per night");
     expect(html).not.toContain("from €120.50");
-    expect(html).toContain("Check-in from 15:00");
-    expect(html).toContain("Check-out until 11:00");
+    expect(html).toContain(">from 15:00<");
+    expect(html).toContain(">until 11:00<");
     expect(html).toContain("What this place offers");
     expect(html).toMatch(/<li[^>]*><svg[^>]*>.*?<\/svg><span[^>]*>Wi-Fi<\/span><\/li>/);
     expect(html).toMatch(/<li[^>]*><svg[^>]*>.*?<\/svg><span[^>]*>Kitchen<\/span><\/li>/);
@@ -328,18 +329,21 @@ describe("/stay/[unitId]", () => {
         busyDays: ["2027-01-10"],
         syncedAt: "2026-12-16T08:00:00+00:00",
       });
-      expect(html).toContain('data-busy="true" aria-label="2027-01-10 busy"><s>10</s>');
+      expect(html).toContain(
+        'data-busy="true" aria-label="2027-01-10 busy"><s style="color:var(--gray-9)">10</s>',
+      );
       expect(html.match(/data-busy="true"/g)).toHaveLength(1);
-      expect(html).toContain("<caption>December 2026</caption>");
-      expect(html).toContain("<caption>January 2027</caption>");
-      expect(html).not.toContain("<caption>February 2027</caption>");
+      expect(html).toContain(">December 2026<");
+      expect(html).toContain(">January 2027<");
+      expect(html).not.toContain(">February 2027<");
       expect(html.match(/<table[\s>]/g)).toHaveLength(2);
       expect(html).toContain("Calendar last updated 16 Dec 2026, 08:00 UTC");
     });
 
-    it("shows the calendar below the Chat with us button", async () => {
+    it("floats the Chat with us button after the page content", async () => {
       const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
-      expect(html.indexOf("Chat with us")).toBeLessThan(html.indexOf("<caption>December 2026"));
+      expect(html.indexOf("Chat with us")).toBeGreaterThan(html.indexOf(">December 2026<"));
+      expect(html).toContain("rt-r-position-fixed");
     });
 
     it("has no last updated line without a sync time", async () => {
@@ -473,9 +477,7 @@ describe("/stay/[unitId]", () => {
         ),
       );
       expect(html).toContain("Show all photos");
-      expect(html.indexOf('aria-label="Photos"')).toBeLessThan(
-        html.indexOf("Apartment, Up to 4 guests"),
-      );
+      expect(html.indexOf('aria-label="Photos"')).toBeLessThan(html.indexOf(">Up to 4 guests<"));
       expect(html.indexOf('alt="Terrace"')).toBeLessThan(html.indexOf('alt="Unit A photo 2"'));
     });
 
@@ -511,17 +513,16 @@ describe("/stay/[unitId]", () => {
       vi.useRealTimers();
     });
 
-    it("shows the card with Chat with us in the header", async () => {
+    it("shows the card and the floating Chat with us button", async () => {
       const html = await render({ chatAvailable: true, tables: { guest: GUEST } });
       expect(html).toContain("Check availability");
       expect(html).toContain(`action="/book/${UNIT_ID}"`);
-      expect(html).toContain('min="2026-12-16"');
+      expect(html).toContain('aria-label="Choose dates"');
       const form = html.indexOf(`action="/book/${UNIT_ID}"`);
       expect(html.lastIndexOf("€120.50 per night", form)).toBeGreaterThan(
-        html.indexOf("Apartment, Up to 4 guests"),
+        html.indexOf(">Up to 4 guests<"),
       );
-      expect(html.indexOf("Chat with us")).toBeGreaterThan(-1);
-      expect(html.indexOf("Chat with us")).toBeLessThan(form);
+      expect(html.indexOf("Chat with us")).toBeGreaterThan(form);
     });
 
     it("shows no card while bookings are off", async () => {

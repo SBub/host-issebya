@@ -25,12 +25,16 @@ import {
   looksLikeCodes,
   mixedUnitCodesWarning,
   otherUnitsWarning,
+  SECRET_CHECKBOX_HINT,
+  SECRET_CHECKBOX_LABEL,
   SPLIT_ENTRY_WARNING,
   splitEntryUnits,
   TICKED_SHARED_NOTICE,
   unitDraftBody,
   UNSAVED_CODES_NOTICE,
 } from "@/lib/kb-warnings";
+import { CheckboxField } from "@/app/dashboard/checkbox-field";
+import { ConfirmDeleteDialog } from "@/app/dashboard/confirm-delete-dialog";
 import { FormMessage } from "@/app/dashboard/form-message";
 import { FormSelect } from "@/app/dashboard/form-select";
 
@@ -165,7 +169,7 @@ export function KbForm({
         {view.updatedAt !== undefined ? (
           <input type="hidden" name="loaded_updated_at" value={view.updatedAt} />
         ) : null}
-        <Flex direction="column" gap="3" maxWidth="640px">
+        <Flex direction="column" gap="3">
           <KbFields
             values={view.values}
             units={units}
@@ -174,16 +178,25 @@ export function KbForm({
               splitAction && (split === null || split.drafts.length === 0) ? startSplit : undefined
             }
           />
-          <Box>
+          <Flex justify="between" align="center" gap="3" wrap="wrap">
             <Button type="submit" disabled={pending || created}>
               {submitLabel}
             </Button>
-          </Box>
+            {deleteAction && initialUpdatedAt !== undefined && unsaved === 0 && !offerDelete ? (
+              <ConfirmDeleteDialog
+                triggerLabel="Delete entry"
+                title="Delete this entry?"
+                description="The assistant stops using it to answer guests. This cannot be undone."
+                confirmLabel="Yes, delete this entry"
+                action={deleteAction}
+              />
+            ) : null}
+          </Flex>
           <FormMessage state={view.shown} />
         </Flex>
       </form>
       {offerDelete ? (
-        <Flex direction="column" gap="3" mt="4" maxWidth="640px">
+        <Flex direction="column" gap="3" mt="4">
           <Callout.Root color="amber" role="status" size="1">
             <Callout.Text>{DELETE_ORIGINAL_NOTICE}</Callout.Text>
           </Callout.Root>
@@ -286,15 +299,6 @@ export function KbForm({
               </Card>
             ))}
           </section>
-        </Box>
-      ) : null}
-      {deleteAction && initialUpdatedAt !== undefined && unsaved === 0 && !offerDelete ? (
-        <Box mt="4">
-          <form action={deleteAction}>
-            <Button type="submit" color="red" variant="soft">
-              Delete entry
-            </Button>
-          </form>
         </Box>
       ) : null}
     </>
@@ -410,19 +414,17 @@ function KbFields({
           <Callout.Text>{warning}</Callout.Text>
         </Callout.Root>
       ) : null}
-      <Text as="label" size="2">
-        <Flex gap="2" align="start">
+      <CheckboxField
+        checkbox={
           <Checkbox
             name="secret"
             checked={secret}
             onCheckedChange={(checked) => setSecretChoice(checked === true)}
           />
-          <span>
-            Contains codes or passwords (only this unit&apos;s guests get them; a whole-property
-            entry with this ticked is never sent)
-          </span>
-        </Flex>
-      </Text>
+        }
+        label={SECRET_CHECKBOX_LABEL}
+        hint={SECRET_CHECKBOX_HINT}
+      />
       {appliesTo === "" && secret ? (
         <Callout.Root color="gray" role="status" size="1">
           <Callout.Text>{TICKED_SHARED_NOTICE}</Callout.Text>

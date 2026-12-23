@@ -1,4 +1,4 @@
-import { Box, Card, Link, Text } from "@radix-ui/themes";
+import { Box, Card, Flex, Link, Text } from "@radix-ui/themes";
 import NextLink from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { unitFormValues } from "@/lib/form-values";
@@ -94,20 +94,18 @@ export default async function UnitPage({ params }: { params: Promise<{ unitId: s
       />
       {canDelete(role) ? (
         <Card size="2" mt="5">
-          <details>
-            <summary>
-              <Text weight="medium" color="red">
-                Delete unit
+          <Flex justify="between" align="center" gap="3" wrap="wrap">
+            <Flex direction="column" gap="1">
+              <Text weight="medium">Delete this unit</Text>
+              <Text size="2" color="gray">
+                It disappears from the site together with its knowledge base entries.
               </Text>
-            </summary>
-            <Text as="p" size="2" mt="2">
-              {UNIT_DELETE_CONFIRM_TEXT}
-            </Text>
-            <Text as="p" size="2" mt="1" mb="3">
-              Its knowledge base entries are deleted too.
-            </Text>
-            <DeleteUnitForm action={deleteUnitAction.bind(null, unit.id)} />
-          </details>
+            </Flex>
+            <DeleteUnitForm
+              action={deleteUnitAction.bind(null, unit.id)}
+              confirmText={UNIT_DELETE_CONFIRM_TEXT}
+            />
+          </Flex>
         </Card>
       ) : null}
     </main>

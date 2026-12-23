@@ -123,7 +123,8 @@ describe("/dashboard/bookings/[bookingId]", () => {
     expect(html).toContain("Airbnb shows Mon, 8 Feb 2027 to Fri, 12 Feb 2027");
     expect(html).toContain("Cancel and refund Ana");
     expect(html).toContain("Keep this booking (I will cancel on Airbnb)");
-    expect(html).toContain("Possible double booking: Airbnb blocks some of these nights");
+    // No history list: the event lines are not on the page.
+    expect(html).not.toContain("Possible double booking: Airbnb blocks some of these nights");
     expect(html.match(/Cancel and refund Ana/g)).toHaveLength(1);
   });
 
@@ -183,7 +184,7 @@ describe("/dashboard/bookings/[bookingId]", () => {
     expect(html).toContain(
       "Cancelled. This booking&#x27;s payment is disputed in Stripe. Handle it in the Stripe dashboard.",
     );
-    expect(html).toContain("The payment is disputed in Stripe. No refund was made.");
+    expect(html).not.toContain("No refund was made.");
     expect(html).not.toContain("being processed");
   });
 

@@ -56,6 +56,11 @@ export function wholePropertyCodesWarning(unitName: string): string {
   return `This answer is shown to guests of every unit. Keep it on ${unitName} if the code is only for that unit.`;
 }
 
+// The "secret" checkbox of a knowledge base entry (the KB form and the inbox's save-to-KB part).
+export const SECRET_CHECKBOX_LABEL = "Contains codes or passwords";
+export const SECRET_CHECKBOX_HINT =
+  "Only this unit's guests get it. A whole-property entry with this ticked is never sent.";
+
 export const TICKED_SHARED_NOTICE =
   "A ticked whole-property entry is never sent to guests. The assistant will ask you instead.";
 

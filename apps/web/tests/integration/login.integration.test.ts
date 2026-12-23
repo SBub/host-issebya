@@ -243,7 +243,7 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
     expect(user.data.user?.id).toBe(DEMO_SEED.hostUserId);
 
     const tenants = await loadMemberTenants(demoHost);
-    expect(tenants).toEqual([{ id: DEMO_SEED.tenantId, name: "Demo Host", plan: "pro" }]);
+    expect(tenants).toEqual([{ id: DEMO_SEED.tenantId, name: "Demo Host", plan: "free" }]);
 
     // The demo host's own unit shows "This is your property" (read only).
     const own = await isOwnUnit(demoHost, DEMO_SEED.chatUnitId);

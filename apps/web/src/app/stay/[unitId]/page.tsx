@@ -1,22 +1,28 @@
 import { Box, Button, Callout, Flex, Grid, Heading, Separator, Text } from "@radix-ui/themes";
 import { notFound } from "next/navigation";
+import { Clock, Home, LogOut, Users } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { bookingsEnabled, supabaseEnv } from "@/lib/env";
-import { busyCalendarRange, isCalendarUnconfirmed, todayIn } from "@/lib/busy-calendar";
+import {
+  buildBusyMonths,
+  busyCalendarRange,
+  isCalendarUnconfirmed,
+  todayIn,
+} from "@/lib/busy-calendar";
 import { isOwnUnit } from "@/lib/profiles";
 import { OWN_PROPERTY_TEXT, showBookingCard, stayChatView } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
-import { formatPrice, formatTime, guestsText, unitTypeLabel } from "@/lib/unit-display";
+import { formatTime, guestsText, nightlyPriceText, unitTypeLabel } from "@/lib/unit-display";
 import { type UnitPhotoRow, publicPhotos } from "@/lib/unit-photos";
 import { isUuid } from "@/lib/uuid";
 import { PageHeader } from "@/app/page-header";
-import { startChat } from "@/app/stay/[unitId]/actions";
 import { AmenitiesSection } from "@/app/stay/[unitId]/amenities-section";
 import { BookingCard } from "@/app/stay/[unitId]/booking-card";
 import { BusyCalendar } from "@/app/stay/[unitId]/busy-calendar";
 import { ClampedText } from "@/app/stay/[unitId]/clamped-text";
 import { PhotoGrid } from "@/app/stay/[unitId]/photo-grid";
+import { StayChatPanel } from "@/app/stay/[unitId]/stay-chat-panel";
 
 type PublicUnit = {
   id: string;
@@ -111,24 +117,20 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
 
   const checkIn = formatTime(unit.check_in_time);
   const checkOut = formatTime(unit.check_out_time);
-  const priceText = `${unit.has_seasonal_prices ? "from " : ""}${formatPrice(unit.nightly_price_cents, unit.currency)} per night`;
+  const priceText = `${nightlyPriceText(unit)} per night`;
 
   const view = stayChatView({ isOwnUnit: ownUnit, chatAvailable: unit.chat_available });
   const bookingCard = showBookingCard({ bookingsEnabled: bookingsEnabled(), isOwnUnit: ownUnit });
 
-  const chatForm = (
-    <form action={startChat.bind(null, unit.id)}>
-      <Button type="submit" size="3">
-        Chat with us
-      </Button>
-    </form>
-  );
-
-  // With the booking card in the right column, "Chat with us" moves up to the header.
   const aside = bookingCard ? (
-    <BookingCard unitId={unit.id} today={today} maxGuests={unit.max_guests} priceText={priceText} />
-  ) : view === "start" ? (
-    chatForm
+    <BookingCard
+      unitId={unit.id}
+      today={today}
+      maxGuests={unit.max_guests}
+      priceText={priceText}
+      months={buildBusyMonths(today, busyDays)}
+      busyDays={busyDays}
+    />
   ) : view === "own" ? (
     <Callout.Root color="gray">
       <Callout.Text>{OWN_PROPERTY_TEXT}</Callout.Text>
@@ -179,10 +181,7 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
 
   return (
     <main>
-      <Flex justify="between" align="start" gap="3" wrap="wrap">
-        <PageHeader title={unit.name} description={unit.property_name} />
-        {bookingCard && view === "start" ? chatForm : null}
-      </Flex>
+      <PageHeader title={unit.name} description={unit.property_name} />
       <PhotoGrid photos={photos} />
       {/* DOM order summary, aside, details: on a phone the card follows the summary. */}
       <Grid
@@ -195,18 +194,29 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
         }}
       >
         <Box gridArea="summary">
-          <Flex direction="column" gap="1">
-            <Text size="3">{`${unitTypeLabel(unit.type)}, ${guestsText(unit.max_guests)}`}</Text>
-            {checkIn || checkOut ? (
-              <Flex gap="3" wrap="wrap">
-                {checkIn ? <Text size="3">{`Check-in from ${checkIn}`}</Text> : null}
-                {checkOut ? <Text size="3">{`Check-out until ${checkOut}`}</Text> : null}
-              </Flex>
-            ) : null}
-            <Text size="3" weight="bold">
+          {bookingCard ? null : (
+            <Text as="p" size="6" weight="bold" mb="4">
               {priceText}
             </Text>
-          </Flex>
+          )}
+          <Grid columns={{ initial: "2", sm: "4" }} gap="3">
+            <SummaryFact icon={<Home size={20} />} label="Type" value={unitTypeLabel(unit.type)} />
+            <SummaryFact
+              icon={<Users size={20} />}
+              label="Guests"
+              value={guestsText(unit.max_guests)}
+            />
+            {checkIn ? (
+              <SummaryFact icon={<Clock size={20} />} label="Check-in" value={`from ${checkIn}`} />
+            ) : null}
+            {checkOut ? (
+              <SummaryFact
+                icon={<LogOut size={20} />}
+                label="Check-out"
+                value={`until ${checkOut}`}
+              />
+            ) : null}
+          </Grid>
         </Box>
         {aside ? (
           <Box gridArea="aside">
@@ -224,6 +234,29 @@ export default async function StayPage({ params }: { params: Promise<{ unitId: s
           ))}
         </Box>
       </Grid>
+      {view === "start" ? <StayChatPanel unitId={unit.id} unitName={unit.name} /> : null}
     </main>
+  );
+}
+
+// One fact of the summary row: an icon, a small gray label and the value.
+function SummaryFact({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+  return (
+    <Flex
+      direction="column"
+      gap="1"
+      p="3"
+      style={{ border: "1px solid var(--gray-a5)", borderRadius: "var(--radius-4)" }}
+    >
+      <Box style={{ color: "var(--gray-11)" }} aria-hidden="true">
+        {icon}
+      </Box>
+      <Text size="1" color="gray">
+        {label}
+      </Text>
+      <Text size="3" weight="medium">
+        {value}
+      </Text>
+    </Flex>
   );
 }

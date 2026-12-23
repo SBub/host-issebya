@@ -62,7 +62,7 @@ export function PricePeriodForm({
           </Text>
           <Text as="label" size="2" weight="medium">
             <Flex direction="column" gap="1">
-              End date (not included: the first night at the base price again)
+              End date
               <TextField.Root
                 name="end_date"
                 type="date"
@@ -72,6 +72,9 @@ export function PricePeriodForm({
             </Flex>
           </Text>
         </Grid>
+        <Text size="1" color="gray" mt="-2">
+          The end date is not included: that night is back at the unit&apos;s normal price.
+        </Text>
         <Text as="label" size="2" weight="medium">
           <Flex direction="column" gap="1">
             Nightly price

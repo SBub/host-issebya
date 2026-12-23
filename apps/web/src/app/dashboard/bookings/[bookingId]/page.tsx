@@ -8,7 +8,6 @@ import { BookingActionForm } from "@/app/dashboard/bookings/[bookingId]/booking-
 import {
   canCancel,
   conflictText,
-  eventText,
   isPaidOut,
   isRefundedOutsideApp,
   loadHostBooking,
@@ -29,17 +28,8 @@ import { formatPrice } from "@/lib/unit-display";
 import { isUuid } from "@/lib/uuid";
 import { PageHeader } from "@/app/page-header";
 
-const EVENT_TIME_FORMAT = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
-
 // One booking of the caller's tenants (issue #166): the stay, open conflicts with "Cancel and
-// refund" and "Keep this booking", payment conflict notices and the event history. RLS decides
+// refund" and "Keep this booking", payment conflict notices (the events feed only these notices). RLS decides
 // which booking comes back; anyone else gets a 404.
 export default async function BookingPage({ params }: { params: Promise<{ bookingId: string }> }) {
   if (!bookingsEnabled()) {
@@ -197,29 +187,6 @@ export default async function BookingPage({ params }: { params: Promise<{ bookin
           <BookingActionForm action={cancelAction} label={cancelLabel} destructive />
         </Box>
       ) : null}
-
-      <Card size="2" asChild>
-        <section>
-          <Heading as="h2" size="4" mb="2">
-            History
-          </Heading>
-          {events.length === 0 ? (
-            <Text as="p" color="gray" size="2">
-              No events yet.
-            </Text>
-          ) : (
-            <ol>
-              {events.map((event) => (
-                <li key={event.id}>
-                  <Text size="2">
-                    {EVENT_TIME_FORMAT.format(new Date(event.created_at))} UTC: {eventText(event)}
-                  </Text>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      </Card>
     </main>
   );
 }

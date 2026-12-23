@@ -99,8 +99,9 @@ export function photoMoveNeighbour(
 
 export type PhotoGridLayout = "none" | "single" | "pair" | "trio" | "quad" | "full";
 
-// The stay page grid by photo count: the cover alone, two columns, the cover with two stacked on
-// the right, a 2x2, or (5 or more) the cover on the left and a 2x2 of the next four on the right.
+// The stay page grid by photo count: the cover alone, two columns, the cover big with two stacked
+// on the right, the cover big with two small and one wide, or (5 or more) the cover on the left
+// and a 2x2 of the next four on the right.
 export function photoGridLayout(count: number): PhotoGridLayout {
   if (count <= 0) return "none";
   if (count === 1) return "single";

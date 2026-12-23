@@ -1,6 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BOOKING_LINK_INVALID_TEXT, BOOKING_REASON_TEXT } from "@/lib/bookings";
+import {
+  BOOKING_LINK_INVALID_TEXT,
+  BOOKING_REASON_TEXT,
+  NO_CANCELLATION_POLICY_TEXT,
+} from "@/lib/bookings";
 import { fakeSupabase, ok, type FakeCall, type FakeResult } from "@/testing/fake-supabase";
 
 const UNIT = "00000000-0000-0000-0002-00000000000a";
@@ -111,10 +115,12 @@ describe("/book/[unitId]", () => {
     use(ok(page()));
     const html = await render();
     expect(html).toContain("Property A");
-    expect(html).toContain("Check-in Tue, 5 Jan 2027, check-out Fri, 8 Jan 2027");
+    expect(html).toContain(">Tue, 5 Jan 2027<");
+    expect(html).toContain(">Fri, 8 Jan 2027<");
     expect(html).toContain("2 guests");
-    expect(html).toContain("Wed, 6 Jan 2027: €150.01 (Summer)");
-    expect(html).toContain("Total €400.02");
+    expect(html).toContain(">Wed, 6 Jan 2027 (Summer)<");
+    expect(html).toContain(">€150.01<");
+    expect(html).toMatch(/>Total<\/span><span[^>]*>€400.02</);
     expect(html).toContain("Free cancellation up to 7 days.");
     expect(html).toContain("Pay €400.02");
     expect(html).toMatch(
@@ -124,7 +130,7 @@ describe("/book/[unitId]", () => {
 
   it("says when the host has no cancellation policy", async () => {
     use(ok(page({ unit: { ...page().unit, cancellation_policy_text: null } })));
-    expect(await render()).toContain("The host has not set a cancellation policy.");
+    expect(await render()).toContain(NO_CANCELLATION_POLICY_TEXT);
   });
 
   it.each(Object.keys(BOOKING_REASON_TEXT))(

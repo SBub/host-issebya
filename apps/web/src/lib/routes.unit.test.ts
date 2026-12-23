@@ -84,10 +84,10 @@ describe("accountMenuItems", () => {
     ]);
   });
 
-  it("adds My chats for a guest", () => {
+  it("adds Messages for a guest", () => {
     expect(accountMenuItems({ isMember: false, hasGuest: true })).toEqual([
       { label: "List your property", href: "/host/start" },
-      { label: "My chats", href: "/chats" },
+      { label: "Messages", href: "/chats" },
     ]);
   });
 
@@ -100,19 +100,19 @@ describe("accountMenuItems", () => {
   it("offers both to a member who is also a guest", () => {
     expect(accountMenuItems({ isMember: true, hasGuest: true })).toEqual([
       { label: "Switch to hosting", href: "/dashboard" },
-      { label: "My chats", href: "/chats" },
+      { label: "Messages", href: "/chats" },
     ]);
   });
 
-  it("adds My trips for a guest only while bookings are on", () => {
+  it("adds Trips for a guest only while bookings are on", () => {
     expect(accountMenuItems({ isMember: false, hasGuest: true, bookingsEnabled: true })).toEqual([
       { label: "List your property", href: "/host/start" },
-      { label: "My chats", href: "/chats" },
-      { label: "My trips", href: "/trips" },
+      { label: "Messages", href: "/chats" },
+      { label: "Trips", href: "/trips" },
     ]);
     expect(accountMenuItems({ isMember: false, hasGuest: true, bookingsEnabled: false })).toEqual([
       { label: "List your property", href: "/host/start" },
-      { label: "My chats", href: "/chats" },
+      { label: "Messages", href: "/chats" },
     ]);
     expect(accountMenuItems({ isMember: true, hasGuest: false, bookingsEnabled: true })).toEqual([
       { label: "Switch to hosting", href: "/dashboard" },

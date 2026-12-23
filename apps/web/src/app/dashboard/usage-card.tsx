@@ -1,19 +1,15 @@
-import { Box, Heading, Text } from "@radix-ui/themes";
+import { Box, Progress } from "@radix-ui/themes";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { failOnDbError } from "@/lib/supabase/db-failure";
-import { periodStart, usageInput, usageMessage, usageState } from "@/lib/usage";
+import { periodStart, usageInput, usageMessage, usageState, type UsageState } from "@/lib/usage";
 
 // The tenant's AI replies this month (issue #59). Both reads run as the user under RLS; the
 // tenant filter picks one of the user's tenants, it does not replace RLS. Never shows cost.
-export async function UsageCard({
-  supabase,
-  tenantId,
-  plan,
-}: {
-  supabase: SupabaseClient;
-  tenantId: string;
-  plan: string;
-}) {
+export async function loadUsage(
+  supabase: SupabaseClient,
+  tenantId: string,
+  plan: string,
+): Promise<{ state: UsageState; message: string | null }> {
   const {
     data: planRow,
     error: planError,
@@ -43,29 +39,20 @@ export async function UsageCard({
   }
 
   const state = usageState(usageInput(planRow, quota));
-  const message = usageMessage(state);
+  return { state, message: usageMessage(state) };
+}
 
+// The progress bar of the replies used this month, shared by the dashboard and the Plan page.
+export function UsageBar({ state }: { state: UsageState }) {
+  if (state.included <= 0) return null;
   return (
-    <Box mt="3">
-      <Heading as="h3" size="3" mb="1">
-        Usage
-      </Heading>
-      <Text as="p" size="2">
-        Replies this month: {state.used} of {state.included}
-      </Text>
-      {state.included > 0 ? (
-        <progress
-          value={Math.min(state.used, state.included)}
-          max={state.included}
-          aria-label={`AI replies used this month: ${state.used} of ${state.included}`}
-          style={{ width: "100%", maxWidth: "320px" }}
-        />
-      ) : null}
-      {message ? (
-        <Text as="p" size="2" color="amber">
-          {message}
-        </Text>
-      ) : null}
+    <Box asChild style={{ height: "var(--space-2)", flex: "none" }}>
+      <Progress
+        size="2"
+        value={Math.min(100, (state.used / state.included) * 100)}
+        aria-label={`AI replies used this month: ${state.used} of ${state.included}`}
+        color={state.used >= state.included ? "amber" : undefined}
+      />
     </Box>
   );
 }

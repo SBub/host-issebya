@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { grantsPro, planForStatus, subscriptionLabel } from "@/lib/billing";
+import {
+  grantsPro,
+  planForStatus,
+  planPriceText,
+  proPriceText,
+  subscriptionLabel,
+} from "@/lib/billing";
 
 describe("planForStatus", () => {
   it("gives pro for active, trialing and past_due", () => {
@@ -24,6 +30,17 @@ describe("planForStatus", () => {
   });
 });
 
+describe("proPriceText", () => {
+  it("formats a monthly price and refuses a price without an amount or interval", () => {
+    const price = { unit_amount: 2900, currency: "eur", recurring: { interval: "month" } };
+    expect(proPriceText(price)).toBe("€29 per month");
+    expect(planPriceText(0, "eur", "month")).toBe("€0 per month");
+    expect(planPriceText(2950, "eur", "month")).toBe("€29.50 per month");
+    expect(proPriceText({ ...price, unit_amount: null })).toBeNull();
+    expect(proPriceText({ ...price, recurring: null })).toBeNull();
+  });
+});
+
 describe("subscriptionLabel", () => {
   it("names a missing subscription", () => {
     expect(subscriptionLabel(null)).toBe("No subscription.");
@@ -35,9 +52,9 @@ describe("subscriptionLabel", () => {
       current_period_end: "2027-01-01T10:00:00.000Z",
       cancel_at_period_end: false,
     };
-    expect(subscriptionLabel(row)).toBe("Subscription: active, renews 2027-01-01.");
+    expect(subscriptionLabel(row)).toBe("Renews on 1 January 2027.");
     expect(subscriptionLabel({ ...row, cancel_at_period_end: true })).toBe(
-      "Subscription: active, cancels at period end (2027-01-01).",
+      "Ends on 1 January 2027.",
     );
   });
 

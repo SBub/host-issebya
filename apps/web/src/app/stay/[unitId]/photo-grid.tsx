@@ -14,8 +14,8 @@ const CELLS = ["a", "b", "c", "d", "e"] as const;
 const LAYOUTS: Record<Exclude<PhotoGridLayout, "none">, { columns: string; areas: string }> = {
   single: { columns: "1fr", areas: '"a"' },
   pair: { columns: "1fr 1fr", areas: '"a b"' },
-  trio: { columns: "1fr 1fr", areas: '"a b" "a c"' },
-  quad: { columns: "1fr 1fr", areas: '"a b" "c d"' },
+  trio: { columns: "2fr 1fr", areas: '"a b" "a c"' },
+  quad: { columns: "2fr 1fr 1fr", areas: '"a b c" "a d d"' },
   full: { columns: "2fr 1fr 1fr", areas: '"a b c" "a d e"' },
 };
 
@@ -27,8 +27,9 @@ const ROWS: Record<Exclude<PhotoGridLayout, "none">, string> = {
   full: "1fr 1fr",
 };
 
-// The stay page listing photos (issue #256): the cover large on the left and up to four more on
-// the right, rounded corners, and every photo in a dialog. Nothing without photos.
+// The stay page listing photos (issue #256), in Airbnb's proportions: a wide, short frame whose
+// tiles adapt to the photo count (one whole photo on a blurred copy; two side by side; the cover
+// big with two, three or four beside it), rounded corners, and every photo in a dialog.
 export function PhotoGrid({ photos }: { photos: PublicPhoto[] }) {
   const layout = photoGridLayout(photos.length);
   if (layout === "none") {
@@ -43,7 +44,7 @@ export function PhotoGrid({ photos }: { photos: PublicPhoto[] }) {
         <Box style={{ borderRadius: "var(--radius-5)", overflow: "hidden" }}>
           <Grid
             gap="2"
-            height={{ initial: "260px", md: "420px" }}
+            height={{ initial: "260px", sm: "300px", md: "340px" }}
             columns={{ initial: "1fr", sm: columns }}
             rows={{ initial: "1fr", sm: ROWS[layout] }}
             areas={{ initial: '"a"', sm: areas }}
@@ -52,18 +53,44 @@ export function PhotoGrid({ photos }: { photos: PublicPhoto[] }) {
               <Box
                 key={photo.id}
                 position="relative"
+                overflow="hidden"
                 gridArea={CELLS[index]}
                 display={index === 0 ? "block" : { initial: "none", sm: "block" }}
               >
-                <Image
-                  src={photo.url}
-                  alt={photo.alt}
-                  fill
-                  priority={index === 0}
-                  unoptimized={photo.unoptimized}
-                  sizes={index === 0 ? "(min-width: 1024px) 50vw, 100vw" : "25vw"}
-                  style={{ objectFit: "cover" }}
-                />
+                {layout === "single" ? (
+                  // One photo fills the whole frame: shown whole (contain) over a blurred copy of
+                  // itself, so a tall photo is neither cropped to a strip nor blown up.
+                  <>
+                    <Image
+                      src={photo.url}
+                      alt=""
+                      aria-hidden="true"
+                      fill
+                      unoptimized={photo.unoptimized}
+                      sizes="100vw"
+                      style={{ objectFit: "cover", filter: "blur(24px)", transform: "scale(1.1)" }}
+                    />
+                    <Image
+                      src={photo.url}
+                      alt={photo.alt}
+                      fill
+                      priority
+                      unoptimized={photo.unoptimized}
+                      sizes="(min-width: 1024px) 50vw, 100vw"
+                      style={{ objectFit: "contain" }}
+                    />
+                  </>
+                ) : (
+                  <Image
+                    src={photo.url}
+                    alt={photo.alt}
+                    fill
+                    priority={index === 0}
+                    unoptimized={photo.unoptimized}
+                    sizes={index === 0 ? "(min-width: 1024px) 50vw, 100vw" : "25vw"}
+                    style={{ objectFit: "cover" }}
+                  />
+                )}
               </Box>
             ))}
           </Grid>

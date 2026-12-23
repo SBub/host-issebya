@@ -1,6 +1,7 @@
 "use client";
 
-import { Box, Button, Flex, ScrollArea, Strong, Text, TextArea } from "@radix-ui/themes";
+import { Box, Button, Flex, IconButton, Strong, Text } from "@radix-ui/themes";
+import { ArrowUp } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -9,6 +10,7 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -27,6 +29,7 @@ import {
   type ThreadMessage,
 } from "@/lib/chat-thread";
 import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
+import { plainText } from "@/lib/plain-text";
 import { createReadMarker, watchVisibility } from "@/lib/read-receipts";
 import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
@@ -120,6 +123,14 @@ export function ChatThread({
     dispatch(await deliver(message, (id, text) => sendMessage(conversationId, id, text)));
   }
 
+  // Enter sends, Shift+Enter adds a line break.
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draft.trim();
@@ -140,76 +151,107 @@ export function ChatThread({
 
   return (
     <Flex direction="column" height="100%" minHeight="0">
-      <Box flexGrow="1" minHeight="0">
-        <ScrollArea type="auto" scrollbars="vertical">
-          <Flex direction="column" gap="2" p="4">
-            {messages.length > 0 ? (
-              <Flex asChild direction="column" gap="2" p="0" m="0">
-                <ul>
-                  {messages.map((message) => {
-                    const status = STATUS_TEXT[message.status];
-                    return (
-                      <Flex
-                        asChild
-                        key={message.key}
-                        justify={message.role === "guest" ? "end" : "start"}
-                      >
-                        <li data-role={message.role}>
-                          <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
-                            <Text as="p" size="2">
-                              <Strong>{senderLabel(message.role)}</Strong>: {message.content}
-                              {status ? (
-                                <Text as="span" size="1" color="gray">
-                                  {` ${status}`}
-                                </Text>
-                              ) : null}
-                            </Text>
-                            {message.status === "failed" ? (
-                              <Button
-                                type="button"
-                                size="1"
-                                variant="soft"
-                                onClick={() => handleRetry(message)}
-                              >
-                                {RETRY_TEXT}
-                              </Button>
+      <Box flexGrow="1" minHeight="0" style={{ overflowY: "auto", overflowX: "hidden" }}>
+        <Flex direction="column" gap="2" p="4">
+          {messages.length > 0 ? (
+            <Flex asChild direction="column" gap="2" p="0" m="0">
+              <ul>
+                {messages.map((message) => {
+                  const status = STATUS_TEXT[message.status];
+                  return (
+                    <Flex
+                      asChild
+                      key={message.key}
+                      justify={message.role === "guest" ? "end" : "start"}
+                    >
+                      <li data-role={message.role}>
+                        <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
+                          <Text
+                            as="p"
+                            size="2"
+                            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                          >
+                            <Strong>{senderLabel(message.role)}</Strong>:{" "}
+                            {plainText(message.content)}
+                            {status ? (
+                              <Text as="span" size="1" color="gray">
+                                {` ${status}`}
+                              </Text>
                             ) : null}
-                          </Box>
-                        </li>
-                      </Flex>
-                    );
-                  })}
-                </ul>
-              </Flex>
-            ) : (
-              <Text as="p" color="gray" size="2">
-                No messages yet.
-              </Text>
-            )}
-            {indicator ? (
-              <Text as="p" role="status" color="gray" size="2">
-                {indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}
-              </Text>
-            ) : null}
-            <div ref={endRef} />
-          </Flex>
-        </ScrollArea>
+                          </Text>
+                          {message.status === "failed" ? (
+                            <Button
+                              type="button"
+                              size="1"
+                              variant="soft"
+                              onClick={() => handleRetry(message)}
+                            >
+                              {RETRY_TEXT}
+                            </Button>
+                          ) : null}
+                        </Box>
+                      </li>
+                    </Flex>
+                  );
+                })}
+              </ul>
+            </Flex>
+          ) : (
+            <Text as="p" color="gray" size="2">
+              No messages yet.
+            </Text>
+          )}
+          {indicator ? (
+            <Text as="p" role="status" color="gray" size="2">
+              {indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}
+            </Text>
+          ) : null}
+          <div ref={endRef} />
+        </Flex>
       </Box>
       {canSend || footer ? (
         <Box p="3" style={{ borderTop: "1px solid var(--gray-a5)" }}>
           {canSend ? (
             <form onSubmit={handleSubmit}>
-              <Flex gap="2" align="end" wrap="wrap">
-                <Box flexGrow="1" minWidth="200px">
-                  <TextArea
-                    aria-label="Message"
-                    maxLength={GUEST_MESSAGE_MAX_LENGTH}
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
-                  />
-                </Box>
-                <Button type="submit">Send</Button>
-              </Flex>
+              <Box
+                p="3"
+                style={{
+                  border: "1px solid var(--gray-a7)",
+                  borderRadius: "var(--radius-5)",
+                  background: "var(--color-surface)",
+                }}
+              >
+                <textarea
+                  aria-label="Message"
+                  placeholder="Write a message..."
+                  rows={2}
+                  maxLength={GUEST_MESSAGE_MAX_LENGTH}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                  style={{
+                    width: "100%",
+                    border: "none",
+                    outline: "none",
+                    resize: "none",
+                    background: "transparent",
+                    font: "inherit",
+                    fontSize: "var(--font-size-3)",
+                    color: "var(--gray-12)",
+                  }}
+                />
+                <Flex justify="end">
+                  <IconButton
+                    type="submit"
+                    aria-label="Send"
+                    radius="full"
+                    size="2"
+                    disabled={draft.trim() === ""}
+                  >
+                    <ArrowUp size={18} />
+                  </IconButton>
+                </Flex>
+              </Box>
             </form>
           ) : null}
           {footer}

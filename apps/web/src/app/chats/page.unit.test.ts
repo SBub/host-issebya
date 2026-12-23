@@ -85,7 +85,7 @@ describe("/chats", () => {
 
   it("shows the list without redirecting with ?list=1", async () => {
     const { html } = await render({ list: "1" });
-    expect(html).toContain("My chats");
+    expect(html).toContain("Messages");
     expect(html).toContain("Sea View Apartment");
     expect(html).toContain("Garden Room");
     expect(html).toContain("Assistant: Yes, until 8 pm.");

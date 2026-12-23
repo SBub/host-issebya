@@ -74,11 +74,21 @@ export default async function PropertyPage({
 
       <Card size="3" mb="5" asChild>
         <section>
-          <Heading as="h2" size="4" mb="3">
+          <Heading as="h2" size="4" mb="1">
             Units
           </Heading>
+          <Text as="p" size="2" color="gray" mb="4">
+            The places guests book. Each unit has its own price, calendar, photos and AI chat.
+          </Text>
           {units.length > 0 ? (
-            <Grid asChild columns={{ initial: "1", sm: "2" }} gap="3" p="0" m="0">
+            <Grid
+              asChild
+              columns={{ initial: "1", sm: "2" }}
+              gap="3"
+              p="0"
+              m="0"
+              style={{ listStyle: "none" }}
+            >
               <ul>
                 {units.map((unit) => (
                   <li key={unit.id}>
@@ -111,11 +121,14 @@ export default async function PropertyPage({
 
       <Card size="3" mb="5" asChild>
         <section>
-          <Heading as="h2" size="4" mb="3">
+          <Heading as="h2" size="4" mb="1">
             Knowledge base
           </Heading>
+          <Text as="p" size="2" color="gray" mb="4">
+            What the AI assistant knows about this place. It answers guests from these entries.
+          </Text>
           {kb.length > 0 ? (
-            <Flex asChild direction="column" gap="3" p="0" m="0">
+            <Flex asChild direction="column" gap="3" p="0" m="0" style={{ listStyle: "none" }}>
               <ul>
                 {kb.map((entry) => {
                   const warning = existingEntryWarning(entry, units);

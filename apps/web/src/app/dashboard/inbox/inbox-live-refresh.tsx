@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Badge,
   Box,
   Button,
   Callout,
@@ -8,15 +9,15 @@ import {
   Flex,
   Heading,
   Separator,
-  Strong,
   Text,
 } from "@radix-ui/themes";
 import { unstable_rethrow, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import type { FormState } from "@/lib/form-state";
 import type { InboxContextMessage, InboxQuestion } from "@/lib/inbox";
 import { closedQuestionNote, mergeInboxCards, type InboxCard } from "@/lib/inbox-live";
 import { subscribeToQuestionChanges } from "@/lib/open-questions-subscription";
+import { plainText } from "@/lib/plain-text";
 import { createClient } from "@/lib/supabase/client";
 import { answerQuestionAction, dismissQuestionAction } from "@/app/dashboard/inbox/actions";
 import { AnswerForm } from "@/app/dashboard/inbox/answer-form";
@@ -28,7 +29,7 @@ const DISMISS_FAILED_TEXT = "Could not dismiss the question. Try again.";
 const ROLE_LABELS: Record<string, string> = {
   guest: "Guest",
   assistant: "Assistant",
-  host: "Host",
+  host: "You",
 };
 
 function formatCreatedAt(value: string): string {
@@ -39,17 +40,50 @@ function formatCreatedAt(value: string): string {
   }).format(new Date(value));
 }
 
-function ContextList({ messages }: { messages: InboxContextMessage[] }) {
+// The conversation as chat bubbles: the guest on the left, the assistant and the host on the
+// right, Markdown stripped. The guest's last message is the one waiting for the host.
+function ContextThread({ messages }: { messages: InboxContextMessage[] }) {
+  const lastGuest = messages.map((message) => message.role).lastIndexOf("guest");
   return (
-    <ol>
-      {messages.map((message) => (
-        <li key={`${message.created_at}-${message.role}-${message.content.slice(0, 20)}`}>
-          <Text size="2">
-            <Strong>{ROLE_LABELS[message.role] ?? message.role}</Strong>: {message.content}
-          </Text>
-        </li>
-      ))}
-    </ol>
+    <Flex direction="column" gap="2">
+      {messages.map((message, index) => {
+        const fromGuest = message.role === "guest";
+        const waiting = index === lastGuest;
+        return (
+          <Flex
+            key={`${message.created_at}-${message.role}-${message.content.slice(0, 20)}`}
+            direction="column"
+            align={fromGuest ? "start" : "end"}
+            gap="1"
+          >
+            <Flex align="center" gap="2">
+              <Text size="1" color="gray">
+                {ROLE_LABELS[message.role] ?? message.role}
+              </Text>
+              {waiting ? (
+                <Badge color="amber" size="1">
+                  Needs your answer
+                </Badge>
+              ) : null}
+            </Flex>
+            <Box
+              px="3"
+              py="2"
+              maxWidth="85%"
+              style={{
+                borderRadius: "var(--radius-4)",
+                background: fromGuest ? "var(--gray-a3)" : "var(--accent-a3)",
+                outline: waiting ? "2px solid var(--amber-a7)" : undefined,
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+              }}
+            >
+              <Text size="2">{plainText(message.content)}</Text>
+            </Box>
+          </Flex>
+        );
+      })}
+    </Flex>
   );
 }
 
@@ -79,6 +113,8 @@ export function InboxLiveRefresh({
   showTenantName: boolean;
 }) {
   const router = useRouter();
+  // A redirect thrown from a transition of this hook reaches the router, like a form action's.
+  const [, startTransition] = useTransition();
   const [drafts, setDrafts] = useState<ReadonlySet<string>>(() => new Set());
   const [closedHere, setClosedHere] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissFailed, setDismissFailed] = useState<ReadonlySet<string>>(() => new Set());
@@ -187,26 +223,25 @@ export function InboxLiveRefresh({
                 <Callout.Text>{closedQuestionNote(closedStatus[question.id])}</Callout.Text>
               </Callout.Root>
             ) : null}
-            <Text as="p" size="2" mt="2">
-              Guest asked: <q>{question.guest_message}</q>
-            </Text>
-            <Text as="p" size="2" mt="1">
-              Question for you: <q>{question.question}</q>
-            </Text>
-            <Box mt="2">
-              <details>
-                <summary>
-                  <Text size="2" color="gray">
-                    Conversation
-                  </Text>
-                </summary>
-                <ContextList messages={question.context} />
-              </details>
+            <Box mt="3">
+              <ContextThread
+                messages={
+                  question.context.length > 0
+                    ? question.context
+                    : [
+                        {
+                          role: "guest",
+                          content: question.guest_message,
+                          created_at: question.created_at,
+                        },
+                      ]
+                }
+              />
             </Box>
             <Separator size="4" my="3" />
             <AnswerForm
               action={answerAction(question.id)}
-              question={question.question}
+              question={question.guest_message || question.question}
               unit={
                 question.property_unit_id && question.unit_name
                   ? { id: question.property_unit_id, name: question.unit_name }
@@ -218,32 +253,33 @@ export function InboxLiveRefresh({
                   hasDraft ? withId(prev, question.id) : withoutId(prev, question.id),
                 )
               }
+              secondary={
+                closed ? (
+                  <Button
+                    type="button"
+                    variant="soft"
+                    color="gray"
+                    onClick={() => removeCard(question.id)}
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="soft"
+                    color="gray"
+                    onClick={() => startTransition(dismissAction(question.id))}
+                  >
+                    Dismiss
+                  </Button>
+                )
+              }
             />
-            <Flex gap="2" mt="3" wrap="wrap" align="center">
-              {closed ? (
-                <Button
-                  type="button"
-                  variant="soft"
-                  color="gray"
-                  onClick={() => removeCard(question.id)}
-                >
-                  Remove
-                </Button>
-              ) : (
-                <>
-                  <form action={dismissAction(question.id)}>
-                    <Button type="submit" variant="soft" color="gray">
-                      Dismiss
-                    </Button>
-                  </form>
-                  {dismissFailed.has(question.id) ? (
-                    <Callout.Root color="red" role="alert" size="1">
-                      <Callout.Text>{DISMISS_FAILED_TEXT}</Callout.Text>
-                    </Callout.Root>
-                  ) : null}
-                </>
-              )}
-            </Flex>
+            {!closed && dismissFailed.has(question.id) ? (
+              <Callout.Root color="red" role="alert" size="1" mt="3">
+                <Callout.Text>{DISMISS_FAILED_TEXT}</Callout.Text>
+              </Callout.Root>
+            ) : null}
           </article>
         </Card>
       ))}
