@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isOwnUnit, loadMemberTenants } from "@/lib/profiles";
 import { hostHomePath, loginRedirectFor } from "@/lib/routes";
 import { OWN_PROPERTY_TEXT, stayChatView } from "@/lib/stay-view";
-import { DEMO_SEED } from "./demo-seed";
 import {
   cleanupFixture,
   createFixtureTenant,
@@ -35,21 +34,10 @@ function freshEmail(role: string): string {
   return `${role}-${randomUUID()}@test.local`;
 }
 
-// The seeded chat unit, or a clear error when the seed is not loaded.
-async function requireDemoSeed(stack: LocalSupabase): Promise<void> {
-  const seeded = await anonClient(stack).rpc("get_public_unit", {
-    unit_id: DEMO_SEED.chatUnitId,
-  });
-  if (seeded.error || !Array.isArray(seeded.data) || seeded.data.length === 0) {
-    throw new Error(
-      "The demo seed is missing: run yarn supabase db reset to load supabase/seed.sql",
-    );
-  }
-}
-
 describe.skipIf(!env || !service)("email OTP login against local Supabase", () => {
-  // Guests chat on a fresh pro fixture tenant, never on the seeded Sea View unit. Every user and
-  // tenant this file creates is deleted in afterAll (guests, conversations and messages cascade).
+  // The host login and the guest chats run on a fresh pro fixture tenant. No seeded row is read: a
+  // person can change the demo data by using the app locally. Every user and tenant this file
+  // creates is deleted in afterAll (guests, conversations and messages cascade).
   let fixture: FixtureTenant;
   const createdUsers: string[] = [];
   const createdEmails: string[] = [];
@@ -82,7 +70,6 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
 
   it("isolates tenants and guests through the real API and session", async () => {
     if (!env) return;
-    await requireDemoSeed(env);
 
     // Hosts: each creates a tenant and sees only their own.
     const hostA = await freshLogin(env, "host-a");
@@ -202,11 +189,28 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
     expect(hostBConversation.error).toBeNull();
     expect(hostBConversation.data?.tenant_id).toBe(fixture.tenantId);
 
-    // The seeded unit without chat refuses too.
+    // A unit with chat off refuses too. Its tenant is pro, so only the chat switch refuses.
+    const fixtureHost = await signedInClient(env, fixture.host);
+    const noChatUnit = await fixtureHost
+      .from("property_unit")
+      .insert({
+        tenant_id: fixture.tenantId,
+        property_id: fixture.propertyId,
+        type: "room",
+        name: "Fixture Room Without Chat",
+        max_guests: 2,
+        nightly_price_cents: 5000,
+        currency: "EUR",
+        chat_enabled: false,
+      })
+      .select("id")
+      .single();
+    expect(noChatUnit.error).toBeNull();
     const noChat = await guest1.rpc("ensure_conversation", {
-      property_unit_id: DEMO_SEED.noChatUnitId,
+      property_unit_id: noChatUnit.data?.id,
     });
     expect(noChat.error?.code).toBe("42501");
+    expect(noChat.error?.message).toBe("chat is not available for this unit");
 
     // Anon cannot create a guest.
     const anonGuest = await anonClient(env).rpc("ensure_guest", { name: null });
@@ -234,28 +238,27 @@ describe.skipIf(!env || !service)("email OTP login against local Supabase", () =
     expect(await loadMemberTenants(host)).toHaveLength(1);
   });
 
-  it("lets the seeded demo host log in and refuses a host a chat on their own unit", async () => {
+  it("logs a host in to their own tenant and refuses them a chat on their own unit", async () => {
     if (!env) return;
-    await requireDemoSeed(env);
 
-    const demoHost = await loginWithOtp(env, DEMO_SEED.hostEmail);
-    const user = await demoHost.auth.getUser();
-    expect(user.data.user?.id).toBe(DEMO_SEED.hostUserId);
+    // An existing, confirmed user logs in with a code and lands on their own tenant.
+    const host = await loginWithOtp(env, fixture.host.email);
+    const user = await host.auth.getUser();
+    expect(user.data.user?.id).toBe(fixture.host.userId);
 
-    const tenants = await loadMemberTenants(demoHost);
-    expect(tenants).toEqual([{ id: DEMO_SEED.tenantId, name: "Demo Host", plan: "free" }]);
+    const tenants = await loadMemberTenants(host);
+    expect(tenants).toEqual([{ id: fixture.tenantId, name: fixture.tenantName, plan: "pro" }]);
+    expect(hostHomePath(tenants.length)).toBe("/dashboard");
 
-    // The demo host's own unit shows "This is your property" (read only).
-    const own = await isOwnUnit(demoHost, DEMO_SEED.chatUnitId);
+    // The host's own unit shows "This is your property".
+    const own = await isOwnUnit(host, fixture.unitId);
     expect(own).toBe(true);
     expect(stayChatView({ isOwnUnit: own, chatAvailable: true })).toBe("own");
     expect(OWN_PROPERTY_TEXT).toBe("This is your property");
 
-    // The database refuses a host a guest conversation on their own unit. Checked with the fixture
-    // owner, so no guest row is ever created for a seeded user.
-    const fixtureHost = await signedInClient(env, fixture.host);
-    expect((await fixtureHost.rpc("ensure_guest", { name: null })).error).toBeNull();
-    const refused = await fixtureHost.rpc("ensure_conversation", {
+    // The database refuses a host a guest conversation on their own unit.
+    expect((await host.rpc("ensure_guest", { name: null })).error).toBeNull();
+    const refused = await host.rpc("ensure_conversation", {
       property_unit_id: fixture.unitId,
     });
     expect(refused.error?.code).toBe("42501");

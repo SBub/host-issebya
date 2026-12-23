@@ -5,6 +5,7 @@
 - specs/issue-64-adw-ae4b20a9-sdlc_planner-web-integration-test-data-cleanup.md
 - specs/issue-84-adw-ce1809ae-sdlc_planner-bundle-review-followup-fixes.md
 - specs/issue-87-adw-b163fc93-sdlc_planner-review-nits-cleanup.md
+- specs/issue-265-adw-1ad89b94-sdlc_planner-decouple-integration-tests-demo-data.md
 
 The web integration tests that sign up users or create guests, conversations or messages run on a
 fixture tenant they create in `beforeAll` and delete in `afterAll`, never on a seeded unit. A run
@@ -26,8 +27,9 @@ Exports:
 - `createFixtureTenant(service, stack)`: creates a host user (`fixture-host-<uuid>@test.local`,
   email confirmed), a `pro` tenant with that user as `owner` in `tenant_member`, then, by the
   owner's own session (the service role may not run the timezone check), a property in
-  `Europe/Lisbon` and a `chat_enabled` unit. Returns `{ tenantId, propertyId, unitId, host }`. On
-  any failure it deletes the partial fixture and rethrows.
+  `Europe/Lisbon` and a `chat_enabled` unit. Returns
+  `{ tenantId, tenantName, propertyId, unitId, host }`. On any failure it deletes the partial
+  fixture and rethrows.
 - `signedInClient(stack, host)`: an anon client signed in as the fixture host.
 - `trackUser(client)`: the id of the user the client is signed in as, so a test can record every
   user it creates (OTP guests, new hosts).
@@ -47,6 +49,18 @@ Exports:
   sets it to `enabled` and returns the previous value. `booking.integration.test.ts` sets it true
   in `beforeAll` and restores the returned value in `afterAll`. Local-only like the rest, never
   imported from `src/`.
+
+## Never assert mutable demo data
+
+Integration tests never assert values a person can change by using the app locally: a seeded
+tenant's plan or name, a seeded unit's `chat_enabled`, prices or existence, or the bookings switch
+(`platform_setting.bookings_enabled`). The local database is shared with manual testing and the
+pre-push hook runs these tests, so upgrading the demo host to Pro by hand would block every push.
+
+- Do instead: create a fixture tenant and assert its values. For the platform-wide bookings
+  switch, set it with `setBookingsEnabled` and restore it in `afterAll`.
+- Still allowed: the fixed seeded ids (`tests/integration/demo-seed.ts`), and logging in as a
+  seeded user to check isolation.
 
 ## Cascades it relies on
 

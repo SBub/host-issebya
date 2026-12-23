@@ -25,6 +25,7 @@ interface FixtureHost {
 
 export interface FixtureTenant {
   tenantId: string;
+  tenantName: string;
   propertyId: string;
   unitId: string;
   host: FixtureHost;
@@ -131,11 +132,10 @@ async function populate(
   stack: Stack,
   fixture: FixtureTenant,
 ): Promise<void> {
-  const { tenantId, propertyId, unitId, host } = fixture;
+  const { tenantId, tenantName, propertyId, unitId, host } = fixture;
   const short = tenantId.slice(0, 8);
   check(
-    (await service.from("tenant").insert({ id: tenantId, name: `Fixture ${short}`, plan: "pro" }))
-      .error,
+    (await service.from("tenant").insert({ id: tenantId, name: tenantName, plan: "pro" })).error,
     "creating the tenant",
   );
   check(
@@ -199,8 +199,10 @@ export async function createFixtureTenant(
   if (!userId) {
     throw new Error("[fixture-tenant] creating the host user returned no user");
   }
+  const tenantId = randomUUID();
   const fixture: FixtureTenant = {
-    tenantId: randomUUID(),
+    tenantId,
+    tenantName: `Fixture ${tenantId.slice(0, 8)}`,
     propertyId: randomUUID(),
     unitId: randomUUID(),
     host: { email, password, userId },
