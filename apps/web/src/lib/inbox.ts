@@ -4,32 +4,8 @@ import type { DbError } from "@/lib/db-errors";
 import type { AnswerValue } from "@/lib/inbox-form";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 
-// The host inbox of unanswered questions (issue #51, D9). Every call runs as the logged-in user;
+// Answering and dismissing the host inbox's questions (issue #51, D9). Every call runs as the logged-in user;
 // RLS and the security invoker functions decide the tenant, so nothing here filters by tenant.
-
-export type InboxContextMessage = { role: string; content: string; created_at: string };
-
-export type InboxQuestion = {
-  id: string;
-  tenant_id: string;
-  tenant_name: string;
-  conversation_id: string;
-  property_id: string;
-  property_unit_id: string | null;
-  unit_name: string | null;
-  guest_message: string;
-  question: string;
-  created_at: string;
-  context: InboxContextMessage[];
-};
-
-export async function loadInboxQuestions(supabase: SupabaseClient): Promise<InboxQuestion[]> {
-  const { data, error, status } = await supabase.rpc("inbox_questions");
-  if (error) {
-    return failOnDbError({ status, error }, "Could not load the inbox");
-  }
-  return (data ?? []) as InboxQuestion[];
-}
 
 type SavedFaq = { id: string; contentHash: string; updatedAt: string };
 

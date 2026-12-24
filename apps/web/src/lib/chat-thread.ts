@@ -59,10 +59,15 @@ export const SLOW_REPLY_AFTER_MS = 60_000;
 
 export type ReplyIndicator = "typing" | "slow" | null;
 
-// Who wrote a message, as the guest sees it. A host reply is "Host", so a person never reads as
-// the assistant; the guest never sees the host's (tenant) name.
-export function senderLabel(role: string): string {
-  if (role === "guest") return "You";
+// Who looks at a thread: the guest on /chats, or a host in the inbox.
+export type Viewer = "guest" | "host";
+
+// Who wrote a message, as the viewer sees it: the viewer's own side is "You". For the guest a host
+// reply is "Host", so a person never reads as the assistant; the guest never sees the host's
+// (tenant) name.
+export function senderLabel(role: string, viewer: Viewer = "guest"): string {
+  if (role === viewer) return "You";
+  if (role === "guest") return "Guest";
   if (role === "host") return "Host";
   return "Assistant";
 }

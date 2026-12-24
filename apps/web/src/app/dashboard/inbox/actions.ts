@@ -20,7 +20,7 @@ import { isUuid } from "@/lib/uuid";
 // The host answers an open question in the guest's conversation (issue #51, D9). The database
 // does it in one transaction; a saved FAQ is then embedded through kb/changed (a lost event is
 // covered by the agent's hourly kb sweeper). A host message never triggers an agent run, so no
-// guest message event is sent.
+// guest message event is sent. Revalidating the inbox as a layout covers its conversation pages.
 export async function answerQuestionAction(
   questionId: string,
   prev: FormState,
@@ -41,14 +41,14 @@ export async function answerQuestionAction(
       if (result.kb) {
         await notifyKbChanged(result.kb);
       }
-      revalidatePath(inboxPath);
+      revalidatePath(inboxPath, "layout");
       return nextFormState(prev, {
         status: "saved",
         message: result.kb ? ANSWERED_SAVED_TEXT : ANSWERED_TEXT,
         values: parsed.values,
       });
     case "already_answered":
-      revalidatePath(inboxPath);
+      revalidatePath(inboxPath, "layout");
       return nextFormState(prev, {
         status: "error",
         message: ALREADY_ANSWERED_TEXT,
@@ -76,5 +76,5 @@ export async function dismissQuestionAction(questionId: string): Promise<void> {
   }
   const supabase = await createClient();
   await dismissQuestion(supabase, questionId);
-  revalidatePath(inboxPath);
+  revalidatePath(inboxPath, "layout");
 }

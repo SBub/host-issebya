@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Button, Flex, IconButton, Strong, Text } from "@radix-ui/themes";
+import { Box, Button, Flex, IconButton, Text } from "@radix-ui/themes";
 import { ArrowUp } from "lucide-react";
 import {
   useEffect,
@@ -8,7 +8,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -20,7 +19,6 @@ import {
   newClientMessageId,
   replyIndicator,
   RETRY_TEXT,
-  senderLabel,
   SENT_TO_HOST_TEXT,
   sentToHostNoteKey,
   SLOW_REPLY_AFTER_MS,
@@ -32,28 +30,12 @@ import {
   type ThreadMessage,
 } from "@/lib/chat-thread";
 import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
-import { plainText } from "@/lib/plain-text";
 import { messageLimitText } from "@/lib/rate-limit";
 import { createReadMarker, watchVisibility } from "@/lib/read-receipts";
 import { createClient } from "@/lib/supabase/client";
 import { subscribeToThread } from "@/lib/thread-subscription";
 import { markMessagesRead, sendMessage } from "@/app/chats/actions";
-
-// Message bubbles, Radix colour tokens only (Box has no background prop): the guest's on the
-// accent, the assistant's on gray, and a host reply on amber with a border so it stands apart.
-function bubbleStyle(role: string): CSSProperties {
-  if (role === "guest") {
-    return { background: "var(--accent-a3)", borderRadius: "var(--radius-3)" };
-  }
-  if (role === "host") {
-    return {
-      background: "var(--amber-a4)",
-      borderLeft: "3px solid var(--amber-9)",
-      borderRadius: "var(--radius-3)",
-    };
-  }
-  return { background: "var(--gray-a3)", borderRadius: "var(--radius-3)" };
-}
+import { MessageBubble, MessageList } from "@/app/chats/message-bubbles";
 
 // The right pane of /chats/<conversationId>: the messages scroll inside the pane, and the message
 // box (or the read-only footer) stays at the bottom.
@@ -174,61 +156,36 @@ export function ChatThread({
     <Flex direction="column" height="100%" minHeight="0">
       <Box flexGrow="1" minHeight="0" style={{ overflowY: "auto", overflowX: "hidden" }}>
         <Flex direction="column" gap="2" p="4">
-          {messages.length > 0 ? (
-            <Flex asChild direction="column" gap="2" p="0" m="0">
-              <ul>
-                {messages.map((message) => {
-                  const status = STATUS_TEXT[message.status];
-                  return (
-                    <Flex
-                      asChild
-                      key={message.key}
-                      direction="column"
-                      gap="1"
-                      align={message.role === "guest" ? "end" : "start"}
+          <MessageList>
+            {messages.map((message) => (
+              <MessageBubble
+                key={message.key}
+                role={message.role}
+                content={message.content}
+                viewer="guest"
+                status={STATUS_TEXT[message.status]}
+                action={
+                  message.status === "failed" ? (
+                    <Button
+                      type="button"
+                      size="1"
+                      variant="soft"
+                      onClick={() => handleRetry(message)}
                     >
-                      <li data-role={message.role}>
-                        <Box px="3" py="2" maxWidth="80%" style={bubbleStyle(message.role)}>
-                          <Text
-                            as="p"
-                            size="2"
-                            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                          >
-                            <Strong>{senderLabel(message.role)}</Strong>:{" "}
-                            {plainText(message.content)}
-                            {status ? (
-                              <Text as="span" size="1" color="gray">
-                                {` ${status}`}
-                              </Text>
-                            ) : null}
-                          </Text>
-                          {message.status === "failed" ? (
-                            <Button
-                              type="button"
-                              size="1"
-                              variant="soft"
-                              onClick={() => handleRetry(message)}
-                            >
-                              {RETRY_TEXT}
-                            </Button>
-                          ) : null}
-                        </Box>
-                        {message.key === noteKey ? (
-                          <Text as="p" role="status" color="gray" size="1">
-                            {SENT_TO_HOST_TEXT}
-                          </Text>
-                        ) : null}
-                      </li>
-                    </Flex>
-                  );
-                })}
-              </ul>
-            </Flex>
-          ) : (
-            <Text as="p" color="gray" size="2">
-              No messages yet.
-            </Text>
-          )}
+                      {RETRY_TEXT}
+                    </Button>
+                  ) : null
+                }
+                note={
+                  message.key === noteKey ? (
+                    <Text as="p" role="status" color="gray" size="1">
+                      {SENT_TO_HOST_TEXT}
+                    </Text>
+                  ) : null
+                }
+              />
+            ))}
+          </MessageList>
           {indicator ? (
             <Text as="p" role="status" color="gray" size="2">
               {indicator === "slow" ? SLOW_REPLY_TEXT : TYPING_TEXT}

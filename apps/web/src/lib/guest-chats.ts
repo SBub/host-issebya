@@ -1,4 +1,4 @@
-import { senderLabel } from "@/lib/chat-thread";
+import { senderLabel, type Viewer } from "@/lib/chat-thread";
 import { plainText } from "@/lib/plain-text";
 
 // The guest's two-pane inbox (/chats): one row per conversation, newest activity first, each with
@@ -27,21 +27,25 @@ export type GuestChatConversation = {
 
 export type GuestChatUnit = { id: string; name: string; chat_available: boolean };
 
-export type ChatListRow = {
+// One row of a conversation list (ChatList), shared by the guest's /chats and the host inbox.
+export type ChatRow = {
   id: string;
-  unitId: string | null;
   name: string;
-  chatAvailable: boolean;
+  letter: string;
   lastAt: string;
   preview: string;
-  letter: string;
+  badge?: string;
+  caption?: string;
 };
 
-// "You: ...", "Assistant: ..." or "Host: ..." on one line; the list truncates it visually.
-export function previewText(lastMessage: LastMessage | null): string {
+export type ChatListRow = ChatRow & { unitId: string | null; chatAvailable: boolean };
+
+// "You: ...", "Assistant: ..." or "Host: ..." (for a host "Guest: ..." and "You: ...") on one line;
+// the list truncates it visually.
+export function previewText(lastMessage: LastMessage | null, viewer: Viewer = "guest"): string {
   if (!lastMessage) return NO_MESSAGES_TEXT;
   const content = plainText(lastMessage.content).replace(/\s+/g, " ").trim();
-  return `${senderLabel(lastMessage.role)}: ${content}`;
+  return `${senderLabel(lastMessage.role, viewer)}: ${content}`;
 }
 
 export function avatarLetter(name: string): string {
@@ -58,10 +62,9 @@ export function listDate(iso: string): string {
   }).format(new Date(iso));
 }
 
-function lastMessageOf(conversation: GuestChatConversation): LastMessage | null {
-  const messages = conversation.message ?? [];
+export function lastMessageOf(messages: LastMessage[] | null): LastMessage | null {
   let last: LastMessage | null = null;
-  for (const message of messages) {
+  for (const message of messages ?? []) {
     if (!last || message.created_at > last.created_at) last = message;
   }
   return last;
@@ -77,7 +80,7 @@ export function chatRows(
     const unit = conversation.property_unit_id
       ? (units.get(conversation.property_unit_id) ?? null)
       : null;
-    const last = lastMessageOf(conversation);
+    const last = lastMessageOf(conversation.message);
     const name = unit?.name ?? DELETED_UNIT_TEXT;
     return {
       id: conversation.id,

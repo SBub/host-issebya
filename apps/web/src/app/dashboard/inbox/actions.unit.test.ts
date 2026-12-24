@@ -78,7 +78,7 @@ describe("answerQuestionAction", () => {
       contentHash: "hash",
       updatedAt: "2026-12-15T10:00:00.123456+00:00",
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox");
+    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox", "layout");
     expect(calls.map((call) => call.table)).toEqual(["rpc:answer_unanswered_question"]);
   });
 
@@ -140,7 +140,7 @@ describe("dismissQuestionAction", () => {
         ["status", "open"],
       ],
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox");
+    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox", "layout");
   });
 
   it("answers a bad id with notFound", async () => {
