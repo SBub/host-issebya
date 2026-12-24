@@ -141,7 +141,7 @@ with Stripe that it really belongs to this host, and a double click creates one 
      `host@test.local` about the new question.
   4. As the host, type "Yes, a foldable crib is in the bedroom closet." (or a pizza answer), leave
      **Save to knowledge base** ticked, and press **Send answer**. Expected: the form gives way to
-     "No question is waiting. The assistant is handling this conversation."
+     a message box with the placeholder "Write to the guest".
   5. As the guest, without reloading: the answer appears within a second as "Demo Host (host):
      ...", with a yellow background, so it is clearly from a person, not the AI.
   6. As the guest, ask the same question again in other words ("Do you have a cot for a baby?").
