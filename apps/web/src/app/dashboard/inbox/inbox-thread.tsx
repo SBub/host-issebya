@@ -2,23 +2,25 @@
 
 import { Box, Button, Callout, Flex, Text } from "@radix-ui/themes";
 import { unstable_rethrow } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useTransition } from "react";
 import { capture } from "@/lib/analytics";
-import type { MessageRow } from "@/lib/chat-thread";
+import { statusText, threadReducer, withOutgoing, type MessageRow } from "@/lib/chat-thread";
 import type { FormState } from "@/lib/form-state";
-import {
-  NEEDS_ANSWER_TEXT,
-  NO_QUESTION_TEXT,
-  waitingMessageId,
-  type InboxQuestion,
-} from "@/lib/host-inbox";
+import { NEEDS_ANSWER_TEXT, waitingMessageId, type InboxQuestion } from "@/lib/host-inbox";
 import { closedQuestionNote, mergeInboxCards, type InboxCard } from "@/lib/inbox-live";
 import type { QuestionChange } from "@/lib/open-questions-subscription";
+import { hostMessageLimitText } from "@/lib/rate-limit";
 import { inboxPath } from "@/lib/routes";
 import { waitingText } from "@/lib/waiting-text";
 import { ChatHeader } from "@/app/chats/[conversationId]/chat-header";
-import { MessageBubble, MessageList } from "@/app/chats/message-bubbles";
-import { answerQuestionAction, dismissQuestionAction } from "@/app/dashboard/inbox/actions";
+import { MessageBubble, MessageList, RetryButton } from "@/app/chats/message-bubbles";
+import { MessageComposer } from "@/app/chats/message-composer";
+import { useMessageSending } from "@/app/chats/use-message-sending";
+import {
+  answerQuestionAction,
+  dismissQuestionAction,
+  sendHostMessageAction,
+} from "@/app/dashboard/inbox/actions";
 import { AnswerForm } from "@/app/dashboard/inbox/answer-form";
 import { useInboxRefresh } from "@/app/dashboard/inbox/use-inbox-refresh";
 
@@ -48,12 +50,13 @@ function withoutId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
   return next;
 }
 
-// The right pane of /dashboard/inbox/<conversationId> (issues #51, #66 and #298): the thread, and
-// under it the answer form of the conversation's oldest open question, or a read-only line. The
-// server page loads the messages and the open questions, and useInboxRefresh keeps them live. When
-// a teammate answers or dismisses the question while this host holds a draft, the form stays,
-// closed, with a note and the draft, until the host removes it. A question this tab answered or
-// dismissed just leaves, and the next one takes its place. A failed Dismiss reopens the form (draft
+// The right pane of /dashboard/inbox/<conversationId> (issues #51, #66, #298 and #299): the
+// thread, and under it the answer form of the conversation's oldest open question, or the message box
+// when none waits. The message box's draft lives here, so it is back once a question that arrived
+// meanwhile is closed. The server page loads the messages and the open questions, and
+// useInboxRefresh keeps them live. When a teammate answers or dismisses the question while this host
+// holds a draft, the form stays, closed, with a note and the draft, until the host removes it. A
+// question this tab answered or dismissed just leaves, and the next one takes its place. A failed Dismiss reopens the form (draft
 // protection included) and says so.
 export function InboxThread({
   conversationId,
@@ -89,6 +92,17 @@ export function InboxThread({
     questions.map((question) => ({ question, closed: false })),
   );
 
+  // The host's own messages from this tab, until a refresh brings their rows.
+  const [outgoing, dispatch] = useReducer(threadReducer, []);
+  const { draft, setDraft, notice, submit, retry } = useMessageSending({
+    role: "host",
+    dispatch,
+    send: (clientMessageId, content) =>
+      sendHostMessageAction(conversationId, clientMessageId, content),
+    limitText: hostMessageLimitText,
+  });
+  const shownMessages = withOutgoing(messages, outgoing);
+
   // Adjust state while rendering: merge each refreshed server list into the shown cards.
   if (questions !== lastQuestions) {
     setLastQuestions(questions);
@@ -120,7 +134,7 @@ export function InboxThread({
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, currentId]);
+  }, [shownMessages.length, currentId]);
 
   function closeHere(id: string) {
     setClosedHere((prev) => withId(prev, id));
@@ -243,13 +257,21 @@ export function InboxThread({
       <Box flexGrow="1" minHeight="0" style={{ overflowY: "auto", overflowX: "hidden" }}>
         <Flex direction="column" gap="2" p="4">
           <MessageList>
-            {messages.map((message) => (
+            {shownMessages.map((message) => (
               <MessageBubble
-                key={message.id}
+                key={message.key}
                 role={message.role}
                 content={message.content}
                 viewer="host"
-                highlight={message.id === waitingId ? NEEDS_ANSWER_TEXT : undefined}
+                status={statusText(message.status, "host")}
+                action={
+                  message.status === "failed" ? (
+                    <RetryButton onRetry={() => retry(message)} />
+                  ) : null
+                }
+                highlight={
+                  message.id !== null && message.id === waitingId ? NEEDS_ANSWER_TEXT : undefined
+                }
               />
             ))}
           </MessageList>
@@ -266,9 +288,13 @@ export function InboxThread({
         {current ? (
           answerArea(current)
         ) : (
-          <Text as="p" color="gray" size="2">
-            {NO_QUESTION_TEXT}
-          </Text>
+          <MessageComposer
+            draft={draft}
+            onDraftChange={setDraft}
+            onSubmit={submit}
+            placeholder="Write to the guest"
+            notice={notice}
+          />
         )}
       </Box>
     </Flex>

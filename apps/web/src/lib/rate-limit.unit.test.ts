@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { conversationLimitText, messageLimitText, retryAfterSeconds } from "@/lib/rate-limit";
+import {
+  conversationLimitText,
+  hostMessageLimitText,
+  messageLimitText,
+  retryAfterSeconds,
+} from "@/lib/rate-limit";
 
 describe("retryAfterSeconds", () => {
   it("reads the whole seconds in details", () => {
@@ -28,6 +33,15 @@ describe("messageLimitText", () => {
     [3600, "60 minutes."],
   ])("rounds %i seconds up to %s", (seconds, text) => {
     expect(messageLimitText(seconds).endsWith(` in ${text}`)).toBe(true);
+  });
+});
+
+describe("hostMessageLimitText", () => {
+  it("says when the host can write again, and nothing about a host reading", () => {
+    expect(hostMessageLimitText(700)).toBe(
+      "You have sent many messages in a short time. You can write again in 12 minutes.",
+    );
+    expect(hostMessageLimitText(1).endsWith(" in 1 minute.")).toBe(true);
   });
 });
 

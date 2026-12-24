@@ -838,8 +838,9 @@ Facts vs actions:
 
 Guest and host talking directly:
 
-- No separate direct channel. The host replies inside the same conversation, so every message is
-  in one place and can feed the tenant's own knowledge base (suggested, never added
+- No separate direct channel. The host replies inside the same conversation, and can also write there
+  when no question is open (`send_host_message`, issue #299; it starts no assistant reply), so every
+  message is in one place and can feed the tenant's own knowledge base (suggested, never added
   automatically).
 - Host takeover: `conversation.status = 'human'` pauses the agent until the host hands back.
 - Urgent messages (locked out, flood, safety) escalate at once with a notification. Must never be
@@ -944,6 +945,7 @@ host's Inbox and no AI runs; on a paid plan the AI assistant answers first. `ens
 the unit page check only `chat_enabled`. The agent never runs for a message sent on Free
 (`message.to_host`), so a stranger who lists a property on Free cannot spend model budget. The
 database limits every guest to 20 messages per conversation per hour and 3 new conversations per 24
-hours, on every plan. A member (owner or staff) of a tenant cannot open a guest conversation
+hours, on every plan. Host messages have the same limit of 20 per conversation per hour, but an
+answer to an open question is never refused. A member (owner or staff) of a tenant cannot open a guest conversation
 on that tenant's units; `ensure_conversation` and the guest insert policy refuse it and the unit
 page shows "This is your property". Testing one's own agent is a later host-side preview.

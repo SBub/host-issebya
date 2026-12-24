@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadThreadMessages } from "@/app/chats/load-chats";
 import { loadInboxConversations } from "@/app/dashboard/inbox/load-inbox";
-import { sendGuestMessage } from "@/lib/guest-messages";
+import { sendGuestMessage, sendHostMessage } from "@/lib/guest-messages";
 import { NEEDS_ANSWER_TEXT, type InboxConversation } from "@/lib/host-inbox";
 import { dismissQuestion } from "@/lib/inbox";
 import { loadMemberTenants } from "@/lib/profiles";
@@ -117,5 +118,49 @@ describe.skipIf(!env || !service)("the host inbox against local Supabase", () =>
     expect(after.map((row) => row.id)).toEqual([atA]);
     expect(after[0].questions).toEqual([]);
     expect(after[0].badge).toBeUndefined();
+  });
+
+  it("lets the host write without a question: once, read by the guest, one email queued", async () => {
+    if (!env || !service) return;
+    const guest = await freshGuest(env);
+    const conversationId = await chat(guest, tenantA.unitId, ["Thanks for everything!"]);
+    const hostA = await signedInClient(env, tenantA.host);
+    const waiting = (await inboxOf(hostA)).find((row) => row.id === conversationId);
+    expect(await dismissQuestion(hostA, waiting?.questions[0].id as string)).toEqual({
+      status: "dismissed",
+    });
+
+    const input = {
+      conversationId,
+      clientMessageId: randomUUID(),
+      content: "The pool is open again.",
+    };
+    const sent = await sendHostMessage(hostA, input);
+    if (sent.status !== "sent") throw new Error(`expected sent, got ${sent.status}`);
+    expect(sent).toMatchObject({ toHost: false, tenantId: tenantA.tenantId, conversationId });
+    expect(await sendHostMessage(hostA, input)).toEqual(sent);
+
+    const thread = await loadThreadMessages(guest, conversationId);
+    expect(thread.map(({ role, content }) => [role, content])).toEqual([
+      ["guest", "Thanks for everything!"],
+      ["host", "The pool is open again."],
+    ]);
+    const row = (await inboxOf(hostA)).find((candidate) => candidate.id === conversationId);
+    expect(row).toMatchObject({ preview: "You: The pool is open again.", questions: [] });
+
+    // Not the status: a local outbox worker may have claimed the row.
+    const emails = await service
+      .from("outbox")
+      .select("kind")
+      .eq("dedupe_key", `guest-notify-${sent.id}`);
+    expect(emails.error).toBeNull();
+    expect(emails.data).toEqual([{ kind: "guest_host_answer" }]);
+
+    const hostB = await signedInClient(env, tenantB.host);
+    for (const other of [hostB, guest]) {
+      expect(await sendHostMessage(other, { ...input, clientMessageId: randomUUID() })).toEqual({
+        status: "refused",
+      });
+    }
   });
 });

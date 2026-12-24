@@ -61,6 +61,7 @@ Out of scope for this index: anything gitignored.
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
     - When relying on the conversation UNIQUE (one per guest per unit)
     - When changing `send_guest_message` or the `supabase_realtime` publication for `message`
+    - When changing `send_host_message` or `message_host_before_insert` (host messages without a question, the host rate limit, the lock order)
     - When changing `kb_document.confirmed_at`, its triggers, `kb_review_due` or `confirm_kb_entry`
 - `supabase/app_docs/unanswered-question-inbox.md`
   - Conditions:
@@ -162,10 +163,12 @@ Out of scope for this index: anything gitignored.
     - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/chats/[conversationId]`
     - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
     - When changing `/chats/[conversationId]` (the thread page, read-only when chat is off or the unit was deleted) or the Realtime reload
+    - When changing the shared message box or its sending (`MessageComposer`, `useMessageSending`, `saveMessage`), used by the guest chat and the host inbox
     - When changing who answers a guest message (`to_host`), the "sent to the host" note or the rate limit line (`rate-limit.ts`)
 - `apps/web/app_docs/host-inbox.md`
   - Conditions:
     - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
+    - When changing how a host writes without an open question (`sendHostMessageAction`, `send_host_message`, the kept draft)
     - When changing how a host answer is saved as FAQ or sends `kb/changed`
     - When changing the whole-property code warning on the inbox answer form
     - When changing the Dismiss action or its failure handling

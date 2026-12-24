@@ -8,7 +8,7 @@ import { InboxThread } from "@/app/dashboard/inbox/inbox-thread";
 import { loadHostInbox } from "@/app/dashboard/inbox/load-inbox";
 
 // The host's inbox with one conversation open: the list on the left, the thread on the right with
-// the answer form under it while a question waits. A conversation outside the list (another
+// the answer form under it while a question waits, else the message box. A conversation outside the list (another
 // tenant's, or the host's own thread as a guest) is a 404.
 export default async function InboxConversationPage({
   params,

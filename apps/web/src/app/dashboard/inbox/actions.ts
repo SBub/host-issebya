@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
 import { dbErrorText } from "@/lib/db-errors";
 import { nextFormState, type FormState } from "@/lib/form-state";
+import { sendHostMessage, type SendMessageResult } from "@/lib/guest-messages";
 import { answerQuestion, dismissQuestion } from "@/lib/inbox";
 import {
   ALREADY_ANSWERED_TEXT,
@@ -19,8 +20,8 @@ import { isUuid } from "@/lib/uuid";
 
 // The host answers an open question in the guest's conversation (issue #51, D9). The database
 // does it in one transaction; a saved FAQ is then embedded through kb/changed (a lost event is
-// covered by the agent's hourly kb sweeper). A host message never triggers an agent run, so no
-// guest message event is sent. Revalidating the inbox as a layout covers its conversation pages.
+// covered by the agent's hourly kb sweeper). A host message, here or in
+// sendHostMessageAction, never triggers an agent run, so no guest message event is sent. Revalidating the inbox as a layout covers its conversation pages.
 export async function answerQuestionAction(
   questionId: string,
   prev: FormState,
@@ -77,4 +78,32 @@ export async function dismissQuestionAction(questionId: string): Promise<void> {
   const supabase = await createClient();
   await dismissQuestion(supabase, questionId);
   revalidatePath(inboxPath, "layout");
+}
+
+// The host writes to the guest without answering a question (issue #299). The browser makes
+// clientMessageId once and sends it again on every retry, so a retry returns the stored message.
+// Only the status, id, time and toHost go back to the browser.
+export async function sendHostMessageAction(
+  conversationId: string,
+  clientMessageId: string,
+  content: string,
+): Promise<SendMessageResult> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { status: "refused" };
+  }
+  const outcome = await sendHostMessage(supabase, { conversationId, clientMessageId, content });
+  if (outcome.status !== "sent") {
+    return outcome;
+  }
+  revalidatePath(inboxPath, "layout");
+  return {
+    status: "sent",
+    id: outcome.id,
+    createdAt: outcome.createdAt,
+    toHost: outcome.toHost,
+  };
 }

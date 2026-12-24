@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 import { GUEST_MESSAGE_MAX_LENGTH } from "@/lib/guest-message-limits";
-import { sendGuestMessage } from "@/lib/guest-messages";
+import { sendGuestMessage, sendHostMessage } from "@/lib/guest-messages";
 
 const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
 const CLIENT_ID = "00000000-0000-0000-0008-000000000001";
@@ -119,6 +119,46 @@ describe("sendGuestMessage", () => {
       toHost: true,
       tenantId: TENANT_ID,
       conversationId: CONVERSATION_ID,
+    });
+  });
+});
+
+describe("sendHostMessage", () => {
+  const input = {
+    conversationId: CONVERSATION_ID,
+    clientMessageId: CLIENT_ID,
+    content: "  The pool is open.  ",
+  };
+
+  it("calls its own function with exactly the ids and the trimmed content", async () => {
+    const { supabase, rpc } = client({ ...STORED, data: { ...STORED.data, to_host: false } });
+    expect(await sendHostMessage(supabase, input)).toMatchObject({
+      status: "sent",
+      id: "m1",
+      toHost: false,
+    });
+    expect(rpc.mock.calls).toEqual([
+      [
+        "send_host_message",
+        {
+          conversation_id: CONVERSATION_ID,
+          client_message_id: CLIENT_ID,
+          content: "The pool is open.",
+        },
+      ],
+    ]);
+  });
+
+  it("maps a refusal and the rate limit", async () => {
+    const refused = client({ data: null, error: { code: "42501", message: "no" } });
+    expect(await sendHostMessage(refused.supabase, input)).toEqual({ status: "refused" });
+    const limited = client({
+      data: null,
+      error: { code: "PT429", message: "too many messages", details: "2400" },
+    });
+    expect(await sendHostMessage(limited.supabase, input)).toEqual({
+      status: "limited",
+      retryAfterSeconds: 2400,
     });
   });
 });

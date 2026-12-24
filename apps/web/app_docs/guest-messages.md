@@ -7,6 +7,7 @@
 - specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md
 - specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md
 - specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md
+- specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md
 
 ## Overview
 
@@ -30,7 +31,9 @@ thread live through Supabase Realtime. Design reference: D3 in `docs/design/mult
   1 to 4000 characters, `GUEST_MESSAGE_MAX_LENGTH`), calls the RPC and returns
   `{status: "sent", id, createdAt, toHost}` (plus `tenantId` and `conversationId` for the server
   action), `{status: "limited", retryAfterSeconds}` (a `PT429`, nothing was stored) or
-  `{status: "refused"}` (a `42501` or bad input). Any other database error throws.
+  `{status: "refused"}` (a `42501` or bad input). Any other database error throws. The body is
+  `saveMessage`, shared with `sendHostMessage`, which calls `send_host_message` (issue #299, see
+  `host-inbox.md`).
 - `apps/web/src/app/chats/actions.ts`: server action `sendMessage(conversationId,
 clientMessageId, content)`; refuses without a session; no `revalidatePath`.
 - `apps/web/src/lib/chat-thread.ts`: pure thread state. `threadReducer` handles `queued`, `sent`,
@@ -38,9 +41,13 @@ clientMessageId, content)`; refuses without a session; no `revalidatePath`.
   `client_message_id` or id so it never shows twice. Sent rows sort by `created_at` then `id`;
   unsent ones follow in queue order. `deliver` turns the server action outcome into an action.
 - `apps/web/src/app/chats/[conversationId]/chat-thread.tsx`: client component with the message list, the
-  Send form and a Retry button on a failed message. It subscribes through `subscribeToThread`
+  message box and a Retry button on a failed message. It subscribes through `subscribeToThread`
   (`src/lib/thread-subscription.ts`). The bubbles themselves are
   `src/app/chats/message-bubbles.tsx`, shared with the host inbox (see `host-inbox.md`).
+- Also shared with the host inbox (issue #299): `src/app/chats/message-composer.tsx`
+  (`MessageComposer`, the box, presentational) and `src/app/chats/use-message-sending.ts`
+  (`useMessageSending`: the draft, the limit line, a new client id per message, Send and Retry). The
+  reply wait and the analytics stay in `ChatThread`, through `onStart` and `onSettled`.
 - `apps/web/src/lib/thread-subscription.ts` (issue #44): subscribes to INSERTs on `message`
   filtered by the conversation id and, on every `SUBSCRIBED` status (first join and each rejoin
   after a reconnect), reloads the conversation's messages with the browser client
