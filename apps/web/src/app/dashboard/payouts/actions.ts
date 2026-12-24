@@ -32,7 +32,7 @@ function logConnectError(what: string, tenantId: string, err: unknown): void {
   console.error(`[connect] ${what}`, { tenant_id: tenantId, ...connectErrorLog(err) });
 }
 
-// Creates (or reuses) the owned tenant's Express account, hands the link to the agent job and
+// Creates (or reuses) the owned tenant's connected account, hands the link to the agent job and
 // sends the owner to Stripe-hosted onboarding. The tenant comes from the session, never from the
 // form; the web app writes nothing (the agent links the account with the service role).
 export async function startOnboarding(prev: FormState, formData: FormData): Promise<FormState> {

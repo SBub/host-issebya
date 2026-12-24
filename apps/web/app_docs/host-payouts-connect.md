@@ -7,14 +7,16 @@
 - specs/issue-200-adw-9e0fc7ce-sdlc_planner-m4-follow-up-hardening.md
 - specs/issue-241-adw-b31448cc-sdlc_planner-fix-connect-account-idempotency-replay.md
 - specs/issue-263-adw-94c3ecfe-sdlc_planner-platform-fee-payout-preview.md
+- specs/issue-295-adw-e50d7eee-sdlc_planner-connect-account-controller-properties.md
 
 Issue #161 (M4.2). Design: `docs/design/multi-tenant.md` D4, D5 and section 8 "Payouts".
 
 ## Overview
 
-An owner creates a Stripe Connect Express account for the tenant from `/dashboard/payouts`,
-finishes Stripe-hosted onboarding and then sees whether payouts are ready. Guests cannot book yet:
-M4.3 uses the bookable rule below to decide whether a unit takes paid bookings.
+An owner creates a Stripe connected account with the Express dashboard for the tenant from
+`/dashboard/payouts`, finishes Stripe-hosted onboarding and then sees whether payouts are ready.
+Guests cannot book yet: M4.3 uses the bookable rule below to decide whether a unit takes paid
+bookings.
 
 ## Why web hands off to the agent
 
@@ -104,9 +106,13 @@ around it:
 
 - Onboarding ("Set up payouts", `startOnboarding` in `src/app/dashboard/payouts/actions.ts`): the
   tenant comes from the session, never from the form. An unlinked tenant needs a country; the
-  action creates an Express account (`src/lib/connect-onboarding.ts`) with only the `transfers`
+  action creates a connected account (`src/lib/connect-onboarding.ts`) with only the `transfers`
   capability requested, `metadata.tenant_id` and the idempotency key
-  `connect-account-<tenant_id>-<10-minute UTC bucket>` (see Idempotency keys). A linked tenant
+  `connect-account-<tenant_id>-<10-minute UTC bucket>` (see Idempotency keys). The account is
+  described with controller properties: `losses.payments = "stripe"`,
+  `fees.payer = "application"`, `stripe_dashboard.type = "express"` and
+  `requirement_collection = "stripe"`. The legacy `type` is not sent, because Stripe refuses it on
+  our platform (issue #295). A linked tenant
   reuses its account and the country is ignored. It then sends `connect/account.link`, creates a
   fresh Account Link (`account_onboarding`, never cached or logged) and redirects to Stripe. A
   failed Stripe call is logged as `[connect] <what>` with `tenant_id`, the error type and, for a
