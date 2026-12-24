@@ -4,25 +4,36 @@ import { Component, type ComponentProps, type ReactNode } from "react";
 import { Theme } from "@radix-ui/themes";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { MessageRow } from "@/lib/chat-thread";
-import { NEEDS_ANSWER_TEXT, NO_QUESTION_TEXT, type InboxQuestion } from "@/lib/host-inbox";
+import type { SendMessageResult } from "@/lib/guest-messages";
+import { NEEDS_ANSWER_TEXT, type InboxQuestion } from "@/lib/host-inbox";
 import { ANSWERED_BY_TEAMMATE_TEXT } from "@/lib/inbox-live";
 
 // The host's conversation pane in a DOM: the thread, one form for the oldest open question, a
 // teammate's answer keeps the drafting host's form, and a failed Dismiss leaves the form open (and
 // still draft-protected) with an error line, while a redirect from Dismiss (expired session)
-// propagates instead of showing that error line.
+// propagates instead of showing that error line. Without an open question the host writes to the
+// guest in the shared message box (issue #299).
 
 type QuestionChange = { id: string; status: string } | null;
 
-const { capture, refresh, captured, answerQuestionAction, dismissQuestionAction } = vi.hoisted(
-  () => ({
-    capture: vi.fn(),
-    answerQuestionAction: vi.fn(),
-    refresh: vi.fn(),
-    captured: { topics: [] as string[], onChange: (_change: QuestionChange) => {} },
-    dismissQuestionAction: vi.fn(),
-  }),
-);
+const {
+  capture,
+  refresh,
+  captured,
+  answerQuestionAction,
+  dismissQuestionAction,
+  sendHostMessageAction,
+} = vi.hoisted(() => ({
+  capture: vi.fn(),
+  answerQuestionAction: vi.fn(),
+  refresh: vi.fn(),
+  captured: { topics: [] as string[], onChange: (_change: QuestionChange) => {} },
+  dismissQuestionAction: vi.fn(),
+  sendHostMessageAction:
+    vi.fn<
+      (conversation: string, clientId: string, content: string) => Promise<SendMessageResult>
+    >(),
+}));
 vi.mock("next/navigation", async (importOriginal) => {
   const router = { refresh };
   return {
@@ -44,6 +55,7 @@ vi.mock("@/lib/open-questions-subscription", () => ({
 vi.mock("@/app/dashboard/inbox/actions", () => ({
   answerQuestionAction,
   dismissQuestionAction,
+  sendHostMessageAction,
 }));
 
 const { InboxThread } = await import("@/app/dashboard/inbox/inbox-thread");
@@ -116,6 +128,36 @@ const type = (value: string) => fireEvent.change(answerBox(), { target: { value 
 const bubble = (text: string) =>
   screen.getByText(text, { exact: false, selector: "li p" }).closest("li");
 
+const messageBox = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+const typeMessage = (value: string) =>
+  fireEvent.change(messageBox() as HTMLTextAreaElement, { target: { value } });
+
+// Presses Send in the message box and returns the function that settles the server action.
+function sendMessage(content: string) {
+  let resolve: (result: SendMessageResult) => void = () => undefined;
+  let reject: (error: Error) => void = () => undefined;
+  sendHostMessageAction.mockImplementationOnce(
+    () =>
+      new Promise((onResolve, onReject) => {
+        resolve = onResolve;
+        reject = onReject;
+      }),
+  );
+  typeMessage(content);
+  fireEvent.click(button("Send"));
+  return {
+    settle: (result: SendMessageResult) => act(async () => resolve(result)),
+    fail: () => act(async () => reject(new Error("network down"))),
+  };
+}
+
+const SENT: SendMessageResult = {
+  status: "sent",
+  id: "m9",
+  createdAt: "2026-12-14T12:00:00Z",
+  toHost: false,
+};
+
 class CatchBoundary extends Component<
   { children: ReactNode; onError: (error: unknown) => void },
   { failed: boolean }
@@ -168,12 +210,16 @@ describe("InboxThread", () => {
     expect(screen.getAllByText(NEEDS_ANSWER_TEXT)).toHaveLength(1);
   });
 
-  it("is read-only when no question waits", () => {
-    show([]);
-    expect(screen.getByText(NO_QUESTION_TEXT)).toBeTruthy();
-    expect(screen.queryByRole("textbox")).toBeNull();
+  it("shows the message box when no question waits, the answer form when one does", () => {
+    const { rerender } = show([]);
+    expect(messageBox()?.placeholder).toBe("Write to the guest");
+    expect(screen.queryByRole("button", { name: "Send answer" })).toBeNull();
     expect(screen.queryByText(NEEDS_ANSWER_TEXT)).toBeNull();
     expect(screen.queryByText(/^waiting /)).toBeNull();
+
+    rerender(pane([q1]));
+    expect(button("Send answer")).toBeTruthy();
+    expect(messageBox()).toBeNull();
   });
 
   it("answers the oldest question first, then shows the next with an empty form", async () => {
@@ -237,7 +283,7 @@ describe("InboxThread", () => {
     const { rerender } = show([q1]);
     act(() => captured.onChange({ id: q1.id, status: "answered" }));
     rerender(pane([]));
-    expect(screen.getByText(NO_QUESTION_TEXT)).toBeTruthy();
+    expect(messageBox()).toBeTruthy();
   });
 
   it.each([
@@ -255,7 +301,7 @@ describe("InboxThread", () => {
       });
       expect(answerQuestionAction).toHaveBeenCalledTimes(1);
       expect(capture.mock.calls).toEqual(expected);
-      expect(screen.queryByText(NO_QUESTION_TEXT) !== null).toBe(status === "saved");
+      expect(messageBox() !== null).toBe(status === "saved");
     } finally {
       clock.mockRestore();
     }
@@ -324,5 +370,81 @@ describe("InboxThread", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("InboxThread message box", () => {
+  it("shows a sent message as You once, also when the refresh brings its row", async () => {
+    const { rerender } = show([]);
+    const { settle } = sendMessage("  The pool is open.  ");
+    const [conversationId, clientId, content] = sendHostMessageAction.mock.calls[0];
+    expect([conversationId, content]).toEqual([CONVERSATION, "The pool is open."]);
+    expect(messageBox()?.value).toBe("");
+    expect(bubble("The pool is open.")?.textContent).toBe("You: The pool is open. Sending...");
+
+    await settle(SENT);
+    expect(bubble("The pool is open.")?.textContent).toBe("You: The pool is open.");
+
+    const row = { ...message("m9", "host", "The pool is open."), client_message_id: clientId };
+    rerender(pane([], { messages: [...MESSAGES, row] }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(MESSAGES.length + 1);
+  });
+
+  it("does not double the message when the refresh comes before the result", async () => {
+    const { rerender } = show([]);
+    const { settle } = sendMessage("The pool is open.");
+    const clientId = sendHostMessageAction.mock.calls[0][1];
+    const row = { ...message("m9", "host", "The pool is open."), client_message_id: clientId };
+    rerender(pane([], { messages: [...MESSAGES, row] }));
+    expect(bubble("The pool is open.")?.textContent).toBe("You: The pool is open.");
+    await settle(SENT);
+    expect(screen.getAllByRole("listitem")).toHaveLength(MESSAGES.length + 1);
+  });
+
+  it("retries a failed message with the same client id", async () => {
+    show([]);
+    await sendMessage("The pool is open.").fail();
+    expect(bubble("The pool is open.")?.textContent).toContain("Not sent.");
+
+    sendHostMessageAction.mockResolvedValueOnce(SENT);
+    await act(async () => {
+      fireEvent.click(button("Retry"));
+    });
+    const [first, second] = sendHostMessageAction.mock.calls;
+    expect(second).toEqual(first);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(bubble("The pool is open.")?.textContent).toBe("You: The pool is open.");
+  });
+
+  it("words a refusal for the host", async () => {
+    show([]);
+    await sendMessage("Hello").settle({ status: "refused" });
+    expect(bubble("Hello")?.textContent).toContain(
+      "Not sent: you cannot write in this conversation.",
+    );
+  });
+
+  it("gives the text back at the rate limit, with the host's line", async () => {
+    show([]);
+    const { settle } = sendMessage("First");
+    typeMessage("Second");
+    await settle({ status: "limited", retryAfterSeconds: 700 });
+    expect(screen.getByRole("status").textContent).toBe(
+      "You have sent many messages in a short time. You can write again in 12 minutes.",
+    );
+    expect(messageBox()?.value).toBe("First\nSecond");
+    expect(screen.getAllByRole("listitem")).toHaveLength(MESSAGES.length);
+  });
+
+  it("keeps the draft while a question that arrived meanwhile is open", () => {
+    const { rerender } = show([]);
+    typeMessage("The pool is open.");
+    rerender(pane([q1]));
+    expect(messageBox()).toBeNull();
+    expect(answerBox().value).toBe("");
+
+    act(() => captured.onChange({ id: q1.id, status: "answered" }));
+    rerender(pane([]));
+    expect(messageBox()?.value).toBe("The pool is open.");
   });
 });

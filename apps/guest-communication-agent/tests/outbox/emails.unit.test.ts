@@ -203,8 +203,10 @@ describe("guestHostAnswerEmail", () => {
   it("goes to the guest and links to the unit's chat", () => {
     const email = guestHostAnswerEmail(guestCtx, "https://app.test");
     expect(email.to).toEqual(["guest@test.local"]);
-    expect(email.subject).toBe("Casa <Sol> answered your question");
-    expect(email.text).toContain(`https://app.test/stay/${guestCtx.unitId}`);
+    expect(email.subject).toBe("Casa <Sol> sent you a message");
+    expect(email.text).toBe(
+      `Casa <Sol> sent you a message about Unit A.\n\nRead it in the chat: https://app.test/stay/${guestCtx.unitId}\n`,
+    );
     expect(email.html).toContain("Casa &lt;Sol&gt;");
   });
 

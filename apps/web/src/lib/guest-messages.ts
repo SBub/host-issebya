@@ -14,7 +14,7 @@ export type SendMessageResult =
 
 // What the server action gets: the stored row's ids too, for the agent event. tenantId never goes
 // back to the browser.
-export type SendGuestMessageOutcome =
+export type SaveMessageOutcome =
   | {
       status: "sent";
       id: string;
@@ -34,14 +34,17 @@ type StoredMessage = {
   conversation_id: string;
 };
 
-// Saves a guest message once per (conversationId, clientMessageId) through send_guest_message,
-// as the user of the given client. Only the ids and the content leave the app; the database
-// derives tenant_id from the conversation. A refusal (42501 or bad input) and the rate limit (PT429)
-// are results, not a crash; an auth error signs the user out (failOnDbError); any other database error throws.
-export async function sendGuestMessage(
+type SendMessageInput = { conversationId: string; clientMessageId: string; content: string };
+
+// Saves a message once per (conversationId, clientMessageId) through the given function, as the user
+// of the given client. Only the ids and the content leave the app; the database derives tenant_id
+// from the conversation. A refusal (42501 or bad input) and the rate limit (PT429) are results, not a
+// crash; an auth error signs the user out (failOnDbError); any other database error throws.
+async function saveMessage(
   supabase: SupabaseClient,
-  input: { conversationId: string; clientMessageId: string; content: string },
-): Promise<SendGuestMessageOutcome> {
+  rpc: "send_guest_message" | "send_host_message",
+  input: SendMessageInput,
+): Promise<SaveMessageOutcome> {
   const content = input.content.trim();
   if (
     !isUuid(input.conversationId) ||
@@ -52,7 +55,7 @@ export async function sendGuestMessage(
     return { status: "refused" };
   }
 
-  const { data, error, status } = await supabase.rpc("send_guest_message", {
+  const { data, error, status } = await supabase.rpc(rpc, {
     conversation_id: input.conversationId,
     client_message_id: input.clientMessageId,
     content,
@@ -78,4 +81,19 @@ export async function sendGuestMessage(
     tenantId: row.tenant_id,
     conversationId: row.conversation_id,
   };
+}
+
+export async function sendGuestMessage(
+  supabase: SupabaseClient,
+  input: SendMessageInput,
+): Promise<SaveMessageOutcome> {
+  return saveMessage(supabase, "send_guest_message", input);
+}
+
+// A host's message that answers no question (issue #299).
+export async function sendHostMessage(
+  supabase: SupabaseClient,
+  input: SendMessageInput,
+): Promise<SaveMessageOutcome> {
+  return saveMessage(supabase, "send_host_message", input);
 }

@@ -2,7 +2,7 @@ import { Theme } from "@radix-ui/themes";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { NEEDS_ANSWER_TEXT, NO_QUESTION_TEXT } from "@/lib/host-inbox";
+import { NEEDS_ANSWER_TEXT } from "@/lib/host-inbox";
 import { inboxConversationPath, sessionExpiredPath } from "@/lib/routes";
 import { fakeSupabase, ok, type FakeResult } from "@/testing/fake-supabase";
 
@@ -40,6 +40,7 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 vi.mock("@/app/dashboard/inbox/actions", () => ({
   answerQuestionAction: vi.fn(),
   dismissQuestionAction: vi.fn(),
+  sendHostMessageAction: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
@@ -107,7 +108,7 @@ describe("/dashboard/inbox/[conversationId]", () => {
     expect(html).toContain('data-role="guest"');
     expect(html).toContain("Send answer");
     expect(html).toContain("Dismiss");
-    expect(html).not.toContain(NO_QUESTION_TEXT);
+    expect(html).not.toContain("Write to the guest");
     // Once on the list row, once on the waiting message.
     expect(html.split(NEEDS_ANSWER_TEXT)).toHaveLength(3);
     // The form is prefilled with the guest's own words.
@@ -116,11 +117,10 @@ describe("/dashboard/inbox/[conversationId]", () => {
     expect(calls[2].filters).toEqual([["conversation_id", WAITING]]);
   });
 
-  it("is read-only without an open question", async () => {
+  it("shows the message box without an open question", async () => {
     const { html } = await render(HANDLED);
-    expect(html).toContain(NO_QUESTION_TEXT);
+    expect(html).toContain("Write to the guest");
     expect(html).toContain("Is there a crib?");
-    expect(html).not.toContain("<textarea");
     expect(html).not.toContain("Send answer");
   });
 

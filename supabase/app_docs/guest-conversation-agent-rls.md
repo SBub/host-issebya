@@ -20,6 +20,7 @@
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 - `specs/issue-279-adw-d745eeb0-sdlc_planner-kb-review-confirmations.md`
 - `specs/patch/patch-adw-d745eeb0-complete-step-7-docs.md`
+- `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
 
 ## Overview
 
@@ -55,6 +56,8 @@ Migrations, in order:
   `message.to_host` and the guest rate limits (issue #267, see below).
 - `supabase/migrations/20261223141059_kb_document_confirmed_at.sql`: `kb_document.confirmed_at`, the
   review rule, `confirm_kb_entry` and the monthly email's functions (issue #279, see below).
+- `supabase/migrations/20261224163359_host_send_message.sql`: `send_host_message` and the host rate
+  limit (issue #299, see below).
 
 The schema migration also adds UNIQUE (`tenant_id`, `property_id`, `id`) on the existing
 `property_unit` (`property_unit_tenant_id_property_id_id_key`). It is the target of the
@@ -108,7 +111,8 @@ belong to the same tenant and the same property. The M0.2b migration also adds
   - Indexes on (`tenant_id`, `conversation_id`, `created_at`) for thread loading, and on
     (`tenant_id`, `conversation_id`, `reply_to_message_id`) where it is not null. Partial index
     `message_guest_conversation_id_created_at_idx` on (`conversation_id`, `created_at`) where
-    `role = 'guest'`, for the rate count.
+    `role = 'guest'`, for the rate count, and `message_host_conversation_id_created_at_idx`, the same
+    where `role = 'host'`.
 - `message_turn`: the model tool calls and results of one assistant message, replayed into the
   next model call. It can hold a door code read from `kb_document`. Columns `message_id` (primary
   key), `tenant_id`, `conversation_id`, `turn_messages jsonb not null`, `created_at`. Composite
@@ -506,6 +510,30 @@ Lock order, to keep when changing any of these functions:
     only. Details in `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 - Tests: `supabase/tests/kb_review.test.sql` and `supabase/tests/kb_review_backfill.test.sql`.
 
+## Host message without a question (migration 20261224163359)
+
+`supabase/migrations/20261224163359_host_send_message.sql` (issue #299, D3, D9). The web side is in
+`apps/web/app_docs/host-inbox.md`.
+
+- `public.send_host_message(conversation_id, client_message_id, content)`: security invoker, empty
+  `search_path`, execute to `authenticated` only. Returns the stored `message` row.
+  - `42501` unless the caller is a member of the conversation's tenant. The check is explicit, because a
+    guest can also see their own conversation, and it comes before any stored message is looked up.
+    `message_insert_host` is the second gate.
+  - `22023` for content that is not 1 to 4000 characters after trimming, or a null client id.
+  - A retry returns the stored row. Only a `host` message without `reply_to_message_id` counts as one;
+    a client id used by any other message raises `23505`.
+  - An open question stays open. No assistant work follows.
+- `message_host_before_insert` (`private.host_message_before_insert()`, security definer, before insert
+  of a `host` message) refuses the 21st host message of a conversation in one hour with `PT429`, also
+  for a direct insert, and sets `created_at` to `now()`. Answers count, but an answer to an open question
+  is never refused. A non-member falls through to the RLS refusal. Without `auth.uid()` (the service role)
+  nothing is limited.
+- `message_host_outbox` queues the guest email for these messages too.
+- Lock order: the trigger returns for an answer **before** it locks the conversation.
+  `answer_unanswered_question` already holds the question then, and a guest message locks the
+  conversation and then the question, so the two would deadlock. The lock is `FOR NO KEY UPDATE`.
+
 ## match_kb exclusion and match_kb_private_shared (migration 20261217173805)
 
 - Migration `supabase/migrations/20261217173805_match_kb_private_shared.sql` (issue #149). A ticked
@@ -658,6 +686,13 @@ Migration `20261223115704` adds:
   a host answer or a booking hold.
 
 `send_guest_message.test.sql` and `unanswered_guest_messages.test.sql` were adapted to `to_host`.
+
+Migration `20261224163359` adds:
+
+- `send_host_message.test.sql`: members only (another tenant, the guest and an agent token get 42501),
+  one row and one email per client id, no assistant work, the rate limit, and answers at the limit.
+- `host_messages_concurrent.test.sql` (through `dblink`): two messages at 19 of 20 never both pass, a
+  double send stores one message, and an answer and a guest message do not deadlock.
 
 ## Running the tests
 

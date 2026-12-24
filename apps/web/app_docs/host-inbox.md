@@ -16,6 +16,7 @@
 - `specs/issue-264-adw-d7600ada-sdlc_planner-host-question-digest-reminders.md`
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 - `specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md`
+- `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
 
 ## Overview
 
@@ -93,10 +94,31 @@ header has a back arrow ("Back to inbox").
 - Under the thread, the answer form (`answer-form.tsx`) with Dismiss for the oldest open
   question. With more open (possible on a paid plan) a line says how many are waiting; the next
   one appears once this one is answered or dismissed.
-- With no open question, the read-only line "No question is waiting. The assistant is handling
-  this conversation.". The host cannot write to the guest then.
+- With no open question, the message box, so the host can write to the guest (see "Write without a
+  question").
 
 An unsent draft is lost when the host opens another conversation.
+
+### Write without a question
+
+Issue #299. The box is the guest's own `MessageComposer`, with the placeholder "Write to the guest",
+and `useMessageSending` sends (both described in `guest-messages.md`).
+
+- `sendHostMessageAction` (`src/app/dashboard/inbox/actions.ts`) calls `sendHostMessage`, which calls
+  the `send_host_message` RPC. It revalidates the inbox when the message was stored and never sends an
+  agent event: a host message starts no assistant reply.
+- `InboxThread` keeps the messages sent from this tab in a `threadReducer` and shows them after the
+  loaded ones (`withOutgoing`), until a refresh brings the row with the same client id.
+- A failed message has a Retry button, which reuses the client id. A refused one says "Not sent: you
+  cannot write in this conversation." (`statusText`).
+- The limit is 20 host messages per conversation per hour, answers included. At the limit the text goes
+  back into the box under `hostMessageLimitText`: "You have sent many messages in a short time. You can
+  write again in 12 minutes." An answer to an open question is never refused.
+- When a question arrives while the host types, the answer form replaces the box. The draft lives in
+  `InboxThread`, so it is back once the question is closed. It is never copied into the answer form.
+- Writing also works while chat is off for the unit or after the unit was deleted. The guest's page is
+  read-only then, but shows the message.
+- The guest gets one email per message after 5 minutes, unless they have read it.
 
 ### Live refresh
 
@@ -197,9 +219,9 @@ Details: `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`
 
 `src/lib/host-inbox.unit.test.ts` (ordering, badge, names, waiting message),
 `src/app/dashboard/inbox/page.unit.test.ts` and `[conversationId]/page.unit.test.ts` (guards,
-tenant filter, form or read-only line, 404),
+tenant filter, answer form or message box, 404),
 `src/app/dashboard/inbox/inbox-thread.dom.test.tsx` (drafts, closed forms, Dismiss, highlight,
-waiting text), `src/app/dashboard/inbox/inbox-index-pane.dom.test.tsx` (wide screen and phone),
+waiting text, and the message box: sending, Retry, the limit, the kept draft), `src/app/dashboard/inbox/inbox-index-pane.dom.test.tsx` (wide screen and phone),
 `src/app/dashboard/inbox/actions.unit.test.ts`, `src/app/chats/chat-list.unit.test.tsx`,
 `src/lib/inbox.unit.test.ts`, `src/lib/inbox-form.unit.test.ts`,
 `src/lib/open-questions-subscription.unit.test.ts` (the badge recount and
@@ -207,7 +229,8 @@ waiting text), `src/app/dashboard/inbox/inbox-index-pane.dom.test.tsx` (wide scr
 `src/lib/inbox-live.unit.test.ts` (`mergeInboxCards`, `closedQuestionNote`),
 `src/lib/waiting-text.unit.test.ts`, `src/lib/chat-thread.unit.test.ts`, and the stay and chats
 page tests. `tests/integration/host-inbox.integration.test.ts` checks the list query against the
-local stack: only the caller's tenants, never the host's own guest thread. Tenant isolation
+local stack: only the caller's tenants, never the host's own guest thread; and a host message without
+a question: stored once, read by the guest, one email queued, refused for others. Tenant isolation
 itself is proven in pgTAP.
 
 `src/app/dashboard/inbox/answer-form.dom.test.tsx` covers the whole-property code warning (a code

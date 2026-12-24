@@ -12,9 +12,6 @@ import {
 
 export const NEEDS_ANSWER_TEXT = "Needs your answer";
 
-export const NO_QUESTION_TEXT =
-  "No question is waiting. The assistant is handling this conversation.";
-
 const DELETED_UNIT_TEXT = "Deleted unit";
 
 // The conversation list query: each conversation with its unit's name, its last message and its

@@ -1,6 +1,6 @@
-import { Badge, Box, Flex, Strong, Text } from "@radix-ui/themes";
+import { Badge, Box, Button, Flex, Strong, Text } from "@radix-ui/themes";
 import { Children, type CSSProperties, type ReactNode } from "react";
-import { senderLabel, type Viewer } from "@/lib/chat-thread";
+import { RETRY_TEXT, senderLabel, type Viewer } from "@/lib/chat-thread";
 import { plainText } from "@/lib/plain-text";
 
 // The message bubbles of a thread, shared by the guest's ChatThread and the host's InboxThread.
@@ -40,6 +40,15 @@ export function MessageList({ children }: { children: ReactNode }) {
     <Flex asChild direction="column" gap="2" p="0" m="0">
       <ul>{children}</ul>
     </Flex>
+  );
+}
+
+// Inside a bubble that could not be sent.
+export function RetryButton({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Button type="button" size="1" variant="soft" onClick={onRetry}>
+      {RETRY_TEXT}
+    </Button>
   );
 }
 

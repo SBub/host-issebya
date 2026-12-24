@@ -251,7 +251,8 @@ export function hostKbReviewEmail(ctx: HostKbReviewContext, webAppUrl: string): 
   };
 }
 
-// Never the answer text: the guest reads it in the chat.
+// Never the message text: the guest reads it in the chat. The wording is true for an answer and for a
+// message the host wrote without a question.
 export function guestHostAnswerEmail(
   ctx: GuestAnswerContext & { recipient: string },
   webAppUrl: string,
@@ -259,11 +260,11 @@ export function guestHostAnswerEmail(
   const path = ctx.unitId ? `/stay/${ctx.unitId}` : `/chats/${ctx.conversationId}`;
   const link = `${baseUrl(webAppUrl)}${path}`;
   const where = ctx.unitName ? ` about ${ctx.unitName}` : "";
-  const intro = `${ctx.hostName} answered your question${where}.`;
+  const intro = `${ctx.hostName} sent you a message${where}.`;
   return {
     to: [ctx.recipient],
-    subject: `${ctx.hostName} answered your question`,
-    text: `${intro}\n\nRead the answer in the chat: ${link}\n`,
+    subject: `${ctx.hostName} sent you a message`,
+    text: `${intro}\n\nRead it in the chat: ${link}\n`,
     html: htmlPage([intro], link, "Open the chat"),
   };
 }
