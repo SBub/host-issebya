@@ -1,21 +1,16 @@
 import { Box, Flex, Heading, Text } from "@radix-ui/themes";
-import type { AnalyticsConsent } from "@/lib/analytics-consent";
+import { CONSENT_TEXT } from "@/lib/analytics-consent";
 import { loadAnalyticsState, type AnalyticsState } from "@/lib/analytics-consent-store";
 import { posthogConfig } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 import { ConsentButtons } from "@/app/analytics/consent-buttons";
 import { PageHeader } from "@/app/page-header";
 
-const CHOICE_TEXT: Record<AnalyticsConsent, string> = {
-  granted: "You accepted analytics.",
-  denied: "You declined analytics.",
-};
-
 function currentChoiceText({ consent, askable }: AnalyticsState): string {
   if (!askable) {
     return "We could not load your current choice.";
   }
-  return consent ? CHOICE_TEXT[consent] : "You have not chosen yet.";
+  return consent ? CONSENT_TEXT[consent] : "You have not chosen yet.";
 }
 
 // The short privacy note behind the consent banner (issue #270). Open to everyone, so a logged-out
@@ -57,7 +52,7 @@ export default async function PrivacyPage() {
               <Text as="p" mb="3">
                 {currentChoiceText(state)}
               </Text>
-              <ConsentButtons />
+              <ConsentButtons consent={state.consent} />
             </section>
           </Box>
         ) : null}

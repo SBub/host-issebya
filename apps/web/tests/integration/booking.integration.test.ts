@@ -11,10 +11,11 @@ import {
 import { todayIn } from "@/lib/busy-calendar";
 import { BOOKING_OVERLAP_TEXT } from "@/lib/db-errors";
 import {
+  BOOKINGS_SWITCH_HOOK_TIMEOUT_MS,
   createFixtureTenant,
   deleteFixture,
+  holdBookingsEnabled,
   localServiceClient,
-  setBookingsEnabled,
   signedInClient,
   type FixtureTenant,
 } from "./fixture-tenant";
@@ -60,7 +61,7 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
   let tenant: FixtureTenant;
   const createdUsers: string[] = [];
   const createdTenants: string[] = [];
-  let savedBookingsEnabled: boolean | null = null;
+  let restoreBookings: (() => Promise<void>) | null = null;
 
   async function newGuest(): Promise<FixtureTenant["host"]> {
     if (!service) throw new Error("no service client");
@@ -76,7 +77,7 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
 
   beforeAll(async () => {
     if (!env || !service) return;
-    savedBookingsEnabled = await setBookingsEnabled(service, true);
+    restoreBookings = await holdBookingsEnabled(service);
     tenant = await createFixtureTenant(service, env);
     createdTenants.push(tenant.tenantId);
     createdUsers.push(tenant.host.userId);
@@ -91,13 +92,11 @@ describe.skipIf(!env || !service)("booking hold and checkout against local Supab
     if (error) {
       throw new Error(`making the tenant ready failed: ${error.message}`);
     }
-  });
+  }, BOOKINGS_SWITCH_HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
     if (!service) return;
-    if (savedBookingsEnabled !== null) {
-      await setBookingsEnabled(service, savedBookingsEnabled);
-    }
+    await restoreBookings?.();
     const leftovers = await deleteFixture(service, {
       tenantIds: createdTenants,
       userIds: createdUsers,

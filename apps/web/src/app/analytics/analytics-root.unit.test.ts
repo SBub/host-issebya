@@ -11,6 +11,7 @@ const { client, createClient, state } = vi.hoisted(() => ({
   createClient: vi.fn(async () => ({})),
   state: { current: null as unknown },
 }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/analytics/analytics-client", () => ({ AnalyticsClient: client }));
 vi.mock("@/app/analytics/actions", () => ({ setAnalyticsConsent: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient }));
@@ -64,11 +65,11 @@ describe("AnalyticsRoot", () => {
 });
 
 describe("/privacy", () => {
-  it("shows the current choice and both buttons", async () => {
+  it("shows the current choice and marks its button", async () => {
     const html = await render(PrivacyPage, { ...UNDECIDED, consent: "denied" });
     expect(html).toContain("You declined analytics.");
-    expect(html).toContain("Accept");
-    expect(html).toContain("Decline");
+    expect(html).toMatch(/<button(?![^>]* disabled="")[^>]*>Accept</);
+    expect(html).toMatch(/<button(?=[^>]* disabled="")[^>]*>Decline</);
   });
 
   it("opens without a key, with no choice to make", async () => {
