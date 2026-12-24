@@ -386,4 +386,10 @@ describe("senderLabel", () => {
       expect(senderLabel(role)).not.toContain("(host)");
     }
   });
+
+  it("labels the same messages from the host's side", () => {
+    expect(senderLabel("guest", "host")).toBe("Guest");
+    expect(senderLabel("assistant", "host")).toBe("Assistant");
+    expect(senderLabel("host", "host")).toBe("You");
+  });
 });

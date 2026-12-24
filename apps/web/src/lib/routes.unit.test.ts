@@ -8,6 +8,7 @@ import {
   currentDashboardNavHref,
   dashboardNavItems,
   hostHomePath,
+  inboxConversationPath,
   inboxPath,
   kbPath,
   loginRedirectFor,
@@ -200,6 +201,20 @@ describe("chat paths", () => {
     expect(loginRedirectFor("/chats/c1", "", false)).toBe(
       `/login?next=${encodeURIComponent("/chats/c1")}`,
     );
+  });
+});
+
+describe("inboxConversationPath", () => {
+  it("sits under the inbox: behind the login, with Inbox marked in the navigation", () => {
+    const path = inboxConversationPath("c1");
+    expect(path).toBe("/dashboard/inbox/c1");
+    expect(loginRedirectFor(path, "", false)).toBe(`/login?next=${encodeURIComponent(path)}`);
+    const items = dashboardNavItems({
+      bookingsEnabled: false,
+      isOwner: false,
+      managesPayouts: false,
+    });
+    expect(currentDashboardNavHref(path, items)).toBe(inboxPath);
   });
 });
 

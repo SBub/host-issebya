@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
 import {
   chatRows,
   GUEST_CHAT_SELECT,
@@ -53,4 +54,22 @@ export async function loadGuestChats(
     }
   }
   return chatRows(conversations, units);
+}
+
+// The messages of one conversation, oldest first, for the guest's thread and the host inbox. RLS
+// decides; the pages check first that the conversation is the caller's to open.
+export async function loadThreadMessages(
+  supabase: SupabaseClient,
+  conversationId: string,
+): Promise<MessageRow[]> {
+  const { data, error, status } = await supabase
+    .from("message")
+    .select(MESSAGE_COLUMNS)
+    .eq("conversation_id", conversationId)
+    .order("created_at")
+    .order("id");
+  if (error) {
+    return failOnDbError({ status, error }, "Could not load the messages");
+  }
+  return data ?? [];
 }

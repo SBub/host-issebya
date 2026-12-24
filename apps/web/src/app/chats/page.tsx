@@ -35,7 +35,9 @@ export default async function ChatsPage({
     <main>
       <ChatsLayout
         focus="list"
-        list={<ChatList rows={rows} />}
+        list={
+          <ChatList rows={rows} title="Messages" emptyText="No chats yet." hrefFor={chatPath} />
+        }
         pane={
           <Flex align="center" justify="center" height="100%" p="4">
             <Text color="gray">

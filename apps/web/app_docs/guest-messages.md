@@ -6,6 +6,7 @@
 - specs/issue-32-adw-4f931f8c-sdlc_planner-guest-reply-agent-token.md
 - specs/issue-44-adw-d0c8f3fa-sdlc_planner-one-conversation-per-unit.md
 - specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md
+- specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md
 
 ## Overview
 
@@ -38,7 +39,8 @@ clientMessageId, content)`; refuses without a session; no `revalidatePath`.
   unsent ones follow in queue order. `deliver` turns the server action outcome into an action.
 - `apps/web/src/app/chats/[conversationId]/chat-thread.tsx`: client component with the message list, the
   Send form and a Retry button on a failed message. It subscribes through `subscribeToThread`
-  (`src/lib/thread-subscription.ts`).
+  (`src/lib/thread-subscription.ts`). The bubbles themselves are
+  `src/app/chats/message-bubbles.tsx`, shared with the host inbox (see `host-inbox.md`).
 - `apps/web/src/lib/thread-subscription.ts` (issue #44): subscribes to INSERTs on `message`
   filtered by the conversation id and, on every `SUBSCRIBED` status (first join and each rejoin
   after a reconnect), reloads the conversation's messages with the browser client

@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 const CHATS_HEIGHT =
   "calc(100dvh - 2 * var(--space-3) - var(--space-6) - 1px - 2 * var(--space-5))";
 
-// The two-pane frame of the guest's inbox: the list on the left, the conversation on the right,
+// The two-pane frame of the guest's /chats and the host's /dashboard/inbox: the list on the left, the conversation on the right,
 // each scrolling on its own. Below the Radix sm breakpoint only one pane shows: the one in focus.
 export function ChatsLayout({
   list,

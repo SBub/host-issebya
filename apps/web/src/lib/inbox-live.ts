@@ -1,4 +1,4 @@
-// Client-safe (no server imports): the live inbox list keeps a card a teammate closed while this
+// Client-safe (no server imports): the live inbox keeps a question's card a teammate closed while this
 // host still holds a draft in it (issue #66), and says why it closed.
 
 export const ANSWERED_BY_TEAMMATE_TEXT = "Answered by a teammate";

@@ -6,6 +6,7 @@
 - specs/issue-245-adw-8158f85e-sdlc_planner-restyle-guest-pages-radix.md
 - specs/issue-246-adw-5e6ebdbc-sdlc_planner-restyle-host-dashboard-radix.md
 - specs/issue-270-adw-4eb9e5a1-sdlc_planner-posthog-analytics-consent.md
+- specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md
 
 Issues #244 (UI 1/3), #245 (UI 2/3) and #246 (UI 3/3).
 
@@ -106,15 +107,16 @@ The exception is the stay page: issue #255 made it a listing with client compone
 - `src/app/stay/[unitId]/busy-calendar.tsx` renders `MonthPager`, a two-month window (one month on
   phone) paged by `<` and `>`, months as Radix `Table`s; busy days stay struck through (`<s>`) with
   `data-busy` and `aria-label`.
-- `src/app/chats/[conversationId]/chat-thread.tsx` (moved from the stay page in issue #253):
-  message bubbles in a `ul`, guest right on `--accent-a3`, assistant left on `--gray-a3`, host on
-  `--amber-a4` with an amber left border. `Box` has no background prop, so `bubbleStyle` sets them
-  with an inline `style` that uses Radix colour tokens only. "Typing..." keeps `role="status"`.
+- `src/app/chats/message-bubbles.tsx` (used by `/chats` and the host inbox): message bubbles in a
+  `ul`; for the guest viewer, guest right on `--accent-a3`, assistant left on `--gray-a3`, host on
+  `--amber-a4` with an amber left border (the host viewer mirrors the sides). `Box` has no background prop, so `bubbleStyle` sets them
+  with an inline `style` that uses Radix colour tokens only. In `chat-thread.tsx`, "Typing..." keeps `role="status"`.
 - `/chats` and `/chats/[conversationId]` (issue #253) use the two-pane `ChatsLayout`
   (`src/app/chats/chats-layout.tsx`, whose height constant is tied to the one-row top bar of
-  `layout.tsx`), the list in a Radix `ScrollArea` with an `Avatar` letter per row
+  `layout.tsx`), the list in a plain scroll box with an `Avatar` letter per row
   (`src/app/chats/chat-list.tsx`), and `src/app/chats/[conversationId]/chat-header.tsx` with the
-  phone back link to `/chats?list=1`. See `guest-chats-inbox.md`.
+  phone back link to `/chats?list=1`. `/dashboard/inbox` uses the same components. See
+  `guest-chats-inbox.md` and `host-inbox.md`.
 - `/book/[unitId]`: summary `Card`, nights in a `Table`, bold total, the hold sentence in a
   `Callout`, a large Pay `Button`, errors in a red `Callout`.
 - `src/lib/trip-badges.ts`: `TRIP_VIEW_BADGE_COLOR` and `tripListBadgeColor` give the status

@@ -105,6 +105,13 @@ describe("previewText", () => {
     expect(previewText({ role: "host", content: "Sure", created_at: "" })).toBe("Host: Sure");
   });
 
+  it("prefixes the sender as a host sees it", () => {
+    expect(previewText({ role: "guest", content: "Hi", created_at: "" }, "host")).toBe("Guest: Hi");
+    expect(previewText({ role: "host", content: "Sure", created_at: "" }, "host")).toBe(
+      "You: Sure",
+    );
+  });
+
   it("says when there is no message", () => {
     expect(previewText(null)).toBe("No messages yet.");
   });

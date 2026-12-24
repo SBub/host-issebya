@@ -1,36 +1,27 @@
-import { redirect } from "next/navigation";
-import { loadInboxQuestions } from "@/lib/inbox";
-import { loadMemberTenants } from "@/lib/profiles";
-import { hostHomePath, inboxPath } from "@/lib/routes";
-import { createClient } from "@/lib/supabase/server";
-import { InboxLiveRefresh } from "@/app/dashboard/inbox/inbox-live-refresh";
-import { PageHeader } from "@/app/page-header";
+import { inboxConversationPath, inboxPath } from "@/lib/routes";
+import { ChatList } from "@/app/chats/chat-list";
+import { ChatsLayout } from "@/app/chats/chats-layout";
+import { InboxIndexPane } from "@/app/dashboard/inbox/inbox-index-pane";
+import { loadHostInbox } from "@/app/dashboard/inbox/load-inbox";
 
-// The open questions the agent handed to the hosts of the caller's tenants (issue #51, D9),
-// newest first. RLS decides which questions come back; InboxLiveRefresh renders and keeps them
-// live.
+// The host's inbox without an open conversation (issues #51 and #298): every guest conversation of
+// the caller's tenants, the waiting ones first. On a wide screen InboxIndexPane opens the first.
 export default async function InboxPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    redirect(`/login?next=${inboxPath}`);
-  }
-  const tenants = await loadMemberTenants(supabase);
-  if (tenants.length === 0) {
-    redirect(hostHomePath(0));
-  }
-
-  const questions = await loadInboxQuestions(supabase);
+  const { conversations } = await loadHostInbox(inboxPath);
 
   return (
     <main>
-      <PageHeader title="Inbox" />
-      <InboxLiveRefresh
-        questions={questions}
-        showTenantName={tenants.length > 1}
-        loadedAt={new Date().toISOString()}
+      <ChatsLayout
+        focus="list"
+        list={
+          <ChatList
+            rows={conversations}
+            title="Inbox"
+            emptyText="No conversations yet."
+            hrefFor={inboxConversationPath}
+          />
+        }
+        pane={<InboxIndexPane firstId={conversations.at(0)?.id ?? null} />}
       />
     </main>
   );

@@ -1,8 +1,8 @@
 import { Text } from "@radix-ui/themes";
 import { notFound, redirect } from "next/navigation";
-import { MESSAGE_COLUMNS, type MessageRow } from "@/lib/chat-thread";
 import { avatarLetter, DELETED_UNIT_TEXT } from "@/lib/guest-chats";
 import { loadGuestProfile } from "@/lib/profiles";
+import { chatListPath, chatPath } from "@/lib/routes";
 import { CHAT_OFF_TEXT } from "@/lib/stay-view";
 import { failOnDbError } from "@/lib/supabase/db-failure";
 import { createClient } from "@/lib/supabase/server";
@@ -11,7 +11,7 @@ import { ChatHeader } from "@/app/chats/[conversationId]/chat-header";
 import { ChatThread } from "@/app/chats/[conversationId]/chat-thread";
 import { ChatList } from "@/app/chats/chat-list";
 import { ChatsLayout } from "@/app/chats/chats-layout";
-import { loadGuestChats } from "@/app/chats/load-chats";
+import { loadGuestChats, loadThreadMessages } from "@/app/chats/load-chats";
 
 // The guest's inbox with one conversation open: the list on the left, the conversation on the
 // right (a header linking to the stay page, the messages, the message box). The message box shows
@@ -60,23 +60,7 @@ export default async function ConversationPage({
     notFound();
   }
 
-  const {
-    data,
-    error: messageError,
-    status: messageStatus,
-  } = await supabase
-    .from("message")
-    .select(MESSAGE_COLUMNS)
-    .eq("conversation_id", conversationId)
-    .order("created_at")
-    .order("id");
-  if (messageError) {
-    return failOnDbError(
-      { status: messageStatus, error: messageError },
-      "Could not load the messages",
-    );
-  }
-  const messages: MessageRow[] = data ?? [];
+  const messages = await loadThreadMessages(supabase, conversationId);
 
   // The list's unit lookup also names this conversation's unit and says whether chat is on.
   const rows = await loadGuestChats(supabase, guest.id);
@@ -89,10 +73,23 @@ export default async function ConversationPage({
     <main>
       <ChatsLayout
         focus="thread"
-        list={<ChatList rows={rows} activeId={conversationId} />}
+        list={
+          <ChatList
+            rows={rows}
+            activeId={conversationId}
+            title="Messages"
+            emptyText="No chats yet."
+            hrefFor={chatPath}
+          />
+        }
         pane={
           <>
-            <ChatHeader unitId={unitId} name={name} letter={avatarLetter(name)} />
+            <ChatHeader
+              name={name}
+              letter={avatarLetter(name)}
+              href={unitId ? `/stay/${unitId}` : null}
+              back={{ href: chatListPath, label: "Back to chats" }}
+            />
             <ChatThread
               key={conversationId}
               conversationId={conversationId}
