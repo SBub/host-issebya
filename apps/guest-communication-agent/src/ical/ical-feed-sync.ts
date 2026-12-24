@@ -235,8 +235,9 @@ export const icalFeedSyncFunction = inngest.createFunction(
   {
     id: "ical-feed-sync",
     triggers: [{ event: ICAL_FEED_SYNC_EVENT }],
-    // 50 feeds at once overall, 10 per platform so one slow platform cannot take every slot.
-    concurrency: [{ limit: 50 }, { limit: 10, key: "event.data.source" }],
+    // 5 feeds at once overall (INNGEST_PLAN_MAX_CONCURRENCY), 3 per platform so one slow platform
+    // cannot take every slot.
+    concurrency: [{ limit: 5 }, { limit: 3, key: "event.data.source" }],
     // LANDMINE: two concurrency constraints is Inngest's maximum, so per-feed serialization is a
     // singleton. It is best effort; the sync_version fence in sync_blocked_dates is what makes a
     // late apply safe.

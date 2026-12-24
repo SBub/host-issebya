@@ -15,6 +15,10 @@ The app registers with Inngest as `host-issebya-agent` (`src/lib/inngest.ts`). T
 workspace name on purpose: the id must be unique in the Inngest environment, because a sync from
 another app with the same id replaces this app's functions and URL. The same test pins the id.
 
+No concurrency limit may be above `INNGEST_PLAN_MAX_CONCURRENCY` (`src/lib/inngest.ts`): Inngest
+Cloud then rejects the sync of the whole app, so no function runs. The same test checks every
+registered function. Raise the constant only when the Inngest plan changes.
+
 | Area         | Functions                                                        | Detail                                                      |
 | ------------ | ---------------------------------------------------------------- | ----------------------------------------------------------- |
 | Tenant agent | `guest-reply`, `guest-reply-sweeper`, `reservation-sweeper`      | [guest reply](app_docs/tenant-agent-guest-reply.md)         |
