@@ -553,8 +553,10 @@ Rules:
     about 90 days after its charge. That fits any limit of 90 days or more. A booking past a limit
     Stripe enforces would fail at `transfers.create`, stay `pending` with `transfer_last_error`
     and be claimed again every hour until someone acts.
-- As built in M4.2 (issue #161): hosts use Stripe Express accounts with only the `transfers`
-  capability requested. A tenant can take paid bookings only when
+- As built in M4.2 (issue #161): hosts use Stripe connected accounts with the Express
+  dashboard, created with controller properties since issue #295 (Stripe collects losses and
+  requirements, the platform pays the fees), with only the `transfers` capability requested. A
+  tenant can take paid bookings only when
   `private.tenant_can_take_bookings(tenant_id)` is true (account linked, transfers active, payouts
   enabled). See `apps/web/app_docs/host-payouts-connect.md`.
 - As built in M4.3 (issue #162):

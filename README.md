@@ -44,7 +44,7 @@ For hosts:
 - **Calendar sync with Airbnb and Booking.com** through iCal: import busy dates every 15 minutes,
   and export the platform's own bookings as an iCal feed. Conflicts between an imported booking
   and a confirmed direct booking are detected and shown to the host.
-- **Payouts with Stripe Connect.** The host connects a Stripe Express account through Stripe's
+- **Payouts with Stripe Connect.** The host connects a Stripe account through Stripe's
   own onboarding. The platform pays the host out after check-out, minus the platform fee.
 - **Keep the knowledge base fresh.** Entries not confirmed for 6 months show "To review" with a
   **Still true** button, and the host gets one email a month listing them.
@@ -161,16 +161,16 @@ The web app does the request and response work: pages, login, holding nights, cr
 Stripe Checkout session, and receiving Stripe webhooks. Anything slow or retryable (an AI reply,
 an iCal sync, a refund, a payout, an email) is an Inngest function in the agent app.
 
-| Layer    | Technology                                                                               |
-| -------- | ---------------------------------------------------------------------------------------- |
-| Language | TypeScript, Yarn 4 workspaces, Turborepo                                                 |
-| Web      | Next.js 16 (App Router), React 19                                                        |
-| Database | Postgres on Supabase: row-level security, pgvector, Auth (email one-time code), Realtime |
-| Jobs     | Inngest: durable steps, retries, cron functions, event dedupe by id                      |
-| AI       | Vercel AI SDK with OpenRouter for the chat model and embeddings                          |
-| Payments | Stripe Checkout, Stripe Connect (Express accounts, transfers), Stripe Billing            |
-| Email    | Transactional outbox in Postgres; SMTP to Mailpit locally, Resend in production          |
-| Tests    | Vitest (unit and integration), pgTAP (database, constraints, isolation), an eval CLI     |
+| Layer    | Technology                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Language | TypeScript, Yarn 4 workspaces, Turborepo                                                                   |
+| Web      | Next.js 16 (App Router), React 19                                                                          |
+| Database | Postgres on Supabase: row-level security, pgvector, Auth (email one-time code), Realtime                   |
+| Jobs     | Inngest: durable steps, retries, cron functions, event dedupe by id                                        |
+| AI       | Vercel AI SDK with OpenRouter for the chat model and embeddings                                            |
+| Payments | Stripe Checkout, Stripe Connect (connected accounts with the Express dashboard, transfers), Stripe Billing |
+| Email    | Transactional outbox in Postgres; SMTP to Mailpit locally, Resend in production                            |
+| Tests    | Vitest (unit and integration), pgTAP (database, constraints, isolation), an eval CLI                       |
 
 ## Is it a distributed system? The decision
 

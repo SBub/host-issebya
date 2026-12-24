@@ -14,7 +14,7 @@ import { createAdminClient } from "@/lib/supabase";
 import { agentStripe } from "@/stripe/client";
 
 // Keeps tenant.stripe_account_id and its readiness current (issue #161). apps/web creates the
-// Express account and verifies the Connect webhook; this job reads the account from Stripe (after
+// connected account and verifies the Connect webhook; this job reads the account from Stripe (after
 // onboarding, on "Refresh status" and on a signed account.updated), and the database
 // applies it in one transaction, idempotent and order safe (public.apply_stripe_account_state).
 // An account.updated event id is recorded before the read (public.receive_stripe_connect_event),
