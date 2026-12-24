@@ -317,6 +317,7 @@ Out of scope for this index: anything gitignored.
     - When changing the backoff, the empty-feed hold or the failing-feed email
     - When debugging a calendar feed that does not sync
     - When changing how `onFailure` fences a failed run
+    - When changing the `ical-feed-sync` concurrency limits or `INNGEST_PLAN_MAX_CONCURRENCY`, or when Inngest Cloud rejects the app sync
     - When changing `conflicts=` or `echo=` in the sync log line, or testing a conflict by hand with `conflict-sample.ics`
 
 - `apps/guest-communication-agent/app_docs/tenant-agent-availability-quote.md`

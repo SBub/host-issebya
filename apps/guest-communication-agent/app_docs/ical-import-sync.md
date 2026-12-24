@@ -12,6 +12,7 @@
 - `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
+- `specs/issue-291-adw-35c0c59b-sdlc_planner-fix-inngest-concurrency-plan-limit.md`
 
 ## Overview
 
