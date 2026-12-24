@@ -6,10 +6,11 @@ import { MAX_PRICE_CENTS } from "@/lib/form-values";
 import { payoutPreview } from "@/lib/platform-fee";
 import { loadPlatformFeeBps } from "@/lib/platform-fee-loader";
 import {
+  BOOKINGS_SWITCH_HOOK_TIMEOUT_MS,
   createFixtureTenant,
   deleteFixture,
+  holdBookingsEnabled,
   localServiceClient,
-  setBookingsEnabled,
   signedInClient,
   type FixtureTenant,
 } from "./fixture-tenant";
@@ -45,11 +46,11 @@ describe.skipIf(!env || !service)("platform fee against local Supabase", () => {
   let guest: SupabaseClient;
   const createdUsers: string[] = [];
   const createdTenants: string[] = [];
-  let savedBookingsEnabled: boolean | null = null;
+  let restoreBookings: (() => Promise<void>) | null = null;
 
   beforeAll(async () => {
     if (!env || !service) return;
-    savedBookingsEnabled = await setBookingsEnabled(service, true);
+    restoreBookings = await holdBookingsEnabled(service);
     tenant = await createFixtureTenant(service, env);
     createdTenants.push(tenant.tenantId);
     createdUsers.push(tenant.host.userId);
@@ -75,13 +76,11 @@ describe.skipIf(!env || !service)("platform fee against local Supabase", () => {
     createdUsers.push(created.data.user.id);
     guest = await signedInClient(env, { email, password, userId: created.data.user.id });
     expect((await guest.rpc("ensure_guest", { name: null })).error).toBeNull();
-  });
+  }, BOOKINGS_SWITCH_HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
     if (!service) return;
-    if (savedBookingsEnabled !== null) {
-      await setBookingsEnabled(service, savedBookingsEnabled);
-    }
+    await restoreBookings?.();
     const leftovers = await deleteFixture(service, {
       tenantIds: createdTenants,
       userIds: createdUsers,

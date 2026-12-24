@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { createServer, type Server } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { isLocalUrl, readSupabaseStatusEnv } from "../../scripts/local-supabase-env";
 import { DEMO_SEED } from "./demo-seed";
@@ -8,7 +10,7 @@ import { DEMO_SEED } from "./demo-seed";
 // a non-local API URL and never logs the key. The service client only sets up and tears down: it
 // creates a fresh tenant with an owner, a property and a chat-enabled unit, and deletes the
 // tenants and users a test created, and flips the local database switch for bookings
-// (setBookingsEnabled). The code under test keeps using the anon key and the user's session.
+// (holdBookingsEnabled). The code under test keeps using the anon key and the user's session.
 // Nothing under src/ ever imports this file.
 //
 // Deleting a tenant cascades its properties, units, conversations, messages and memberships;
@@ -52,11 +54,8 @@ function check(error: { message: string } | null, what: string): void {
 }
 
 // Sets platform_setting.bookings_enabled, the database switch for bookings (issue #197), on the
-// local stack and returns the value it had, so a test can restore it in afterAll.
-export async function setBookingsEnabled(
-  service: SupabaseClient,
-  enabled: boolean,
-): Promise<boolean> {
+// local stack and returns the value it had. Only holdBookingsEnabled calls it, under the lock.
+async function setBookingsEnabled(service: SupabaseClient, enabled: boolean): Promise<boolean> {
   const read = await service.from("platform_setting").select("bookings_enabled").single();
   check(read.error, "reading platform_setting");
   const previous = (read.data as { bookings_enabled: boolean }).bookings_enabled;
@@ -66,6 +65,66 @@ export async function setBookingsEnabled(
     .eq("id", true);
   check(write.error, "setting platform_setting.bookings_enabled");
   return previous;
+}
+
+// The switch is one row shared by every test file and every checkout on this machine, so only one
+// file at a time may save, set and restore it: otherwise one file's restore turns bookings off
+// under another. The lock is a listening port on 127.0.0.1 (free in this project's 5453x range),
+// which works across processes and which the OS frees when a run crashes.
+const BOOKINGS_SWITCH_LOCK_PORT = 54538;
+const BOOKINGS_SWITCH_WAIT_MS = 90_000;
+
+// The beforeAll timeout of a test that calls holdBookingsEnabled: the wait plus the setup itself.
+export const BOOKINGS_SWITCH_HOOK_TIMEOUT_MS = BOOKINGS_SWITCH_WAIT_MS + 30_000;
+
+// The listening server, or null when another holder has the port.
+function tryLockBookingsSwitch(): Promise<Server | null> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "EADDRINUSE") {
+        resolve(null);
+      } else {
+        reject(error);
+      }
+    });
+    server.listen({ port: BOOKINGS_SWITCH_LOCK_PORT, host: "127.0.0.1" }, () => resolve(server));
+  });
+}
+
+async function lockBookingsSwitch(): Promise<() => Promise<void>> {
+  const deadline = Date.now() + BOOKINGS_SWITCH_WAIT_MS;
+  for (;;) {
+    const server = await tryLockBookingsSwitch();
+    if (server) {
+      return () => new Promise((resolve) => server.close(() => resolve()));
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `[fixture-tenant] the bookings switch lock (127.0.0.1:${BOOKINGS_SWITCH_LOCK_PORT}) is still held after ${BOOKINGS_SWITCH_WAIT_MS} ms`,
+      );
+    }
+    await sleep(100);
+  }
+}
+
+// Turns the bookings switch on for one test file, waiting for any other holder. Call the returned
+// function in afterAll: it restores the previous value and lets the next file in.
+export async function holdBookingsEnabled(service: SupabaseClient): Promise<() => Promise<void>> {
+  const unlock = await lockBookingsSwitch();
+  try {
+    const previous = await setBookingsEnabled(service, true);
+    return async () => {
+      try {
+        await setBookingsEnabled(service, previous);
+      } finally {
+        await unlock();
+      }
+    };
+  } catch (error) {
+    await unlock();
+    throw error;
+  }
 }
 
 // The service role client of the local stack, or null when it is not running, the key is missing
