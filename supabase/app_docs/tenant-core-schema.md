@@ -152,4 +152,6 @@ yarn supabase test db
 ```
 
 The `db` job in `.github/workflows/ci.yml` runs the same three commands on the CI runner's own
-Docker database, with no secrets.
+Docker database, with no secrets. CI starts the stack without the services the tests never use
+(Studio, postgres-meta, edge-runtime, logflare, vector) and retries the start up to three times. A
+test that needs one of them must remove it from the `-x` list in `ci.yml`.
