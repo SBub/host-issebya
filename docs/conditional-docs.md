@@ -48,6 +48,7 @@ Out of scope for this index: anything gitignored.
     - When calling `create_tenant` or deciding what owners versus staff may do
     - When updating `tenant.plan` or `stripe_account_id`, changing a `tenant_id`, or removing or demoting a tenant owner
     - When a login could own a second tenant (one owned tenant per login, `create_tenant` 23505)
+    - When the CI `db` job fails at "Start local Supabase", or a test needs a service that CI excludes with `-x`
 - `supabase/app_docs/guest-conversation-agent-rls.md`
   - Conditions:
     - When adding or changing a policy for guests or agent runs, or a table guests or the agent touch

@@ -8,6 +8,7 @@
 - `specs/issue-6-adw-6d57bca7-sdlc_planner-lock-billing-immutable-tenant-owners.md`
 - `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
+- `specs/issue-300-adw-f0601bb7-sdlc_planner-retry-supabase-start-fewer-images.md`
 
 ## Overview
 
@@ -153,5 +154,7 @@ yarn supabase test db
 
 The `db` job in `.github/workflows/ci.yml` runs the same three commands on the CI runner's own
 Docker database, with no secrets. CI starts the stack without the services the tests never use
-(Studio, postgres-meta, edge-runtime, logflare, vector) and retries the start up to three times. A
-test that needs one of them must remove it from the `-x` list in `ci.yml`.
+(Studio, postgres-meta, imgproxy, edge-runtime, logflare, vector, supavisor) and tries the start up
+to three times, waiting 20 s and then 60 s, with `supabase stop --no-backup` in between. A test that
+needs one of them must remove it from the `-x` list in `ci.yml`. Before the first attempt the step
+reserves ports 54530 to 54539 on the runner, so an outgoing connection cannot take one of them.
