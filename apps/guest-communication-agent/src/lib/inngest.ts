@@ -7,3 +7,7 @@ import { Inngest } from "inngest";
 // The id must be unique in the Inngest environment: Inngest treats a sync from another app with the
 // same id as this app, and replaces its functions and URL.
 export const inngest = new Inngest({ id: "host-issebya-agent" });
+
+// LANDMINE: the Inngest plan's maximum for any concurrency limit. One function above it makes
+// Inngest Cloud reject the sync of the whole app, so no function runs.
+export const INNGEST_PLAN_MAX_CONCURRENCY = 5;

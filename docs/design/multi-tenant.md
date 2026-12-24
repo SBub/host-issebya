@@ -680,8 +680,9 @@ Job:
 - `ical_feed.next_sync_at` spreads the 3,000 feeds over the 15 minutes (no spike every 15 minutes).
 - An Inngest cron every minute selects due feeds and sends one event per feed (fan-out).
 - A per-feed function fetches with a 10 s timeout and retries with backoff. Concurrency limits:
-  overall (for example 50) and per source (throttle Airbnb separately), so one slow or failing
-  feed holds one run, not the whole sync (traditional queue behavior, DDIA ch 11).
+  overall (5, the maximum of the free Inngest plan) and per source (3, throttle Airbnb
+  separately), so one slow or failing feed holds one run, not the whole sync (traditional queue
+  behavior, DDIA ch 11).
 - Skip unchanged feeds (ETag or content hash).
 - Save in one transaction: upsert every event by **UNIQUE (`ical_feed_id`, `ical_uid`)** (each iCal
   event has a stable UID, so a re-sync updates instead of duplicating), then delete this feed's rows

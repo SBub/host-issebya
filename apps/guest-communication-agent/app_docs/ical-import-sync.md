@@ -12,6 +12,7 @@
 - `specs/issue-128-adw-ff710de4-sdlc_planner-single-source-busy-nights-followups.md`
 - `specs/issue-155-adw-71292d50-sdlc_planner-ical-feed-degraded-health-state.md`
 - `specs/issue-166-adw-d04102f4-sdlc_planner-ical-conflict-alert-host-cancel-refund.md`
+- `specs/issue-291-adw-35c0c59b-sdlc_planner-fix-inngest-concurrency-plan-limit.md`
 
 ## Overview
 
@@ -39,8 +40,12 @@ Both functions are registered in `src/app/api/inngest/route.ts`.
    `claim_due_ical_feeds(500)`, which locks due feeds with `FOR UPDATE SKIP LOCKED` and moves each
    15 minutes ahead as a lease. It sends one `ical/feed.sync` event per feed, in chunks of 500, with
    the id `ical-<feed_id>-<slot>`. A retried run re-sends the same ids and Inngest drops them.
-2. `ical-feed-sync` handles one event. Concurrency: 50 runs overall and 10 per `event.data.source`,
-   so one slow platform cannot take every slot. `retries: 2`. It is also a singleton per feed
+2. `ical-feed-sync` handles one event. Concurrency: 5 runs overall and 3 per `event.data.source`, so
+   one slow platform cannot take every slot. 5 is the Inngest plan's maximum
+   (`INNGEST_PLAN_MAX_CONCURRENCY` in `src/lib/inngest.ts`). At the design's 3,000 feeds every 15
+   minutes (about 3.3 per second), 5 slots keep up only if a run holds its slot for 1.5 seconds or
+   less on average. Past that, runs queue and feeds sync late, and the fix is a higher Inngest plan.
+   `retries: 2`. It is also a singleton per feed
    (`singleton: { key: "event.data.ical_feed_id", mode: "skip" }`): a second event for a feed whose
    run is in progress is skipped. This is best effort (two concurrency constraints is Inngest's
    maximum, marked LANDMINE in the code); the database fence in step 4 is what makes a late apply
@@ -195,6 +200,8 @@ never the URL itself. The failing email and `last_error` never contain it either
   to `syncBlockedDates`) and `address-guard.unit.test.ts` (6to4, Teredo, local-use NAT64). The
   singleton setting is configuration and is not unit-tested; the pgTAP fence test covers the
   outcome it protects (see `supabase/app_docs/ical-import-schema.md`).
+- `tests/app/inngest-route.unit.test.ts` checks the concurrency limits against the Inngest plan's
+  maximum.
 - Issue #117 (`specs/issue-117-adw-9e46f998-sdlc_planner-fix-ical-sync-follow-ups.md`) is covered
   by `parse-feed.unit.test.ts` (11:00, exactly check-in, 18:00 and 00:00 ends, a custom
   `checkInTime`, a UTC end in Berlin, `invalidUids` and the valid duplicate case),
