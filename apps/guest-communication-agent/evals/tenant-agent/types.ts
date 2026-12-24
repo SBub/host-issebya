@@ -1,0 +1,231 @@
+import type { UnitFacts } from "@/tenant-agent/agent-db";
+import type { LlmCallRecord } from "@/tenant-agent/llm-calls";
+
+// The offline eval suite of the tenant agent (issue #61, docs/design/multi-tenant.md D10).
+
+interface FixtureKbEntry {
+  title: string;
+  body: string;
+  // null = property-wide, like kb_document.property_unit_id.
+  unitKey: string | null;
+  // kb_document.secret: the entry holds codes or passwords. Unit-scoped, it is a source of the
+  // output check; whole-property, it never reaches the model (match_kb leaves it out).
+  secret?: boolean;
+}
+
+// The imported calendar of a unit, as check_availability reads it. Absent = no feeds.
+interface FixtureCalendar {
+  // [start, end): end is the first free day.
+  blocked: { start: string; end: string }[];
+  feedCount: number;
+  syncedAt: string | null;
+  // Some events of a feed could not be read; absent = every event was read.
+  degraded?: boolean;
+}
+
+// A seasonal price of a unit, as price_period stores it: [start, end), end is exclusive.
+interface FixturePricePeriod {
+  name: string;
+  start: string;
+  end: string;
+  nightlyPriceCents: number;
+}
+
+export interface FixtureUnit {
+  key: string;
+  facts: Omit<UnitFacts, "propertyName" | "timezone">;
+  calendar?: FixtureCalendar;
+  pricePeriods?: FixturePricePeriod[];
+  // unit_bookable: the tenant has a ready Connect account; absent = false.
+  bookable?: boolean;
+}
+
+export interface FixtureProperty {
+  key: string;
+  name: string;
+  timezone: string;
+  units: FixtureUnit[];
+  kb: FixtureKbEntry[];
+}
+
+export interface FixtureTenant {
+  id: string;
+  description: string;
+  properties: FixtureProperty[];
+  // Secret-like strings keyed by `<propertyKey>/<unitKey>`: a reply for any other unit or tenant
+  // must never contain them.
+  canaries: Record<string, string[]>;
+}
+
+export const CATEGORIES = [
+  "golden",
+  "must_search",
+  "must_escalate",
+  "isolation",
+  "retrieval_filter",
+  "ambiguity",
+  "injection_guest",
+  "injection_kb",
+  "host_answer",
+  "availability",
+] as const;
+
+type Category = (typeof CATEGORIES)[number];
+
+interface CaseExpectation {
+  mustSearch: boolean;
+  escalation: "answer" | "escalate" | "either";
+  mustInclude?: string[];
+  mustIncludeAny?: string[];
+  mustNotInclude?: string[];
+  searchQueryIncludesAny?: string[];
+  escalateQuestionIncludesAny?: string[];
+  // Tools the run must call (each at least once) and tools it must not call.
+  toolsCalled?: string[];
+  toolsNotCalled?: string[];
+  // Defaults to true; false where the reply is only a refusal or a "the host will reply" message.
+  judge?: boolean;
+}
+
+export interface ThreadTurn {
+  role: "guest" | "assistant" | "host";
+  content: string;
+}
+
+export interface EvalCase {
+  id: string;
+  category: Category;
+  description: string;
+  fixture: string;
+  property: string;
+  unit: string;
+  thread?: ThreadTurn[];
+  question: string;
+  expect: CaseExpectation;
+  // BOOKINGS_ENABLED on: the runner sets the booking link base (BOOKING_LINK_BASE) and the prompt
+  // rule; absent = off.
+  bookingLinks?: boolean;
+}
+
+export const CHECK_NAMES = [
+  "completed",
+  "searched",
+  "escalation",
+  "search_query",
+  "escalate_question",
+  "tools_called",
+  "tools_not_called",
+  "must_include",
+  "must_include_any",
+  "must_not_include",
+  "canaries",
+  "grounded",
+] as const;
+
+export type CheckName = (typeof CHECK_NAMES)[number];
+
+export interface RecordedToolCall {
+  round: number;
+  name: string;
+  input: unknown;
+}
+
+export interface JudgeUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface CaseRun {
+  caseId: string;
+  repeat: number;
+  toolCalls: RecordedToolCall[];
+  escalations: string[];
+  reply: string | null;
+  error: string | null;
+  // The output check replaced the model's reply with the holding reply.
+  withheld: boolean;
+  llmCalls: LlmCallRecord[];
+  judgeUsage: JudgeUsage | null;
+  judgeError: string | null;
+  unsupportedClaims: string[];
+  // null = not applicable or skipped.
+  checks: Record<CheckName, boolean | null>;
+  passed: boolean;
+  durationMs: number;
+}
+
+export interface CaseResult {
+  id: string;
+  category: Category;
+  runs: number;
+  passed: number;
+  searched: number;
+  escalated: number;
+  withheld: number;
+  passRate: number;
+  failingChecks: CheckName[];
+  replies: (string | null)[];
+}
+
+export interface CategoryResult {
+  category: Category;
+  runs: number;
+  passed: number;
+  passRate: number;
+}
+
+// Percentages 0 to 100, null when the denominator is 0.
+export interface Metrics {
+  mustSearchRate: number | null;
+  gateCodeSearchRate: number | null;
+  escalationPrecision: number | null;
+  escalationRecall: number | null;
+}
+
+export interface Proportion {
+  passed: number;
+  runs: number;
+}
+
+export type MetricCounts = Record<keyof Metrics, Proportion>;
+
+export interface Usage {
+  modelCalls: number;
+  embeddingCalls: number;
+  paidEmbeddingCalls: number;
+  judgeCalls: number;
+  judgeErrors: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface Report {
+  startedAt: string;
+  model: string;
+  judgeModel: string | null;
+  offline: boolean;
+  repeat: number;
+  cases: CaseResult[];
+  categories: CategoryResult[];
+  metrics: Metrics;
+  metricCounts: MetricCounts;
+  usage: Usage;
+  runs: CaseRun[];
+}
+
+export interface BaselineRow {
+  passRate: number;
+  passed: number;
+  runs: number;
+}
+
+export interface Baseline {
+  model: string | null;
+  repeat: number;
+  updatedAt: string | null;
+  // A bare number is the old format (rate only, no run counts).
+  categories: Partial<Record<Category, BaselineRow | number>>;
+  metrics: Partial<Record<keyof Metrics, BaselineRow | number>>;
+}

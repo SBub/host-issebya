@@ -12,15 +12,18 @@
   ],
   "scripts": {
     "postinstall": "lefthook install",
-    "dev": "turbo run dev",
+    "dev": "yarn workspace dev-stack dev",
+    "dev:web": "yarn workspace web dev",
+    "dev:agent": "yarn workspace guest-communication-agent dev",
+    "dev:inngest": "yarn workspace guest-communication-agent dev:inngest",
     "build": "turbo run build",
     "start": "turbo run start",
-    "dev:webhook-gateway": "tsx scripts/dev-webhook-gateway.ts",
     "lint": "turbo run lint && prettier --check .",
     "lint:fix": "turbo run lint:fix && prettier --write .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "knip": "knip"
+    "knip": "knip",
+    "check:em-dash": "bash scripts/check-no-em-dash.sh"
   },
   "devDependencies": {
     "eslint": "^9",
@@ -31,7 +34,6 @@
     "lefthook": "^2.1.10",
     "prettier": "^3.8.1",
     "supabase": "^2.116.0",
-    "tsx": "^4.23.1",
     "turbo": "^2.10.13",
     "typescript": "^5.9.3"
   }

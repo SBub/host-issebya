@@ -1,0 +1,18 @@
+{
+  "name": "dev-stack",
+  "version": "0.1.0",
+  "description": "Root `yarn dev`: preflight checks, local Supabase, and every dev service in one log stream.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "tsx": "^4.23.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}

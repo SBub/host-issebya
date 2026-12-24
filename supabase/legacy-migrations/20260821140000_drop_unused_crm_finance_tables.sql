@@ -1,4 +1,4 @@
--- Drop campaigns, promo_codes, and finance_bookings — all three are now
+-- Drop campaigns, promo_codes, and finance_bookings - all three are now
 -- unused in this repo.
 --
 -- campaigns and promo_codes (created by
@@ -10,7 +10,7 @@
 -- monorepo into issebya-homes-internal-tools on 2026-08-21 (see
 -- 02e7ecafe36194cedeb5a0a2210484bb7dffa205, "chore: extract crm/finance/
 -- social-media to issebya-homes-internal-tools") and no longer lives here
--- — `ls apps/` today only shows guest-communication-agent, telegram-router,
+-- - `ls apps/` today only shows guest-communication-agent, telegram-router,
 -- and website. A repo-wide grep for `campaigns` / `promo_codes` table
 -- usage across apps/ turns up zero real hits (the only string matches are
 -- unrelated comments in apps/telegram-router referencing a sibling
@@ -30,7 +30,7 @@
 --     references campaigns, promo_codes, or finance_bookings from outside
 --     this trio, so cascading the drop only removes promo_codes' own FK
 --     constraints, not anything on guest_contacts or bookings.
---   - guest_contacts, bookings, and booking_availability are untouched —
+--   - guest_contacts, bookings, and booking_availability are untouched -
 --     none of them are referenced BY campaigns/promo_codes/finance_bookings,
 --     and no view depends on any of the three tables being dropped.
 drop table if exists public.campaigns cascade;

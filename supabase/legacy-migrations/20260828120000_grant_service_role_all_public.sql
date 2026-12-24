@@ -1,4 +1,4 @@
--- No migration in this repo has ever granted service_role anything —
+-- No migration in this repo has ever granted service_role anything -
 -- confirmed by grepping every prior migration file. Every working grant
 -- (whatsapp_conversations, whatsapp_messages, documents, its sequence) was
 -- applied ad-hoc in the Supabase SQL editor and never committed, so any

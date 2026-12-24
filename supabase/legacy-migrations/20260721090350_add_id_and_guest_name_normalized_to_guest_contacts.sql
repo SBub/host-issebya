@@ -1,6 +1,6 @@
 -- guest_contacts is now populated from apps/finance's finance_bookings
 -- history (see apps/guest-communication-agent/src/lib/finance-sync.ts), which
--- has no phone numbers at all — phone gets filled in manually later, once a
+-- has no phone numbers at all - phone gets filled in manually later, once a
 -- human recognizes a guest from their WhatsApp number. That means a
 -- guest_contacts row must be able to exist with phone = NULL, which is
 -- incompatible with `phone text PRIMARY KEY` from the previous migration
@@ -24,7 +24,7 @@
 -- application code, not a generated column) exists to make that matching
 -- case/whitespace-insensitive. It is intentionally a plain nullable text
 -- column with a plain UNIQUE constraint on it, NOT a functional/expression
--- unique index on `lower(trim(guest_name))` — Supabase-JS's upsert
+-- unique index on `lower(trim(guest_name))` - Supabase-JS's upsert
 -- `onConflict` option expects a plain column or constraint name, and
 -- reliably referencing an expression index through it is awkward/unsupported
 -- in practice. The sync logic instead does an explicit `select ... eq

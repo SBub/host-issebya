@@ -26,7 +26,7 @@ tables, deploy steps) to `AGENTS.md` or `CLAUDE.md`. That belongs in
   corepack), never npm or npx.
 - Conventional-commit messages. No `Co-Authored-By` trailer.
 - lefthook runs on every commit (format, lint, typecheck, knip on staged
-  files) and every push (tests). Hooks install automatically via
+  files, and the tracked-files em-dash check) and every push (tests). Hooks install automatically via
   `postinstall` on `yarn install`, no manual step.
 - Workspaces live under `apps/*` and `packages/*`, orchestrated by Turborepo.
 
@@ -54,7 +54,13 @@ this file whenever one of those facts changes.
 
 ## Ports
 
+Root `yarn dev` is the local entry point (web, agent, Inngest Dev Server, local Supabase).
+
 `apps/guest-communication-agent` defaults to 3005. Never start a second dev server for it.
+
+`apps/web` defaults to 3011 and takes `PORT` from the environment.
+
+8288 is the Inngest Dev Server that `yarn dev` starts; `yarn dev:inngest` starts it alone.
 
 The local Supabase of this project uses ports 54530 to 54539 and `project_id = "host-issebya"`, so
 it never collides with issebya (5433x) or edit-issebya (5443x). It holds no real data: ADW runs may

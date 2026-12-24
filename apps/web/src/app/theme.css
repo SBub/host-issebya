@@ -1,0 +1,36 @@
+/* The app look: black and white, one corner radius everywhere.
+   The Radix accent is gray; its solid steps are pushed to near-black so primary buttons, links
+   and the active nav read black on white. Every radius step is the same 8px, so cards, buttons,
+   inputs, bubbles and photos share one corner. Status colours (red, amber, green) stay for
+   meaning only. */
+.radix-themes.radix-themes {
+  --accent-9: var(--gray-12);
+  --accent-10: var(--gray-11);
+  --accent-11: var(--gray-12);
+  --accent-12: var(--gray-12);
+  --accent-a11: var(--gray-12);
+  --accent-contrast: #fff;
+  --accent-indicator: var(--gray-12);
+  --accent-track: var(--gray-12);
+  --accent-surface: var(--gray-surface);
+  --focus-8: var(--gray-10);
+
+  --radius-1: 8px;
+  --radius-2: 8px;
+  --radius-3: 8px;
+  --radius-4: 8px;
+  --radius-5: 8px;
+  --radius-6: 8px;
+}
+
+/* The one exception: a checkbox keeps a small corner, so it never looks like a radio button. */
+.radix-themes .rt-BaseCheckboxRoot.rt-BaseCheckboxRoot {
+  --checkbox-border-radius: 4px;
+}
+
+/* Links are black like the text, so a plain link is always underlined (soft grey line) to still
+   read as a link. Links that set underline="hover" or "none" (the top bar, cards) keep theirs. */
+.radix-themes .rt-Link.rt-underline-auto {
+  text-decoration-line: underline;
+  text-decoration-color: var(--gray-a7);
+}

@@ -1,5 +1,7 @@
 # Past and inverted stay ranges are refused before a booking link exists
 
+Historical: describes code removed in issue #281.
+
 **ADW ID:** d7d0c40c
 **Date:** 2026-09-21
 **Specification:** `specs/issue-87-adw-d7d0c40c-sdlc_planner-reject-past-dates-booking.md`

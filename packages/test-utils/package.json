@@ -1,0 +1,18 @@
+{
+  "name": "test-utils",
+  "version": "0.1.0",
+  "description": "Shared helpers for the apps' tests (the local stack probe's probeFetch). Never imported by app code.",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}

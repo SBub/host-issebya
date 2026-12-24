@@ -1,10 +1,10 @@
 -- Local rebuild of finance_bookings for apps/finance (docs/monorepo-migration-plan.md).
 -- Same shape as the original in issebya-homes-website's apps/finance, plus
--- booked_date from day one (Airbnb's commission-invoice attribution date — see
+-- booked_date from day one (Airbnb's commission-invoice attribution date - see
 -- docs/finance/modelo-30-filing.md) rather than retrofitted later, since there's
 -- no existing local data or another live consumer to stay compatible with.
 --
--- Local dev only — this is not a copy of production data, see
+-- Local dev only - this is not a copy of production data, see
 -- docs/monorepo-migration-plan.md's "Database: local only" section.
 
 create type finance_platform as enum ('airbnb', 'booking_com', 'direct');
@@ -33,7 +33,7 @@ create table if not exists finance_bookings (
   acquisition_channel text
 );
 
--- Matches production's lockdown: RLS enabled, no policies — only a service-role
+-- Matches production's lockdown: RLS enabled, no policies - only a service-role
 -- (or, locally, a direct Postgres connection as the postgres role) can read/write.
 alter table finance_bookings enable row level security;
 

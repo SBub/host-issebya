@@ -18,6 +18,9 @@ pre-commit:
     knip:
       glob: "*.{ts,js,json}"
       run: yarn knip
+    em-dash:
+      # Profile rule: no em-dash in any tracked file (scripts/check-no-em-dash.sh).
+      run: yarn check:em-dash
     py-format:
       glob: "*.py"
       run: uv run ruff format {staged_files}

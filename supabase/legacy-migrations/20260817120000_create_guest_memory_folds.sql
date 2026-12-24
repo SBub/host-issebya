@@ -5,7 +5,7 @@
 -- already-compressed prose on every fold and loses fidelity/chronological
 -- order as folds accumulate.
 --
--- Purely additive right now — nothing reads this table yet. guest_memory's
+-- Purely additive right now - nothing reads this table yet. guest_memory's
 -- own summary/summarized_through_message_id write path (foldMemory's
 -- existing summarizeConversation + upsertGuestMemory call) is unchanged and
 -- remains the only thing loadMemory's contextBlock reads. A later task wires
@@ -19,7 +19,7 @@
 -- message_id_from/message_id_to: same nullable-FK-with-ON DELETE SET NULL
 -- pattern as guest_memory.summarized_through_message_id (see
 -- 20260804090000_add_summarized_through_message_id_to_guest_memory.sql) and
--- for the same reason — a whatsapp_conversations cascade-delete removing the
+-- for the same reason - a whatsapp_conversations cascade-delete removing the
 -- referenced whatsapp_messages row must not take this fold's summary text
 -- down with it, only the now-dangling message reference should clear.
 -- Together they record which stretch of whatsapp_messages this specific

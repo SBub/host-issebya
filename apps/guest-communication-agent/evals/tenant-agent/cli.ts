@@ -1,0 +1,186 @@
+import { parseArgs } from "node:util";
+import { DEFAULT_JUDGE_MODEL } from "@/judges/groundedness";
+import { createGenerateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
+import { CASES } from "./cases";
+import { createCachedEmbedText, keywordEmbedText } from "./embedding";
+import { FIXTURES } from "./fixtures";
+import { createJudge } from "./judge";
+import {
+  BASELINE_PATH,
+  baselineFromReport,
+  formatReport,
+  oldFormatWarning,
+  readBaseline,
+  writeBaseline,
+  writeReport,
+} from "./report";
+import { EVAL_NOW, runSuite, validateCases } from "./runner";
+import {
+  ALPHA,
+  checkPreconditionError,
+  compareToBaseline,
+  FLOOR_ALPHA,
+  FLOOR_DROP,
+  judgeErrorGate,
+  MIN_RUNS,
+} from "./scoring";
+import type { Baseline } from "./types";
+
+// yarn workspace guest-communication-agent eval [options]. Costs money: real model calls.
+
+const USAGE =
+  "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
+  "[--judge-model <id>] [--check] [--allow-model-change] [--update-baseline]\n" +
+  `--check fails a row whose drop is significant (one-sided two-proportion test, p < ${ALPHA}) ` +
+  `or ${FLOOR_DROP} points or more with p < ${FLOOR_ALPHA}; rows under ${MIN_RUNS} runs are reported as too few runs`;
+
+async function readCheckedBaseline(): Promise<Baseline> {
+  try {
+    return await readBaseline();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+}
+
+// Exit 2: bad usage or setup. Exit 1: the baseline check failed or too many judge calls errored.
+function usageError(message: string): never {
+  console.error(message);
+  console.error(USAGE);
+  process.exit(2);
+}
+
+function intOption(value: string | undefined, name: string, fallback: number, max: number): number {
+  if (value === undefined) {
+    return fallback;
+  }
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > max) {
+    usageError(`--${name} must be an integer from 1 to ${max}`);
+  }
+  return parsed;
+}
+
+function parseOptions() {
+  try {
+    return parseArgs({
+      options: {
+        model: { type: "string" },
+        case: { type: "string", multiple: true },
+        repeat: { type: "string" },
+        concurrency: { type: "string" },
+        "judge-model": { type: "string" },
+        check: { type: "boolean", default: false },
+        "allow-model-change": { type: "boolean", default: false },
+        "update-baseline": { type: "boolean", default: false },
+      },
+      allowPositionals: false,
+      strict: true,
+    }).values;
+  } catch (error) {
+    usageError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function main(): Promise<void> {
+  const options = parseOptions();
+  const offline = process.env.EVAL_OFFLINE === "1";
+  const model = options.model || REPLY_MODEL;
+  const repeat = intOption(options.repeat, "repeat", 1, 20);
+  const concurrency = intOption(options.concurrency, "concurrency", 4, 16);
+  const caseIds = options.case ?? [];
+
+  if (options["update-baseline"] && (caseIds.length > 0 || offline)) {
+    usageError(
+      "--update-baseline needs a full run with real embeddings (no --case, no EVAL_OFFLINE)",
+    );
+  }
+  if (options.check && caseIds.length > 0) {
+    usageError("--check needs a full run (no --case)");
+  }
+  if (options["allow-model-change"] && !options.check) {
+    usageError("--allow-model-change only applies with --check");
+  }
+  if (!process.env.OPENROUTER_API_KEY) {
+    console.error("OPENROUTER_API_KEY is not set");
+    process.exit(2);
+  }
+  const baseline = options.check ? await readCheckedBaseline() : null;
+  if (baseline) {
+    const refused = checkPreconditionError(
+      { offline, repeat, model, allowModelChange: options["allow-model-change"] },
+      baseline,
+    );
+    if (refused) {
+      usageError(refused);
+    }
+    if (baseline.model && baseline.model !== model) {
+      console.warn(`Warning: the baseline was made with ${baseline.model}, this run uses ${model}`);
+    }
+  }
+
+  validateCases(CASES, FIXTURES);
+  const unknown = caseIds.filter((id) => !CASES.some((evalCase) => evalCase.id === id));
+  if (unknown.length > 0) {
+    usageError(`Unknown case id: ${unknown.join(", ")}`);
+  }
+  const cases =
+    caseIds.length > 0 ? CASES.filter((evalCase) => caseIds.includes(evalCase.id)) : CASES;
+
+  const judgeModel = offline ? null : options["judge-model"] || DEFAULT_JUDGE_MODEL;
+  const report = await runSuite({
+    cases,
+    fixtures: FIXTURES,
+    repeat,
+    concurrency,
+    model,
+    judgeModel,
+    offline,
+    deps: {
+      generateReply: createGenerateReply(model),
+      embedText: offline ? keywordEmbedText : createCachedEmbedText(),
+      judge: judgeModel ? createJudge(judgeModel) : null,
+      minSimilarity: offline ? 0.05 : 0.3,
+      now: () => EVAL_NOW,
+    },
+    onProgress: (run, done, total) => {
+      const status = run.passed ? "pass" : run.error ? `error: ${run.error}` : "fail";
+      console.log(`[${done}/${total}] ${run.caseId} #${run.repeat + 1} ${status}`);
+    },
+  });
+
+  let comparison;
+  if (baseline) {
+    comparison = compareToBaseline(report, baseline);
+    if (comparison.rows.length === 0) {
+      console.warn(
+        "The baseline has no rows yet: every row is skipped. Set it with --update-baseline.",
+      );
+    }
+    const warning = oldFormatWarning(comparison);
+    if (warning) {
+      console.warn(warning);
+    }
+  }
+
+  console.log(`\n${formatReport(report, comparison)}`);
+  console.log(`Report written to ${await writeReport(report)}`);
+
+  const judgeGate = judgeErrorGate(report.usage);
+  if (options["update-baseline"]) {
+    if (judgeGate.ok) {
+      await writeBaseline(BASELINE_PATH, baselineFromReport(report));
+      console.log(`Baseline written to ${BASELINE_PATH}`);
+    } else {
+      console.error("Baseline not written: more than 10% of judge calls errored");
+    }
+  }
+  if ((comparison && !comparison.ok) || !judgeGate.ok) {
+    process.exit(1);
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exit(2);
+});

@@ -4,11 +4,11 @@
 -- list/flag stuck conversations and let an operator manually resolve them.
 --
 -- Narrower than the old, deliberately-removed escalations table (see
--- 20260804100000_drop_escalations_table.sql) — this only covers the two
+-- 20260804100000_drop_escalations_table.sql) - this only covers the two
 -- tools that are genuinely approve/reject-or-answer-shaped (missing_info,
 -- send_booking_link). wants_human is a one-way alert with no decision to
 -- await and gets no row here (it never passes a correlationId to the
--- nudge — see apps/guest-communication-agent's owner-nudge.ts).
+-- nudge - see apps/guest-communication-agent's owner-nudge.ts).
 --
 -- context: captures whatever structured data the manual-resolve action
 -- (POST /api/admin/pending-decisions/[id]/actions/resolve) needs to act
@@ -18,14 +18,14 @@
 --     checkOut) at insert time, so the same booking URL runSendBookingLink
 --     would have built can still be rebuilt later even if the original
 --     Inngest run is dead.
---   - missing_info: the owner's actual answer text, added once it's known —
+--   - missing_info: the owner's actual answer text, added once it's known -
 --     set alongside relayed_at by the owner-nudges answer route, since the
 --     answer doesn't exist yet when this row is first inserted.
 --
 -- relayed_at vs resolved_at: relayed_at is set once the owner's real
 -- decision/answer has been relayed into the (possibly-dead) suspended
 -- Inngest run via its wake event. A run that died before ever consuming
--- that wake event leaves relayed_at set but resolved_at forever null —
+-- that wake event leaves relayed_at set but resolved_at forever null -
 -- exactly the "relayed but never consumed" stuck signal
 -- pending_owner_decisions_stuck_idx below exists to find cheaply.
 --
@@ -37,7 +37,7 @@
 -- action above when an operator has confirmed the original run is dead.
 --
 -- Admin-client only (createAdminClient, same as every other table this app
--- writes through @supabase/supabase-js) — no anon-facing access, so RLS is
+-- writes through @supabase/supabase-js) - no anon-facing access, so RLS is
 -- enabled with no policies, same posture as guest_memory_folds.
 create table public.pending_owner_decisions (
   id              uuid        primary key default gen_random_uuid(),
@@ -54,7 +54,7 @@ create table public.pending_owner_decisions (
 );
 
 -- correlation_id's own `unique` constraint above already gives it a real
--- index — no separate one needed.
+-- index - no separate one needed.
 
 -- Backs the "relayed but never consumed" stuck query (GET
 -- /api/admin/conversations and the pending-decisions resolve route).

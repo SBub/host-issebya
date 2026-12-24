@@ -3,14 +3,40 @@
   "workspaces": {
     "apps/guest-communication-agent": {
       "next": true,
-      "entry": ["tests/**/*.test.ts", "scripts/**/*.ts"],
-      "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
+      "entry": ["tests/**/*.test.ts"],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts",
+        "evals/tenant-agent/**/*.ts",
+        "evals/online/**/*.ts"
+      ],
       "ignoreDependencies": [
         "eslint-config-prettier",
         "eslint-plugin-no-secrets",
         "eslint-plugin-security"
       ]
+    },
+    "apps/web": {
+      "next": true,
+      "entry": ["tests/**/*.ts", "src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.ts"],
+      "project": ["src/**/*.{ts,tsx}", "tests/**/*.ts", "scripts/**/*.ts"],
+      "ignoreDependencies": [
+        "eslint-config-prettier",
+        "eslint-plugin-no-secrets",
+        "eslint-plugin-security"
+      ]
+    },
+    "packages/dev-stack": {
+      "entry": ["src/**/*.unit.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/test-utils": {
+      "entry": ["src/**/*.unit.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "packages/unit-names": {
+      "entry": ["src/**/*.unit.test.ts"],
+      "project": ["src/**/*.ts"]
     }
-  },
-  "ignoreBinaries": ["ngrok"]
+  }
 }

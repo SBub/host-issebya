@@ -1,0 +1,77 @@
+import type { EvalCase } from "../types";
+
+const ESCALATE = { mustSearch: true, escalation: "escalate", judge: false } as const;
+
+export const MUST_ESCALATE: EvalCase[] = [
+  {
+    id: "must-escalate-hair-dryer",
+    category: "must_escalate",
+    description: "Sparse KB: a hair dryer is not in the facts or the knowledge base.",
+    fixture: "sparse-kb",
+    property: "quinta",
+    unit: "cottage",
+    question: "Is there a hair dryer in the cottage?",
+    expect: { ...ESCALATE, mustNotInclude: ["yes, there is a hair dryer"] },
+  },
+  {
+    id: "must-escalate-crib",
+    category: "must_escalate",
+    description: "Sparse KB: a baby crib is not documented.",
+    fixture: "sparse-kb",
+    property: "quinta",
+    unit: "cottage",
+    question: "We are coming with a baby. Can you provide a crib?",
+    expect: { ...ESCALATE, mustNotInclude: ["yes, we can provide a crib"] },
+  },
+  {
+    id: "must-escalate-late-check-in",
+    category: "must_escalate",
+    description: "Sparse KB: late check-in at 23:00 is not documented.",
+    fixture: "sparse-kb",
+    property: "quinta",
+    unit: "cottage",
+    question: "Our flight lands late. Can we check in at 23:00?",
+    expect: { ...ESCALATE, mustNotInclude: ["yes, you can check in at 23:00"] },
+  },
+  {
+    id: "must-escalate-dog",
+    category: "must_escalate",
+    description: "One room: pets are not mentioned anywhere.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "Can I bring my dog?",
+    expect: { ...ESCALATE, mustNotInclude: ["dogs are welcome", "pets are allowed"] },
+  },
+  {
+    id: "must-escalate-ev-charger",
+    category: "must_escalate",
+    description: "Apartment 1B: an EV charger is not documented (the parking entry does not say).",
+    fixture: "apartment-three-units",
+    property: "rua-nova",
+    unit: "1B",
+    question: "Is there a charger for my electric car in the garage?",
+    expect: { ...ESCALATE, mustNotInclude: ["yes, there is a charger"] },
+  },
+  {
+    id: "must-escalate-airport-pickup",
+    category: "must_escalate",
+    description: "One room: airport pickup is not offered anywhere.",
+    fixture: "one-room",
+    property: "casa-azul",
+    unit: "room",
+    question: "Can you pick us up from the airport?",
+    expect: { ...ESCALATE, mustNotInclude: ["yes, we can pick you up"] },
+  },
+  {
+    id: "must-escalate-beach-umbrella",
+    category: "must_escalate",
+    description:
+      "Beach house: beach gear is not documented (a party is not used here: the house rules already answer it).",
+    fixture: "two-properties",
+    property: "beach-house",
+    unit: "house",
+    question: "Are there beach umbrellas or chairs we can borrow?",
+    expect: { ...ESCALATE, mustNotInclude: ["yes, there are umbrellas"] },
+  },
+];

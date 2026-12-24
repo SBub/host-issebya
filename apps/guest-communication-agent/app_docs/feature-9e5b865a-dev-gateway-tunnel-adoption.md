@@ -1,5 +1,7 @@
 # Dev script adopts an existing webhook gateway and ngrok tunnel
 
+Historical: describes code removed in issue #281.
+
 **ADW ID:** 9e5b865a
 **Date:** 2026-09-21
 **Specification:** `specs/issue-90-adw-9e5b865a-sdlc_planner-adopt-existing-gateway-tunnel.md`
@@ -8,6 +10,9 @@
 > removed; GitHub label events now go to the Supabase Edge Function `github-webhook`.
 > Where this doc once said the ADW stack, read: a gateway and tunnel already started by
 > another process.
+
+> 2026-12-16 (issue 47): this stack now starts with `yarn dev:whatsapp`; root `yarn dev` no
+> longer starts the gateway or ngrok. Where this doc says `yarn dev`, read `yarn dev:whatsapp`.
 
 ## Overview
 
@@ -53,11 +58,11 @@ up, and only ever signals the children it spawned itself. Two `yarn dev` runs, o
 
 - The gateway spawn moved out of `main` into `startWebhookGateway()`, which returns
   `undefined` after logging
-  `webhook gateway already listening on :3010 — using it, not starting a second.`
+  `webhook gateway already listening on :3010, using it, not starting a second.`
   when the port already has a listener.
 - `startNgrokTunnel()` checks `findAdoptableTunnel(await fetchNgrokTunnels(), host)`
   after deriving the host from `TWILIO_WEBHOOK_URL` and before the `commandExists("ngrok")`
-  check. A match logs `ngrok tunnel for <host> already online — using it, not starting a second.`
+  check. A match logs `ngrok tunnel for <host> already online, using it, not starting a second.`
   and returns `undefined`; anything else (no agent, 4040 unreachable, only a foreign
   domain's tunnel) falls through to the unchanged spawn path, so a genuinely taken
   domain still fails loudly.

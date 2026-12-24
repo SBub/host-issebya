@@ -19,15 +19,27 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 
 ## Workspaces
 
-| name                      | path                             | dev command                                    | port variable | default port | health URL             | ADW may start  |
-| ------------------------- | -------------------------------- | ---------------------------------------------- | ------------- | ------------ | ---------------------- | -------------- |
-| guest-communication-agent | `apps/guest-communication-agent` | `yarn workspace guest-communication-agent dev` | none          | 3005         | none (webhook service) | never          |
-| pricing                   | `packages/pricing`               | none (library)                                 | -             | -            | -                      | no             |
-| supabase                  | `supabase`                       | `yarn supabase start` (local Docker)           | -             | 54531 (API)  | -                      | yes, see Tests |
+| name                      | path                             | dev command                                    | port variable | default port | health URL               | ADW may start  |
+| ------------------------- | -------------------------------- | ---------------------------------------------- | ------------- | ------------ | ------------------------ | -------------- |
+| guest-communication-agent | `apps/guest-communication-agent` | `yarn workspace guest-communication-agent dev` | none          | 3005         | none (Inngest functions) | never          |
+| web                       | `apps/web`                       | `yarn workspace web dev`                       | `PORT`        | 3011         | `/`                      | no (until E2E) |
+| dev-stack                 | `packages/dev-stack`             | none (it is root `yarn dev`)                   | -             | -            | -                        | never          |
+| test-utils                | `packages/test-utils`            | none (library)                                 | -             | -            | -                        | no             |
+| unit-names                | `packages/unit-names`            | none (library)                                 | -             | -            | -                        | no             |
+| supabase                  | `supabase`                       | `yarn supabase start` (local Docker)           | -             | 54531 (API)  | -                        | yes, see Tests |
 
-- `guest-communication-agent` is the single-tenant code copied from issebya. It is the starting
-  point to refactor, not the target design. No browser-facing app exists yet; one is added in
-  milestone M1 and this table gains its row then.
+- `guest-communication-agent` is the multi-tenant guest agent and the background jobs (emails,
+  bookings, billing, Connect, iCal, online evals), all Inngest functions behind `/api/inngest`.
+- `web` is the browser app (Next.js App Router): email OTP login, host dashboard, public unit
+  pages. It uses only the anon key and the user's session. Its dev server stays off until E2E
+  exists; it is checked by build, typecheck, lint and tests.
+- `dev-stack` is root `yarn dev`: preflight checks, local Supabase (status, start, signing key
+  check, pending migrations), then web (3011), agent (3005) and the Inngest Dev Server (8288) in
+  one log stream. ADW never runs it. Its services live in `SERVICES` in `packages/dev-stack/src/services.ts`.
+- `test-utils` holds the shared test helpers (`probeFetch`) for the apps' tests. Only test code
+  imports it, never app `src/`.
+- `unit-names` holds the unit-name normalisation (`normalize`, `isWordChar`, `nameWords`) shared by
+  the web KB warnings and the agent's other-unit secret check.
 - `supabase` is not a yarn workspace: `supabase/migrations/` holds the schema, `supabase/tests/`
   the pgTAP tests. `supabase/legacy-migrations/` is the old single-tenant schema, kept for
   reference only and never applied.
@@ -37,8 +49,14 @@ add facts under them, never rename or reorder them. Root `AGENTS.md` stays the r
 From the worktree root, in order. The main checkout is two directories up from `trees/<adw_id>/`.
 
 1. Copy from the main checkout, each only if it exists there, preserving its path: `.env.development`
-   (root, ADW configuration) and `apps/guest-communication-agent/.env.development`. Never copy
-   `.env.example`; never invent a value for a missing file, report it.
+   (root, ADW configuration), `apps/guest-communication-agent/.env.development` and
+   `apps/web/.env.development`. Never copy `.env.example`; never invent a value for a missing
+   file, report it.
+   Also copy `supabase/signing_keys.json` (the local ES256 agent signing key, gitignored, never
+   committed) when it exists there; if it does not, report it. `supabase/config.toml` points
+   `[auth] signing_keys_path` at it, and every `yarn supabase` command fails while it is missing.
+   To make one: `echo '[]' > supabase/signing_keys.json` then
+   `yarn supabase gen signing-key --algorithm ES256` (answer yes to overwrite).
 2. `yarn install --immutable` (`postinstall` runs `lefthook install`).
 3. Verify with `yarn turbo run build` (unfiltered).
 
@@ -64,20 +82,35 @@ then `yarn supabase test db` (pgTAP, every file in `supabase/tests/`). All three
 project's own local Docker database (`project_id = "host-issebya"`, ports 5453x), which holds no
 real data. Leave it running at the end.
 
-Test layers a plan may use: `*.unit.test.ts` (Vitest, pure logic), `supabase/tests/*.test.sql`
-(pgTAP: schema, constraints, RLS and tenant isolation). Design rule: a new table is not done until
-it has its isolation tests (see the testing plan in `docs/design/multi-tenant.md`).
+Test layers a plan may use: `*.unit.test.ts` (Vitest, pure logic), `*.integration.test.ts`
+(Vitest in `apps/web` and `apps/guest-communication-agent`, against the local Supabase; skipped
+when it is not running, and in `apps/guest-communication-agent` also when the running stack does
+not publish the `kid` of `supabase/signing_keys.json`),
+`*.dom.test.tsx` (Vitest jsdom project in `apps/web`, component tests with `@testing-library/react`),
+`supabase/tests/*.test.sql` (pgTAP: schema, constraints, RLS and tenant isolation). Design rule: a new table is not done until
+it has its isolation tests (see the testing plan in `docs/design/multi-tenant.md`). With
+`REQUIRE_LOCAL_STACK=1` the integration tests fail instead of skipping, and with `REQUIRE_OTP_CODE=1`
+the web login never falls back to the token hash; both are set only in the CI `db` job.
 
 E2E: none yet.
 
-lefthook runs prettier, lint, typecheck and knip on every commit and `yarn turbo run test` on every
+`yarn workspace guest-communication-agent eval` (the tenant agent's eval suite: real model, costs
+money) is never run by the test phase; only its offline smoke test runs inside `yarn turbo run test`.
+
+lefthook runs prettier, lint, typecheck, knip and `yarn check:em-dash` on every commit and `yarn turbo run test` on every
 push. Never bypass it.
 
 ## Ports
 
 - Local Supabase uses 54530 to 54539 (`supabase/config.toml`). Never change them: issebya uses
   5433x and edit-issebya 5443x on the same machine.
+- 54535 is the local mail catcher's SMTP port (`[inbucket] smtp_port`), used by the outbox worker
+  of `guest-communication-agent`; its web UI is 54534. Both sit inside that range.
 - 3005 (`guest-communication-agent`) is its default dev port; ADW never starts it.
+- 8288 is the Inngest Dev Server, started by root `yarn dev` or alone by `yarn dev:inngest`; ADW
+  never starts it.
+- 3011 (`web`) is its default dev port (`PORT` overrides it); ADW never starts it until E2E
+  exists.
 - This run's port is in `.ports.env` at the worktree root (`PORT`, `BACKEND_PORT`, `FRONTEND_PORT`,
   `SERVICES_PORT`), written by the engine. Source it; never write, edit or delete it.
 
@@ -89,6 +122,12 @@ push. Never bypass it.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
 - Never start a dev server for `guest-communication-agent`.
+- Never run root `yarn dev`, `yarn dev:web`, `yarn dev:agent` or `yarn dev:inngest`
+  (they start dev servers).
+- Never use the service role key in `apps/web` app code (`src/`): anon key and the user's session
+  only. The only exceptions are the local-only `scripts/admin-set-plan.ts` and
+  `scripts/admin-usage.ts`, which read it from `yarn supabase status -o env` and refuse a
+  non-local URL.
 - Never `npm`, `npx`, `pnpm` or `bun`. A new dependency is `yarn workspace <name> add <pkg>`, or
   `yarn add -D <pkg>` at the root.
 - Never pass `--no-verify`; never weaken a rule, a type, an RLS policy or a test to make a check
@@ -96,7 +135,10 @@ push. Never bypass it.
 - Never kill a process this run did not start.
 - Never read, print or copy a secret into a tracked file; never fabricate an env value.
 - Never put project tests under `.claude/commands/e2e/` (a symlink into the shared toolkit).
-- No em-dashes in any file.
+- No em-dash (U+2014) in any file, specs and patch specs included; never write the character,
+  even inside a grep. Check with `yarn check:em-dash` (tracked files only, also run by lefthook
+  pre-commit and CI); never a recursive `grep -r` over directories, which also scans `.next/` and
+  `node_modules/`.
 
 ## Documentation
 
@@ -109,15 +151,17 @@ push. Never bypass it.
 - Read before planning: root `AGENTS.md`, `docs/design/multi-tenant.md` (the decisions the issue
   names), the target workspace's `AGENTS.md`, then the matching `docs/conditional-docs.md` entries.
 - Commits: Conventional Commits with the workspace name as scope (`guest-communication-agent`,
-  `pricing`, `db` for `supabase/`); no scope for `specs/`, `docs/`, root config or a
+  `db` for `supabase/`); no scope for `specs/`, `docs/`, root config or a
   multi-workspace change. No `Co-Authored-By`, "Generated with" or "Authored by" lines.
 - Required trailer: none. The engine's `Deploy-Preview: yes` trailer is harmless here (no Vercel
   project yet); slash commands never add or strip it.
 
 ## Review
 
-- No browser surface yet: every workspace is reviewed from the diff, the plan and the test
-  output. For database work the reviewer checks against `docs/design/multi-tenant.md`: every
-  table has `tenant_id` where the design says so, every UNIQUE and constraint from D2 is present,
-  RLS is enabled on every table, and the pgTAP isolation tests cover each table.
-- Browser automation (`.mcp.json`, `playwright-mcp-config.json`) exists for when M1 adds a web app.
+- No browser review yet: every workspace, `apps/web` included, is reviewed from the diff, the
+  plan and the test output until E2E is added. For database work the reviewer checks against
+  `docs/design/multi-tenant.md`: every table has `tenant_id` where the design says so, every
+  UNIQUE and constraint from D2 is present, RLS is enabled on every table, and the pgTAP
+  isolation tests cover each table.
+- Browser automation (`.mcp.json`, `playwright-mcp-config.json`) exists for when E2E is added for
+  `apps/web`.

@@ -92,8 +92,8 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
   index fits in RAM.
 - The real database risk is **connections**, not CPU: serverless functions each open
   connections, and Postgres allows only a few hundred. Always go through the pooler (Supavisor).
-- Verify, do not trust the estimate: count queries per turn from the existing traces, watch
-  `pg_stat_statements` (Supabase Query Performance) for p95 query time, CPU, cache hit ratio and
+- Verify, do not trust the estimate: count queries per turn from the call counts
+  in `pg_stat_statements` (Supabase Query Performance), watch it for p95 query time, watch CPU, cache hit ratio and
   connection count, and run a load test at 10x before launch.
 
 ### What the numbers say
@@ -117,12 +117,17 @@ At 10x (2,000 tenants): about 15 messages per second at peak, about 300 concurre
 - **Reaching guests without WhatsApp.** A web chat guest may leave the page before the tenant
   answers. Guests are logged in and messages are stored, so the answer is waiting in the thread
   the next time they open the app. v1 sends no email or push for it (email only for booking
-  confirmations), so a guest may not notice the answer quickly. Trade-off to revisit: requiring a
-  login before the first question adds friction for guests who are only browsing.
+  confirmations), so a guest may not notice the answer quickly. Decided: a guest must log in
+  before the first question (email and a 6-digit code, Supabase Auth email OTP; no anonymous
+  chat). It costs some friction for guests who are only browsing, but every conversation has a
+  real, reachable guest from the first message, and the agent never spends model calls on
+  anonymous traffic. Browsing unit pages needs no login.
 - **Model cost per tenant.** One very active tenant can use a large share of the model budget and
   rate limits. Needs per-tenant limits.
 
 ## 4. Single-tenant assumptions in today's code
+
+This table describes the original single-tenant code, removed in issues #281 and #284.
 
 | Today                                                        | Where                                                                        | Change needed                                                  |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -240,51 +245,77 @@ Conventions:
 
 Tables:
 
-| Table                 | Key columns                                                                                                                                                                                                                                                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tenant`              | `id`, `name`, `plan`, `stripe_account_id`, `created_at`                                                                                                                                                                                                                                                                  |
-| `tenant_member`       | `tenant_id`, `user_id` (FK `auth.users`), `role` (owner, staff)                                                                                                                                                                                                                                                          |
-| `property`            | `id`, `tenant_id`, `name`, `address`, `timezone`                                                                                                                                                                                                                                                                         |
-| `property_unit`       | `id`, `tenant_id`, `property_id`, `type`, `name`, `description`, `max_guests`, `nightly_price_cents`, `currency`, `check_in_time`, `check_out_time`, `amenities` (list), `house_rules` (text), `cancellation_policy_type`, `cancellation_policy_text`, `ical_export_token`, `content_hash`, `embedded_hash`, `embedding` |
-| `unit_image`          | `id`, `tenant_id`, `property_unit_id`, `storage_path`, `position`                                                                                                                                                                                                                                                        |
-| `ical_feed`           | `id`, `tenant_id`, `property_unit_id`, `source` (airbnb, booking, vrbo), `url`, `last_synced_at`, `last_error`                                                                                                                                                                                                           |
-| `blocked_date`        | `id`, `tenant_id`, `property_unit_id`, `ical_feed_id`, `ical_uid`, `start_date`, `end_date`                                                                                                                                                                                                                              |
-| `kb_document`         | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source` (tenant, answered_question), `updated_at`                                                                                                |
-| `guest`               | `id`, `user_id` (FK `auth.users`), `name`                                                                                                                                                                                                                                                                                |
-| `guest_memory`        | `tenant_id`, `guest_id` (primary key is both), `preferences_summary`, `updated_at`                                                                                                                                                                                                                                       |
-| `conversation`        | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional), `status` (open, waiting_for_host, closed), `created_at`                                                                                                                                                                                     |
-| `message`             | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content`, `turn_messages`, `client_message_id`, `reply_to_message_id`, `created_at`                                                                                                                                                              |
-| `memory_fold`         | per-conversation summaries, as today                                                                                                                                                                                                                                                                                     |
-| `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at`                                                                                                                                                                    |
-| `booking`             | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `check_in_date`, `check_out_date`, `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly_price_cents`, `total_cents`, `currency`                                                                                                |
-| `payment`             | `id`, `tenant_id`, `booking_id`, `stripe_checkout_session_id`, `amount_cents`, `currency`, `status`                                                                                                                                                                                                                      |
-| `stripe_event`        | `event_id` (primary key), `type`, `stripe_object_id`, `received_at`                                                                                                                                                                                                                                                      |
-| `review`              | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `booking_id`, `rating`, `body`, `created_at`                                                                                                                                                                                                                          |
-| `usage_event`         | `id`, `tenant_id`, `conversation_id`, `message_id`, `model`, `input_tokens`, `output_tokens`, `created_at`                                                                                                                                                                                                               |
+| Table                 | Key columns                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tenant`              | `id`, `name`, `plan`, `stripe_account_id`, `stripe_customer_id`, `created_at`                                                                                                                                                                                                                                                                                                                                                    |
+| `tenant_member`       | `tenant_id`, `user_id` (FK `auth.users`), `role` (owner, staff)                                                                                                                                                                                                                                                                                                                                                                  |
+| `tenant_subscription` | `tenant_id` (primary key), `stripe_subscription_id`, `status`, `current_period_end`, `cancel_at_period_end`, `stripe_event_created`, `updated_at`                                                                                                                                                                                                                                                                                |
+| `property`            | `id`, `tenant_id`, `name`, `address`, `timezone`                                                                                                                                                                                                                                                                                                                                                                                 |
+| `property_unit`       | `id`, `tenant_id`, `property_id`, `type` (room, apartment, studio, house), `name`, `description`, `max_guests`, `nightly_price_cents`, `currency`, `check_in_time`, `check_out_time`, `amenities` (list), `house_rules` (text), `cancellation_policy_type`, `cancellation_policy_text`, `ical_export_token`                                                                                                                      |
+| `unit_photo`          | `id`, `tenant_id`, `property_unit_id`, `storage_path` (object in the public `unit-photos` bucket, UNIQUE), `position` (0 is the cover, UNIQUE per unit), `alt_text`, `created_at`                                                                                                                                                                                                                                                |
+| `ical_feed`           | `id`, `tenant_id`, `property_unit_id`, `source` (airbnb, booking, vrbo, other), `url`, `etag`, `content_hash`, `next_sync_at`, `last_synced_at`, `last_success_at`, `last_error`, `consecutive_failures`, `consecutive_empty`                                                                                                                                                                                                    |
+| `blocked_date`        | `id`, `tenant_id`, `property_unit_id`, `ical_feed_id`, `ical_uid`, `start_date`, `end_date`                                                                                                                                                                                                                                                                                                                                      |
+| `kb_document`         | `id`, `tenant_id`, `property_id`, `property_unit_id` (empty = whole property), `kind` (entry, faq), `title`, `body` (length limit in the UI), `embedding`, `content_hash`, `embedded_hash`, `source_unanswered_question_id` (set on FAQs saved from an answered question; UNIQUE, foreign key in M2), `created_at`, `updated_at`, `confirmed_at` (when a host last edited or confirmed the entry; due for review after 6 months) |
+| `guest`               | `id`, `user_id` (FK `auth.users`), `name`                                                                                                                                                                                                                                                                                                                                                                                        |
+| `user_profile`        | `user_id` (PK, FK `auth.users`), `analytics_consent` (`granted`, `denied` or null), `analytics_consent_at`. One row per login, for settings of the person; no `tenant_id`, like `guest`. Readable only by that login and the service role, written only through `set_analytics_consent`                                                                                                                                          |
+| `guest_memory`        | `tenant_id`, `guest_id` (primary key is both), `preferences_summary`, `updated_at`                                                                                                                                                                                                                                                                                                                                               |
+| `conversation`        | `id`, `tenant_id`, `guest_id`, `property_id`, `property_unit_id` (optional, set null when the unit is deleted), `status` (open, waiting_for_host, human), `created_at`. No closed status: one thread per guest per unit, kept forever; `property_id` stays for the composite foreign keys and the host inbox; a deleted unit leaves the thread read-only. Host-side archiving and blocking a guest are separate, later features. |
+| `message`             | `id`, `tenant_id`, `conversation_id`, `role` (guest, assistant, host), `content` (1 to 4000 characters for guests, 20000 otherwise), `client_message_id`, `reply_to_message_id` (required on assistant rows), `read_at`, `created_at`                                                                                                                                                                                            |
+| `message_turn`        | `message_id` (primary key), `tenant_id`, `conversation_id`, `turn_messages` (agent tool calls and results; read by members and the agent, never by guests), `created_at`                                                                                                                                                                                                                                                         |
+| `memory_fold`         | per-conversation summaries, as today                                                                                                                                                                                                                                                                                                                                                                                             |
+| `unanswered_question` | `id`, `tenant_id`, `conversation_id`, `message_id`, `property_unit_id`, `question`, `answer`, `status` (open, answered), `answered_by`, `answered_at`                                                                                                                                                                                                                                                                            |
+| `booking`             | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `start_date`, `end_date` (exclusive, the check-out day), `guests_count`, `status` (hold, confirmed, cancelled, expired), `hold_expires_at`, `nightly` (snapshot of the `quote_stay` rows, one per night), `total_cents`, `platform_fee_cents`, `currency`, `client_request_id`, `confirmed_at`, `cancelled_at`, `created_at`, `updated_at`                                    |
+| `booking_event`       | `id`, `tenant_id`, `booking_id`, `type`, `data` (ids and amounts only), `created_at` (append only)                                                                                                                                                                                                                                                                                                                               |
+| `payment`             | `id`, `tenant_id`, `booking_id`, `stripe_checkout_session_id`, `amount_cents`, `currency`, `status`                                                                                                                                                                                                                                                                                                                              |
+| `stripe_event`        | `event_id` (primary key), `type`, `stripe_object_id`, `received_at`, `processed_at`, `outcome` (applied, stale, unknown_customer, ignored)                                                                                                                                                                                                                                                                                       |
+| `review`              | `id`, `tenant_id`, `property_unit_id`, `guest_id`, `booking_id`, `rating`, `body`, `created_at`                                                                                                                                                                                                                                                                                                                                  |
+| `usage_event`         | `id`, `tenant_id`, `conversation_id`, `message_id`, `model`, `input_tokens`, `output_tokens`, `created_at`                                                                                                                                                                                                                                                                                                                       |
 
 **UNIQUE constraints and what each one prevents:**
 
-| UNIQUE on                                      | Prevents                                            |
-| ---------------------------------------------- | --------------------------------------------------- |
-| `message.client_message_id`                    | a retried send creating two guest messages          |
-| `message.reply_to_message_id` (assistant rows) | two AI replies to one guest message after a retry   |
-| `usage_event.message_id`                       | charging a tenant twice for one reply               |
-| `payment.stripe_checkout_session_id`           | recording one payment twice                         |
-| `stripe_event.event_id`                        | processing a redelivered Stripe webhook twice       |
-| `review (property_unit_id, guest_id)`          | more than one review per guest per unit             |
-| `tenant_member (tenant_id, user_id)`           | duplicate memberships                               |
-| `guest.user_id`                                | two guest profiles for one login                    |
-| `ical_feed (property_unit_id, url)`            | importing the same calendar twice                   |
-| `blocked_date (ical_feed_id, ical_uid)`        | duplicate blocks; a re-sync upserts by the iCal UID |
-| `unanswered_question.message_id`               | two open questions for one guest message            |
-| `property_unit.ical_export_token`              | two units sharing one export URL                    |
-| `booking (id, guest_id, property_unit_id)`     | needed so `review` can reference all three together |
+| UNIQUE on                                                                | Prevents                                                                                   |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `message (conversation_id, client_message_id)`                           | a retried send creating two guest messages                                                 |
+| `conversation (guest_id, property_unit_id)`                              | more than one thread per guest per unit                                                    |
+| `message.reply_to_message_id` (assistant rows)                           | two AI replies to one guest message after a retry                                          |
+| `usage_event.message_id`                                                 | charging a tenant twice for one reply                                                      |
+| `payment.stripe_checkout_session_id`                                     | recording one payment twice                                                                |
+| `stripe_event.event_id`                                                  | processing a redelivered Stripe webhook twice                                              |
+| `tenant.stripe_customer_id`                                              | two tenants billed to one Stripe customer                                                  |
+| `tenant_subscription.stripe_subscription_id`                             | one subscription granting a plan to two tenants                                            |
+| `review (property_unit_id, guest_id)`                                    | more than one review per guest per unit                                                    |
+| `tenant_member (tenant_id, user_id)`                                     | duplicate memberships                                                                      |
+| `tenant_member (user_id) where role = 'owner'`                           | a login owning more than one tenant                                                        |
+| `guest.user_id`                                                          | two guest profiles for one login                                                           |
+| `ical_feed (property_unit_id, url)`                                      | importing the same calendar twice                                                          |
+| `blocked_date (ical_feed_id, ical_uid)`                                  | duplicate blocks; a re-sync upserts by the iCal UID                                        |
+| `unanswered_question.message_id`                                         | two open questions for one guest message                                                   |
+| `unanswered_question (conversation_id) where status = 'open' and direct` | two open Inbox items for one conversation on Free                                          |
+| `property_unit.ical_export_token`                                        | two units sharing one export URL                                                           |
+| `kb_document.source_unanswered_question_id`                              | one knowledge base entry per answered question                                             |
+| `eval_score (message_id, judge, judge_version)`                          | scoring one reply twice with the same judge version                                        |
+| `eval_candidate.unanswered_question_id`                                  | two candidate cases for one answered question                                              |
+| `booking (id, guest_id, property_unit_id)`                               | needed so `review` can reference all three together                                        |
+| `booking (guest_id, client_request_id)`                                  | a double-pressed Pay creating two bookings                                                 |
+| `booking (tenant_id, id)`                                                | target of `payment` and `booking_event`, so their rows stay in the booking's tenant        |
+| `booking_conflict (booking_id, ical_feed_id, ical_uid)`                  | two alerts for one imported block over one booking; a resolved conflict is never re-opened |
 
 Other database rules:
 
-- **No overlapping bookings:** an exclusion constraint on `booking` over (`property_unit_id`, date
-  range) for status hold or confirmed. The database refuses a double booking inside our system
-  (DDIA ch 7, phantoms).
+- **No overlapping bookings:** the exclusion constraint `booking_no_overlap` on `booking` over
+  `property_unit_id` and the `[start_date, end_date)` range, only where status is hold or
+  confirmed. The database refuses a double booking inside our system, also under concurrent
+  inserts (DDIA ch 7, phantoms); back-to-back stays are allowed (issue #160).
+- **No overlapping seasonal prices:** `price_period_no_overlap EXCLUDE USING gist
+(property_unit_id WITH =, daterange(start_date, end_date, '[)') WITH &&)` on `price_period`
+  (`btree_gist`). Every night of a unit has at most one seasonal price, also under concurrent saves;
+  back-to-back periods are allowed. `quote_stay` prices each night with the period containing it,
+  otherwise the unit's nightly price (issue #96).
+- **Seasonal prices keep their unit's currency:** composite foreign key
+  `price_period (tenant_id, property_unit_id, currency)` to
+  `property_unit (tenant_id, id, currency)` `ON UPDATE RESTRICT` (`price_period_unit_currency_fkey`,
+  target unique key `property_unit_tenant_id_id_currency_key`). `currency` is set from the unit on insert; a unit
+  currency change is refused while any season exists, also under concurrent saves (issue #151).
 - **Reviews only after a real stay:** composite foreign key (`booking_id`, `guest_id`,
   `property_unit_id`) to `booking`; "stay is over and confirmed" checked in the insert policy,
   because it depends on today's date.
@@ -294,9 +325,15 @@ Other database rules:
 Decisions inside the model:
 
 - House rules, amenities and cancellation policy live on `property_unit` (one source of truth,
-  shown on the page). Their embedding is derived data: when `content_hash` changes, an Inngest
-  event re-embeds; a nightly job re-embeds every row where `content_hash` differs from
-  `embedded_hash`, as a safety net (DDIA ch 11, derived data).
+  shown on the page). Unit facts go into the agent's prompt in full, so only `kb_document` is
+  embedded (`openai/text-embedding-3-small`, 1536 dimensions). The embedding is derived data
+  (DDIA ch 11): a trigger sets `content_hash` from `title` and `body`; the dashboard sends a
+  `kb/changed` event after each save; the embedding job reads and saves with a tenant token (an
+  agent token without `conversation_id`), compare-and-set on `content_hash`, so an edit made
+  meanwhile is never overwritten; an hourly sweeper re-sends the event for every row where
+  `content_hash` differs from `embedded_hash`, as a safety net. Retrieval is `match_kb` (security
+  invoker, so RLS scopes it to the tenant, no vector index) behind the agent's
+  `search_knowledge_base` tool.
 - Knowledge base: short one-topic entries, one embedding per entry, no chunks. Add chunks only if
   long uploads (PDFs) are allowed later.
 - iCal: `ical_feed` is configuration and sync health; `blocked_date` is the result of each sync.
@@ -369,8 +406,9 @@ Rules:
 - Plan limit: before the model call, check the tenant's replies this month against the plan.
 - First message on a listing: the browser sends `property_unit_id` (from the page) instead of a
   `conversation_id`. The server loads the unit row and takes `tenant_id` and `property_id` from it,
-  then finds or creates the conversation. **UNIQUE (`guest_id`, `property_id`)** on `conversation`
-  (one thread per guest per property) stops two racing first messages from creating two threads.
+  then finds or creates the conversation of that unit. **UNIQUE (`guest_id`, `property_unit_id`)**
+  on `conversation` (one thread per guest per unit) stops two racing first messages from creating
+  two threads.
   Later messages send `conversation_id`; RLS lets a guest load only their own conversations.
 
 ### D4. Tenant isolation (proposed)
@@ -403,6 +441,19 @@ Rules:
      The service role is kept for the few cross-tenant system jobs.
      Plus a small data-access helper `forTenant(tenantId)` that adds the tenant filter to every query,
      and tests that try to read across tenants and must fail.
+- Option 1 is implemented in M0.2: the agent token carries `role = authenticated`, a top-level
+  `tenant_id` and no `sub`, and policies call `private.agent_tenant_id()`, which ignores the claim
+  whenever `sub` is present. Minting the token is M1 work. See
+  `supabase/app_docs/guest-conversation-agent-rls.md`.
+- Decision (M1.3): the agent token is narrowed to one conversation. It carries `tenant_id` and
+  `conversation_id`; agent policies on `conversation`, `message`, `message_turn` and
+  `guest_memory` also require the row to belong to that conversation (or its guest, for
+  memory). Tenant-wide data the agent needs (tenant, property, units, knowledge base) stays
+  readable by `tenant_id`. A bug or a prompt injection in one chat then cannot read another
+  guest's thread of the same host.
+- Decision (M2.4): the billing webhook is verified in `apps/web` (no service role there) and handed
+  off through Inngest; the agent's `stripe-billing-event` system job applies it with the service
+  role through `apply_stripe_event`. See `apps/web/app_docs/host-billing.md`.
 - Views for the frontend (public listing data without secret columns). Supabase views run with
   the owner's rights and skip RLS unless created `WITH (security_invoker = true)`; always set it.
 - The anon key cannot serve background jobs: anon has no identity, so tenant policies return
@@ -426,32 +477,55 @@ Guest opens the booking page and presses "Pay"  ──► server:
        expire stale holds for this unit (hold_expires_at < now())
        check blocked_date overlap
        INSERT booking (status = hold, hold_expires_at = now() + 30 min, price copied)
-         ◄── exclusion constraint: no overlapping hold/confirmed booking for the unit
+         ◄── booking_no_overlap: no overlapping hold/confirmed booking for the unit
   4. create Stripe Checkout session, idempotency key = booking_id, metadata booking_id,
      expires_at = hold expiry   ◄── Stripe returns the same session on a retry
   5. INSERT payment (booking_id, stripe_checkout_session_id)   ◄── UNIQUE stripe_checkout_session_id
   6. redirect to Stripe Checkout
 
-Stripe webhook checkout.session.completed ──► one transaction:
-  INSERT stripe_event   ◄── UNIQUE event_id (redelivery = skip)
-  payment = paid; booking hold ──► confirmed (only if still hold)
-  outbox row: confirmation email   ◄── UNIQUE (booking_id, kind)
-  if the hold already expired and the dates were taken: refund and tell the guest (compensation)
+Stripe webhook checkout.session.completed (mode payment, paid) ──► web route:
+  verify the signature; send booking/stripe-event.received to Inngest
+    (id stripe-booking-<evt_id>; same hand-off as billing, M2.4 decision)
+Agent job stripe-booking-event (one run per booking at a time):
+  read the latest charge id from Stripe
+  apply_booking_payment_event ──► one transaction:
+    INSERT stripe_event   ◄── UNIQUE event_id (redelivery = duplicate, nothing changes)
+    payment found by checkout session; booking, amount and currency must match
+      (else unknown_booking, payment_failed logged, never confirms)
+    payment = paid; booking hold ──► confirmed (only if still hold)
+    outbox rows booking-confirmed-<booking_id> and booking-host-new-<booking_id>
+      ◄── UNIQUE dedupe_key
+    booking already expired or cancelled (M4.5): refund unless cancelled, check-in passed or
+      the tenant cannot take bookings; else the unit's stale holds are expired and the booking
+      is reconfirmed when the nights are free, refunded otherwise
 
 Stripe webhook checkout.session.expired, or sweeper every minute:
-  booking hold ──► expired (dates free again); in-app message to the guest
+  booking hold ──► expired (dates free again); no guest message on expiry
+  sweeper: each booking is isolated; 5 failed checks in a row skip it for 1 hour
 
-Daily payout job (after check-out):
-  for confirmed bookings checked out and not yet transferred:
-    Stripe Transfer to tenant.stripe_account_id (amount = total minus platform fee),
-    idempotency key = booking_id   ◄── UNIQUE booking.stripe_transfer_id
+Hourly payout job (Inngest booking-transfers, cron 17 * * * *, concurrency 1):
+  claim_due_transfers ──► confirmed, payment paid, end_date on or before the unit's local today,
+    transfer_status none, or pending with transfer_claimed_at older than 1 hour
+    (for update skip locked); moves them to pending and writes
+    transfer_amount_cents = total_cents - platform_fee_cents
+  per claimed booking:
+    account not ready: release_transfer_claim (back to none with an error,
+      host_payout_blocked email)
+    zero amount: skip_transfer
+    list transfers by transfer_group = <booking_id>; an existing one to the same destination
+      is recorded, else transfers.create: destination = tenant.stripe_account_id,
+      transfer_group = booking id, source_transaction = the charge (latest charge of the
+      payment intent when stripe_charge_id is null),
+      idempotency key booking-transfer-<booking_id>
+    record_transfer   ◄── UNIQUE booking_stripe_transfer_id_key
+    Stripe error after retries: note_transfer_error (stays pending, claimed again after 1 hour)
   Stripe pays out to the tenant's bank on its own schedule.
 ```
 
 Rules:
 
 - No overlap inside our system is enforced by the database:
-  `EXCLUDE USING gist (property_unit_id WITH =, daterange(check_in_date, check_out_date, '[)') WITH &&) WHERE (status IN ('hold', 'confirmed'))`
+  `booking_no_overlap EXCLUDE USING gist (property_unit_id WITH =, daterange(start_date, end_date, '[)') WITH &&) WHERE (status IN ('hold', 'confirmed'))`
   (needs the `btree_gist` extension; `'[)'` leaves the check-out day free for the next guest).
 - A hold is created only when the guest presses "Pay", not when the agent mentions dates.
 - Hold length matches the Checkout session expiry (Stripe's minimum is 30 minutes).
@@ -459,18 +533,106 @@ Rules:
 - Overlap with iCal blocks cannot be fully prevented (iCal delay); conflicts found by the sync job
   alert the tenant.
 - Connect type: separate charges and transfers (platform charges the guest, transfers the
-  tenant's share after check-out). Check Stripe's limits on how long funds may be held before the
-  transfer.
+  tenant's share after check-out). Stripe facts checked for M4.6 (issue #165), on 2026-12-18:
+  - `source_transaction`: "When you specify the associated charge as the transfer's
+    source_transaction, the transfer request automatically succeeds. However, we don't execute
+    the transfer until the funds from that charge are available in the platform account." The
+    transfer "takes on the pending status of the associated charge" (Stripe docs, "Separate
+    charges and transfers", sections "Transfer options" and "Transfer availability",
+    `docs.stripe.com/connect/separate-charges-and-transfers`).
+  - `transfer_group`: the transfers list takes `transfer_group`, "Only return transfers with the
+    specified transfer group" (Stripe API reference, "List all transfers",
+    `docs.stripe.com/api/transfers/list`).
+  - Holding limit: not confirmed. The pages read ("Separate charges and transfers", "Charge types"
+    at `docs.stripe.com/connect/charges`, "Manage payout schedule") state no limit on how long the
+    platform may hold a charge's funds before the transfer, nor a region it depends on. To check:
+    Stripe's Connect docs on account balances and the platform's region terms, or Stripe support,
+    before the first live booking.
+  - Fit: `create_booking_hold` refuses a check-out more than 90 days ahead and the job transfers
+    on the check-out day (local time) or in the next hourly runs, so a transfer happens at most
+    about 90 days after its charge. That fits any limit of 90 days or more. A booking past a limit
+    Stripe enforces would fail at `transfers.create`, stay `pending` with `transfer_last_error`
+    and be claimed again every hour until someone acts.
+- As built in M4.2 (issue #161): hosts use Stripe Express accounts with only the `transfers`
+  capability requested. A tenant can take paid bookings only when
+  `private.tenant_can_take_bookings(tenant_id)` is true (account linked, transfers active, payouts
+  enabled). See `apps/web/app_docs/host-payouts-connect.md`.
+- As built in M4.3 (issue #162):
+  - The hold lasts 36 minutes; the Checkout session expires 33 minutes after the hold's creation
+    (issue #197). Stripe's minimum is 30 minutes from now, so a hold older than 90 seconds never
+    opens a session (at least 31 min 29 s ahead, 89 s of slack), and the hold outlives the session
+    by 3 minutes so a payment finished at the last second lands inside it.
+    The idempotency key is `booking-checkout-<booking_id>`.
+  - Card payments only (`allowed_payment_method_types: ["card"]`, issue #242).
+  - Calendar freshness replaces the inline 3 s fetch of step 2: a booking is refused with
+    `calendar_not_confirmed` unless every feed of the unit succeeded less than 30 minutes ago and
+    is not degraded. Opening the booking page asks for a sync of the unit's feeds
+    (`request_booking_calendar_refresh`, at most one per feed per minute) and the page re-checks.
+  - Bookings open 90 days ahead (`too_far_ahead_for_booking`); quotes keep the 365 day window.
+  - The platform fee is snapshotted into `booking.platform_fee_cents` from
+    `private.platform_fee_bps()`: 1000 (10 percent of the guest's price, from the host's side) since
+    issue #263. Earlier bookings keep their 0.
+  - Lock order: `ical_feed` row (iCal import only), then `property_unit` row, then `booking` and
+    `blocked_date` rows; `sync_blocked_dates` now locks the unit row after the feed row, and
+    `create_booking_hold` never locks a feed row.
+  - See `apps/web/app_docs/guest-booking.md` and `supabase/app_docs/booking-schema.md`.
+- As built in issue #197:
+  - The database switch `platform_setting.bookings_enabled` (one platform-wide row, default off,
+    service role only): while off, `booking_refusal` returns `bookings_disabled` first and
+    `unit_bookable` is false, whatever the apps' `BOOKINGS_ENABLED` says.
+  - A guest has at most 2 live holds across all units (`too_many_holds`). `create_booking_hold`
+    locks the guest row after the unit row, so the lock order is unit, guest, then booking rows.
+  - `booking_checkout_snapshot` stores the Checkout line item name and the guest's email at hold
+    time, so Pay now replays the same Checkout params under the same idempotency key.
+  - `booking_page` returns `own_hold_id` (the guest's own live hold of the stay), and the page
+    links to it; Pay now shows only while at least 45 seconds of the session remain.
+  - `unit_booking_horizon` (local today + 90, the single rule `private.booking_last_check_out`)
+    decides whether the agent's quote gets a booking link.
+  - Members update `property_unit` only through column grants, so they cannot write
+    `ical_export_last_fetched_at` or `ical_export_token`.
+- As built in M4.4 (issue #163): the webhook route only verifies and hands off; the agent job
+  calls `apply_booking_payment_event`, whose confirm step `private.confirm_booking_payment` is
+  shared with the M4.5 sweeper. Lock order of the payment path: `stripe_event` insert, then the
+  booking row, then the payment row. Hosts see bookings on `/dashboard/bookings`, guests on
+  `/trips`.
+- As built in M4.6 (issue #165), deviations from the issue text:
+  - A stale claim is dated by `transfer_claimed_at`, not `updated_at`: moddatetime rewrites
+    `updated_at` on every booking update, and pgTAP cannot backdate it.
+  - `skip_transfer` acts on `none` or `pending`, and only for a zero amount (23514 otherwise).
+  - `claim_due_transfers` also returns `stripe_payment_intent_id`, so the job can read the latest
+    charge when `stripe_charge_id` is null; its `only_tenant` argument is for tests only.
+  - A fifth function, `note_transfer_error`, stores a Stripe error on a `pending` booking.
+  - `pending -> none` is allowed only with a non-null `transfer_last_error`.
+  - Follow-up: refunding a confirmed booking after its transfer needs `transfers.createReversal`.
+- Host cancel (M4.7, issue #166): a member cancels a confirmed booking with a full refund through
+  `public.cancel_booking_by_host` (booking cancelled, payment `refund_pending`, refund event sent;
+  the guest gets `guest_booking_cancelled` once the refund is recorded). Allowed only before the
+  transfer (`transfer_status` `none` or `skipped`, else `booking_transferred`); a refund after a
+  transfer still needs `transfers.createReversal` and is out of scope, as are guest-initiated
+  cancellation and partial refunds by `cancellation_policy_type`. A refund event that was lost is
+  sent again by the hold sweeper (`claim_stale_refunds`). See
+  `supabase/app_docs/booking-conflict.md`.
+  - See `supabase/app_docs/booking-schema.md` and `apps/web/app_docs/host-payouts-connect.md`.
 
 Additions after review:
 
-- Expiring stale holds happens in two places: the sweeper (every minute, also messages the guest)
-  and inside the "Pay" transaction for that unit (an expired hold would otherwise still block the
-  exclusion constraint until the sweeper runs).
+- Expiring stale holds happens in three places: the sweeper (every minute; it never messages the
+  guest on expiry), inside the "Pay" transaction for that unit, and before a late payment's
+  reconfirm (`private.settle_late_payment`, issue #205); an expired hold would otherwise still
+  block the exclusion constraint until the sweeper runs.
+- As built in issue #205: the sweeper isolates each booking (a failing check is counted as
+  `error` and the loop goes on; `public.booking_sweeper_failure` skips a booking for 1 hour after
+  5 failures in a row), sends each refund event right after its check, and the webhook job sends a
+  mismatched session's refund to the booking that owns the payment
+  (`public.booking_of_checkout_session`). The refund email states the reason and the amount Stripe
+  refunded. See `supabase/app_docs/booking-schema.md`.
 - Bookings are never deleted. Status changes are also written as rows in `booking_event`
-  (`booking_id`, `tenant_id`, `type`, `data`, `created_at`) in the same transaction: link_sent,
-  hold_created, checkout_opened, paid, payment_failed, expired, cancelled, conflict, refunded.
-  This answers "how many holds were never paid, and at which step". Page views and clicks go to
+  (`booking_id`, `tenant_id`, `type`, `data`, `created_at`) in the same transaction. The types,
+  as built in `booking_event_type_check` (M4.1, issue #160): hold_created, checkout_opened, paid,
+  payment_after_expiry, payment_failed, expired, cancelled, conflict, refund_requested, refunded,
+  transferred. `link_sent` is left out: a link sent by the agent has no booking row yet, so there
+  is no `booking_id` to log it under. `booking_event` is append only (no update or delete; a
+  tenant delete cascades). This answers "how many holds were never paid, and at which step". Page views and clicks go to
   product analytics (PostHog), not the database.
 
 ### D6. Outbox for side effects (proposed)
@@ -488,6 +650,14 @@ Additions after review:
   `attempts`.
 - Remaining gap: a crash after sending but before marking sent resends; the provider idempotency
   key covers it when supported, otherwise a rare duplicate is accepted.
+- Built in M2.2 (issue #52, migration `20261215164115_outbox_notifications.sql`): statuses
+  `pending`, `sending`, `sent`, `failed`, `skipped`, plus `send_after` and `locked_until`; rows are
+  written by AFTER INSERT triggers; the `outbox-worker` Inngest cron claims every minute with
+  `FOR UPDATE SKIP LOCKED` and a 5 minute lease, retries after 1, 5, 15 and 60 minutes, and marks
+  a row `failed` after 5 attempts; Resend gets `Idempotency-Key = outbox.id`. See
+  `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
+- A daily job queues at most one `host_kb_review` email per tenant and UTC month, listing the
+  knowledge base entries not confirmed for 6 months (issue #279).
 
 ### D7. iCal sync (proposed)
 
@@ -497,8 +667,13 @@ Two directions:
   feeds. Our own bookings are never copied into it.
 - **Availability** = `blocked_date` (external) plus `booking` with status hold or confirmed (ours).
   Two sources, read together (a view), no copying and no CDC.
-- **Export:** `/ical/<ical_export_token>.ics` is built on request from our `booking` rows (confirmed
-  and hold) for the unit. Never re-export imported dates.
+- **Export:** `/ical/<ical_export_token>.ics` is built on request from our `booking` rows of the
+  unit (built in M4.1 together with `booking`, issue #160; M3 built import only). It contains
+  confirmed bookings and holds whose `hold_expires_at` has not passed, that ended at most 30 days
+  ago in the property's time zone. Each event has UID `booking-<booking_id>@host-issebya` and
+  `SUMMARY: Reserved`, with no guest, price or status. It never contains imported dates
+  (`public.ical_export` does not read `blocked_date`), so no loop is possible. A member makes a new
+  link with `rotate_ical_export_token`; the old one stops working at once.
 
 Job:
 
@@ -518,6 +693,15 @@ Job:
   `booking_conflict` row and a `booking_event`, and alerts the tenant (dashboard plus email via the
   outbox). The tenant decides: cancel and refund our guest (compensation) or cancel the other
   platform's booking.
+  - Built in M4.7 (issue #166): `private.record_booking_conflicts` runs inside
+    `sync_blocked_dates`, one conflict and one `host_booking_conflict` email per booking and
+    imported event (UNIQUE `booking_id, ical_feed_id, ical_uid`). Echo rule: a block with exactly
+    the dates of one of our bookings, first seen after it was created, is our own export coming
+    back through another platform; it is counted, never alerted. Own-UID skip: UIDs ending in
+    `@host-issebya` (our export linked back into the unit) are never imported. Resolutions:
+    `cancelled_and_refunded` (`cancel_booking_by_host`), `kept`
+    (`keep_booking_despite_conflict`) and `block_removed` (the block is gone or moved at a later
+    sync). See `supabase/app_docs/booking-conflict.md`.
 - `blocked_date.first_seen_at` vs `booking.created_at` measures the conflict window.
 
 Sync example for one feed (other feeds are never touched, because every statement is limited to
@@ -584,7 +768,7 @@ Cost vs billing:
 - `llm_call`: what we **pay**. Every model and embedding call, including retries, timeouts,
   summaries and re-embeds: `tenant_id`, `run_id`, `purpose`, `model`, tokens, `cost_usd` (OpenRouter
   returns the cost), `status`. No UNIQUE, duplicates are the point.
-- `tenant_id` on every trace span (Braintrust, Axiom) for cost and latency per tenant.
+- Cost and latency per tenant come from `llm_call` (`cost_usd`, `finished_at - started_at`).
 - Margin per tenant = plan revenue minus `llm_call` cost.
 
 ### D9. Unanswered question loop (proposed)
@@ -599,8 +783,10 @@ Detecting "no answer":
 - The guest gets the holding reply in the same turn: "The host will get back to you on this.
   Anything else I can help with meanwhile?" The turn finishes. Nothing waits.
 - The tenant is told: a dashboard badge (Realtime) and an email through the outbox,
-  **UNIQUE `dedupe_key`** `uq-notify-<id>`. Later: a digest every 15 minutes instead of one email
-  per question.
+  **UNIQUE `dedupe_key`** `uq-notify-<id>`, written by a trigger on `unanswered_question` insert
+  (built in M2.2). While questions stay open, one digest email per tenant reminds the
+  host 2 and 12 hours after the last answer or the oldest open question, then once a day for up to 7
+  days, **UNIQUE `dedupe_key`** `host-waiting-<tenant_id>-<anchor>-<step>` (issue #264).
 
 Tenant answers (one transaction):
 
@@ -619,13 +805,16 @@ Tenant answers (one transaction):
   No outbox is needed for the in-app message itself, because the database is the delivery.
 - The answer stays in the **same conversation** as a host message ("Maria (host)"), so it sits
   next to its question and the agent sees it if the guest continues.
-- Guest notification mirrors the tenant notification: the answer transaction also inserts an
-  outbox row, **UNIQUE `dedupe_key`** `guest-notify-<message_id>`. The worker waits about 5 minutes
-  (`step.sleep`) and skips the email if the guest already read the message (`read_at`).
+- Guest notification mirrors the tenant notification: a trigger on the host message insert
+  (inside the answer transaction) writes an outbox row, **UNIQUE `dedupe_key`**
+  `guest-notify-<message_id>`, with `send_after = now() + 5 minutes` instead of `step.sleep`, so
+  the cron worker picks it up later with no long-lived run. The worker skips the email if the guest
+  already read the message (`read_at`, set by `mark_messages_read` from the guest chat). Built in
+  M2.2.
 - Notification and embedding are separate jobs: embedding only runs when "save to knowledge base"
   is ticked, and a failed embedding must not stop the guest from hearing about the answer.
-- The new `kb_document` is embedded in the background (same event-driven embedding as
-  `property_unit`, `content_hash` vs `embedded_hash`).
+- The new `kb_document` is embedded in the background (the same event-driven embedding as every
+  `kb_document`, `content_hash` vs `embedded_hash`).
 
 Where answers go in the knowledge base:
 
@@ -672,8 +861,8 @@ model too, since the circuit breaker can switch everyone to it):
   Score both directions (answered when it should, escalated when it should).
 - Tool calls: right tool, right `property_unit_id`, price equal to the database value.
 - Isolation: the agent for unit 5 never quotes unit 6; nothing from another fixture tenant appears.
-- Whole property vs units: "the apartment" is ambiguous when a property has units; availability of
-  the whole means every unit is free.
+- Whole property vs units: "the apartment" is ambiguous when a property has units; in v1 the agent
+  asks which unit and never offers the whole property as one booking.
 - Prompt injection from guests and from tenant-written knowledge base text.
 - Pass rules: code checks where possible (tool name and arguments, exact prices, forbidden names),
   an LLM judge for groundedness (every claim supported by retrieved context). A drop below the
@@ -681,8 +870,17 @@ model too, since the circuit breaker can switch everyone to it):
 
 Online (real tenants, where goldens cannot be written for each one):
 
-- Sample production traces per tenant and score groundedness and escalation with an LLM judge.
+- Sample production replies per tenant and score groundedness and escalation with an LLM judge.
 - Host answers to escalated questions become new test cases (with consent, anonymized).
+- Decided (issue #93): an hourly, deterministic sample (`hash(message_id) mod 100 < percent`,
+  replies 10 minutes to 48 hours old, fallback and no-guest replies skipped), scored once per
+  judge version (`eval_score`).
+- Decided: caps of at most 30 scored replies per tenant per day and USD 1.00 per day in total; a
+  reached cap is logged and never fails the run.
+- Decided: judge cost is a platform cost (`llm_call.purpose = 'eval_judge'`, never a
+  `usage_event`, left out of `admin:usage`).
+- Decided: candidates only when `tenant.eval_consent` is on, with contact details redacted, one
+  per question (`eval_candidate`), exported for a human to review.
 
 ## 7. Testing plan
 
@@ -701,11 +899,11 @@ Online (real tenants, where goldens cannot be written for each one):
 
 ## 8. Open questions
 
-- Renting the whole property vs single units: if "whole property" is bookable as its own unit,
-  booking it must block every unit inside it, and booking any unit must block the whole. The
-  per-unit exclusion constraint in D5 does not cover this. Option: a `booking_unit` table (one
-  row per unit a booking occupies) with the exclusion constraint on it.
-- How does a guest identify themselves in the web chat (email, magic link, anonymous session)?
+- Renting the whole property: decided for v1, guests book single units only. Booking the whole
+  property comes in a later version. When it does, booking it must block every unit inside it,
+  and booking any unit must block the whole; the per-unit exclusion constraint in D5 does not
+  cover this. Plan: a `booking_unit` table (one row per unit a booking occupies, all written in
+  one transaction) with the exclusion constraint moved onto it.
 - Payouts: guests pay through our platform and tenants get paid out on a schedule. This must go
   through Stripe Connect (each tenant has a connected account; the platform charges and transfers,
   Stripe pays out daily or weekly). Moving money to tenants from a plain platform account is not
@@ -719,13 +917,30 @@ identity, message idempotency); tables arrive with the milestone that uses them,
 isolation tests; money comes last (Stripe Connect needs tenant verification and is slow to set
 up). Pilot tenant: issebya itself, set up in this project (the issebya.homes site stays as it is).
 
-| Milestone                         | Contents                                                                                                                                                                                                     | Proves                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| M0 Foundation                     | Supabase project, migrations for `tenant`, `tenant_member`, `property`, `property_unit`, `kb_document`, `guest`, `conversation`, `message`; RLS; pgTAP isolation tests in CI; tenant and guest login         | isolation holds before any feature exists                    |
-| M1 Walking skeleton               | two seeded tenants; minimal dashboard to create a property, units and knowledge base text; embedding job; public unit page with chat; message flow (D3) with agent identity (D4) and tenant-scoped retrieval | a guest of tenant B chats with B's agent and can never see A |
-| M2 Escalation and limits          | `unanswered_question`, tenant inbox, outbox, notifications (D6, D9); `tenant_quota`, `usage_event`, `llm_call` (D8); offline eval suite (D10)                                                                | no silence, no invented answers, costs known per tenant      |
-| M3 Availability and price         | `ical_feed`, `blocked_date`, sync and export (D7); manual price; agent answers availability and price                                                                                                        | correct availability across sources                          |
-| M4 Booking and payments           | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); decide `booking_unit` for whole-property rentals                                                   | no double booking, money moves correctly                     |
-| M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts                                                                                                                   | ready for many tenants                                       |
+| Milestone                         | Contents                                                                                                                                                                                                                                                                       | Proves                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| M0 Foundation                     | Supabase project, migrations for `tenant`, `tenant_member`, `property`, `property_unit`, `kb_document`, `guest`, `conversation`, `message`; RLS; pgTAP isolation tests in CI; tenant and guest login                                                                           | isolation holds before any feature exists                    |
+| M1 Walking skeleton               | two seeded tenants; minimal dashboard to create a property, units and knowledge base text; embedding job; public unit page with chat; message flow (D3) with agent identity (D4) and tenant-scoped retrieval                                                                   | a guest of tenant B chats with B's agent and can never see A |
+| M2 Escalation and limits          | `unanswered_question`, tenant inbox, outbox, notifications (D6, D9); `tenant_quota`, `usage_event`, `llm_call` (D8); host billing: Stripe Billing subscription for the AI chat plan, its webhook sets `tenant.plan` (replaces the admin plan script); offline eval suite (D10) | no silence, no invented answers, costs known per tenant      |
+| M3 Availability and price         | `ical_feed`, `blocked_date`, import sync (D7); manual price; agent answers availability and price                                                                                                                                                                              | correct availability across sources                          |
+| M4 Booking and payments           | Stripe Connect onboarding, hold, Checkout, webhook, `booking`, `payment`, `stripe_event`, transfers (D5); units only (whole-property booking is a later version); iCal export `/ical/<ical_export_token>.ics` (M4.1, D7)                                                       | no double booking, money moves correctly                     |
+| M5 Before opening to more tenants | member invites UI, reviews, circuit breaker, online evals, load test, observability alerts                                                                                                                                                                                     | ready for many tenants                                       |
 
 Note: `tenant_member` exists from M0 because RLS depends on it; only the invite UI waits for M5.
+
+Hosts and guests (decided after M0.3): one login, two profiles, like Airbnb. A login does not
+make anyone a host or a guest; the action does. Any logged-in user can choose "List your
+property", which calls `create_tenant` and makes them the owner (a host profile); starting a chat
+creates the `guest` row (a guest profile). The app switches between the two views; no second
+account. A login owns at most one tenant (partial UNIQUE on `tenant_member (user_id)` where
+`role = 'owner'`); it can still be staff in others. `/dashboard` without a membership sends the
+user to "List your property". Listing is open and goes live at once: unit pages are public.
+Guest messaging is opt-in per unit (`property_unit.chat_enabled`) and works on every plan
+(`tenant.plan`, changed only by the platform or by billing). On Free a guest message goes to the
+host's Inbox and no AI runs; on a paid plan the AI assistant answers first. `ensure_conversation` and
+the unit page check only `chat_enabled`. The agent never runs for a message sent on Free
+(`message.to_host`), so a stranger who lists a property on Free cannot spend model budget. The
+database limits every guest to 20 messages per conversation per hour and 3 new conversations per 24
+hours, on every plan. A member (owner or staff) of a tenant cannot open a guest conversation
+on that tenant's units; `ensure_conversation` and the guest insert policy refuse it and the unit
+page shows "This is your property". Testing one's own agent is a later host-side preview.
