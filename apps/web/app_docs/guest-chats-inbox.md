@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-253-adw-d30df457-sdlc_planner-guest-chats-two-pane-inbox.md
+- specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md
 
 ## Overview
 
@@ -49,10 +50,22 @@ thread; its "Chat with us" button opens the conversation in the inbox. A host me
 - Its height is `calc(100dvh - 2 * var(--space-3) - var(--space-6) - 1px - 2 * var(--space-5))`:
   the top bar's padding, its one row, the separator and the page padding of `src/app/layout.tsx`.
   If the top bar stops being one row (or its padding changes), change this constant.
-- `src/app/chats/chat-list.tsx`: "My chats" and the rows in a Radix `ScrollArea`, each with an
-  `Avatar` letter, the unit name, the date and the preview; the open one has `aria-current="page"`.
+- `src/app/chats/chat-list.tsx`: a title ("Messages" for the guest) and the rows in a plain
+  scroll box, each with an `Avatar` letter, the unit name, the date and the preview; the open one
+  has `aria-current="page"`.
 - `src/app/chats/[conversationId]/chat-header.tsx`: the unit's avatar and name, linking to its
   stay page (no link for a deleted unit).
+- `src/app/chats/message-bubbles.tsx`: `MessageList` and `MessageBubble`, presentational only.
+  Sending, Realtime and read receipts stay in `chat-thread.tsx`.
+
+## Shared with the host inbox
+
+`/dashboard/inbox` (issue #298, `host-inbox.md`) uses the same components, so a change to them
+changes both. `ChatList` takes `title`, `emptyText`, `hrefFor` and optional per-row `badge` and
+`caption`; keep it a server component, because `hrefFor` cannot cross into a client component.
+`ChatHeader` takes `href`, `back`, `caption` and `aside`. `MessageBubble` takes `viewer`
+(`guest` or `host`, which sets the side and the sender label) and `highlight`.
+`loadThreadMessages` (`load-chats.ts`) reads a thread for both.
 
 ## Phone
 

@@ -170,9 +170,9 @@ Out of scope for this index: anything gitignored.
     - When changing the whole-property code warning on the inbox answer form
     - When changing the Dismiss action or its failure handling
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
-    - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
-    - When a live refresh removes or keeps an inbox card (`mergeInboxCards`, drafts)
-    - When changing the waiting time on an inbox card (`waitingText`) or the `host_questions_waiting` reminder schedule
+    - When changing the inbox thread or its live refresh and badge (`InboxThread`, `useInboxRefresh`, `subscribeToQuestionChanges`)
+    - When a live refresh removes or keeps an inbox answer form (`mergeInboxCards`, drafts)
+    - When changing the waiting time in the inbox thread header (`waitingText`) or the `host_questions_waiting` reminder schedule
     - When changing direct items (messages sent on Free) or how later messages attach to an open item
 - `apps/web/app_docs/integration-test-fixture.md`
   - Conditions:
@@ -232,6 +232,7 @@ Out of scope for this index: anything gitignored.
 - `apps/web/app_docs/guest-chats-inbox.md`
   - Conditions:
     - When changing `/chats`, `/chats/[conversationId]`, the conversation list, its previews or the two-pane layout
+    - When changing `ChatList`, `ChatHeader` or `MessageBubble`, which the host inbox shares
     - When changing where `startChat` sends the guest or the stay page's "Chat with us" button
     - When changing how a host message is labelled for the guest
 - `apps/web/app_docs/stay-listing.md`
