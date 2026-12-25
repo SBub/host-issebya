@@ -25,9 +25,12 @@ test("a guest writes to a Free plan host and sees the answer live", async ({
 
   await test.step("the guest logs in from the unit page and sends a message", async () => {
     await guest.goto(`/stay/${unitId}`);
-    // A click before hydration does nothing, so click until the login page shows.
+    // A click before hydration does nothing, so click until the login page shows. A slow click can
+    // time out and still open that page, which has no such button.
     await expect(async () => {
-      await openChat.click({ timeout: 1_000 });
+      if (await openChat.isVisible()) {
+        await openChat.click({ timeout: 1_000 });
+      }
       await expect(guest).toHaveURL(/\/login\?/, { timeout: 3_000 });
     }).toPass();
     await login(guest, names.guestEmail);

@@ -3,7 +3,8 @@
 # suite of apps/web on it and deletes old test data. Only staging is touched, never production.
 #
 # While a secret is missing every job prints one notice that names it and passes, without testing
-# anything. Setup, and what to do when a job fails: docs/staging.md.
+# anything. STAGING_STRIPE_SECRET_KEY is optional: without it only the @stripe flows (test mode) skip.
+# Setup, and what to do when a job fails: docs/staging.md.
 name: Staging e2e
 
 on:
@@ -121,6 +122,15 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         run: yarn workspace web playwright install --with-deps chromium
 
+      - name: Say that the Stripe flows are skipped
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          HAS_STAGING_STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY != '' }}
+        run: |
+          if [ "$HAS_STAGING_STRIPE_SECRET_KEY" != "true" ]; then
+            echo "::notice title=Stripe flows skipped::Missing secret: STAGING_STRIPE_SECRET_KEY. See docs/staging.md."
+          fi
+
       - name: End-to-end tests on the preview
         if: steps.secrets.outputs.ready == 'true'
         env:
@@ -129,6 +139,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
           E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
         run: yarn turbo run e2e --filter=./apps/web
 
       # Public, like the repository: playwright.config.ts records no trace on a remote target.
@@ -183,4 +194,5 @@ jobs:
           E2E_ALLOW_CLEANUP: staging
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
           E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
         run: yarn workspace web e2e:cleanup --older-than-days 7

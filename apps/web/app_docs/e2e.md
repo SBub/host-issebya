@@ -4,19 +4,22 @@
 
 - specs/issue-327-adw-86ff12ce-sdlc_planner-playwright-e2e-suite.md
 - specs/issue-328-adw-a1d6561e-sdlc_planner-staging-e2e-release-pr.md
+- specs/issue-329-adw-3ea07e26-sdlc_planner-e2e-stripe-test-mode-flows.md
 
 ## Overview
 
 `apps/web/e2e/*.spec.ts` drives the built app in Chromium against a real Supabase. It catches what
 no other layer does: a broken link between pages, server actions, session cookies, RLS and Realtime
-working together. It uses no paid service, and no secret on the local stack. Before a release the
+working together. It uses no paid service (Stripe only in its free test mode), and no secret on the local stack. Before a release the
 same suite runs on the hosted staging, see [Staging](#staging).
 
-| Spec                      | Flow                                                                                                                 |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `host-content.spec.ts`    | A new host logs in, creates the tenant, a property, a unit and a knowledge base entry, then deletes the entry        |
-| `guest-message.spec.ts`   | A guest writes to a host on the Free plan, the host answers from the inbox, the guest sees the answer without reload |
-| `privacy-consent.spec.ts` | A logged-out visitor accepts analytics on `/privacy` and the choice survives a reload                                |
+| Spec                      | Flow                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `host-content.spec.ts`    | A new host logs in, creates the tenant, a property, a unit and a knowledge base entry, then deletes the entry             |
+| `guest-message.spec.ts`   | A guest writes to a host on the Free plan, the host answers from the inbox, the guest sees the answer without reload      |
+| `privacy-consent.spec.ts` | A logged-out visitor accepts analytics on `/privacy` and the choice survives a reload                                     |
+| `stripe-payouts.spec.ts`  | Staging only. A new host starts the payout setup and lands on Stripe's onboarding page                                    |
+| `stripe-booking.spec.ts`  | Staging only. A guest pays on Stripe Checkout with the test card, the real webhook confirms the booking, the host sees it |
 
 ## How it works
 
@@ -28,9 +31,12 @@ All paths are under `apps/web/`.
 - `e2e/support/web-server-env.ts`: the environment of that web server
 - `e2e/support/preview-access.ts`: the cookie that opens a protected Vercel preview
 - `e2e/support/namespace.ts`: run id and names
-- `e2e/support/accounts.ts`: test users, login, a host with a unit, the declined consent cookie
-- `scripts/e2e-cleanup.ts`, `e2e-cleanup-args.ts`, `e2e-cleanup-core.ts`: the cleanup command, its
-  target guard, and what it selects and deletes
+- `e2e/support/accounts.ts`: test users, login, a host with a unit, a tenant ready for bookings, the
+  declined consent cookie
+- `e2e/support/stripe.ts`: the skip of the `@stripe` flows, the mark on a connected account, the Checkout form
+- `scripts/e2e-stripe-key.ts`: the Stripe key guard, shared by the suite and the cleanup
+- `scripts/e2e-cleanup.ts`, `e2e-cleanup-args.ts`, `e2e-cleanup-core.ts`, `e2e-cleanup-stripe.ts`: the
+  cleanup command, its target guard, and what it selects and deletes in the database and at Stripe
 
 ## Run it locally
 
@@ -46,20 +52,23 @@ runs there: that may be another app, so a busy port is an error. Choose another 
 `E2E_BASE_URL=http://localhost:3100 yarn workspace web e2e`. The build writes `apps/web/.next`, so
 do not run it next to another build of the app.
 
+A test may take 90 seconds and an `expect` 15, on every target: a busy machine is as slow as a remote app.
+
 A failed test keeps a trace and a screenshot in `apps/web/test-results/`. Open the report with
 `yarn workspace web playwright show-report`.
 
 ## Environment variables
 
-| Variable                          | Meaning                                                                       |
-| --------------------------------- | ----------------------------------------------------------------------------- |
-| `E2E_BASE_URL`                    | The app under test. On this machine it is built and started; a remote one not |
-| `NEXT_PUBLIC_SUPABASE_URL`        | The Supabase of that app                                                      |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY`   | Its anon key                                                                  |
-| `E2E_SUPABASE_SERVICE_ROLE_KEY`   | Its service role key, for users and the cleanup only                          |
-| `E2E_RUN_ID`                      | Lowercase letters and digits. Made up when unset                              |
-| `E2E_ALLOW_CLEANUP`               | `staging` lets the cleanup run on a non-local Supabase                        |
-| `VERCEL_AUTOMATION_BYPASS_SECRET` | Opens a protected Vercel preview. Ignored for a local app                     |
+| Variable                          | Meaning                                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| `E2E_BASE_URL`                    | The app under test. On this machine it is built and started; a remote one not                |
+| `NEXT_PUBLIC_SUPABASE_URL`        | The Supabase of that app                                                                     |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY`   | Its anon key                                                                                 |
+| `E2E_SUPABASE_SERVICE_ROLE_KEY`   | Its service role key, for users and the cleanup only                                         |
+| `E2E_RUN_ID`                      | Lowercase letters and digits. Made up when unset                                             |
+| `E2E_ALLOW_CLEANUP`               | `staging` lets the cleanup run on a non-local Supabase                                       |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | Opens a protected Vercel preview. Ignored for a local app                                    |
+| `STRIPE_SECRET_KEY`               | A Stripe test key for the `@stripe` flows and the cleanup, see [Stripe flows](#stripe-flows) |
 
 For a local app, missing Supabase values come from `yarn supabase status -o env`
 (`e2e/support/target.ts`). For a remote app all three must be set. A local app with a hosted
@@ -70,7 +79,8 @@ Supabase, or the reverse, is refused.
 The app has only the email code login. `createUser` makes a confirmed user with the admin API;
 `login` types the email in the real form, presses "Send code", then reads a code with
 `auth.admin.generateLink` and types it. That code replaces the emailed one, so no mailbox is read.
-The service role key does nothing else in a run: the property and unit of the guest flow are created
+The service role key does one more thing in a run: `allowBookings` marks an `e2e-` tenant as ready for
+bookings, with a made-up account id, because a host gets there only by finishing Stripe's own form. The property and unit of the guest flow are created
 with the host's own session under RLS.
 
 On a remote target "Send code" sends a real email. Every address is therefore
@@ -88,6 +98,31 @@ stack the mail goes to Mailpit, as always.
 - The cleanup refuses a non-local Supabase unless `E2E_ALLOW_CLEANUP=staging`. It skips a user who is
   still a member of a tenant, so no tenant loses its owner. It prints counts, never an email or a key.
 
+- With a Stripe test key the cleanup also deletes connected accounts older than the same limit, see
+  [Stripe flows](#stripe-flows).
+
+## Stripe flows
+
+The flows tagged `@stripe` use the real Stripe API in test mode. They need a test key **and** a remote
+target. The local app runs without Stripe, and Stripe cannot reach its webhook. `STRIPE_SECRET_KEY` decides
+(`decideStripeFlows`):
+
+| Key                      | What happens                                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------- |
+| `sk_live_` or `rk_live_` | The whole run stops before any test, on a local target too. The cleanup stops before any delete |
+| Missing, or another kind | The flows skip, with the reason in the output and the report                                    |
+| `sk_test_`               | The flows run on a remote target, and skip on a local one                                       |
+
+- The app writes only `tenant_id` in a connected account's metadata. The payouts flow finds the account by
+  it, which proves that Stripe has the account, and adds `e2e: <tenant name>`.
+- The cleanup deletes accounts with that mark, or with an e2e email when the test died before marking.
+  Test payments cannot be deleted at Stripe; they cost nothing.
+- The booking must be confirmed by Stripe's webhook through Inngest. No test may confirm it another way.
+- Checkout has protection against automated use. If it shows a captcha, the app may be fine. Never work around it.
+
+To run only these flows against staging, set the variables above for it and add `--grep @stripe` to
+`yarn workspace web e2e`. The webhook setup is in [`docs/staging.md`](../../../docs/staging.md#5-stripe).
+
 ## Staging
 
 `.github/workflows/staging-e2e.yml` runs the suite on the Vercel preview of a release pull request, with
@@ -100,7 +135,6 @@ the staging Supabase. The setup and the failure list are in
   in `extraHTTPHeaders`: that header goes to every origin a page calls, Supabase and PostHog too.
 - There is no trace. It would record cookies and request headers, and the workflow artifacts of a public
   repository are public. Screenshots and the HTML report stay.
-- A test may take 90 seconds and an `expect` 15, for the network and cold starts.
 
 ## What the web server cannot reach
 
@@ -130,6 +164,9 @@ The suite's own helpers have tests in `yarn turbo run test --filter=./apps/web`:
 - `tests/e2e-preview-access.unit.test.ts`: the bypass request, its cookie, and that no error shows the
   secret
 - `scripts/e2e-cleanup.unit.test.ts`: the cleanup's arguments and target guard
+- `scripts/e2e-stripe-key.unit.test.ts`: the Stripe key guard
+- `scripts/e2e-cleanup-stripe.unit.test.ts`: which connected accounts the cleanup deletes and keeps, with a
+  fake Stripe
 - `tests/integration/e2e-cleanup.integration.test.ts`: what the cleanup deletes and keeps, on the
   local stack
 
@@ -144,3 +181,4 @@ The suite's own helpers have tests in `yarn turbo run test --filter=./apps/web`:
    its visible result in `expect(...).toPass()`.
 6. The local stack allows 30 code checks per 5 minutes, and a run uses four. A much larger suite
    should reuse sessions (`storageState`).
+7. Tag a flow that needs Stripe `@stripe` and call `test.beforeEach(skipWithoutStripe)`.

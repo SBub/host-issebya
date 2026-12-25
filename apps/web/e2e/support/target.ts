@@ -1,7 +1,7 @@
 import { isLocalUrl, readSupabaseStatusEnv } from "../../scripts/local-supabase-env";
 
 // What the suite runs against: the app (E2E_BASE_URL) and its Supabase. The service role key is used
-// only to create users, to read login codes (accounts.ts) and by the cleanup script. No value is
+// only by accounts.ts (users, login codes, a bookable e2e tenant) and by the cleanup script. No value is
 // ever logged, and nothing under src/ imports this folder.
 
 const DEFAULT_BASE_URL = "http://localhost:3000";

@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { isE2eEmail } from "../../scripts/e2e-cleanup-core";
+import { E2E_PREFIX, isE2eEmail } from "../../scripts/e2e-cleanup-core";
 import { ANALYTICS_CONSENT_COOKIE } from "../../src/lib/analytics-consent";
 import type { E2eNames } from "./namespace";
 import { loadTarget } from "./target";
 
-// Test users and host data. The service role client only creates users and reads login codes; all
-// other data is written with the user's own session, as the app does.
+// Test users and host data. The service role client only creates users, reads login codes and
+// makes an e2e tenant bookable; all other data is written with the user's own session, as the app does.
 
 function newClient(url: string, key: string): SupabaseClient {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -61,7 +62,9 @@ export async function login(page: Page, email: string): Promise<void> {
 
 // A host on the Free plan with one property and one unit that takes guest messages, created with the
 // host's own session under RLS.
-export async function createHostWithUnit(names: E2eNames): Promise<{ unitId: string }> {
+export async function createHostWithUnit(
+  names: E2eNames,
+): Promise<{ tenantId: string; unitId: string }> {
   await createUser(names.hostEmail);
   const { supabaseUrl, anonKey } = await loadTarget();
   const host = newClient(supabaseUrl, anonKey);
@@ -99,7 +102,27 @@ export async function createHostWithUnit(names: E2eNames): Promise<{ unitId: str
     .select("id")
     .single();
   check(unit.error, "creating the unit");
-  return { unitId: (unit.data as { id: string }).id };
+  return { tenantId, unitId: (unit.data as { id: string }).id };
+}
+
+// Marks an e2e tenant as ready for bookings, which a host reaches only by finishing Stripe's own
+// onboarding form. The account id is made up: a guest's payment goes to the platform and never names it.
+export async function allowBookings(tenantId: string): Promise<void> {
+  const service = await serviceClient();
+  const { data, error } = await service
+    .from("tenant")
+    .update({
+      stripe_account_id: `acct_e2e_${randomUUID()}`,
+      stripe_account_transfers_active: true,
+      stripe_account_payouts_enabled: true,
+    })
+    .eq("id", tenantId)
+    .like("name", `${E2E_PREFIX}%`)
+    .select("id");
+  check(error, "allowing bookings");
+  if (data?.length !== 1) {
+    throw new Error("[e2e] refusing a tenant outside the e2e namespace");
+  }
 }
 
 // The consent banner is fixed at the bottom left and can cover a form's button.
