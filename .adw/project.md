@@ -95,6 +95,8 @@ it has its isolation tests (see the testing plan in `docs/design/multi-tenant.md
 `REQUIRE_LOCAL_STACK=1` the integration tests fail instead of skipping, and with `REQUIRE_OTP_CODE=1`
 the web login never falls back to the token hash; both are set only in the CI `db` job.
 
+Workflows: `actionlint <file>` checks a changed file in `.github/workflows/`, when it is installed.
+
 E2E: none yet.
 
 `yarn workspace guest-communication-agent eval` (the tenant agent's eval suite: real model, costs
@@ -122,8 +124,13 @@ push. Never bypass it.
 - Never touch a hosted Supabase project. Never run `supabase link`, `supabase db push`, any
   `supabase` command with `--linked` or `--db-url`, or `supabase db reset --linked`. Only the local
   commands listed under Tests are allowed. This repository is not linked to any hosted project.
+  The only exception is `.github/workflows/migrations.yml`, which GitHub runs: never run its
+  commands by hand, never start it with `gh workflow run`, and never add another place that uses
+  `SUPABASE_DB_URL`.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
+  A migration whose `migrate` run failed is not applied and is repaired in place (`README.md`,
+  Releasing).
 - Every new migration follows "Migration rules (backward compatibility)" in root `AGENTS.md`. Never
   add a `squawk-ignore` comment only to make the lint pass, and never add an exclusion to
   `.squawk.toml` for a single migration. A plan that needs a destructive change splits it: this
