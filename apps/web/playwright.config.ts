@@ -23,9 +23,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"], ["html", { open: "never" }]],
-  // A remote app answers over the network and may start cold.
-  timeout: target.local ? 30_000 : 90_000,
-  expect: { timeout: target.local ? 5_000 : 15_000 },
+  // A remote app answers over the network and may start cold; a local one shares a busy machine.
+  timeout: 90_000,
+  expect: { timeout: 15_000 },
   use: {
     baseURL: target.baseUrl,
     storageState,

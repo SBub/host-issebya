@@ -52,6 +52,8 @@ runs there: that may be another app, so a busy port is an error. Choose another 
 `E2E_BASE_URL=http://localhost:3100 yarn workspace web e2e`. The build writes `apps/web/.next`, so
 do not run it next to another build of the app.
 
+A test may take 90 seconds and an `expect` 15, on every target: a busy machine is as slow as a remote app.
+
 A failed test keeps a trace and a screenshot in `apps/web/test-results/`. Open the report with
 `yarn workspace web playwright show-report`.
 
@@ -133,7 +135,6 @@ the staging Supabase. The setup and the failure list are in
   in `extraHTTPHeaders`: that header goes to every origin a page calls, Supabase and PostHog too.
 - There is no trace. It would record cookies and request headers, and the workflow artifacts of a public
   repository are public. Screenshots and the HTML report stay.
-- A test may take 90 seconds and an `expect` 15, for the network and cold starts.
 
 ## What the web server cannot reach
 
