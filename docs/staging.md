@@ -5,7 +5,9 @@ the Vercel preview of the release branch (`develop`), and an Inngest branch envi
 touches production data.
 
 [`staging-e2e.yml`](../.github/workflows/staging-e2e.yml) uses it on every pull request into `main`,
-and on demand (Actions, Staging e2e, Run workflow, from `develop` or `main`):
+and on demand (Actions, Staging e2e, Run workflow). Run it from `develop`. The workflow also accepts
+`main`, but `main` is the production branch, so its branch URL serves the production build with the
+Production settings, not staging.
 
 | Job               | What it does                                                                                                                       |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
