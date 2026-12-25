@@ -268,6 +268,7 @@ Out of scope for this index: anything gitignored.
 - `apps/web/app_docs/e2e.md`
   - Conditions:
     - When adding or changing an end-to-end flow (`apps/web/e2e/`) or `playwright.config.ts`
+    - When changing how the suite runs on a remote target (the staging preview, its bypass cookie, no trace)
     - When changing the CI `e2e` job, or adding a variable to `apps/web/.env.example` (`web-server-env.ts` must set it)
     - When changing `e2e:cleanup` or the `e2e-` names it deletes
     - When changing a label, button text or role that a flow uses, or when the `e2e` job fails
@@ -429,7 +430,13 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When changing local database configuration
     - The local Supabase is this project's own Docker database (`project_id = "host-issebya"`, ports 54530 to 54539; never change them). It holds no real data: plans may run `yarn supabase start`, `yarn supabase db reset` and `yarn supabase test db` against it, as `.adw/project.md` Tests prescribes
-    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project. The only exception is `.github/workflows/migrations.yml`, which GitHub runs
+    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project. The only two exceptions are `.github/workflows/migrations.yml` (production) and `.github/workflows/staging-e2e.yml` (staging, only `STAGING_SUPABASE_DB_URL`), which GitHub runs
+
+- `docs/staging.md`
+  - Conditions:
+    - When changing `.github/workflows/staging-e2e.yml`, `scripts/check-staging-secrets.sh` or `scripts/wait-for-vercel-preview.sh`
+    - When a `staging-migrate`, `staging-e2e` or `staging-cleanup` job fails or skips
+    - When adding an environment variable to either app: its Preview value belongs in the tables there, and a unit test in `packages/dev-stack` fails until it is
 
 - `scripts/check-no-em-dash.sh` (read the file header)
   - Conditions:

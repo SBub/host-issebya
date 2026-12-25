@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
-# Masks the parts of the production database URL in a GitHub Actions log. GitHub masks the whole
-# secret but not its parts, and a connection error can print the host or the user. Reads
-# SUPABASE_DB_URL from the environment; used by .github/workflows/migrations.yml.
+# Masks the parts of a hosted database URL in a GitHub Actions log. GitHub masks the whole secret but
+# not its parts, and a connection error can print the host or the user.
+#
+# Usage: mask-db-url.sh [VARIABLE]
+# VARIABLE names the environment variable that holds the URL: SUPABASE_DB_URL (the default, used by
+# .github/workflows/migrations.yml) or STAGING_SUPABASE_DB_URL (.github/workflows/staging-e2e.yml).
 set -euo pipefail
-if [ -z "${SUPABASE_DB_URL:-}" ]; then
-  echo "::error::The SUPABASE_DB_URL secret is empty (pull requests from forks never receive it)."
+name="${1:-SUPABASE_DB_URL}"
+case "$name" in
+  SUPABASE_DB_URL | STAGING_SUPABASE_DB_URL) ;;
+  *)
+    echo "::error::mask-db-url.sh: unknown variable name, use SUPABASE_DB_URL or STAGING_SUPABASE_DB_URL."
+    exit 1
+    ;;
+esac
+url="${!name:-}"
+if [ -z "$url" ]; then
+  echo "::error::The $name secret is empty (pull requests from forks never receive it)."
   exit 1
 fi
-rest="${SUPABASE_DB_URL#*://}"
+rest="${url#*://}"
 credentials="${rest%@*}"
 address="${rest##*@}"
 user="${credentials%%:*}"

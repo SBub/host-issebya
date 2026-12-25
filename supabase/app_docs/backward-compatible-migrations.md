@@ -25,6 +25,10 @@ enforced and what to do when a check fails.
 Neither job uses a secret or a hosted database. Until the owner adds them to the required checks of
 the branch rulesets, neither blocks a merge, so look at their result before merging.
 
+The release pull request also applies the same migrations to the hosted staging database
+(`staging-migrate`), which keeps its data between runs, before production gets them. This catches a
+migration that works only on an empty or seeded database. See [`docs/staging.md`](../../docs/staging.md).
+
 ## How it works
 
 - `.squawk.toml`: the squawk settings and the excluded rules.

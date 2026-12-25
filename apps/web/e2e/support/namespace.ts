@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { E2E_EMAIL_DOMAIN, E2E_PREFIX } from "../../scripts/e2e-cleanup-core";
+import { e2eEmail, E2E_PREFIX } from "../../scripts/e2e-cleanup-core";
 
 // Every row a run creates carries the run's own name, so runs never collide on a shared database and
 // the cleanup finds them by the prefix.
@@ -29,8 +29,8 @@ export function namesFor(runId: string, scope: string, retry: number): E2eNames 
   }
   const base = `${E2E_PREFIX}${runId}-${scope}${retry > 0 ? `-r${retry}` : ""}`;
   return {
-    hostEmail: `${base}-host${E2E_EMAIL_DOMAIN}`,
-    guestEmail: `${base}-guest${E2E_EMAIL_DOMAIN}`,
+    hostEmail: e2eEmail(`${base}-host`),
+    guestEmail: e2eEmail(`${base}-guest`),
     tenant: `${base}-tenant`,
     property: `${base}-property`,
     unit: `${base}-unit`,

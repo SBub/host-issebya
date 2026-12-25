@@ -229,7 +229,7 @@ a hard guarantee are also stopped by the database itself, not only by tests.
 | Old code, new schema   | The database and integration tests of `main` against the pull request's schema                                                                                                                                                            | pgTAP, Vitest                      | all of both suites    | In CI on pull requests into `main` that add a migration                                        |
 | Offline agent evals    | 59 scenarios of the AI agent with real model calls (see the next section)                                                                                                                                                                 | eval CLI                           | 59 cases, 3 runs each | On demand in CI, with a gate that fails when a category drops significantly below the baseline |
 | Online agent evals     | Sampled real replies scored by LLM judges                                                                                                                                                                                                 | hourly job                         | 20 percent of replies | Continuously, in production                                                                    |
-| End-to-end tests       | The built app in a real browser: a new host adds a property, a unit and an entry; a guest writes and sees the answer live; the consent choice                                                                                             | Playwright (Chromium)              | 3 flows               | In CI on a fresh stack; locally on demand                                                      |
+| End-to-end tests       | The built app in a real browser: a new host adds a property, a unit and an entry; a guest writes and sees the answer live; the consent choice                                                                                             | Playwright (Chromium)              | 3 flows               | In CI on a fresh stack; on the hosted staging before a release; locally on demand              |
 | Manual end-to-end test | The whole flow in Stripe test mode, step by step, with what each step proves                                                                                                                                                              | `docs/manual-test.md`              | 10 steps              | Before a release                                                                               |
 
 **Rules the database enforces** (they hold even when application code has a bug): an exclusion
@@ -242,7 +242,8 @@ tests), and CI on every pull request (static checks, unit and component tests, p
 tests). A change merges only when CI is green. A pull request into `main` also needs
 `prod-migration-sync`, which compares the production migration history with the repository (see
 [Releasing](#releasing)). `migration-lint` and `e2e` (the browser tests) also run on
-every pull request, and `old-code-new-schema` on pull requests into `main`; none of the three blocks
+every pull request, and `old-code-new-schema` and `staging-e2e` (the browser tests on the
+[hosted staging](docs/staging.md)) on pull requests into `main`; none of the four blocks
 a merge until the owner adds it to the required checks of the branch rulesets.
 
 **Not covered yet:** no visual or layout checks, and no load test. They are on the "next" list.
@@ -426,6 +427,14 @@ The full guide, with expected results and what each step proves, is
 Production migrations are part of the release. Nobody runs `supabase db push` by hand; the
 [Migrations workflow](.github/workflows/migrations.yml) does it.
 
+A change passes these stages on its way to production:
+
+| Stage                            | What runs                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pull request into `develop`      | `check`, `db`, `migration-lint` and `e2e`, all on the runner's own local stack                                                             |
+| Release pull request into `main` | The same, plus `prod-migration-sync`, `old-code-new-schema`, and on the hosted staging `staging-migrate`, `staging-e2e`, `staging-cleanup` |
+| Merge into `main`                | `migrate` on production, then Vercel promotes the build                                                                                    |
+
 1. Open the release pull request from `develop` into `main`.
 2. `check`, `db` and `prod-migration-sync` pass. The last one only reads the production migration
    history and fails when it does not match the repository. Two more checks run on this pull
@@ -434,6 +443,9 @@ Production migrations are part of the release. Nobody runs `supabase db push` by
    checks until the owner adds them to the rulesets, so look at their result before merging. If one
    fails, see
    [`backward-compatible-migrations.md`](supabase/app_docs/backward-compatible-migrations.md).
+   `staging-e2e` runs the browser tests on the Vercel preview with the staging database. While its
+   secrets are missing it is green with a "Staging e2e skipped" notice, which proves nothing. If it
+   fails, see [`docs/staging.md`](docs/staging.md#when-it-fails).
 3. Merge. `migrate` applies the pending migrations while Vercel builds. With nothing pending it
    succeeds without doing anything.
 4. Vercel promotes the build to production only after `migrate` passes.
@@ -450,6 +462,8 @@ Production migrations are part of the release. Nobody runs `supabase db push` by
   run once; until then they do not block a merge.
 - **The `SUPABASE_DB_URL` repository secret**: the session pooler URL, port 5432, with a
   percent-encoded password. Never write its value anywhere else.
+- **Staging** (Supabase, Vercel previews, Inngest, five more secrets): the checklist in
+  [`docs/staging.md`](docs/staging.md).
 
 ### If `migrate` fails
 

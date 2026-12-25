@@ -25,7 +25,8 @@ when the production migration history and the repository do not match.
   `prod-migrations` never cancels a running migration. It runs `db push` without `--include-all`, so
   a migration older than production's last one is refused.
 - `scripts/mask-db-url.sh`: masks the password (encoded and decoded), user, project ref and host in
-  the job log. It fails when the secret is empty.
+  the job log. It fails when the secret is empty. Its optional argument names the variable to read:
+  `SUPABASE_DB_URL` (the default) or `STAGING_SUPABASE_DB_URL`, which `staging-e2e.yml` passes.
 - `scripts/check-prod-migrations.sh`: compares the pull request tree, the `main` tree and the JSON
   of `migration list`, and prints one row per version.
   - A version in production with no file in the pull request fails.
@@ -48,8 +49,8 @@ The owner's one-time settings and what to do when either job fails are in the ro
   password. Pull requests from forks do not receive it.
 - Vercel Deployment Checks wait for a check named `migrate`, and the `protect-main` ruleset is to
   require `prod-migration-sync`. Renaming a job breaks these.
-- The Supabase CLI version is written in `ci.yml` and twice in `migrations.yml`; upgrade them
-  together.
+- The Supabase CLI version is written in `ci.yml`, twice in `migrations.yml` and in
+  `staging-e2e.yml`; upgrade them together.
 
 ## Testing
 

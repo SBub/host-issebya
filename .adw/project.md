@@ -132,9 +132,11 @@ push. Never bypass it.
 - Never touch a hosted Supabase project. Never run `supabase link`, `supabase db push`, any
   `supabase` command with `--linked` or `--db-url`, or `supabase db reset --linked`. Only the local
   commands listed under Tests are allowed. This repository is not linked to any hosted project.
-  The only exception is `.github/workflows/migrations.yml`, which GitHub runs: never run its
-  commands by hand, never start it with `gh workflow run`, and never add another place that uses
-  `SUPABASE_DB_URL`.
+  The only two exceptions are workflows that GitHub runs: `.github/workflows/migrations.yml`
+  (production) and `.github/workflows/staging-e2e.yml` (staging, only with
+  `STAGING_SUPABASE_DB_URL`). Never run their commands by hand, never start them with
+  `gh workflow run`, and never add another place that uses `SUPABASE_DB_URL` or
+  `STAGING_SUPABASE_DB_URL`.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
   A migration whose `migrate` run failed is not applied and is repaired in place (`README.md`,

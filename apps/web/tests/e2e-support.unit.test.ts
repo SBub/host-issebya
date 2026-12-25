@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { namesFor, newRunId } from "../e2e/support/namespace";
 import { needsLocalStatus, resolveTarget } from "../e2e/support/target";
 import { webServerEnv } from "../e2e/support/web-server-env";
+import { isE2eEmail } from "../scripts/e2e-cleanup-core";
 
 const STATUS = {
   API_URL: "http://127.0.0.1:54531",
@@ -82,8 +83,8 @@ describe("namespace", () => {
 
   it("starts every name with the prefix and the run id", () => {
     expect(namesFor("run1", "message", 0)).toEqual({
-      hostEmail: "e2e-run1-message-host@example.test",
-      guestEmail: "e2e-run1-message-guest@example.test",
+      hostEmail: "delivered+e2e-run1-message-host@resend.dev",
+      guestEmail: "delivered+e2e-run1-message-guest@resend.dev",
       tenant: "e2e-run1-message-tenant",
       property: "e2e-run1-message-property",
       unit: "e2e-run1-message-unit",
@@ -91,7 +92,28 @@ describe("namespace", () => {
   });
 
   it("gives a retry names of its own", () => {
-    expect(namesFor("run1", "message", 1).hostEmail).toBe("e2e-run1-message-r1-host@example.test");
+    expect(namesFor("run1", "message", 1).hostEmail).toBe(
+      "delivered+e2e-run1-message-r1-host@resend.dev",
+    );
+  });
+
+  it("keeps the part before the @ within the 64 characters mail allows", () => {
+    // "message" and "content" are the longest scopes of the specs, "guest" the longest role.
+    const { guestEmail } = namesFor(newRunId(), "message", 1);
+    expect(guestEmail.split("@")[0]?.length).toBeLessThanOrEqual(64);
+  });
+
+  it("recognises only its own addresses", () => {
+    expect(isE2eEmail(namesFor("run1", "message", 0).hostEmail)).toBe(true);
+    for (const email of [
+      "delivered@resend.dev",
+      "delivered+not-e2e-run1@resend.dev",
+      "delivered+e2e-run1-host@example.com",
+      "e2e-run1-host@resend.dev",
+      "bounced+e2e-run1-host@resend.dev",
+    ]) {
+      expect(isE2eEmail(email), email).toBe(false);
+    }
   });
 
   it.each(["", "Run1", "run-1", "run%"])("refuses the run id %j", (runId) => {
