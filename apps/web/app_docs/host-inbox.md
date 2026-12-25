@@ -19,6 +19,7 @@
 - `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
 - `specs/issue-306-adw-681a248f-sdlc_planner-free-plan-no-question-copy.md`
 - `specs/issue-314-adw-8b085ce2-sdlc_planner-host-email-guest-message-preview.md`
+- `specs/issue-324-adw-7070363a-sdlc_planner-inbox-badge-counts-waiting-conversations.md`
 
 ## Overview
 
@@ -45,7 +46,8 @@ while the tenant is on Free (see "Direct items"). Database side: `supabase/app_d
   asks twice counts once. The list has one row per conversation, and the conversation is the host's
   unit of work, like threads in an email app (owner's decision 2026-12-25, issue #324). So the badge
   equals the number of rows marked "Needs your answer". It is one query of `conversation_id`, counted
-  in code, and null on an error (the badge is a hint, never a reason to fail a page).
+  in code, and null on an error (the badge is a hint, never a reason to fail a page). The dashboard
+  card "Questions waiting for you" still counts questions per tenant, so it can differ from the badge.
 - `subscribeToWaitingConversations` builds on `subscribeToQuestionChanges` (same file). The badge and the
   inbox pages use separate topics (`unanswered_question:open` and `inbox:<scope>`)
   because they share one browser client in the same tab.
