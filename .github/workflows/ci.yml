@@ -62,9 +62,8 @@ jobs:
           supabase gen signing-key --algorithm ES256 --yes
 
       # Everything below acts on the runner's own local Docker database, never a hosted project.
-      # Three attempts, without the services the tests never use; see the script.
       - name: Start local Supabase
-        run: bash scripts/ci-start-supabase.sh
+        uses: ./.github/actions/supabase-start
 
       - name: Rebuild the database from migrations and seed
         run: supabase db reset
@@ -187,10 +186,14 @@ jobs:
       - name: Start local Supabase with the new schema
         id: stack
         if: steps.new.outputs.count != '0'
+        uses: ./pr/.github/actions/supabase-start
+        with:
+          working-directory: pr
+
+      - name: List the applied migrations
+        if: steps.new.outputs.count != '0'
         working-directory: pr
-        run: |
-          bash scripts/ci-start-supabase.sh
-          supabase migration list --local
+        run: supabase migration list --local
 
       - name: Database tests of main (pgTAP)
         id: pgtap

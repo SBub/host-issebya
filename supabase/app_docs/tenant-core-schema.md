@@ -159,3 +159,10 @@ to three times, waiting 20 s and then 60 s, with `supabase stop --no-backup` in 
 needs one of them must remove it from the `-x` list in `scripts/ci-start-supabase.sh`, which holds this
 step for the `db` and `old-code-new-schema` jobs. Before the first attempt the script
 reserves ports 54530 to 54539 on the runner, so an outgoing connection cannot take one of them.
+
+Both jobs start the stack through `.github/actions/supabase-start`, which keeps the Docker images in
+the GitHub Actions cache. The key is the runner OS, the Supabase CLI version, and hashes of
+`supabase/config.toml` and `scripts/ci-start-supabase.sh`: a change to any of them gives a miss, a
+download and a new cache. The log line starting with "Supabase image cache:" says hit or miss and how
+long the start took. A cache is never overwritten. If loading keeps failing, delete it in GitHub
+(Actions, Caches, keys starting with `supabase-images-`); the next run makes a new one.

@@ -1,0 +1,72 @@
+name: Start local Supabase
+description: >-
+  Starts the local Supabase on the runner's own Docker, with its images kept in the GitHub Actions
+  cache. Needs the Supabase CLI and supabase/signing_keys.json to be in place.
+
+inputs:
+  working-directory:
+    description: The checkout whose supabase/ and scripts/ are used, relative to the workspace.
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    # The installed version, so the workflow's pin is the only place that names it.
+    - name: Read the Supabase CLI version
+      id: cli
+      shell: bash
+      run: |
+        version="$(supabase --version 2>/dev/null)"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    # config.toml can change image versions. The start script holds the list of excluded services: a
+    # service added back needs a new cache too, because an existing cache is never updated.
+    - name: Restore the Supabase images
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/supabase-images
+        key: supabase-images-${{ runner.os }}-${{ steps.cli.outputs.version }}-${{ hashFiles(format('{0}/supabase/config.toml', inputs.working-directory)) }}-${{ hashFiles(format('{0}/scripts/ci-start-supabase.sh', inputs.working-directory)) }}
+
+    - name: Load the cached images
+      id: load
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: bash scripts/ci-supabase-image-cache.sh load "$RUNNER_TEMP/supabase-images/images.tar"
+
+    # Three attempts, without the services the tests never use; see the script.
+    - name: Start Supabase
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        LOADED: ${{ steps.load.outputs.loaded }}
+        LOAD_SECONDS: ${{ steps.load.outputs.seconds }}
+      run: |
+        SECONDS=0
+        bash scripts/ci-start-supabase.sh
+        if [ "$CACHE_HIT" != "true" ]; then
+          cache="miss"
+        elif [ "$LOADED" = "true" ]; then
+          cache="hit, loaded in ${LOAD_SECONDS}s"
+        else
+          cache="hit, but loading failed"
+        fi
+        echo "Supabase image cache: $cache; supabase start took ${SECONDS}s"
+
+    - name: Save the images
+      id: save
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: bash scripts/ci-supabase-image-cache.sh save "$RUNNER_TEMP/supabase-images/images.tar"
+
+    # Right after the start, not at the end of the job, so a failing test does not lose the cache.
+    - name: Store the images in the cache
+      if: steps.save.outputs.saved == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/supabase-images
+        key: ${{ steps.cache.outputs.cache-primary-key }}
