@@ -225,6 +225,8 @@ a hard guarantee are also stopped by the database itself, not only by tests.
 | Component tests        | React components in a simulated browser: forms, the chat and its limit message, the consent banner, the payouts status                                                                                                                    | Vitest, Testing Library            | 27 files              | Before each push and in CI                                                                     |
 | Integration tests      | Server actions, the agent's functions and the outbox against a real local Supabase stack: login, bookings, plan limits, emails                                                                                                            | Vitest                             | 24 files              | In CI on a fresh stack; skipped locally when the stack is not running                          |
 | Database tests         | Schema, constraints, row-level security and tenant isolation, and 14 concurrency tests where two sessions race (the same nights, a payment, a hold expiry, a transfer, claiming an email, reserving an AI reply, a repeated Stripe event) | pgTAP                              | 112 files             | In CI, after rebuilding the database from the migrations and the seed                          |
+| Migration lint         | New migrations keep the code in production working: no drop, rename, type change or `SET NOT NULL` without a named release                                                                                                                | squawk                             | new files only        | In CI on every pull request                                                                    |
+| Old code, new schema   | The database and integration tests of `main` against the pull request's schema                                                                                                                                                            | pgTAP, Vitest                      | all of both suites    | In CI on pull requests into `main` that add a migration                                        |
 | Offline agent evals    | 59 scenarios of the AI agent with real model calls (see the next section)                                                                                                                                                                 | eval CLI                           | 59 cases, 3 runs each | On demand in CI, with a gate that fails when a category drops significantly below the baseline |
 | Online agent evals     | Sampled real replies scored by LLM judges                                                                                                                                                                                                 | hourly job                         | 20 percent of replies | Continuously, in production                                                                    |
 | Manual end-to-end test | The whole flow in Stripe test mode, step by step, with what each step proves                                                                                                                                                              | `docs/manual-test.md`              | 10 steps              | Before a release                                                                               |
@@ -236,7 +238,9 @@ row-level security on every tenant table, and a rate limit on guest messages.
 
 **Gates:** a pre-commit hook (format, lint, types, dead code, no em-dashes), a pre-push hook (all
 tests), and CI on every pull request (static checks, unit and component tests, pgTAP, integration
-tests). A change merges only when CI is green.
+tests). A change merges only when CI is green. `migration-lint` also runs on every pull request, and
+`old-code-new-schema` on pull requests into `main`; neither blocks a merge until the owner adds it to
+the required checks of the branch rulesets.
 
 **Not covered yet:** no browser end-to-end tests run in CI, no visual or layout checks, and no
 load test. They are on the "next" list.
@@ -365,6 +369,7 @@ local database.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `yarn test`                                     | Unit tests of every workspace (Vitest). The integration tests in `apps/web` and the agent run against the local stack and skip when it is not running.                    |
 | `yarn supabase test db`                         | pgTAP tests in `supabase/tests/`: schema, constraints, row-level security and tenant isolation, concurrent holds and payments, the outbox. Needs the local stack running. |
+| `yarn lint:migrations`                          | squawk on the migrations that are new compared with `origin/develop`. No database needed.                                                                                 |
 | `yarn typecheck` and `yarn lint`                | TypeScript and ESLint across the repo.                                                                                                                                    |
 | `yarn workspace guest-communication-agent eval` | The agent eval suite: real model calls on fixed scenarios, scored. Needs `OPENROUTER_API_KEY` and costs a little model usage.                                             |
 

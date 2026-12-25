@@ -82,6 +82,9 @@ then `yarn supabase test db` (pgTAP, every file in `supabase/tests/`). All three
 project's own local Docker database (`project_id = "host-issebya"`, ports 5453x), which holds no
 real data. Leave it running at the end.
 
+Migration lint (whenever `supabase/migrations/` changed; no database needed): `yarn lint:migrations`
+runs squawk on the migration files that are new compared with `origin/develop`.
+
 Test layers a plan may use: `*.unit.test.ts` (Vitest, pure logic), `*.integration.test.ts`
 (Vitest in `apps/web` and `apps/guest-communication-agent`, against the local Supabase; skipped
 when it is not running, and in `apps/guest-communication-agent` also when the running stack does
@@ -121,6 +124,10 @@ push. Never bypass it.
   commands listed under Tests are allowed. This repository is not linked to any hosted project.
 - Never edit an applied migration in `supabase/migrations/`; add a new one
   (`yarn supabase migration new <name>`). Never apply anything from `supabase/legacy-migrations/`.
+- Every new migration follows "Migration rules (backward compatibility)" in root `AGENTS.md`. Never
+  add a `squawk-ignore` comment only to make the lint pass, and never add an exclusion to
+  `.squawk.toml` for a single migration. A plan that needs a destructive change splits it: this
+  issue expands, a follow-up issue in a later release contracts.
 - Never start a dev server for `guest-communication-agent`.
 - Never run root `yarn dev`, `yarn dev:web`, `yarn dev:agent` or `yarn dev:inngest`
   (they start dev servers).
@@ -163,5 +170,9 @@ push. Never bypass it.
   `docs/design/multi-tenant.md`: every table has `tenant_id` where the design says so, every
   UNIQUE and constraint from D2 is present, RLS is enabled on every table, and the pgTAP
   isolation tests cover each table.
+- For each new file in `supabase/migrations/` the reviewer checks "Migration rules (backward
+  compatibility)" in root `AGENTS.md`, including what the lint cannot see: `do` blocks, tighter
+  constraints, grants and policies, function signatures, and whether the release named in an ignore
+  comment really stopped using the old shape. A violation is a `blocker`.
 - Browser automation (`.mcp.json`, `playwright-mcp-config.json`) exists for when E2E is added for
   `apps/web`.

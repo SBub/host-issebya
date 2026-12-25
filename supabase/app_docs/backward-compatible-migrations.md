@@ -1,0 +1,95 @@
+# Backward compatible migrations
+
+A release runs the migration before the new build is live, and a rollback runs old code on the new
+schema. Both are safe only when the code in production keeps working on the new schema. The rules are
+in root `AGENTS.md`, "Migration rules (backward compatibility)". This page explains how they are
+enforced and what to do when a check fails.
+
+## The three layers
+
+| Layer                                                                 | Catches                                                                                                                                                    | Misses                                                                                                                       |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Rules in `AGENTS.md`, checked by the reviewer                         | Everything a person or agent can see in the diff                                                                                                           | What the reviewer overlooks                                                                                                  |
+| `migration-lint` (squawk), every pull request                         | Drop of a column, table, function, view or type; rename; column type change; `SET NOT NULL`; a volatile default; a new `NOT NULL` column without a default | SQL inside `do $$ ... $$`; a stricter `CHECK` or new `UNIQUE`; revoked grants; narrower policies; changed function behaviour |
+| `old-code-new-schema`, pull requests into `main` that add a migration | Anything that breaks a pgTAP or integration test of `main`, whatever the SQL looks like                                                                    | Production code that no test covers                                                                                          |
+
+`migration-lint` checks only files the pull request adds. Run the same check locally with
+`yarn lint:migrations` (new files compared with `origin/develop`, uncommitted ones included).
+
+Neither job uses a secret or a hosted database.
+
+## Splitting a destructive change
+
+Example: replace column `a` with column `b`.
+
+1. **Release 1, expand.** Add `b` (nullable or with a constant default). The code writes both and
+   reads `b`, falling back to `a`. Backfill `b`.
+2. **Release 2.** The code no longer reads or writes `a`. No migration touches `a` yet, because the
+   code of release 1 is still live while release 2 is deployed, and a rollback returns to it.
+3. **Release 3, contract.** Drop `a`, with a comment naming release 2:
+
+   ```sql
+   -- squawk-ignore ban-drop-column -- unused since v0.3.0
+   alter table public.t drop column a;
+   ```
+
+`SET NOT NULL` follows the same order: backfill and always write the column first, tighten in a later
+release.
+
+## The ignore comment
+
+- It goes on the line directly above the statement. Another comment line in between breaks it.
+- The second `--` is required; without it squawk reads the reason as a rule name.
+- It must name a release (`v0.3.0`). `scripts/lint-migrations.sh` refuses one without it, and refuses
+  `squawk-ignore-file`, which would hide later statements too.
+- The lint cannot tell whether the named release really stopped using the old shape. The reviewer
+  checks that.
+
+Rules excluded for the whole repository are in `.squawk.toml`, each with its reason. Do not add an
+exclusion for one migration.
+
+## When `old-code-new-schema` fails
+
+1. The error lines name the suite: pgTAP, integration tests or both. Open that step's log for the
+   names of the failing tests. The tests are `main`'s, not the pull request's.
+2. If the start step failed instead, a migration did not apply; the log shows the SQL error.
+3. If the test fails because production code needs the old shape, split the change as above.
+4. If the test only pins an internal value that the migration changes on purpose (for example the
+   platform fee percentage), deployed code may still work. There is no bypass: read the test and let
+   the owner decide.
+
+## Rehearsal
+
+GitHub runs `old-code-new-schema` only on a pull request into `main`, so its logic was rehearsed on a
+developer machine on 2026-12-25, against the local database. The old code and the new schema were
+separate trees extracted with `git archive`. For each case: `scripts/lint-migrations.sh <file>`, then
+`yarn supabase db reset` in the new tree, then in the old tree `yarn supabase test db` and
+
+```sh
+REQUIRE_LOCAL_STACK=1 REQUIRE_OTP_CODE=1 yarn turbo run test \
+  --filter=./apps/web --filter=./apps/guest-communication-agent --force --continue
+```
+
+**Destructive case.** Old code: `f58bc2b`, whose tree equals `main`'s. New schema: the same tree plus
+one migration, never committed: `alter table public.user_profile drop column analytics_consent;`.
+
+| Command                      | Exit | Result                                                                                                                                                                                                                    |
+| ---------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/lint-migrations.sh` | 1    | `ban-drop-column`                                                                                                                                                                                                         |
+| `yarn supabase db reset`     | 0    | the migration applies                                                                                                                                                                                                     |
+| `yarn supabase test db`      | 1    | `user_profile.test.sql`: tests 1, 3, 4, 5 and 7 fail, then the file aborts                                                                                                                                                |
+| integration tests            | 1    | `web`: `analytics-consent.integration.test.ts`, "is saved, changed and read only by its own login"; agent: `stripe-booking-event.integration.test.ts`, "names the guest's login for analytics only with a stored consent" |
+
+**Compatible case.** Old code: `c043eb9`, the parent of the commit that added
+`20261224163359_host_send_message.sql`. New schema: this repository with that migration.
+
+| Command                      | Exit | Result                               |
+| ---------------------------- | ---- | ------------------------------------ |
+| `scripts/lint-migrations.sh` | 0    | no issues                            |
+| `yarn supabase db reset`     | 0    | the migration applies                |
+| `yarn supabase test db`      | 0    | 114 files, 2944 tests pass           |
+| integration tests            | 0    | `web` 1374 and agent 1051 tests pass |
+
+The first run of the destructive case had no `--continue`. Turbo then stopped the `web` tests when
+the agent's tests failed, and the log did not name the failing `web` test. The CI job therefore uses
+the flag.

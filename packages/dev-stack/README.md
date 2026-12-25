@@ -54,4 +54,5 @@ its own env file). Nothing else needs to change.
 ## Tests
 
 `yarn workspace dev-stack test` runs the unit tests of the preflight checks and the log line
-prefixer.
+prefixer. They also cover the migration lint scripts in `scripts/` and `.squawk.toml`
+(`src/migration-lint.unit.test.ts`).

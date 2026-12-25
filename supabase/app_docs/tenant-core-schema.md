@@ -156,5 +156,6 @@ The `db` job in `.github/workflows/ci.yml` runs the same three commands on the C
 Docker database, with no secrets. CI starts the stack without the services the tests never use
 (Studio, postgres-meta, imgproxy, edge-runtime, logflare, vector, supavisor) and tries the start up
 to three times, waiting 20 s and then 60 s, with `supabase stop --no-backup` in between. A test that
-needs one of them must remove it from the `-x` list in `ci.yml`. Before the first attempt the step
+needs one of them must remove it from the `-x` list in `scripts/ci-start-supabase.sh`, which holds this
+step for the `db` and `old-code-new-schema` jobs. Before the first attempt the script
 reserves ports 54530 to 54539 on the runner, so an outgoing connection cannot take one of them.
