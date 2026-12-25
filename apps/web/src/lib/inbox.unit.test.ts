@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerQuestion, dismissQuestion } from "@/lib/inbox";
 import type { AnswerValue } from "@/lib/inbox-form";
-import { countOpenQuestions } from "@/lib/open-questions-subscription";
+import { countWaitingConversations } from "@/lib/open-questions-subscription";
 import { fakeSupabase, ok, type FakeResult } from "@/testing/fake-supabase";
 
 vi.mock("next/navigation", () => ({
@@ -22,20 +22,40 @@ const WITH_FAQ: AnswerValue = {
   faq: { title: "Is there a crib?", body: "Yes, in the closet.", unitId: UNIT_ID, secret: true },
 };
 
-describe("countOpenQuestions", () => {
-  it("counts open questions with a head count, no tenant filter", async () => {
-    const { client, calls } = fakeSupabase(() => ({ data: null, error: null, count: 3 }));
-    expect(await countOpenQuestions(client)).toBe(3);
-    expect(calls[0]).toMatchObject({
-      table: "unanswered_question",
-      selectOptions: { count: "exact", head: true },
-      filters: [["status", "open"]],
+describe("countWaitingConversations", () => {
+  it("counts conversations, not questions, in one query without a tenant filter", async () => {
+    const { client, calls } = fakeSupabase(() =>
+      ok([{ conversation_id: "c1" }, { conversation_id: "c1" }, { conversation_id: "c2" }]),
+    );
+    expect(await countWaitingConversations(client)).toBe(2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ table: "unanswered_question", columns: "conversation_id" });
+    expect(calls[0].filters).toEqual([["status", "open"]]);
+  });
+
+  it("does not count answered or dismissed questions", async () => {
+    const rows = [
+      { conversation_id: "c1", status: "open" },
+      { conversation_id: "c1", status: "answered" },
+      { conversation_id: "c2", status: "answered" },
+      { conversation_id: "c3", status: "dismissed" },
+    ];
+    // Without a status filter every row comes back, as in the database.
+    const { client } = fakeSupabase(({ filters }) => {
+      const status = filters.find(([column]) => column === "status");
+      return ok(status ? rows.filter((row) => row.status === status[1]) : rows);
     });
+    expect(await countWaitingConversations(client)).toBe(1);
+  });
+
+  it("returns 0 without open questions", async () => {
+    const { client } = fakeSupabase(() => ok([]));
+    expect(await countWaitingConversations(client)).toBe(0);
   });
 
   it("returns null on an error", async () => {
     const { client } = fakeSupabase(() => ({ data: null, error: { message: "boom" } }));
-    expect(await countOpenQuestions(client)).toBeNull();
+    expect(await countWaitingConversations(client)).toBeNull();
   });
 });
 

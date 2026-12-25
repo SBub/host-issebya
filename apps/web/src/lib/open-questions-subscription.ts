@@ -1,14 +1,16 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // Client-safe (no server imports): the server layout and the browser badge both count with it.
-// The open questions of the caller's tenants, for the navigation badge. No tenant filter: RLS
-// decides. Null on an error: the badge is a hint, never a reason to fail a page.
-export async function countOpenQuestions(supabase: SupabaseClient): Promise<number | null> {
-  const { count, error } = await supabase
+// The conversations of the caller's tenants with at least one open question, for the navigation
+// badge: conversations, not questions, so the number matches the waiting rows of the inbox list.
+// No tenant filter: RLS decides. Null on an error: the badge is a hint, never a reason to fail a
+// page.
+export async function countWaitingConversations(supabase: SupabaseClient): Promise<number | null> {
+  const { data, error } = await supabase
     .from("unanswered_question")
-    .select("id", { count: "exact", head: true })
+    .select("conversation_id")
     .eq("status", "open");
-  return error ? null : (count ?? 0);
+  return error ? null : new Set(data.map((row) => row.conversation_id)).size;
 }
 
 // A change of one question (its id and, when the payload carries it, its status), or null for a
@@ -81,16 +83,17 @@ export function subscribeToQuestionChanges(
   };
 }
 
-// Keeps the inbox badge live: recounts the caller's open questions on every question change. A
-// failed recount is left alone: the next change or a page load retries. Returns the cleanup.
-export function subscribeToOpenQuestions(
+// Keeps the inbox badge live: recounts the caller's waiting conversations on every question
+// change. A failed recount is left alone: the next change or a page load retries. Returns the
+// cleanup.
+export function subscribeToWaitingConversations(
   supabase: SupabaseClient,
   onCount: (count: number) => void,
 ): () => void {
   let cancelled = false;
 
   async function recount() {
-    const count = await countOpenQuestions(supabase);
+    const count = await countWaitingConversations(supabase);
     if (!cancelled && count !== null) onCount(count);
   }
 
