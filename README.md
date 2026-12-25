@@ -218,16 +218,19 @@ The design document with the options, choices and trade-offs behind each decisio
 Quality is checked in layers, from the fastest and cheapest to the slowest. Bugs that would break
 a hard guarantee are also stopped by the database itself, not only by tests.
 
-| Layer                  | What it checks                                                                                                                                                                                                                            | Tools                              | Size                  | When it runs                                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------- |
-| Static checks          | Types, lint rules, formatting, dead code, house style                                                                                                                                                                                     | TypeScript, ESLint, Prettier, knip | whole repo            | Before each commit (changed files) and in CI                                                   |
-| Unit tests             | Pure logic: money in whole cents, the fee preview and its inverse, date ranges and stay nights, email texts, the photo grid layout choice                                                                                                 | Vitest                             | 157 files             | Before each push and in CI                                                                     |
-| Component tests        | React components in a simulated browser: forms, the chat and its limit message, the consent banner, the payouts status                                                                                                                    | Vitest, Testing Library            | 27 files              | Before each push and in CI                                                                     |
-| Integration tests      | Server actions, the agent's functions and the outbox against a real local Supabase stack: login, bookings, plan limits, emails                                                                                                            | Vitest                             | 24 files              | In CI on a fresh stack; skipped locally when the stack is not running                          |
-| Database tests         | Schema, constraints, row-level security and tenant isolation, and 14 concurrency tests where two sessions race (the same nights, a payment, a hold expiry, a transfer, claiming an email, reserving an AI reply, a repeated Stripe event) | pgTAP                              | 112 files             | In CI, after rebuilding the database from the migrations and the seed                          |
-| Offline agent evals    | 59 scenarios of the AI agent with real model calls (see the next section)                                                                                                                                                                 | eval CLI                           | 59 cases, 3 runs each | On demand in CI, with a gate that fails when a category drops significantly below the baseline |
-| Online agent evals     | Sampled real replies scored by LLM judges                                                                                                                                                                                                 | hourly job                         | 20 percent of replies | Continuously, in production                                                                    |
-| Manual end-to-end test | The whole flow in Stripe test mode, step by step, with what each step proves                                                                                                                                                              | `docs/manual-test.md`              | 10 steps              | Before a release                                                                               |
+| Layer                  | What it checks                                                                                                                                                                                                                            | Tools                              | Size                               | When it runs                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Static checks          | Types, lint rules, formatting, dead code, house style                                                                                                                                                                                     | TypeScript, ESLint, Prettier, knip | whole repo                         | Before each commit (changed files) and in CI                                                   |
+| Unit tests             | Pure logic: money in whole cents, the fee preview and its inverse, date ranges and stay nights, email texts, the photo grid layout choice                                                                                                 | Vitest                             | 169 files                          | Before each push and in CI                                                                     |
+| Component tests        | React components in a simulated browser: forms, the chat and its limit message, the consent banner, the payouts status                                                                                                                    | Vitest, Testing Library            | 27 files                           | Before each push and in CI                                                                     |
+| Integration tests      | Server actions, the agent's functions and the outbox against a real local Supabase stack: login, bookings, plan limits, emails                                                                                                            | Vitest                             | 24 files                           | In CI on a fresh stack; skipped locally when the stack is not running                          |
+| Database tests         | Schema, constraints, row-level security and tenant isolation, and 14 concurrency tests where two sessions race (the same nights, a payment, a hold expiry, a transfer, claiming an email, reserving an AI reply, a repeated Stripe event) | pgTAP                              | 112 files                          | In CI, after rebuilding the database from the migrations and the seed                          |
+| Migration lint         | New migrations keep the code in production working: no drop, rename, type change or `SET NOT NULL` without a named release                                                                                                                | squawk                             | new files only                     | In CI on every pull request                                                                    |
+| Old code, new schema   | The database and integration tests of `main` against the pull request's schema                                                                                                                                                            | pgTAP, Vitest                      | all of both suites                 | In CI on pull requests into `main` that add a migration                                        |
+| Offline agent evals    | 59 scenarios of the AI agent with real model calls (see the next section)                                                                                                                                                                 | eval CLI                           | 59 cases, 3 runs each              | On demand in CI, with a gate that fails when a category drops significantly below the baseline |
+| Online agent evals     | Sampled real replies scored by LLM judges                                                                                                                                                                                                 | hourly job                         | 20 percent of replies              | Continuously, in production                                                                    |
+| End-to-end tests       | The built app in a real browser: a new host adds a property, a unit and an entry; a guest writes and sees the answer live; the consent choice; on staging only, a host starts the payout setup and a guest pays with a Stripe test card   | Playwright (Chromium)              | 5 flows, 2 of them on staging only | In CI on a fresh stack; on the hosted staging before a release; locally on demand              |
+| Manual end-to-end test | The whole flow in Stripe test mode, step by step, with what each step proves                                                                                                                                                              | `docs/manual-test.md`              | 10 steps                           | Before a release                                                                               |
 
 **Rules the database enforces** (they hold even when application code has a bug): an exclusion
 constraint against overlapping bookings, `UNIQUE` idempotency keys on messages, bookings,
@@ -236,10 +239,14 @@ row-level security on every tenant table, and a rate limit on guest messages.
 
 **Gates:** a pre-commit hook (format, lint, types, dead code, no em-dashes), a pre-push hook (all
 tests), and CI on every pull request (static checks, unit and component tests, pgTAP, integration
-tests). A change merges only when CI is green.
+tests). A change merges only when CI is green. A pull request into `main` also needs
+`prod-migration-sync`, which compares the production migration history with the repository (see
+[Releasing](#releasing)). `migration-lint` and `e2e` (the browser tests) also run on
+every pull request, and `old-code-new-schema` and `staging-e2e` (the browser tests on the
+[hosted staging](docs/staging.md)) on pull requests into `main`; none of the four blocks
+a merge until the owner adds it to the required checks of the branch rulesets.
 
-**Not covered yet:** no browser end-to-end tests run in CI, no visual or layout checks, and no
-load test. They are on the "next" list.
+**Not covered yet:** no visual or layout checks, and no load test. They are on the "next" list.
 
 ## AI quality: evals and datasets
 
@@ -365,6 +372,8 @@ local database.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `yarn test`                                     | Unit tests of every workspace (Vitest). The integration tests in `apps/web` and the agent run against the local stack and skip when it is not running.                    |
 | `yarn supabase test db`                         | pgTAP tests in `supabase/tests/`: schema, constraints, row-level security and tenant isolation, concurrent holds and payments, the outbox. Needs the local stack running. |
+| `yarn workspace web e2e`                        | Playwright browser tests of the built app on port 3000. Needs the local stack running and Chromium, see [`e2e.md`](apps/web/app_docs/e2e.md).                             |
+| `yarn lint:migrations`                          | squawk on the migrations that are new compared with `origin/develop`. No database needed.                                                                                 |
 | `yarn typecheck` and `yarn lint`                | TypeScript and ESLint across the repo.                                                                                                                                    |
 | `yarn workspace guest-communication-agent eval` | The agent eval suite: real model calls on fixed scenarios, scored. Needs `OPENROUTER_API_KEY` and costs a little model usage.                                             |
 
@@ -412,6 +421,77 @@ browser).
 
 The full guide, with expected results and what each step proves, is
 [`docs/manual-test.md`](docs/manual-test.md).
+
+## Releasing
+
+Production migrations are part of the release. Nobody runs `supabase db push` by hand; the
+[Migrations workflow](.github/workflows/migrations.yml) does it.
+
+A change passes these stages on its way to production:
+
+| Stage                            | What runs                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pull request into `develop`      | `check`, `db`, `migration-lint` and `e2e`, all on the runner's own local stack                                                             |
+| Release pull request into `main` | The same, plus `prod-migration-sync`, `old-code-new-schema`, and on the hosted staging `staging-migrate`, `staging-e2e`, `staging-cleanup` |
+| Merge into `main`                | `migrate` on production, then Vercel promotes the build                                                                                    |
+
+1. Open the release pull request from `develop` into `main`.
+2. `check`, `db` and `prod-migration-sync` pass. The last one only reads the production migration
+   history and fails when it does not match the repository. Two more checks run on this pull
+   request: `migration-lint` refuses a new migration that would break the code in production, and
+   `old-code-new-schema` runs the tests of `main` against the new schema. They are not required
+   checks until the owner adds them to the rulesets, so look at their result before merging. If one
+   fails, see
+   [`backward-compatible-migrations.md`](supabase/app_docs/backward-compatible-migrations.md).
+   `staging-e2e` runs the browser tests on the Vercel preview with the staging database. While its
+   secrets are missing it is green with a "Staging e2e skipped" notice, which proves nothing. If it
+   fails, see [`docs/staging.md`](docs/staging.md#when-it-fails).
+3. Merge. `migrate` applies the pending migrations while Vercel builds. With nothing pending it
+   succeeds without doing anything.
+4. Vercel promotes the build to production only after `migrate` passes.
+
+### One-time setup (repository owner)
+
+- **Vercel**, in both projects (web and guest-communication-agent): Settings, Build and Deployment,
+  Deployment Checks, Add Checks, provider GitHub, select `migrate`. Automatic aliasing for
+  production must be on (Settings, Environments, Production). `migrate` may be selectable only after
+  its first run on `main`.
+- **GitHub**, `protect-main` ruleset, required status checks: `check`, `db` and
+  `prod-migration-sync`. Add the last one after it has run once. Also add `migration-lint` (in
+  `protect-develop` and `protect-main`) and `old-code-new-schema` (in `protect-main`) after each has
+  run once; until then they do not block a merge.
+- **The `SUPABASE_DB_URL` repository secret**: the session pooler URL, port 5432, with a
+  percent-encoded password. Never write its value anywhere else.
+- **Staging** (Supabase, Vercel previews, Inngest, five more secrets and an optional Stripe test key): the checklist in
+  [`docs/staging.md`](docs/staging.md).
+
+### If `migrate` fails
+
+The old code stays live. Read the log of the run, then:
+
+- **Temporary cause** (network, database unavailable): run the Migrations workflow again from `main`
+  (Actions, Migrations, Run workflow).
+- **Bad SQL:** fix the failed migration file itself in a new pull request and release it. The file is
+  not in production's history, so editing it is allowed. A new file alone does not help, because the
+  failed one still runs first. `prod-migration-sync` accepts such a repair, and merging it runs
+  `migrate` again.
+- **Statements that cannot run in a transaction** (such as `CREATE INDEX CONCURRENTLY`) can leave a
+  migration half applied. Check the database before the retry.
+
+Do not use Vercel's Force Promote: it skips the check.
+
+### If `prod-migration-sync` fails
+
+The log has a table with each version, whether it is in the repository and whether it is in
+production. The FAIL rows mean:
+
+- **In production, no file in this pull request:** someone changed production by hand, or the
+  history diverged. Add the missing migration file to the repository.
+- **On main, missing from production:** an earlier `migrate` failed. Fix that first (see above).
+  The check also fails while a `migrate` run is still in progress; re-run it when that run is done.
+
+A warning about a migration older than production's last one does not fail the check, but `migrate`
+would refuse that file after the merge. Rename it to a newer version before merging.
 
 ## Repo layout
 

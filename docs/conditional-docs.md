@@ -49,6 +49,7 @@ Out of scope for this index: anything gitignored.
     - When updating `tenant.plan` or `stripe_account_id`, changing a `tenant_id`, or removing or demoting a tenant owner
     - When a login could own a second tenant (one owned tenant per login, `create_tenant` 23505)
     - When the CI `db` job fails at "Start local Supabase", or a test needs a service that CI excludes with `-x`
+    - When changing `.github/actions/supabase-start`, or the CI image cache misses or fails to load
 - `supabase/app_docs/guest-conversation-agent-rls.md`
   - Conditions:
     - When adding or changing a policy for guests or agent runs, or a table guests or the agent touch
@@ -70,7 +71,7 @@ Out of scope for this index: anything gitignored.
     - When changing `record_unanswered_question`, `answer_unanswered_question`, `inbox_questions` or `conversation_host_name`
     - When touching `kb_document.source_unanswered_question_id` or its foreign key
     - When changing direct items (`direct`, `last_direct_message_at`, `unanswered_question_open_direct_key`, `guest_message_to_inbox`)
-    - When changing `queue_waiting_question_reminders`, `outbox_questions_waiting_email` or what sets `answered_at`
+    - When changing `queue_waiting_question_reminders`, `outbox_questions_waiting_email`, `outbox_host_question_email` or what sets `answered_at`
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
@@ -133,6 +134,16 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When changing `user_profile`, its RLS or `set_analytics_consent`
     - When adding a setting that belongs to a login, not to a guest or a tenant
+- `supabase/app_docs/backward-compatible-migrations.md`
+  - Conditions:
+    - When adding a migration, above all one that drops, renames, retypes or tightens something
+    - When the CI job `migration-lint` or `old-code-new-schema` fails
+    - When changing `.squawk.toml` or a `squawk-ignore` comment
+- `supabase/app_docs/production-migrations.md`
+  - Conditions:
+    - When changing `.github/workflows/migrations.yml`, `scripts/check-prod-migrations.sh`, `scripts/mask-db-url.sh` or another workflow that touches the production database
+    - When a `migrate` or `prod-migration-sync` run fails
+    - When renaming either job: Vercel Deployment Checks wait for `migrate`, and the `protect-main` ruleset requires `prod-migration-sync`
 
 ## apps/web
 
@@ -254,6 +265,14 @@ Out of scope for this index: anything gitignored.
     - When adding or changing an analytics event, `capture`, `CaptureOnMount` or the PostHog settings
     - When changing the consent banner, `/privacy`, the `analytics_consent` cookie or what login and sign-out do with it
     - When setting up the PostHog project, or asking why event counts differ from the database
+- `apps/web/app_docs/e2e.md`
+  - Conditions:
+    - When adding or changing an end-to-end flow (`apps/web/e2e/`) or `playwright.config.ts`
+    - When changing how the suite runs on a remote target (the staging preview, its bypass cookie, no trace)
+    - When changing the CI `e2e` job, or adding a variable to `apps/web/.env.example` (`web-server-env.ts` must set it)
+    - When changing `e2e:cleanup` or the `e2e-` names and Stripe connected accounts it deletes
+    - When changing a `@stripe` flow or the Stripe key guard (`apps/web/scripts/e2e-stripe-key.ts`)
+    - When changing a label, button text or role that a flow uses, or when the `e2e` job fails
 
 ## apps/guest-communication-agent
 
@@ -301,6 +320,7 @@ Out of scope for this index: anything gitignored.
     - When changing the `host_refund_disputed` email or `outbox_refund_disputed_email`
     - When changing the `host_questions_waiting` digest, its schedule (`queue_waiting_question_reminders`), `outbox_questions_waiting_email` or the `waiting-questions-reminder` job
     - When changing the `host_kb_review` email, `queue_kb_review_emails`, `outbox_kb_review_email` or the `kb-review-email` job
+    - When changing the guest message preview in host emails (`messagePreview`)
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed
@@ -411,7 +431,14 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When changing local database configuration
     - The local Supabase is this project's own Docker database (`project_id = "host-issebya"`, ports 54530 to 54539; never change them). It holds no real data: plans may run `yarn supabase start`, `yarn supabase db reset` and `yarn supabase test db` against it, as `.adw/project.md` Tests prescribes
-    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project
+    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project. The only two exceptions are `.github/workflows/migrations.yml` (production) and `.github/workflows/staging-e2e.yml` (staging, only `STAGING_SUPABASE_DB_URL`), which GitHub runs
+
+- `docs/staging.md`
+  - Conditions:
+    - When changing `.github/workflows/staging-e2e.yml`, `scripts/check-staging-secrets.sh` or `scripts/wait-for-vercel-preview.sh`
+    - When adding a Stripe webhook event or endpoint: staging has its own (section 5)
+    - When a `staging-migrate`, `staging-e2e` or `staging-cleanup` job fails or skips
+    - When adding an environment variable to either app: its Preview value belongs in the tables there, and a unit test in `packages/dev-stack` fails until it is
 
 - `scripts/check-no-em-dash.sh` (read the file header)
   - Conditions:

@@ -62,29 +62,8 @@ jobs:
           supabase gen signing-key --algorithm ES256 --yes
 
       # Everything below acts on the runner's own local Docker database, never a hosted project.
-      # The job failed here when a port in 54530-54539 was already in use: the range is inside Linux's
-      # ephemeral ports, so an outgoing connection can take one. Reserving it prevents that. The
-      # retry covers the registry's rate limit (429) and any other failed start. The excluded services
-      # are not used by db reset, pgTAP or the integration tests, so their images are not pulled.
       - name: Start local Supabase
-        run: |
-          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54530-54539
-          excluded=studio,postgres-meta,imgproxy,edge-runtime,logflare,vector,supavisor
-          echo "Services not started: $excluded"
-          for attempt in 1 2 3; do
-            echo "supabase start, attempt $attempt of 3"
-            if supabase start -x "$excluded"; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              wait_seconds=$((attempt * 40 - 20)) # 20 s, then 60 s
-              echo "::warning::supabase start failed (attempt $attempt of 3), retrying in ${wait_seconds}s"
-              supabase stop --no-backup || true
-              sleep "$wait_seconds"
-            fi
-          done
-          echo "::error::supabase start failed after 3 attempts"
-          exit 1
+        uses: ./.github/actions/supabase-start
 
       - name: Rebuild the database from migrations and seed
         run: supabase db reset
@@ -104,29 +83,9 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
-      # The runner's own local stack. A fresh supabase start loads supabase/templates, so the 6-digit
-      # OTP template is active. The values are written to GITHUB_ENV, never echoed.
+      # The runner's own local stack. The values are written to GITHUB_ENV, never echoed.
       - name: Export the local Supabase env for the integration tests
-        run: |
-          status="$(supabase status -o env)"
-          read_var() {
-            printf '%s\n' "$status" | sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" | head -n 1
-          }
-          api_url="$(read_var API_URL)"
-          anon_key="$(read_var ANON_KEY)"
-          mailpit_url="$(read_var MAILPIT_URL)"
-          if [ -z "$mailpit_url" ]; then
-            mailpit_url="$(read_var INBUCKET_URL)"
-          fi
-          if [ -z "$api_url" ] || [ -z "$anon_key" ] || [ -z "$mailpit_url" ]; then
-            echo "supabase status -o env is missing API_URL, ANON_KEY or MAILPIT_URL"
-            exit 1
-          fi
-          {
-            echo "NEXT_PUBLIC_SUPABASE_URL=$api_url"
-            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$anon_key"
-            echo "SUPABASE_MAILPIT_URL=$mailpit_url"
-          } >> "$GITHUB_ENV"
+        run: bash scripts/ci-export-supabase-env.sh
 
       # REQUIRE_LOCAL_STACK=1: a missing stack or service key fails instead of skipping.
       # REQUIRE_OTP_CODE=1: the web login never falls back to the token hash.
@@ -135,3 +94,219 @@ jobs:
           REQUIRE_LOCAL_STACK: "1"
           REQUIRE_OTP_CODE: "1"
         run: yarn turbo run test --filter=./apps/web --filter=./apps/guest-communication-agent --force
+
+  # Browser tests of the built app on the runner's own local stack; no secret and no paid service. The
+  # service role key is read from `supabase status` at run time. See apps/web/app_docs/e2e.md.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # A throwaway per-run key, as in the db job.
+      - name: Generate local JWT signing key
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --yes
+
+      # A fresh start applies the migrations and seed, so no db reset is needed.
+      - name: Start local Supabase
+        uses: ./.github/actions/supabase-start
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Export the local Supabase env for the tests
+        run: bash scripts/ci-export-supabase-env.sh
+
+      - name: Install Chromium
+        run: yarn workspace web playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: yarn turbo run e2e --filter=./apps/web
+
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Lints only the migrations this pull request adds. Rules: AGENTS.md, "Migration rules (backward
+  # compatibility)"; exclusions, each with its reason: .squawk.toml.
+  migration-lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # HEAD is the merge commit and HEAD^1 the tip of the target branch, so two commits are enough.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Lint new migrations (squawk)
+        run: bash scripts/lint-new-migrations.sh HEAD^1
+
+  # On a release the migration runs before the new build is live, and a rollback runs old code on the
+  # new schema. So the code in production (main) must pass its own tests on a database built from
+  # this pull request's migrations. The two trees sit side by side because yarn and turbo look for a
+  # project root in parent directories: main/ inside pr/ would find the pull request's root. Only the
+  # runner's own local Docker database is used, never a hosted project, and no secrets.
+  old-code-new-schema:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pull request (new schema)
+        uses: actions/checkout@v4
+        with:
+          path: pr
+          fetch-depth: 2
+
+      # Assigned to a variable, not piped, so a failing script fails the step.
+      - name: List new migrations
+        id: new
+        working-directory: pr
+        run: |
+          list="$(bash scripts/list-new-migrations.sh HEAD^1)"
+          base="$(git rev-parse HEAD^1)"
+          if [ -z "$list" ]; then
+            count=0
+            echo "No new migrations, nothing to check."
+          else
+            count="$(printf '%s\n' "$list" | wc -l | tr -d ' ')"
+            printf 'New migrations:\n%s\n' "$list"
+          fi
+          {
+            echo "count=$count"
+            echo "base=$base"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out main (the code in production)
+        if: steps.new.outputs.count != '0'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.new.outputs.base }}
+          path: main
+
+      - name: Set up Supabase CLI
+        if: steps.new.outputs.count != '0'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # A throwaway per-run key, as in the db job. main/ gets the same file because the agent's
+      # integration tests compare the running stack's kid with it.
+      - name: Generate local JWT signing key
+        if: steps.new.outputs.count != '0'
+        run: |
+          echo '[]' > pr/supabase/signing_keys.json
+          (cd pr && supabase gen signing-key --algorithm ES256 --yes)
+          cp pr/supabase/signing_keys.json main/supabase/signing_keys.json
+
+      # A fresh start applies the pull request's migrations and seed, so no db reset is needed.
+      - name: Start local Supabase with the new schema
+        id: stack
+        if: steps.new.outputs.count != '0'
+        uses: ./pr/.github/actions/supabase-start
+        with:
+          working-directory: pr
+
+      - name: List the applied migrations
+        if: steps.new.outputs.count != '0'
+        working-directory: pr
+        run: supabase migration list --local
+
+      - name: Database tests of main (pgTAP)
+        id: pgtap
+        if: steps.new.outputs.count != '0'
+        working-directory: main
+        run: supabase test db
+
+      # The steps below also run when only the pgTAP step failed, so one run reports both suites.
+      - name: Enable Corepack
+        id: corepack
+        if: ${{ !cancelled() && steps.new.outputs.count != '0' && steps.stack.outcome == 'success' }}
+        run: corepack enable
+
+      # No yarn cache: there is no lockfile at the workspace root.
+      - name: Set up Node
+        id: node
+        if: ${{ !cancelled() && steps.corepack.outcome == 'success' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install the dependencies of main
+        id: install
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        working-directory: main
+        run: yarn install --immutable
+
+      - name: Export the local Supabase env for the integration tests
+        id: env
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: pr
+        run: bash scripts/ci-export-supabase-env.sh
+
+      # --continue: without it turbo stops one app's tests when the other's fail, and the log would
+      # not name every failing test.
+      - name: Integration tests of main
+        id: integration
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
+        working-directory: main
+        env:
+          REQUIRE_LOCAL_STACK: "1"
+          REQUIRE_OTP_CODE: "1"
+        run: yarn turbo run test --filter=./apps/web --filter=./apps/guest-communication-agent --force --continue
+
+      - name: Explain the failure
+        if: ${{ failure() && (steps.pgtap.outcome == 'failure' || steps.integration.outcome == 'failure') }}
+        env:
+          PGTAP: ${{ steps.pgtap.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
+        run: |
+          explain() {
+            echo "::error::The code in production (main) does not work with the new schema: its $1 failed. The failing tests are named in the log of the step \"$2\". Rules: AGENTS.md, Migration rules (backward compatibility)."
+          }
+          if [ "$PGTAP" = "failure" ]; then
+            explain "database tests" "Database tests of main (pgTAP)"
+          fi
+          if [ "$INTEGRATION" = "failure" ]; then
+            explain "integration tests" "Integration tests of main"
+          fi

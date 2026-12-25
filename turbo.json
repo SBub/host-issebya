@@ -51,6 +51,21 @@
         "SUPABASE_MAILPIT_URL"
       ]
     },
+    "web#e2e": {
+      "outputs": [],
+      "cache": false,
+      "passThroughEnv": [
+        "CI",
+        "E2E_BASE_URL",
+        "E2E_RUN_ID",
+        "E2E_SUPABASE_SERVICE_ROLE_KEY",
+        "NEXT_PUBLIC_SUPABASE_URL",
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "STRIPE_SECRET_KEY",
+        "VERCEL_AUTOMATION_BYPASS_SECRET"
+      ]
+    },
     "guest-communication-agent#test": {
       "outputs": [],
       "cache": false,
@@ -60,6 +75,26 @@
         "NEXT_PUBLIC_SUPABASE_URL",
         "NEXT_PUBLIC_SUPABASE_ANON_KEY",
         "SUPABASE_MAILPIT_URL"
+      ]
+    },
+    "dev-stack#test": {
+      "outputs": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/turbo.json",
+        "$TURBO_ROOT$/.squawk.toml",
+        "$TURBO_ROOT$/scripts/list-new-migrations.sh",
+        "$TURBO_ROOT$/scripts/lint-migrations.sh",
+        "$TURBO_ROOT$/scripts/lint-new-migrations.sh",
+        "$TURBO_ROOT$/scripts/check-prod-migrations.sh",
+        "$TURBO_ROOT$/scripts/mask-db-url.sh",
+        "$TURBO_ROOT$/scripts/check-staging-secrets.sh",
+        "$TURBO_ROOT$/scripts/wait-for-vercel-preview.sh",
+        "$TURBO_ROOT$/.github/workflows/staging-e2e.yml",
+        "$TURBO_ROOT$/docs/staging.md",
+        "$TURBO_ROOT$/apps/web/.env.example",
+        "$TURBO_ROOT$/apps/guest-communication-agent/.env.example",
+        "$TURBO_ROOT$/apps/guest-communication-agent/src/online-evals/config.ts"
       ]
     },
     "website#test": {

@@ -6,6 +6,7 @@ import { loadInboxConversations } from "@/app/dashboard/inbox/load-inbox";
 import { sendGuestMessage, sendHostMessage } from "@/lib/guest-messages";
 import { NEEDS_ANSWER_TEXT, type InboxConversation } from "@/lib/host-inbox";
 import { dismissQuestion } from "@/lib/inbox";
+import { countWaitingConversations } from "@/lib/open-questions-subscription";
 import { loadMemberTenants } from "@/lib/profiles";
 import {
   cleanupFixture,
@@ -105,10 +106,13 @@ describe.skipIf(!env || !service)("the host inbox against local Supabase", () =>
       unit: { id: tenantA.unitId },
     });
     expect(inboxA[0].questions).toHaveLength(1);
+    // The badge: host A's own waiting chat at tenant B does not count.
+    expect(await countWaitingConversations(hostA)).toBe(1);
 
     const hostB = await signedInClient(env, tenantB.host);
     // Both wait: the one that asked first is on top.
     expect((await inboxOf(hostB)).map((row) => row.id)).toEqual([atB, hostAsGuest]);
+    expect(await countWaitingConversations(hostB)).toBe(2);
 
     // A closed question leaves the row, the conversation stays.
     expect(await dismissQuestion(hostA, inboxA[0].questions[0].id)).toEqual({
@@ -118,6 +122,7 @@ describe.skipIf(!env || !service)("the host inbox against local Supabase", () =>
     expect(after.map((row) => row.id)).toEqual([atA]);
     expect(after[0].questions).toEqual([]);
     expect(after[0].badge).toBeUndefined();
+    expect(await countWaitingConversations(hostA)).toBe(0);
   });
 
   it("lets the host write without a question: once, read by the guest, one email queued", async () => {

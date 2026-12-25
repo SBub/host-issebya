@@ -39,7 +39,8 @@ boot checks that guard production apply to it too. Set these in the Vercel
 **Preview** environment, not only Production: `EMAIL_PROVIDER=resend`,
 `RESEND_API_KEY`, `EMAIL_FROM` and `WEB_APP_URL` (the preview's own web URL or
 a staging one).
-Otherwise the preview fails at startup. See
+Otherwise the preview fails at startup. The value of every variable on Preview is in
+[`docs/staging.md`](../../docs/staging.md). See also
 `app_docs/outbox-email-notifications.md` and `ENGINEERING.md` section 6.
 
 `yarn eval` (from this directory) runs the tenant agent's offline eval suite against the real

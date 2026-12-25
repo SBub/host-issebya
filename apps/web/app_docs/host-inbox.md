@@ -17,6 +17,9 @@
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 - `specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md`
 - `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
+- `specs/issue-306-adw-681a248f-sdlc_planner-free-plan-no-question-copy.md`
+- `specs/issue-314-adw-8b085ce2-sdlc_planner-host-email-guest-message-preview.md`
+- `specs/issue-324-adw-7070363a-sdlc_planner-inbox-badge-counts-waiting-conversations.md`
 
 ## Overview
 
@@ -33,12 +36,19 @@ while the tenant is on Free (see "Direct items"). Database side: `supabase/app_d
   Payouts and Plan, each only when allowed (`dashboardNavItems`), with the current page marked
   (`aria-current="page"`); otherwise it renders the page alone (pages keep their own redirects).
   See `app_docs/ui-shell.md`.
-- `src/app/dashboard/inbox-badge.tsx` starts from `countOpenQuestions` (server side) and updates
-  live through `subscribeToOpenQuestions` (`src/lib/open-questions-subscription.ts`): channel
+- `src/app/dashboard/inbox-badge.tsx` starts from `countWaitingConversations` (server side) and updates
+  live through `subscribeToWaitingConversations` (`src/lib/open-questions-subscription.ts`): channel
   `unanswered_question:open`, a recount on every SUBSCRIBED (first join and every rejoin) and on
   every change of `unanswered_question`. No tenant filter: RLS and Realtime decide. It is a Radix
-  `Badge` placed after the Inbox link and shows the count only above 0, with `aria-label` "N open questions" ("1 open question").
-- `subscribeToOpenQuestions` builds on `subscribeToQuestionChanges` (same file). The badge and the
+  `Badge` placed after the Inbox link and shows the count only above 0, with `aria-label`
+  "N conversations waiting" ("1 conversation waiting").
+- The badge counts distinct conversations with at least one open question, not questions: a guest who
+  asks twice counts once. The list has one row per conversation, and the conversation is the host's
+  unit of work, like threads in an email app (owner's decision 2026-12-25, issue #324). So the badge
+  equals the number of rows marked "Needs your answer". It is one query of `conversation_id`, counted
+  in code, and null on an error (the badge is a hint, never a reason to fail a page). The dashboard
+  card "Questions waiting for you" still counts questions per tenant, so it can differ from the badge.
+- `subscribeToWaitingConversations` builds on `subscribeToQuestionChanges` (same file). The badge and the
   inbox pages use separate topics (`unanswered_question:open` and `inbox:<scope>`)
   because they share one browser client in the same tab.
 - `subscribeToQuestionChanges` passes the callback a `QuestionChange` (`{ id, status }` from the
@@ -95,7 +105,9 @@ header has a back arrow ("Back to inbox").
   question. With more open (possible on a paid plan) a line says how many are waiting; the next
   one appears once this one is answered or dismissed.
 - With no open question, the message box, so the host can write to the guest (see "Write without a
-  question").
+  question"). No status line is shown with it, on any plan. If one is added again, on Free it says
+  only "No question is waiting.", because no assistant runs there; on Pro it may add "The assistant is
+  handling this conversation." (owner's decision, issue #306).
 
 An unsent draft is lost when the host opens another conversation.
 
@@ -154,8 +166,9 @@ opened by such a message is a direct item (`unanswered_question.direct`).
 - The hosts get one `host_new_question` email per item and none for an attached message.
 - After a downgrade, a message attaches to the agent question that is still open in the conversation,
   if there is one, instead of opening a direct item.
-- The question of a direct item is the fixed text "New message from the guest", never the guest's
-  words.
+- The stored question of a direct item is the fixed text "New message from the guest", never the
+  guest's words. The host emails show a short preview of the guest's latest message instead (issue
+  #314): the host needs to see what is asked, and the email goes only to the tenant's own members.
 - Live refresh: each attached message changes `last_direct_message_at`, so the existing
   `unanswered_question` subscription also refreshes the inbox for it.
 
@@ -165,6 +178,8 @@ While questions stay open every member gets one digest email per tenant (issue #
 the anchor, at 12 hours, then once a day, never later than 7 days. The anchor is the oldest open
 question, or the last answer or dismissal when that is newer, so closing a question in the inbox
 restarts the schedule. The dedupe key is `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>`.
+Each line shows the agent's question, or a preview of the guest's latest message for a direct item,
+and in HTML links to its conversation (`/dashboard/inbox/<conversationId>`).
 Details: `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
 ## Answer and dismiss
@@ -223,13 +238,14 @@ tenant filter, answer form or message box, 404),
 `src/app/dashboard/inbox/inbox-thread.dom.test.tsx` (drafts, closed forms, Dismiss, highlight,
 waiting text, and the message box: sending, Retry, the limit, the kept draft), `src/app/dashboard/inbox/inbox-index-pane.dom.test.tsx` (wide screen and phone),
 `src/app/dashboard/inbox/actions.unit.test.ts`, `src/app/chats/chat-list.unit.test.tsx`,
-`src/lib/inbox.unit.test.ts`, `src/lib/inbox-form.unit.test.ts`,
+`src/app/dashboard/inbox-badge.dom.test.tsx` (number, label, live update),
+`src/lib/inbox.unit.test.ts` (including the badge count), `src/lib/inbox-form.unit.test.ts`,
 `src/lib/open-questions-subscription.unit.test.ts` (the badge recount and
 `subscribeToQuestionChanges`, including `skipFirstJoin`, `newMessages` and the payload),
 `src/lib/inbox-live.unit.test.ts` (`mergeInboxCards`, `closedQuestionNote`),
 `src/lib/waiting-text.unit.test.ts`, `src/lib/chat-thread.unit.test.ts`, and the stay and chats
 page tests. `tests/integration/host-inbox.integration.test.ts` checks the list query against the
-local stack: only the caller's tenants, never the host's own guest thread; and a host message without
+local stack: only the caller's tenants, never the host's own guest thread, and the same for the badge count; and a host message without
 a question: stored once, read by the guest, one email queued, refused for others. Tenant isolation
 itself is proven in pgTAP.
 
