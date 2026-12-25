@@ -270,7 +270,8 @@ Out of scope for this index: anything gitignored.
     - When adding or changing an end-to-end flow (`apps/web/e2e/`) or `playwright.config.ts`
     - When changing how the suite runs on a remote target (the staging preview, its bypass cookie, no trace)
     - When changing the CI `e2e` job, or adding a variable to `apps/web/.env.example` (`web-server-env.ts` must set it)
-    - When changing `e2e:cleanup` or the `e2e-` names it deletes
+    - When changing `e2e:cleanup` or the `e2e-` names and Stripe connected accounts it deletes
+    - When changing a `@stripe` flow or the Stripe key guard (`apps/web/scripts/e2e-stripe-key.ts`)
     - When changing a label, button text or role that a flow uses, or when the `e2e` job fails
 
 ## apps/guest-communication-agent
@@ -435,6 +436,7 @@ Out of scope for this index: anything gitignored.
 - `docs/staging.md`
   - Conditions:
     - When changing `.github/workflows/staging-e2e.yml`, `scripts/check-staging-secrets.sh` or `scripts/wait-for-vercel-preview.sh`
+    - When adding a Stripe webhook event or endpoint: staging has its own (section 5)
     - When a `staging-migrate`, `staging-e2e` or `staging-cleanup` job fails or skips
     - When adding an environment variable to either app: its Preview value belongs in the tables there, and a unit test in `packages/dev-stack` fails until it is
 

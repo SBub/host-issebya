@@ -3,10 +3,17 @@ import { newRunId } from "./e2e/support/namespace";
 import { loadPreviewState } from "./e2e/support/preview-access";
 import { loadTarget } from "./e2e/support/target";
 import { webServerEnv } from "./e2e/support/web-server-env";
+import { decideStripeFlows } from "./scripts/e2e-stripe-key";
 
 // End-to-end tests of the built app on a real Supabase. How to run them: app_docs/e2e.md.
 
 const target = await loadTarget();
+// Throws on a live key, so no test runs at all.
+const stripeFlows = decideStripeFlows(process.env.STRIPE_SECRET_KEY, target.local);
+// Workers load this file too: only the first process prints.
+if (!stripeFlows.run && process.env.TEST_WORKER_INDEX === undefined) {
+  console.log(`[e2e] @stripe flows skipped: ${stripeFlows.reason}`);
+}
 const storageState = await loadPreviewState(target);
 // Workers load this file too and inherit the id of the first process.
 process.env.E2E_RUN_ID ||= newRunId();

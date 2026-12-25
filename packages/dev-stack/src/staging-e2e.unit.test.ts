@@ -213,6 +213,17 @@ describe("staging-e2e.yml", () => {
       expect(workflow.split(line).length - 1, name).toBe(3);
     }
   });
+
+  it("gives the optional Stripe key to the tests, through turbo, and to the cleanup", () => {
+    const workflow = readRepoFile(".github/workflows/staging-e2e.yml");
+    const line = "STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}";
+    expect(workflow.split(line).length - 1).toBe(2);
+
+    const turbo = JSON.parse(readRepoFile("turbo.json")) as {
+      tasks: Record<string, { passThroughEnv?: string[] }>;
+    };
+    expect(turbo.tasks["web#e2e"]?.passThroughEnv).toContain("STRIPE_SECRET_KEY");
+  });
 });
 
 describe("docs/staging.md", () => {
@@ -228,6 +239,20 @@ describe("docs/staging.md", () => {
       expect(names.filter((name) => !doc.includes(`\`${name}\``))).toEqual([]);
     },
   );
+
+  it.each([
+    "STAGING_STRIPE_SECRET_KEY",
+    "/api/stripe/webhook?",
+    "/api/stripe/connect-webhook?",
+    "`checkout.session.completed`",
+    "`checkout.session.expired`",
+    "`customer.subscription.created`",
+    "`customer.subscription.updated`",
+    "`customer.subscription.deleted`",
+    "`account.updated`",
+  ])("has the Stripe step %s", (text) => {
+    expect(doc).toContain(text);
+  });
 
   it("names every online eval variable", () => {
     const config = readRepoFile("apps/guest-communication-agent/src/online-evals/config.ts");

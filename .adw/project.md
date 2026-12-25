@@ -103,7 +103,8 @@ E2E (whenever `apps/web` or `supabase/` changed), last, after the database steps
 build (both write `apps/web/.next`):
 `set -a; . ./.ports.env; set +a; E2E_BASE_URL="http://localhost:$PORT" yarn workspace web e2e`.
 Playwright builds `apps/web`, starts it on this run's `PORT` and stops it at the end. It needs the
-local Supabase running, no reset and no secret. Its rows start with `e2e-` and stay in the local
+local Supabase running, no reset and no secret. The two `@stripe` flows always
+skip locally (they run on staging only); never pass a Stripe key to the suite by hand. Its rows start with `e2e-` and stay in the local
 database. Details: `apps/web/app_docs/e2e.md`.
 
 `yarn workspace guest-communication-agent eval` (the tenant agent's eval suite: real model, costs

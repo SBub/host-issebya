@@ -42,7 +42,7 @@ is the slug of the Vercel team, the first part of every address under `vercel.co
 - [ ] **Minimum interval per user:** 1 second, on the same SMTP page. The suite asks for two codes for
       the same user within seconds, and the default is 60 seconds.
 - [ ] **Email rate limit.** Authentication, Rate Limits: 30 emails per hour or more. One run sends about
-      3 login emails, to Resend's test inbox `delivered+...@resend.dev`. They count in Resend's quota.
+      6 login emails, plus the booking emails, to Resend's test inbox `delivered+...@resend.dev`. They count in Resend's quota.
 - [ ] **Login code.** Authentication, Sign In / Providers, Email: OTP length 6, the only length the login
       form accepts.
 - [ ] **Email templates.** Authentication, Emails, Templates: subject `Your sign-in code` and the body of
@@ -64,20 +64,20 @@ build time.
 
 ### Web (`host-issebya-web`)
 
-| Variable                        | Value on Preview                                              | Where it comes from                                                |
-| ------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `NEXT_PUBLIC_SUPABASE_URL`      | The staging project's URL                                     | Supabase staging, Project Settings, Data API                       |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The staging project's publishable key                         | Supabase staging, Project Settings, API Keys                       |
-| `WEB_APP_URL`                   | `https://host-issebya-web-git-develop-<scope>.vercel.app`     | The branch URL of `develop`                                        |
-| `BOOKINGS_ENABLED`              | `true`                                                        | Fixed. Works only together with the database switch of step 1      |
-| `INNGEST_EVENT_KEY`             | The key for branch environments, never production's           | Set by the Inngest integration (step 4)                            |
-| `INNGEST_DEV`                   | Unset                                                         | Local development only                                             |
-| `STRIPE_SECRET_KEY`             | A test mode key (`sk_test_`)                                  | Stripe, test mode, Developers, API keys                            |
-| `STRIPE_PRICE_PRO`              | The test mode price id of the Pro plan                        | Stripe, test mode, Product catalog                                 |
-| `STRIPE_WEBHOOK_SECRET`         | Unset until issue #329                                        | The preview's webhook endpoint                                     |
-| `STRIPE_CONNECT_WEBHOOK_SECRET` | Unset until issue #329                                        | The preview's Connect webhook endpoint                             |
-| `NEXT_PUBLIC_POSTHOG_KEY`       | A placeholder such as `phc_staging`, never the production key | Made up. Empty would hide the choice on `/privacy` and fail a test |
-| `NEXT_PUBLIC_POSTHOG_HOST`      | `https://eu.i.posthog.com`                                    | Fixed                                                              |
+| Variable                        | Value on Preview                                                    | Where it comes from                                                |
+| ------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `NEXT_PUBLIC_SUPABASE_URL`      | The staging project's URL                                           | Supabase staging, Project Settings, Data API                       |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | The staging project's publishable key                               | Supabase staging, Project Settings, API Keys                       |
+| `WEB_APP_URL`                   | `https://host-issebya-web-git-develop-<scope>.vercel.app`           | The branch URL of `develop`                                        |
+| `BOOKINGS_ENABLED`              | `true`                                                              | Fixed. Works only together with the database switch of step 1      |
+| `INNGEST_EVENT_KEY`             | The key for branch environments, never production's                 | Set by the Inngest integration (step 4)                            |
+| `INNGEST_DEV`                   | Unset                                                               | Local development only                                             |
+| `STRIPE_SECRET_KEY`             | A test mode key (`sk_test_`)                                        | Stripe, test mode, Developers, API keys                            |
+| `STRIPE_PRICE_PRO`              | The test mode price id of the Pro plan                              | Stripe, test mode, Product catalog                                 |
+| `STRIPE_WEBHOOK_SECRET`         | The `whsec_` signing secret of the "Your account" destination       | Step 5                                                             |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | The `whsec_` signing secret of the "Connected accounts" destination | Step 5                                                             |
+| `NEXT_PUBLIC_POSTHOG_KEY`       | A placeholder such as `phc_staging`, never the production key       | Made up. Empty would hide the choice on `/privacy` and fail a test |
+| `NEXT_PUBLIC_POSTHOG_HOST`      | `https://eu.i.posthog.com`                                          | Fixed                                                              |
 
 The web project never gets the Supabase secret (service role) key.
 
@@ -141,12 +141,34 @@ ever gets it.
 Branch environments use the same monthly allowance as production, and the agent's cron jobs run in them
 too, three of them every minute. Inngest archives an environment 3 days after its last deploy. Look at the
 usage page now and then, and archive `develop` by hand after a release when the usage matters. The next
-deploy brings it back. The suite does not need the background jobs.
+deploy brings it back. The booking flow of
+the suite needs them: the web app hands Stripe's webhook to the agent through Inngest. So `develop` must
+be active and the agent synced when the suite runs.
 
 ## 5. Stripe
 
-Test mode only, which is free: both apps refuse a live key. The preview's own webhook endpoint, and with
-it a payment that ends in a confirmed booking, is issue #329.
+Test mode only, which is free: both apps and the suite refuse a live key. Two flows of the suite use it:
+a host starts the payout setup, and a guest pays for a booking that Stripe's webhook confirms.
+
+- [ ] **Connect** is enabled for the test account, as in step 0b of [`manual-test.md`](manual-test.md).
+- [ ] **A second bypass secret** in the web project (the page of step 3), used only by Stripe. The preview is
+      protected and Stripe cannot send headers, so this secret goes into the endpoint URL. As a separate
+      secret it can be replaced without touching GitHub.
+- [ ] **Two event destinations.** Stripe, test mode, Workbench, Webhooks, Create an event destination, type
+      webhook endpoint. `<secret>` is the second bypass secret:
+
+| Events from        | URL                                                                                                                      | Events                                                                                                                                                      | Its signing secret goes to      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Your account       | `https://host-issebya-web-git-develop-<scope>.vercel.app/api/stripe/webhook?x-vercel-protection-bypass=<secret>`         | `checkout.session.completed`, `checkout.session.expired`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` | `STRIPE_WEBHOOK_SECRET`         |
+| Connected accounts | `https://host-issebya-web-git-develop-<scope>.vercel.app/api/stripe/connect-webhook?x-vercel-protection-bypass=<secret>` | `account.updated`                                                                                                                                           | `STRIPE_CONNECT_WEBHOOK_SECRET` |
+
+- [ ] **The signing secrets.** Put both `whsec_` values into the web project, environment Preview only
+      (step 2), then redeploy `develop`.
+
+Every deploy also gets a URL of its own, which changes each time. Always use the **branch URL of
+`develop`**, as in the table: it stays the same and shows the newest build. Do not add
+`x-vercel-set-bypass-cookie` to it: the preview then answers with a redirect, and Stripe counts a redirect
+as a failed delivery.
 
 ## 6. GitHub secrets, last
 
@@ -160,6 +182,11 @@ all five are set.
 | `STAGING_SUPABASE_ANON_KEY`         | The staging project's publishable key                                                   |
 | `STAGING_SUPABASE_SERVICE_ROLE_KEY` | The staging project's secret key: creates the test users, reads login codes, cleans up  |
 | `VERCEL_AUTOMATION_BYPASS_SECRET`   | The web project's bypass secret of step 3                                               |
+
+**Optional, a sixth secret:** `STAGING_STRIPE_SECRET_KEY`, the same test mode key (`sk_test_`) as
+`STRIPE_SECRET_KEY` in step 2, because the suite and the cleanup must see the Stripe account the preview
+uses. Without it the two Stripe flows skip with a "Stripe flows skipped" notice and everything else runs. A
+live key stops the run. Set it only after step 5 is done, or the booking flow fails.
 
 Then run the workflow by hand from `develop`. After a green run without the "Staging e2e skipped" notice,
 add `staging-migrate` and `staging-e2e` to the required checks of the `protect-main` ruleset. Not before:
@@ -182,6 +209,19 @@ while a secret is missing the jobs pass without testing anything.
   secret differ. Copy it again (step 3). A status of 500 means the preview itself is broken: open its logs.
 - **"Send code" shows an error instead of the code field:** the SMTP settings, the minimum interval or the
   email rate limit of step 1.
+- **"refusing a live Stripe key":** replace `STAGING_STRIPE_SECRET_KEY` with a test mode key.
+- **"the app could not start the onboarding"** (Payouts shows "Could not finish, try again"): the web
+  project's log has `[connect] could not start the onboarding` with Stripe's error code.
+- **The booking page says "Online booking is not open yet":** the bookings switch of step 1. A "not found"
+  page instead means `BOOKINGS_ENABLED` of step 2 is not `true` on web.
+- **The trip page stays on "Waiting for payment confirmation":** open the event's deliveries in Stripe. 401 is
+  the bypass secret in the URL, 400 the signing secret, 500 a missing signing secret or Inngest. If it was
+  delivered, look at the `stripe-booking-event` run in Inngest, environment `develop`.
+- **Stripe's payment page shows a captcha or a changed form:** the app may be fine. Stripe protects this page
+  against automated use, and the suite does not work around that. Test the payment by hand
+  ([`manual-test.md`](manual-test.md)).
+- **The booking flow fails in a run for a branch other than `develop`:** `WEB_APP_URL` and the endpoints of
+  step 5 point at `develop`, so the guest returns there without a session.
 - **Anything else:** the report and screenshots are the artifact `staging-playwright-report` of the run,
   kept for 7 days. It has no trace on purpose: artifacts of a public repository are public, and a trace
   records cookies and request headers.
