@@ -61,7 +61,8 @@
         "E2E_SUPABASE_SERVICE_ROLE_KEY",
         "NEXT_PUBLIC_SUPABASE_URL",
         "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-        "PLAYWRIGHT_BROWSERS_PATH"
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "VERCEL_AUTOMATION_BYPASS_SECRET"
       ]
     },
     "guest-communication-agent#test": {
@@ -84,7 +85,14 @@
         "$TURBO_ROOT$/scripts/lint-migrations.sh",
         "$TURBO_ROOT$/scripts/lint-new-migrations.sh",
         "$TURBO_ROOT$/scripts/check-prod-migrations.sh",
-        "$TURBO_ROOT$/scripts/mask-db-url.sh"
+        "$TURBO_ROOT$/scripts/mask-db-url.sh",
+        "$TURBO_ROOT$/scripts/check-staging-secrets.sh",
+        "$TURBO_ROOT$/scripts/wait-for-vercel-preview.sh",
+        "$TURBO_ROOT$/.github/workflows/staging-e2e.yml",
+        "$TURBO_ROOT$/docs/staging.md",
+        "$TURBO_ROOT$/apps/web/.env.example",
+        "$TURBO_ROOT$/apps/guest-communication-agent/.env.example",
+        "$TURBO_ROOT$/apps/guest-communication-agent/src/online-evals/config.ts"
       ]
     },
     "website#test": {

@@ -3,12 +3,14 @@
 **Specifications:**
 
 - specs/issue-327-adw-86ff12ce-sdlc_planner-playwright-e2e-suite.md
+- specs/issue-328-adw-a1d6561e-sdlc_planner-staging-e2e-release-pr.md
 
 ## Overview
 
 `apps/web/e2e/*.spec.ts` drives the built app in Chromium against a real Supabase. It catches what
 no other layer does: a broken link between pages, server actions, session cookies, RLS and Realtime
-working together. It uses no paid service and no secret.
+working together. It uses no paid service, and no secret on the local stack. Before a release the
+same suite runs on the hosted staging, see [Staging](#staging).
 
 | Spec                      | Flow                                                                                                                 |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -24,6 +26,7 @@ All paths are under `apps/web/`.
   is local
 - `e2e/support/target.ts`: the base URL and the Supabase URL and keys
 - `e2e/support/web-server-env.ts`: the environment of that web server
+- `e2e/support/preview-access.ts`: the cookie that opens a protected Vercel preview
 - `e2e/support/namespace.ts`: run id and names
 - `e2e/support/accounts.ts`: test users, login, a host with a unit, the declined consent cookie
 - `scripts/e2e-cleanup.ts`, `e2e-cleanup-args.ts`, `e2e-cleanup-core.ts`: the cleanup command, its
@@ -48,14 +51,15 @@ A failed test keeps a trace and a screenshot in `apps/web/test-results/`. Open t
 
 ## Environment variables
 
-| Variable                        | Meaning                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `E2E_BASE_URL`                  | The app under test. On this machine it is built and started; a remote one not |
-| `NEXT_PUBLIC_SUPABASE_URL`      | The Supabase of that app                                                      |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Its anon key                                                                  |
-| `E2E_SUPABASE_SERVICE_ROLE_KEY` | Its service role key, for users and the cleanup only                          |
-| `E2E_RUN_ID`                    | Lowercase letters and digits. Made up when unset                              |
-| `E2E_ALLOW_CLEANUP`             | `staging` lets the cleanup run on a non-local Supabase                        |
+| Variable                          | Meaning                                                                       |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| `E2E_BASE_URL`                    | The app under test. On this machine it is built and started; a remote one not |
+| `NEXT_PUBLIC_SUPABASE_URL`        | The Supabase of that app                                                      |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY`   | Its anon key                                                                  |
+| `E2E_SUPABASE_SERVICE_ROLE_KEY`   | Its service role key, for users and the cleanup only                          |
+| `E2E_RUN_ID`                      | Lowercase letters and digits. Made up when unset                              |
+| `E2E_ALLOW_CLEANUP`               | `staging` lets the cleanup run on a non-local Supabase                        |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | Opens a protected Vercel preview. Ignored for a local app                     |
 
 For a local app, missing Supabase values come from `yarn supabase status -o env`
 (`e2e/support/target.ts`). For a remote app all three must be set. A local app with a hosted
@@ -69,18 +73,34 @@ The app has only the email code login. `createUser` makes a confirmed user with 
 The service role key does nothing else in a run: the property and unit of the guest flow are created
 with the host's own session under RLS.
 
-On a remote target "Send code" still sends a real email, to an `example.test` address. That is for
-the staging issue to solve.
+On a remote target "Send code" sends a real email. Every address is therefore
+`delivered+<name>@resend.dev` (`e2eEmail` in `scripts/e2e-cleanup-core.ts`), Resend's test inbox: it
+accepts and drops the mail, so nothing bounces. Hosted Supabase refuses `.test` addresses. On the local
+stack the mail goes to Mailpit, as always.
 
 ## Namespace and cleanup
 
 - Every user, tenant, property and unit is named `e2e-<runId>-<scope>...` by `namesFor`
-  (`e2e/support/namespace.ts`), and emails end with `@example.test`. The seeded demo data is never
+  (`e2e/support/namespace.ts`), and emails are `delivered+<name>@resend.dev`. The seeded demo data is never
   used, no reset is needed, and runs do not collide. A CI retry gets names of its own.
 - A run leaves its data. `yarn workspace web e2e:cleanup --older-than-days 7` deletes tenants, then
   users, that carry the prefix and are older than that. `0` means all of it, also a run in progress.
 - The cleanup refuses a non-local Supabase unless `E2E_ALLOW_CLEANUP=staging`. It skips a user who is
   still a member of a tenant, so no tenant loses its owner. It prints counts, never an email or a key.
+
+## Staging
+
+`.github/workflows/staging-e2e.yml` runs the suite on the Vercel preview of a release pull request, with
+the staging Supabase. The setup and the failure list are in
+[`docs/staging.md`](../../../docs/staging.md). On a remote target:
+
+- Nothing is built or started, and all Supabase values come from the environment.
+- `preview-access.ts` sends `VERCEL_AUTOMATION_BYPASS_SECRET` in one request to the preview and gives every
+  browser context the cookie it gets back, contexts of `browser.newContext()` included. Never set the secret
+  in `extraHTTPHeaders`: that header goes to every origin a page calls, Supabase and PostHog too.
+- There is no trace. It would record cookies and request headers, and the workflow artifacts of a public
+  repository are public. Screenshots and the HTML report stay.
+- A test may take 90 seconds and an `expect` 15, for the network and cold starts.
 
 ## What the web server cannot reach
 
@@ -107,6 +127,8 @@ The suite's own helpers have tests in `yarn turbo run test --filter=./apps/web`:
 
 - `tests/e2e-support.unit.test.ts`: target resolution, names, and the web server env against
   `.env.example`
+- `tests/e2e-preview-access.unit.test.ts`: the bypass request, its cookie, and that no error shows the
+  secret
 - `scripts/e2e-cleanup.unit.test.ts`: the cleanup's arguments and target guard
 - `tests/integration/e2e-cleanup.integration.test.ts`: what the cleanup deletes and keeps, on the
   local stack

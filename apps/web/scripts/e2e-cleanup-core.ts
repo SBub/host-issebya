@@ -3,7 +3,11 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 // Selects and deletes the data end-to-end runs left behind. Everything they create starts with this
 // prefix; a row without it is never matched.
 export const E2E_PREFIX = "e2e-";
-export const E2E_EMAIL_DOMAIN = "@example.test";
+
+// Resend's test inbox: it accepts and drops every mail, so none ever bounces, and "+<name>" keeps
+// the addresses apart. Hosted Supabase refuses `.test` addresses.
+const EMAIL_LOCAL_PART = "delivered+";
+const EMAIL_DOMAIN = "@resend.dev";
 
 const TENANT_PAGE = 500;
 const USER_PAGE = 1000;
@@ -18,8 +22,12 @@ export type CleanupResult = {
   errors: string[];
 };
 
+export function e2eEmail(name: string): string {
+  return `${EMAIL_LOCAL_PART}${name}${EMAIL_DOMAIN}`;
+}
+
 export function isE2eEmail(email: string, prefix: string = E2E_PREFIX): boolean {
-  return email.startsWith(prefix) && email.endsWith(E2E_EMAIL_DOMAIN);
+  return email.startsWith(`${EMAIL_LOCAL_PART}${prefix}`) && email.endsWith(EMAIL_DOMAIN);
 }
 
 function check(error: { message: string } | null, what: string): void {

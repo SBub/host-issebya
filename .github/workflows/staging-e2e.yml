@@ -1,0 +1,186 @@
+# End-to-end tests against the hosted staging, before a release. A release pull request (into main)
+# applies its migrations to the staging database, waits for its Vercel preview, runs the Playwright
+# suite of apps/web on it and deletes old test data. Only staging is touched, never production.
+#
+# While a secret is missing every job prints one notice that names it and passes, without testing
+# anything. Setup, and what to do when a job fails: docs/staging.md.
+name: Staging e2e
+
+on:
+  pull_request:
+    branches: [main]
+  # Only from develop or main, see "Require develop or main".
+  workflow_dispatch:
+  # Nightly: turn on when the product has real users (owner's decision, 2026-12-25).
+  # schedule:
+  #   - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  staging-migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: staging-db
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the staging secrets
+        id: secrets
+        env:
+          HAS_STAGING_SUPABASE_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL != '' }}
+          HAS_STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL != '' }}
+          HAS_STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY != '' }}
+          HAS_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY != '' }}
+          HAS_VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
+        run: bash scripts/check-staging-secrets.sh
+
+      # The migration of a feature branch would stay in staging's history and block later runs.
+      - name: Require develop or main
+        if: steps.secrets.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from develop or main."
+          exit 1
+
+      - name: Set up Supabase CLI
+        if: steps.secrets.outputs.ready == 'true'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # supabase/config.toml needs this gitignored file, see the db job in ci.yml.
+      - name: Generate throwaway JWT signing key
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --yes
+
+      - name: Mask the parts of the database URL
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          STAGING_SUPABASE_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL }}
+        run: bash scripts/mask-db-url.sh STAGING_SUPABASE_DB_URL
+
+      # As in migrations.yml: without --include-all, and no seed.
+      - name: Apply pending migrations to staging
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          STAGING_SUPABASE_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$STAGING_SUPABASE_DB_URL" --yes
+
+  staging-e2e:
+    needs: staging-migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the staging secrets
+        id: secrets
+        env:
+          HAS_STAGING_SUPABASE_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL != '' }}
+          HAS_STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL != '' }}
+          HAS_STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY != '' }}
+          HAS_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY != '' }}
+          HAS_VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
+        run: bash scripts/check-staging-secrets.sh
+
+      # The head commit, not the merge commit GitHub checks out: Vercel builds the branch.
+      - name: Wait for the Vercel preview
+        id: preview
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+          VERCEL_PROJECT: host-issebya-web
+        run: bash scripts/wait-for-vercel-preview.sh
+
+      - name: Enable Corepack
+        if: steps.secrets.outputs.ready == 'true'
+        run: corepack enable
+
+      - name: Set up Node
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "yarn"
+
+      - name: Install dependencies
+        if: steps.secrets.outputs.ready == 'true'
+        run: yarn install --immutable
+
+      - name: Install Chromium
+        if: steps.secrets.outputs.ready == 'true'
+        run: yarn workspace web playwright install --with-deps chromium
+
+      - name: End-to-end tests on the preview
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          E2E_BASE_URL: ${{ steps.preview.outputs.url }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: yarn turbo run e2e --filter=./apps/web
+
+      # Public, like the repository: playwright.config.ts records no trace on a remote target.
+      - name: Upload the report
+        if: failure() && steps.secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  staging-cleanup:
+    needs: staging-e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the staging secrets
+        id: secrets
+        env:
+          HAS_STAGING_SUPABASE_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL != '' }}
+          HAS_STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL != '' }}
+          HAS_STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY != '' }}
+          HAS_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY != '' }}
+          HAS_VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
+        run: bash scripts/check-staging-secrets.sh
+
+      - name: Enable Corepack
+        if: steps.secrets.outputs.ready == 'true'
+        run: corepack enable
+
+      - name: Set up Node
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "yarn"
+
+      - name: Install dependencies
+        if: steps.secrets.outputs.ready == 'true'
+        run: yarn install --immutable
+
+      # Recent data stays, so a failed run can still be looked at.
+      - name: Delete e2e data older than 7 days
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          E2E_ALLOW_CLEANUP: staging
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          E2E_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+        run: yarn workspace web e2e:cleanup --older-than-days 7

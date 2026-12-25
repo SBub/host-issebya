@@ -175,6 +175,43 @@ describe("mask-db-url.sh", () => {
     ]);
   });
 
+  describe("with a variable name", () => {
+    const maskNamed = (name: string, url: string) =>
+      runScript("mask-db-url.sh", [name], {
+        ...process.env,
+        SUPABASE_DB_URL: "",
+        STAGING_SUPABASE_DB_URL: url,
+      });
+
+    it("masks the same parts of the staging URL", () => {
+      const { status, stdout } = maskNamed(
+        "STAGING_SUPABASE_DB_URL",
+        "postgresql://postgres.ref:p%40s@db.example.com:5432/postgres",
+      );
+      expect(status).toBe(0);
+      expect(stdout.trimEnd().split("\n")).toEqual([
+        "::add-mask::p%2540s",
+        "::add-mask::p@s",
+        "::add-mask::postgres.ref",
+        "::add-mask::ref",
+        "::add-mask::db.example.com",
+      ]);
+    });
+
+    it("names the staging secret when it is empty", () => {
+      const { status, stdout } = maskNamed("STAGING_SUPABASE_DB_URL", "");
+      expect(status).toBe(1);
+      expect(stdout).toContain("The STAGING_SUPABASE_DB_URL secret is empty");
+    });
+
+    it("refuses any other name", () => {
+      const { status, stdout } = maskNamed("PATH", "");
+      expect(status).toBe(1);
+      expect(stdout).toContain("unknown variable name");
+      expect(stdout).not.toContain("::add-mask::");
+    });
+  });
+
   it("fails when the secret is empty", () => {
     const { status, stdout } = mask("");
     expect(status).toBe(1);

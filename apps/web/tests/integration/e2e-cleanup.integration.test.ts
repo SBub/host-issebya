@@ -28,10 +28,10 @@ describe.skipIf(!env || !service)("cleanupE2e", () => {
 
   const tenants = { old: randomUUID(), recent: randomUUID(), decoy: randomUUID() };
   const emails = {
-    member: `${prefix}member@example.test`,
-    guest: `${prefix}guest@example.test`,
-    decoy: `not-${prefix}user@example.test`,
-    otherDomain: `${prefix}user@test.local`,
+    member: `delivered+${prefix}member@resend.dev`,
+    guest: `delivered+${prefix}guest@resend.dev`,
+    decoy: `delivered+not-${prefix}user@resend.dev`,
+    otherDomain: `delivered+${prefix}user@test.local`,
   };
   const userIds: Record<string, string> = {};
   let fixture: FixtureTenant | undefined;
@@ -113,7 +113,7 @@ describe.skipIf(!env || !service)("cleanupE2e", () => {
   });
 
   it("skips a prefixed user who is still a member of another tenant", async () => {
-    const email = `${prefix}kept@example.test`;
+    const email = `delivered+${prefix}kept@resend.dev`;
     emails.member = email;
     const { data } = await db.auth.admin.createUser({ email, email_confirm: true });
     const userId = data.user!.id;
