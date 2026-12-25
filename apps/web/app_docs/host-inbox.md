@@ -18,6 +18,7 @@
 - `specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md`
 - `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
 - `specs/issue-306-adw-681a248f-sdlc_planner-free-plan-no-question-copy.md`
+- `specs/issue-314-adw-8b085ce2-sdlc_planner-host-email-guest-message-preview.md`
 
 ## Overview
 
@@ -157,8 +158,9 @@ opened by such a message is a direct item (`unanswered_question.direct`).
 - The hosts get one `host_new_question` email per item and none for an attached message.
 - After a downgrade, a message attaches to the agent question that is still open in the conversation,
   if there is one, instead of opening a direct item.
-- The question of a direct item is the fixed text "New message from the guest", never the guest's
-  words.
+- The stored question of a direct item is the fixed text "New message from the guest", never the
+  guest's words. The host emails show a short preview of the guest's latest message instead (issue
+  #314): the host needs to see what is asked, and the email goes only to the tenant's own members.
 - Live refresh: each attached message changes `last_direct_message_at`, so the existing
   `unanswered_question` subscription also refreshes the inbox for it.
 
@@ -168,6 +170,8 @@ While questions stay open every member gets one digest email per tenant (issue #
 the anchor, at 12 hours, then once a day, never later than 7 days. The anchor is the oldest open
 question, or the last answer or dismissal when that is newer, so closing a question in the inbox
 restarts the schedule. The dedupe key is `host-waiting-<tenant_id>-<anchor epoch seconds>-<step>`.
+Each line shows the agent's question, or a preview of the guest's latest message for a direct item,
+and in HTML links to its conversation (`/dashboard/inbox/<conversationId>`).
 Details: `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
 
 ## Answer and dismiss

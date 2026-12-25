@@ -13,6 +13,7 @@
 - `specs/issue-167-adw-0869f9c7-sdlc_planner-scope-unit-secret-codes.md`
 - `specs/patch/patch-adw-0869f9c7-complete-step-9-docs.md`
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
+- `specs/issue-314-adw-8b085ce2-sdlc_planner-host-email-guest-message-preview.md`
 
 ## Overview
 
@@ -108,7 +109,9 @@ reaching the host.
 - Attach: when the conversation has an open item, it sets `last_direct_message_at` on the newest one
   (direct items first). After a downgrade that can be an agent question.
 - Open: otherwise it inserts a direct item with the fixed question `New message from the guest`. The
-  question appears in emails and lists, so it never holds the guest's words.
+  stored question never holds the guest's words. The host emails show a preview of the latest guest
+  message instead (issue #314), because the host needs to see what is asked; it is short and goes only
+  to the tenant's own members. Both readers return that message (see "Host email (outbox)").
 - Lock order: conversation (`message_guest_before_insert`), then question. Why, and the lock strength:
   `guest-conversation-agent-rls.md`.
 - Answering a direct item makes no `eval_candidate` (trigger `unanswered_question_eval_candidate`): it
@@ -182,6 +185,13 @@ The status trigger sets `answered_at` on dismiss too, so a dismissal restarts th
 answer. `public.queue_waiting_question_reminders()` is the wrapper the agent's job calls, and
 `public.outbox_questions_waiting_email(tenant_id)` reads the questions open at send time; all three
 are executable by `service_role` only. Tests: `supabase/tests/host_questions_waiting.test.sql`.
+
+Since migration `20261225102233_host_email_message_preview.sql` (issue #314) both email readers also
+read the latest guest message of a direct item's conversation, uncut (the worker cuts it):
+`outbox_host_question_email` returns it as `question`, and `outbox_questions_waiting_email` as
+`guest_message` next to `conversation_id`, with `question` still the stored text. It is null when there
+is no guest message; an agent question never returns one. Tests:
+`supabase/tests/host_email_message_preview.test.sql`.
 
 ## Realtime
 

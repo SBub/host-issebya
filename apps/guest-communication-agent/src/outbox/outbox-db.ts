@@ -78,7 +78,7 @@ export async function hostQuestionEmailContext(
       | {
           recipients: string[] | null;
           tenant_name: string;
-          question: string;
+          question: string | null;
           unit_name: string | null;
           question_status: string;
           direct: boolean;
@@ -523,7 +523,13 @@ export async function questionsWaitingEmailContext(
       | {
           recipients: string[] | null;
           guest_count: number;
-          questions: { question: string; unit_name: string | null; created_at: string }[];
+          questions: {
+            question: string;
+            unit_name: string | null;
+            created_at: string;
+            conversation_id: string;
+            guest_message: string | null;
+          }[];
         }[]
       | null
   )?.[0];
@@ -537,6 +543,8 @@ export async function questionsWaitingEmailContext(
       question: item.question,
       unitName: item.unit_name,
       createdAt: item.created_at,
+      conversationId: item.conversation_id,
+      guestMessage: item.guest_message,
     })),
   };
 }
