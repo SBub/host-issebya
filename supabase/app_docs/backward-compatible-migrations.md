@@ -1,5 +1,11 @@
 # Backward compatible migrations
 
+**Specifications:**
+
+- specs/issue-313-adw-9c72f46f-sdlc_planner-enforce-backward-compatible-migrations.md
+
+## Overview
+
 A release runs the migration before the new build is live, and a rollback runs old code on the new
 schema. Both are safe only when the code in production keeps working on the new schema. The rules are
 in root `AGENTS.md`, "Migration rules (backward compatibility)". This page explains how they are
@@ -16,7 +22,22 @@ enforced and what to do when a check fails.
 `migration-lint` checks only files the pull request adds. Run the same check locally with
 `yarn lint:migrations` (new files compared with `origin/develop`, uncommitted ones included).
 
-Neither job uses a secret or a hosted database.
+Neither job uses a secret or a hosted database. Until the owner adds them to the required checks of
+the branch rulesets, neither blocks a merge, so look at their result before merging.
+
+## How it works
+
+- `.squawk.toml`: the squawk settings and the excluded rules.
+- `scripts/list-new-migrations.sh`: lists the migrations added since the merge base, untracked files
+  included. An unknown base is an error, never an empty list.
+- `scripts/lint-migrations.sh`: checks the ignore comments of the given files and runs squawk on them.
+- `scripts/lint-new-migrations.sh`: runs the two above; used by `yarn lint:migrations` and by CI.
+- `.github/workflows/ci.yml`: the jobs `migration-lint` and `old-code-new-schema`. The second checks
+  out the pull request into `pr/` and `main` into `main/`, starts the stack with the new schema from
+  `pr/`, then runs pgTAP and the `web` and agent integration tests from `main/`. With no new
+  migration it skips the rest and passes.
+- `scripts/ci-start-supabase.sh` and `scripts/ci-export-supabase-env.sh`: CI runner only, shared by
+  the `db` and `old-code-new-schema` jobs. Never run them on a developer machine.
 
 ## Splitting a destructive change
 
@@ -57,6 +78,13 @@ exclusion for one migration.
 4. If the test only pins an internal value that the migration changes on purpose (for example the
    platform fee percentage), deployed code may still work. There is no bypass: read the test and let
    the owner decide.
+
+## Testing
+
+`yarn turbo run test --filter=./packages/dev-stack` runs
+`packages/dev-stack/src/migration-lint.unit.test.ts`, which covers the lint scripts and
+`.squawk.toml`. Those files are inputs of the `dev-stack#test` task in `turbo.json`, so changing one
+reruns the tests; add a new lint script there too.
 
 ## Rehearsal
 
