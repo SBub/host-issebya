@@ -23,6 +23,14 @@ const absoluteImportsConfig = {
   },
 };
 
-const eslintConfig = [...nextConfig, ...securityAndFormatConfig, absoluteImportsConfig];
+// Playwright's output holds bundled JavaScript, and ESLint does not read .gitignore.
+const playwrightOutputConfig = { ignores: ["playwright-report/**", "test-results/**"] };
+
+const eslintConfig = [
+  ...nextConfig,
+  ...securityAndFormatConfig,
+  absoluteImportsConfig,
+  playwrightOutputConfig,
+];
 
 export default eslintConfig;

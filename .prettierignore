@@ -20,3 +20,5 @@ apps/website/__screenshots__
 apps/*/supabase/migrations
 supabase/migrations
 skills-lock.json
+apps/web/test-results
+apps/web/playwright-report

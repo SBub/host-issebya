@@ -95,6 +95,63 @@ jobs:
           REQUIRE_OTP_CODE: "1"
         run: yarn turbo run test --filter=./apps/web --filter=./apps/guest-communication-agent --force
 
+  # Browser tests of the built app on the runner's own local stack; no secret and no paid service. The
+  # service role key is read from `supabase status` at run time. See apps/web/app_docs/e2e.md.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # A throwaway per-run key, as in the db job.
+      - name: Generate local JWT signing key
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --yes
+
+      # A fresh start applies the migrations and seed, so no db reset is needed.
+      - name: Start local Supabase
+        uses: ./.github/actions/supabase-start
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Export the local Supabase env for the tests
+        run: bash scripts/ci-export-supabase-env.sh
+
+      - name: Install Chromium
+        run: yarn workspace web playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: yarn turbo run e2e --filter=./apps/web
+
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # Lints only the migrations this pull request adds. Rules: AGENTS.md, "Migration rules (backward
   # compatibility)"; exclusions, each with its reason: .squawk.toml.
   migration-lint:

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# CI RUNNER ONLY (.github/workflows/ci.yml, jobs `db` and `old-code-new-schema`). Never run it on a
-# developer machine: it belongs to the runner that ci-start-supabase.sh prepared.
+# CI RUNNER ONLY (.github/workflows/ci.yml, jobs `db`, `e2e` and `old-code-new-schema`). Never run
+# it on a developer machine: it belongs to the runner that ci-start-supabase.sh prepared.
 #
-# Exports the running local stack's URL, anon key and mail catcher URL for the integration tests. A
+# Exports the running local stack's URL, anon key and mail catcher URL for the integration and e2e tests. A
 # fresh supabase start loads supabase/templates, so the 6-digit OTP template is active. The values
 # are written to GITHUB_ENV, never echoed.
 set -e

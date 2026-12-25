@@ -265,6 +265,12 @@ Out of scope for this index: anything gitignored.
     - When adding or changing an analytics event, `capture`, `CaptureOnMount` or the PostHog settings
     - When changing the consent banner, `/privacy`, the `analytics_consent` cookie or what login and sign-out do with it
     - When setting up the PostHog project, or asking why event counts differ from the database
+- `apps/web/app_docs/e2e.md`
+  - Conditions:
+    - When adding or changing an end-to-end flow (`apps/web/e2e/`) or `playwright.config.ts`
+    - When changing the CI `e2e` job, or adding a variable to `apps/web/.env.example` (`web-server-env.ts` must set it)
+    - When changing `e2e:cleanup` or the `e2e-` names it deletes
+    - When changing a label, button text or role that a flow uses, or when the `e2e` job fails
 
 ## apps/guest-communication-agent
 

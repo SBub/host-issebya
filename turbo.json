@@ -51,6 +51,19 @@
         "SUPABASE_MAILPIT_URL"
       ]
     },
+    "web#e2e": {
+      "outputs": [],
+      "cache": false,
+      "passThroughEnv": [
+        "CI",
+        "E2E_BASE_URL",
+        "E2E_RUN_ID",
+        "E2E_SUPABASE_SERVICE_ROLE_KEY",
+        "NEXT_PUBLIC_SUPABASE_URL",
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    },
     "guest-communication-agent#test": {
       "outputs": [],
       "cache": false,
