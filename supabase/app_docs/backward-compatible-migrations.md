@@ -36,8 +36,9 @@ the branch rulesets, neither blocks a merge, so look at their result before merg
   out the pull request into `pr/` and `main` into `main/`, starts the stack with the new schema from
   `pr/`, then runs pgTAP and the `web` and agent integration tests from `main/`. With no new
   migration it skips the rest and passes.
-- `scripts/ci-start-supabase.sh` and `scripts/ci-export-supabase-env.sh`: CI runner only, shared by
-  the `db` and `old-code-new-schema` jobs. Never run them on a developer machine.
+- `.github/actions/supabase-start` (which runs `scripts/ci-start-supabase.sh` and
+  `scripts/ci-supabase-image-cache.sh`) and `scripts/ci-export-supabase-env.sh`: CI runner only,
+  shared by the `db` and `old-code-new-schema` jobs. Never run them on a developer machine.
 
 ## Splitting a destructive change
 
