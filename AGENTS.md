@@ -65,4 +65,6 @@ Root `yarn dev` is the local entry point (web, agent, Inngest Dev Server, local 
 The local Supabase of this project uses ports 54530 to 54539 and `project_id = "host-issebya"`, so
 it never collides with issebya (5433x) or edit-issebya (5443x). It holds no real data: ADW runs may
 start it, reset it and run `supabase test db`. This repository is never linked to a hosted
-Supabase project; never run `supabase link`, `supabase db push` or anything with `--linked`.
+Supabase project; never run `supabase link`, `supabase db push` or anything with `--linked`
+or `--db-url`. The only exception is `.github/workflows/migrations.yml`, which GitHub runs; never run
+its commands by hand.
