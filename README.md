@@ -229,6 +229,7 @@ a hard guarantee are also stopped by the database itself, not only by tests.
 | Old code, new schema   | The database and integration tests of `main` against the pull request's schema                                                                                                                                                            | pgTAP, Vitest                      | all of both suites    | In CI on pull requests into `main` that add a migration                                        |
 | Offline agent evals    | 59 scenarios of the AI agent with real model calls (see the next section)                                                                                                                                                                 | eval CLI                           | 59 cases, 3 runs each | On demand in CI, with a gate that fails when a category drops significantly below the baseline |
 | Online agent evals     | Sampled real replies scored by LLM judges                                                                                                                                                                                                 | hourly job                         | 20 percent of replies | Continuously, in production                                                                    |
+| End-to-end tests       | The built app in a real browser: a new host adds a property, a unit and an entry; a guest writes and sees the answer live; the consent choice                                                                                             | Playwright (Chromium)              | 3 flows               | In CI on a fresh stack; locally on demand                                                      |
 | Manual end-to-end test | The whole flow in Stripe test mode, step by step, with what each step proves                                                                                                                                                              | `docs/manual-test.md`              | 10 steps              | Before a release                                                                               |
 
 **Rules the database enforces** (they hold even when application code has a bug): an exclusion
@@ -240,12 +241,11 @@ row-level security on every tenant table, and a rate limit on guest messages.
 tests), and CI on every pull request (static checks, unit and component tests, pgTAP, integration
 tests). A change merges only when CI is green. A pull request into `main` also needs
 `prod-migration-sync`, which compares the production migration history with the repository (see
-[Releasing](#releasing)). `migration-lint` also runs on every pull request, and
-`old-code-new-schema` on pull requests into `main`; neither blocks a merge until the owner adds it
-to the required checks of the branch rulesets.
+[Releasing](#releasing)). `migration-lint` and `e2e` (the browser tests) also run on
+every pull request, and `old-code-new-schema` on pull requests into `main`; none of the three blocks
+a merge until the owner adds it to the required checks of the branch rulesets.
 
-**Not covered yet:** no browser end-to-end tests run in CI, no visual or layout checks, and no
-load test. They are on the "next" list.
+**Not covered yet:** no visual or layout checks, and no load test. They are on the "next" list.
 
 ## AI quality: evals and datasets
 
@@ -371,6 +371,7 @@ local database.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `yarn test`                                     | Unit tests of every workspace (Vitest). The integration tests in `apps/web` and the agent run against the local stack and skip when it is not running.                    |
 | `yarn supabase test db`                         | pgTAP tests in `supabase/tests/`: schema, constraints, row-level security and tenant isolation, concurrent holds and payments, the outbox. Needs the local stack running. |
+| `yarn workspace web e2e`                        | Playwright browser tests of the built app on port 3000. Needs the local stack running and Chromium, see [`e2e.md`](apps/web/app_docs/e2e.md).                             |
 | `yarn lint:migrations`                          | squawk on the migrations that are new compared with `origin/develop`. No database needed.                                                                                 |
 | `yarn typecheck` and `yarn lint`                | TypeScript and ESLint across the repo.                                                                                                                                    |
 | `yarn workspace guest-communication-agent eval` | The agent eval suite: real model calls on fixed scenarios, scored. Needs `OPENROUTER_API_KEY` and costs a little model usage.                                             |

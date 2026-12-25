@@ -2607,6 +2607,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@playwright/test@npm:^1.66.1":
+  version: 1.66.1
+  resolution: "@playwright/test@npm:1.66.1"
+  dependencies:
+    playwright: "npm:1.66.1"
+  bin:
+    playwright: cli.js
+  checksum: 10c0/4b1f0bb01762a97bd96c1d83e425a90537dd116ce0322439d1ba005525733cee1a05ab54f8a68f76b00a264ec5177e46b276028a6a002f7e2c31154afd61cb95
+  languageName: node
+  linkType: hard
+
 "@posthog/browser-common@npm:^0.16.17":
   version: 0.16.17
   resolution: "@posthog/browser-common@npm:0.16.17"
@@ -8769,6 +8780,26 @@ __metadata:
   languageName: node
   linkType: hard
 
+"playwright-core@npm:1.66.1":
+  version: 1.66.1
+  resolution: "playwright-core@npm:1.66.1"
+  bin:
+    playwright-core: cli.js
+  checksum: 10c0/756f1267b1f2d280dce04b21779852c4f39654f42da74270fa3123145a732c44077574f204f7bbc979e54fac8a75ebbf884372b5e1885f07fc2f763b66d55d9b
+  languageName: node
+  linkType: hard
+
+"playwright@npm:1.66.1":
+  version: 1.66.1
+  resolution: "playwright@npm:1.66.1"
+  dependencies:
+    playwright-core: "npm:1.66.1"
+  bin:
+    playwright: cli.js
+  checksum: 10c0/e1083bd9909303333a81b134ed51b11d0f8c8784cc3a5625103b0f7c0eb182bdd67802367c8270680de857e63dc52b809016d4a998f480c1ca8f1334bf112456
+  languageName: node
+  linkType: hard
+
 "possible-typed-array-names@npm:^1.0.0, possible-typed-array-names@npm:^1.1.0":
   version: 1.1.0
   resolution: "possible-typed-array-names@npm:1.1.0"
@@ -10611,6 +10642,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "web@workspace:apps/web"
   dependencies:
+    "@playwright/test": "npm:^1.66.1"
     "@radix-ui/themes": "npm:^3.3.0"
     "@supabase/ssr": "npm:^0.12.7"
     "@supabase/supabase-js": "npm:^2.49.8"

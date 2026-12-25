@@ -4,7 +4,9 @@
   role key in app code (`src/`). The only exceptions are the local-only admin scripts
   `scripts/admin-set-plan.ts` and `scripts/admin-usage.ts`: they read the key from
   `yarn supabase status -o env`, refuse a non-local URL, and nothing under `src/` ever imports
-  `scripts/`.
+  `scripts/`. The end-to-end tests have two more: `e2e/support/` (creates users and reads login
+  codes, nothing else) and `scripts/e2e-cleanup*.ts` (refuses a non-local URL unless
+  `E2E_ALLOW_CLEANUP=staging`). Nothing under `src/` ever imports `e2e/` either.
 - Protected paths, the host landing page and the account menu items live in `src/lib/routes.ts`,
   shared by the proxy, the pages and the tests; never hard-code them elsewhere.
 - Every write goes through a server action that calls an RPC or an RLS-checked table as the
@@ -46,6 +48,10 @@
 - Integration tests report a skip through `skipOrFail` (`tests/integration/local-supabase.ts`),
   which fails instead under `REQUIRE_LOCAL_STACK=1` (CI). `localSupabase()` probes the stack
   through `probeFetch` (`test-utils`, retries), never a single short-timeout fetch.
+- End-to-end tests (`e2e/*.spec.ts`, Playwright) take every name from `testNames` / `namesFor`
+  (`e2e/support/namespace.ts`), so all their data starts with `e2e-<runId>`, and never use or change
+  seeded data. Find elements by role, label or text only, never by CSS, and never use a fixed sleep
+  (`waitForTimeout`). Details: [app_docs/e2e.md](app_docs/e2e.md).
 - Component tests that need a DOM are named `*.dom.test.tsx` (the jsdom project in
   `vitest.config.ts`), use `@testing-library/react`, call `afterEach(cleanup)` and mock
   `next/navigation`. Every other test runs on node.
