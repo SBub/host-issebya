@@ -9,6 +9,7 @@
 - `specs/issue-19-adw-47bcedd1-sdlc_planner-open-redirect-profiles-chat-optin.md`
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 - `specs/issue-300-adw-f0601bb7-sdlc_planner-retry-supabase-start-fewer-images.md`
+- `specs/issue-316-adw-57fa6ae0-sdlc_planner-cache-supabase-docker-images.md`
 
 ## Overview
 
@@ -163,6 +164,8 @@ reserves ports 54530 to 54539 on the runner, so an outgoing connection cannot ta
 Both jobs start the stack through `.github/actions/supabase-start`, which keeps the Docker images in
 the GitHub Actions cache. The key is the runner OS, the Supabase CLI version, and hashes of
 `supabase/config.toml` and `scripts/ci-start-supabase.sh`: a change to any of them gives a miss, a
-download and a new cache. The log line starting with "Supabase image cache:" says hit or miss and how
-long the start took. A cache is never overwritten. If loading keeps failing, delete it in GitHub
-(Actions, Caches, keys starting with `supabase-images-`); the next run makes a new one.
+download and a new cache. A cache saved by a pull request run is visible only to that pull request;
+the ones saved by `develop` runs are shared. The log line starting with "Supabase image cache:" says
+hit or miss and how long the start took. A cache is never overwritten. If loading keeps failing,
+delete it in GitHub (Actions, Caches, keys starting with `supabase-images-`); the next run makes a
+new one.
