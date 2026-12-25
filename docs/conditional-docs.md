@@ -133,6 +133,11 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When changing `user_profile`, its RLS or `set_analytics_consent`
     - When adding a setting that belongs to a login, not to a guest or a tenant
+- `supabase/app_docs/backward-compatible-migrations.md`
+  - Conditions:
+    - When adding a migration, above all one that drops, renames, retypes or tightens something
+    - When the CI job `migration-lint` or `old-code-new-schema` fails
+    - When changing `.squawk.toml` or a `squawk-ignore` comment
 - `supabase/app_docs/production-migrations.md`
   - Conditions:
     - When changing `.github/workflows/migrations.yml`, `scripts/check-prod-migrations.sh`, `scripts/mask-db-url.sh` or another workflow that touches the production database

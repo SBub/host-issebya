@@ -1,0 +1,44 @@
+# Squawk lints the migrations a pull request adds (`yarn lint:migrations`, CI job `migration-lint`).
+# It enforces "Migration rules (backward compatibility)" in AGENTS.md: the code in production must
+# keep working on the new schema. Every rule that is not listed below stays on.
+#
+# An intentional exception is one comment above the statement, never an exclusion here:
+#   -- squawk-ignore ban-drop-column -- unused since v0.3.0
+
+# Same major version as supabase/config.toml.
+pg_version = "17"
+
+# The Supabase CLI runs each migration file in a transaction.
+assume_in_transaction = true
+
+excluded_rules = [
+  # Asks for CREATE INDEX CONCURRENTLY, which cannot run inside the CLI's transaction. A plain index
+  # blocks writes only while it is built, and the tables are small today. Revisit when a table is
+  # large enough for a blocked write to matter.
+  "require-concurrent-index-creation",
+
+  # Asks to build the index of a UNIQUE constraint CONCURRENTLY first: same reason as above.
+  "disallowed-unique-constraint",
+
+  # Asks for NOT VALID and a later VALIDATE CONSTRAINT. That shortens the lock on a large table; it
+  # does not change whether the old code works with the constraint.
+  "constraint-missing-not-valid",
+
+  # Asks for the same NOT VALID and VALIDATE steps for a foreign key: lock time, not compatibility.
+  "adding-foreign-key-constraint",
+
+  # This repository widens a CHECK list by dropping the constraint and adding it again, which old
+  # code accepts. A constraint old code does rely on (ON CONFLICT) is covered by the
+  # `old-code-new-schema` CI job.
+  "ban-drop-constraint",
+
+  # Asks for SET lock_timeout in every file: an operational setting, not compatibility.
+  "require-lock-timeout",
+
+  # Asks for SET statement_timeout in every file: an operational setting, not compatibility.
+  "require-statement-timeout",
+
+  # Prefers bigint to avoid running out of 32-bit values. Integer cents and counters are deliberate
+  # here, and the choice does not affect old code.
+  "prefer-bigint-over-int",
+]

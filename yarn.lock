@@ -4134,6 +4134,55 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@squawk-cli/darwin-arm64@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/darwin-arm64@npm:2.77.0"
+  conditions: os=darwin & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@squawk-cli/darwin-x64@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/darwin-x64@npm:2.77.0"
+  conditions: os=darwin & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@squawk-cli/linux-arm64-musl@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/linux-arm64-musl@npm:2.77.0"
+  conditions: os=linux & cpu=arm64 & libc=musl
+  languageName: node
+  linkType: hard
+
+"@squawk-cli/linux-arm64@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/linux-arm64@npm:2.77.0"
+  conditions: os=linux & cpu=arm64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@squawk-cli/linux-x64-musl@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/linux-x64-musl@npm:2.77.0"
+  conditions: os=linux & cpu=x64 & libc=musl
+  languageName: node
+  linkType: hard
+
+"@squawk-cli/linux-x64@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/linux-x64@npm:2.77.0"
+  conditions: os=linux & cpu=x64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@squawk-cli/win32-x64@npm:2.77.0":
+  version: 2.77.0
+  resolution: "@squawk-cli/win32-x64@npm:2.77.0"
+  conditions: os=win32 & cpu=x64
+  languageName: node
+  linkType: hard
+
 "@standard-schema/spec@npm:^1.0.0, @standard-schema/spec@npm:^1.1.0":
   version: 1.1.0
   resolution: "@standard-schema/spec@npm:1.1.0"
@@ -6994,6 +7043,7 @@ __metadata:
     knip: "npm:^6.27.0"
     lefthook: "npm:^2.1.10"
     prettier: "npm:^3.8.1"
+    squawk-cli: "npm:2.77.0"
     supabase: "npm:^2.116.0"
     turbo: "npm:^2.10.13"
     typescript: "npm:^5.9.3"
@@ -9589,6 +9639,38 @@ __metadata:
   version: 1.2.1
   resolution: "source-map-js@npm:1.2.1"
   checksum: 10c0/7bda1fc4c197e3c6ff17de1b8b2c20e60af81b63a52cb32ec5a5d67a20a7d42651e2cb34ebe93833c5a2a084377e17455854fee3e21e7925c64a51b6a52b0faf
+  languageName: node
+  linkType: hard
+
+"squawk-cli@npm:2.77.0":
+  version: 2.77.0
+  resolution: "squawk-cli@npm:2.77.0"
+  dependencies:
+    "@squawk-cli/darwin-arm64": "npm:2.77.0"
+    "@squawk-cli/darwin-x64": "npm:2.77.0"
+    "@squawk-cli/linux-arm64": "npm:2.77.0"
+    "@squawk-cli/linux-arm64-musl": "npm:2.77.0"
+    "@squawk-cli/linux-x64": "npm:2.77.0"
+    "@squawk-cli/linux-x64-musl": "npm:2.77.0"
+    "@squawk-cli/win32-x64": "npm:2.77.0"
+  dependenciesMeta:
+    "@squawk-cli/darwin-arm64":
+      optional: true
+    "@squawk-cli/darwin-x64":
+      optional: true
+    "@squawk-cli/linux-arm64":
+      optional: true
+    "@squawk-cli/linux-arm64-musl":
+      optional: true
+    "@squawk-cli/linux-x64":
+      optional: true
+    "@squawk-cli/linux-x64-musl":
+      optional: true
+    "@squawk-cli/win32-x64":
+      optional: true
+  bin:
+    squawk: js/bin/squawk
+  checksum: 10c0/c1483d3d09f127e2f6ea3b65ace06b23c3533876df8b92bfb1bf4c71f1b6c2286912d1985acae1adfe5a2540c0c367310352061645a19c2b645f22cd7a21457d
   languageName: node
   linkType: hard
 

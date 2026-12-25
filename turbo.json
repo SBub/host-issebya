@@ -62,20 +62,24 @@
         "SUPABASE_MAILPIT_URL"
       ]
     },
+    "dev-stack#test": {
+      "outputs": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.squawk.toml",
+        "$TURBO_ROOT$/scripts/list-new-migrations.sh",
+        "$TURBO_ROOT$/scripts/lint-migrations.sh",
+        "$TURBO_ROOT$/scripts/lint-new-migrations.sh",
+        "$TURBO_ROOT$/scripts/check-prod-migrations.sh",
+        "$TURBO_ROOT$/scripts/mask-db-url.sh"
+      ]
+    },
     "website#test": {
       "outputs": [],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/vercel-ignore.sh",
         "$TURBO_ROOT$/scripts/lib/vercel-prune.ts"
-      ]
-    },
-    "dev-stack#test": {
-      "outputs": [],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/check-prod-migrations.sh",
-        "$TURBO_ROOT$/scripts/mask-db-url.sh"
       ]
     },
     "typecheck": {

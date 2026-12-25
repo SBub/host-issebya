@@ -114,6 +114,10 @@ missing stack or service key fails instead of skipping, through `skipOrFail` in
 both apps go through `probeFetch` from `packages/test-utils` and retry, 3 attempts of 5 s each, so
 a slow answer from the shared runner's stack is not read as a missing stack.
 
+On a pull request into `main` that adds a migration, the `old-code-new-schema` job runs the same tests
+with the same flags, but from `main`'s code against the pull request's schema (see
+`supabase/app_docs/backward-compatible-migrations.md`).
+
 ## Adding an integration test that writes guest data
 
 Follow `login.integration.test.ts` and `guest-messages.integration.test.ts`:
