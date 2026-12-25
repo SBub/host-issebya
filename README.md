@@ -236,7 +236,9 @@ row-level security on every tenant table, and a rate limit on guest messages.
 
 **Gates:** a pre-commit hook (format, lint, types, dead code, no em-dashes), a pre-push hook (all
 tests), and CI on every pull request (static checks, unit and component tests, pgTAP, integration
-tests). A change merges only when CI is green.
+tests). A change merges only when CI is green. A pull request into `main` also needs
+`prod-migration-sync`, which compares the production migration history with the repository (see
+[Releasing](#releasing)).
 
 **Not covered yet:** no browser end-to-end tests run in CI, no visual or layout checks, and no
 load test. They are on the "next" list.
@@ -412,6 +414,57 @@ browser).
 
 The full guide, with expected results and what each step proves, is
 [`docs/manual-test.md`](docs/manual-test.md).
+
+## Releasing
+
+Production migrations are part of the release. Nobody runs `supabase db push` by hand; the
+[Migrations workflow](.github/workflows/migrations.yml) does it.
+
+1. Open the release pull request from `develop` into `main`.
+2. `check`, `db` and `prod-migration-sync` pass. The last one only reads the production migration
+   history and fails when it does not match the repository.
+3. Merge. `migrate` applies the pending migrations while Vercel builds. With nothing pending it
+   succeeds without doing anything.
+4. Vercel promotes the build to production only after `migrate` passes.
+
+### One-time setup (repository owner)
+
+- **Vercel**, in both projects (web and guest-communication-agent): Settings, Build and Deployment,
+  Deployment Checks, Add Checks, provider GitHub, select `migrate`. Automatic aliasing for
+  production must be on (Settings, Environments, Production). `migrate` may be selectable only after
+  its first run on `main`.
+- **GitHub**, `protect-main` ruleset, required status checks: `check`, `db` and
+  `prod-migration-sync`. Add the last one after it has run once.
+- **The `SUPABASE_DB_URL` repository secret**: the session pooler URL, port 5432, with a
+  percent-encoded password. Never write its value anywhere else.
+
+### If `migrate` fails
+
+The old code stays live. Read the log of the run, then:
+
+- **Temporary cause** (network, database unavailable): run the Migrations workflow again from `main`
+  (Actions, Migrations, Run workflow).
+- **Bad SQL:** fix the failed migration file itself in a new pull request and release it. The file is
+  not in production's history, so editing it is allowed. A new file alone does not help, because the
+  failed one still runs first. `prod-migration-sync` accepts such a repair, and merging it runs
+  `migrate` again.
+- **Statements that cannot run in a transaction** (such as `CREATE INDEX CONCURRENTLY`) can leave a
+  migration half applied. Check the database before the retry.
+
+Do not use Vercel's Force Promote: it skips the check.
+
+### If `prod-migration-sync` fails
+
+The log has a table with each version, whether it is in the repository and whether it is in
+production. The FAIL rows mean:
+
+- **In production, no file in this pull request:** someone changed production by hand, or the
+  history diverged. Add the missing migration file to the repository.
+- **On main, missing from production:** an earlier `migrate` failed. Fix that first (see above).
+  The check also fails while a `migrate` run is still in progress; re-run it when that run is done.
+
+A warning about a migration older than production's last one does not fail the check, but `migrate`
+would refuse that file after the merge. Rename it to a newer version before merging.
 
 ## Repo layout
 

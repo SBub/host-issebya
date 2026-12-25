@@ -70,6 +70,14 @@
         "$TURBO_ROOT$/scripts/lib/vercel-prune.ts"
       ]
     },
+    "dev-stack#test": {
+      "outputs": [],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/check-prod-migrations.sh",
+        "$TURBO_ROOT$/scripts/mask-db-url.sh"
+      ]
+    },
     "typecheck": {
       "outputs": []
     },

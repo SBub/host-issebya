@@ -411,9 +411,15 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When changing local database configuration
     - The local Supabase is this project's own Docker database (`project_id = "host-issebya"`, ports 54530 to 54539; never change them). It holds no real data: plans may run `yarn supabase start`, `yarn supabase db reset` and `yarn supabase test db` against it, as `.adw/project.md` Tests prescribes
-    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project
+    - IMPORTANT: never plan `supabase link`, `supabase db push`, or any `supabase` command with `--linked` or `--db-url`; this repository is not linked to a hosted project. The only exception is `.github/workflows/migrations.yml`, which GitHub runs
 
 - `scripts/check-no-em-dash.sh` (read the file header)
   - Conditions:
     - When a plan or spec needs to check the no-em-dash rule: run `yarn check:em-dash`, never a recursive grep
     - When changing lefthook pre-commit or the CI `check` job
+
+- `.github/workflows/migrations.yml` with root `README.md`, "Releasing"
+  - Conditions:
+    - When changing a workflow that touches the production database, or `scripts/check-prod-migrations.sh` or `scripts/mask-db-url.sh`
+    - When a `migrate` or `prod-migration-sync` run fails
+    - When renaming either job: Vercel Deployment Checks wait for `migrate`, and the `protect-main` ruleset requires `prod-migration-sync`
