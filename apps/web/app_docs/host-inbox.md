@@ -17,6 +17,7 @@
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 - `specs/issue-298-adw-9aa08e77-sdlc_planner-host-inbox-two-pane-chat.md`
 - `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
+- `specs/issue-306-adw-681a248f-sdlc_planner-free-plan-no-question-copy.md`
 
 ## Overview
 
@@ -95,7 +96,9 @@ header has a back arrow ("Back to inbox").
   question. With more open (possible on a paid plan) a line says how many are waiting; the next
   one appears once this one is answered or dismissed.
 - With no open question, the message box, so the host can write to the guest (see "Write without a
-  question").
+  question"). No status line is shown with it, on any plan. If one is added again, on Free it says
+  only "No question is waiting.", because no assistant runs there; on Pro it may add "The assistant is
+  handling this conversation." (owner's decision, issue #306).
 
 An unsent draft is lost when the host opens another conversation.
 
