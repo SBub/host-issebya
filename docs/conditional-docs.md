@@ -70,7 +70,7 @@ Out of scope for this index: anything gitignored.
     - When changing `record_unanswered_question`, `answer_unanswered_question`, `inbox_questions` or `conversation_host_name`
     - When touching `kb_document.source_unanswered_question_id` or its foreign key
     - When changing direct items (`direct`, `last_direct_message_at`, `unanswered_question_open_direct_key`, `guest_message_to_inbox`)
-    - When changing `queue_waiting_question_reminders`, `outbox_questions_waiting_email` or what sets `answered_at`
+    - When changing `queue_waiting_question_reminders`, `outbox_questions_waiting_email`, `outbox_host_question_email` or what sets `answered_at`
 - `apps/web/app_docs/login.md` - when calling or changing `get_public_unit` (and its
   `chat_available`), `ensure_guest`, `ensure_conversation` or `private.unit_location` (migrations
   `20261213161036_web_login_functions.sql`, `20261214081135_host_profiles_chat_opt_in.sql` and
@@ -311,6 +311,7 @@ Out of scope for this index: anything gitignored.
     - When changing the `host_refund_disputed` email or `outbox_refund_disputed_email`
     - When changing the `host_questions_waiting` digest, its schedule (`queue_waiting_question_reminders`), `outbox_questions_waiting_email` or the `waiting-questions-reminder` job
     - When changing the `host_kb_review` email, `queue_kb_review_emails`, `outbox_kb_review_email` or the `kb-review-email` job
+    - When changing the guest message preview in host emails (`messagePreview`)
 - `apps/guest-communication-agent/app_docs/tenant-agent-offline-evals.md`
   - Conditions:
     - When changing the tenant agent's prompt, model or tools and you need to know whether it regressed

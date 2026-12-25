@@ -52,20 +52,50 @@ describe("hostNewQuestionEmail", () => {
     expect(email.text).toContain("Unit 'A'");
   });
 
-  it("says a guest sent a message for a direct item, without any question text", () => {
+  it("shows a preview of the guest's message for a direct item", () => {
     const email = hostNewQuestionEmail(
-      { ...hostCtx, direct: true, question: "Words of the guest" },
+      { ...hostCtx, direct: true, question: "Is there parking\nnear the flat?" },
       "https://app.test",
     );
     expect(email.text).toBe(
       "A guest sent you a message about Unit 'A'.\n\n" +
+        'Message: "Is there parking near the flat?"\n\n' +
         "Answer it in your inbox: https://app.test/dashboard/inbox\n",
     );
+    expect(email.html).toContain("<p>Message: &quot;Is there parking near the flat?&quot;</p>");
     for (const body of [email.subject, email.text, email.html]) {
-      expect(body).not.toContain("Words of the guest");
       expect(body).not.toContain("Question:");
       expect(body).not.toContain("assistant");
     }
+  });
+
+  it.each([null, " \n\t "])("says only that there is a message when it is %j", (question) => {
+    const email = hostNewQuestionEmail({ ...hostCtx, direct: true, question }, "https://app.test");
+    expect(email.text).toBe(
+      "A guest sent you a message about Unit 'A'.\n\n" +
+        "Answer it in your inbox: https://app.test/dashboard/inbox\n",
+    );
+    expect(email.html).not.toContain("Message:");
+  });
+
+  it.each([
+    ["collapses whitespace", "  Hi,\r\n\n is\tthere   parking? ", '"Hi, is there parking?"'],
+    ["keeps 140 characters", `${"a".repeat(135)} bcde`, `"${"a".repeat(135)} bcde"`],
+    ["cuts 141 at the last full word", `${"a".repeat(135)} bcdef`, `"${"a".repeat(135)}..."`],
+    ["keeps a word that ends at 140", `${"a".repeat(135)} bcde f`, `"${"a".repeat(135)} bcde..."`],
+    ["cuts one long word at 140", "a".repeat(200), `"${"a".repeat(140)}..."`],
+    ["never splits an emoji", "\u{1F600}".repeat(141), `"${"\u{1F600}".repeat(140)}..."`],
+  ])("preview: %s", (_name, question, expected) => {
+    const email = hostNewQuestionEmail({ ...hostCtx, direct: true, question }, "https://app.test");
+    expect(email.text).toContain(`\n\nMessage: ${expected}\n\n`);
+  });
+
+  it("escapes the preview in the HTML only", () => {
+    const question = '<script>alert("x")</script>';
+    const email = hostNewQuestionEmail({ ...hostCtx, direct: true, question }, "https://app.test");
+    expect(email.text).toContain(`Message: "${question}"`);
+    expect(email.html).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
+    expect(email.html).not.toContain("<script>");
   });
 
   it("does not double a trailing slash", () => {
@@ -120,6 +150,13 @@ describe("hostQuestionsWaitingEmail", () => {
     question,
     unitName: "Unit A",
     createdAt: new Date(NOW.getTime() - ms).toISOString(),
+    conversationId: "conversation-1",
+    guestMessage: null as string | null,
+  });
+  const directFor = (ms: number, conversationId: string, guestMessage: string | null) => ({
+    ...waitingFor(ms, "New message from the guest"),
+    conversationId,
+    guestMessage,
   });
   const MINUTE = 60_000;
   const HOUR = 60 * MINUTE;
@@ -141,6 +178,60 @@ describe("hostQuestionsWaitingEmail", () => {
     expect(email.html).toContain(
       '<a href="https://app.test/dashboard/inbox">Answer in your Inbox</a>',
     );
+  });
+
+  it("links an agent question to its conversation, unquoted", () => {
+    const email = hostQuestionsWaitingEmail(ctx, "https://app.test", NOW);
+    expect(email.html).toBe(
+      '<p><a href="https://app.test/dashboard/inbox/conversation-1">Unit A, waiting 5 hours: Is there a crib?</a></p>\n' +
+        '<p><a href="https://app.test/dashboard/inbox">Answer in your Inbox</a></p>',
+    );
+  });
+
+  it("lists each direct message with its own preview and link", () => {
+    const questions = [
+      directFor(12 * HOUR, "conversation-1", "Is there parking near the flat?"),
+      directFor(11 * HOUR, "conversation-2", "Can we check in at 13:00?"),
+    ];
+    const email = hostQuestionsWaitingEmail(
+      { ...ctx, guestCount: 2, questions },
+      "https://app.test/",
+      NOW,
+    );
+    expect(email.text).toBe(
+      'Unit A, waiting 12 hours: "Is there parking near the flat?"\n' +
+        'Unit A, waiting 11 hours: "Can we check in at 13:00?"\n\n' +
+        "Answer in your Inbox: https://app.test/dashboard/inbox\n",
+    );
+    expect(email.html).toBe(
+      '<p><a href="https://app.test/dashboard/inbox/conversation-1">Unit A, waiting 12 hours: &quot;Is there parking near the flat?&quot;</a></p>\n' +
+        '<p><a href="https://app.test/dashboard/inbox/conversation-2">Unit A, waiting 11 hours: &quot;Can we check in at 13:00?&quot;</a></p>\n' +
+        '<p><a href="https://app.test/dashboard/inbox">Answer in your Inbox</a></p>',
+    );
+  });
+
+  it.each([null, "  \n "])("shows the fixed text when the direct message is %j", (message) => {
+    const email = hostQuestionsWaitingEmail(
+      { ...ctx, questions: [directFor(HOUR, "conversation-2", message)] },
+      "https://app.test",
+      NOW,
+    );
+    expect(email.text).toContain("Unit A, waiting 1 hour: New message from the guest\n");
+    expect(email.html).toContain(
+      '<a href="https://app.test/dashboard/inbox/conversation-2">Unit A, waiting 1 hour: New message from the guest</a>',
+    );
+  });
+
+  it("cuts a long preview and escapes it in the HTML only", () => {
+    const script = '<script>alert("x")</script>';
+    const email = hostQuestionsWaitingEmail(
+      { ...ctx, questions: [directFor(HOUR, "conversation-1", `${script} ${"a".repeat(140)}`)] },
+      "https://app.test",
+      NOW,
+    );
+    expect(email.text).toContain(`waiting 1 hour: "${script}..."\n`);
+    expect(email.html).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;...");
+    expect(email.html).not.toContain("<script>");
   });
 
   it("counts guests, not questions, in the subject", () => {
