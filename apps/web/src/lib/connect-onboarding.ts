@@ -7,7 +7,12 @@ export type ConnectStripe = {
   accounts: {
     create(
       params: {
-        type: "express";
+        controller: {
+          losses: { payments: "stripe" };
+          fees: { payer: "application" };
+          stripe_dashboard: { type: "express" };
+          requirement_collection: "stripe";
+        };
         country: string;
         email?: string;
         capabilities: { transfers: { requested: boolean } };
@@ -35,8 +40,9 @@ export function connectAccountIdempotencyKey(tenantId: string, now: Date): strin
   return `connect-account-${tenantId}-${bucket}`;
 }
 
-// An Express account that receives transfers only. metadata.tenant_id is what the link job checks
-// before it links the account to the tenant.
+// An account with the Express dashboard that receives transfers only. Controller properties, never
+// the legacy `type`: Stripe refuses `type` with our platform as the losses collector (issue #295).
+// metadata.tenant_id is what the link job checks before it links the account to the tenant.
 export async function createExpressAccount({
   stripe,
   tenantId,
@@ -52,7 +58,12 @@ export async function createExpressAccount({
 }): Promise<string> {
   const account = await stripe.accounts.create(
     {
-      type: "express",
+      controller: {
+        losses: { payments: "stripe" },
+        fees: { payer: "application" },
+        stripe_dashboard: { type: "express" },
+        requirement_collection: "stripe",
+      },
       country,
       ...(email ? { email } : {}),
       capabilities: { transfers: { requested: true } },

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { answerQuestion, dismissQuestion, loadInboxQuestions } from "@/lib/inbox";
+import { answerQuestion, dismissQuestion } from "@/lib/inbox";
 import type { AnswerValue } from "@/lib/inbox-form";
 import { countOpenQuestions } from "@/lib/open-questions-subscription";
 import { fakeSupabase, ok, type FakeResult } from "@/testing/fake-supabase";
@@ -21,22 +21,6 @@ const WITH_FAQ: AnswerValue = {
   saveToKb: true,
   faq: { title: "Is there a crib?", body: "Yes, in the closet.", unitId: UNIT_ID, secret: true },
 };
-
-describe("loadInboxQuestions", () => {
-  it("calls the RPC without a tenant argument and returns the rows as given", async () => {
-    const rows = [{ id: QUESTION_ID, question: "Is there a crib?", context: [] }];
-    const { client, calls } = fakeSupabase(() => ok(rows));
-    expect(await loadInboxQuestions(client)).toEqual(rows);
-    expect(calls).toEqual([
-      { table: "rpc:inbox_questions", op: "select", payload: undefined, filters: [] },
-    ]);
-  });
-
-  it("throws on a database error", async () => {
-    const { client } = fakeSupabase(() => ({ data: null, error: { message: "boom" } }));
-    await expect(loadInboxQuestions(client)).rejects.toThrow(/boom/);
-  });
-});
 
 describe("countOpenQuestions", () => {
   it("counts open questions with a head count, no tenant filter", async () => {

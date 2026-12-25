@@ -29,14 +29,15 @@ function changeFromPayload(payload: {
 // Calls onChange on every SUBSCRIBED (first join and every rejoin after a reconnect) with null, and
 // on every change of public.unanswered_question the caller may see (Realtime applies the select
 // policies) with that change. skipFirstJoin skips the first SUBSCRIBED only, for a caller whose
-// data was just rendered; rejoins still call back. Each consumer passes its own topic: the badge
+// data was just rendered; rejoins still call back. newMessages also calls back, with null, on every
+// new message the caller may read. Each consumer passes its own topic: the badge
 // and the inbox list share one browser client in the same tab. Nothing is called after the
 // returned cleanup.
 export function subscribeToQuestionChanges(
   supabase: SupabaseClient,
   topic: string,
   onChange: (change: QuestionChange) => void,
-  options: { skipFirstJoin?: boolean } = {},
+  options: { skipFirstJoin?: boolean; newMessages?: boolean } = {},
 ): () => void {
   let channel: ReturnType<SupabaseClient["channel"]> | null = null;
   let cancelled = false;
@@ -53,14 +54,23 @@ export function subscribeToQuestionChanges(
         (payload) => {
           if (!cancelled) onChange(changeFromPayload(payload));
         },
-      )
-      .subscribe((status) => {
-        if (status !== "SUBSCRIBED" || cancelled) return;
-        const first = !joined;
-        joined = true;
-        if (first && options.skipFirstJoin) return;
-        onChange(null);
-      });
+      );
+    if (options.newMessages) {
+      channel.on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "message" },
+        () => {
+          if (!cancelled) onChange(null);
+        },
+      );
+    }
+    channel.subscribe((status) => {
+      if (status !== "SUBSCRIBED" || cancelled) return;
+      const first = !joined;
+      joined = true;
+      if (first && options.skipFirstJoin) return;
+      onChange(null);
+    });
   });
 
   return () => {

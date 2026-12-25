@@ -96,8 +96,12 @@ export function kbPath(kbId: string): string {
 // The public privacy note, where anyone can change their analytics choice (issue #270).
 export const privacyPath = "/privacy";
 
-// The host inbox of questions the agent could not answer (issue #51).
+// The host's two-pane inbox (issues #51 and #298): the list, and one conversation.
 export const inboxPath = "/dashboard/inbox";
+
+export function inboxConversationPath(conversationId: string): string {
+  return `${inboxPath}/${conversationId}`;
+}
 
 // The owner's Plan page (Stripe Billing, issue #60) and the page Checkout returns to.
 export const planPath = "/dashboard/plan";

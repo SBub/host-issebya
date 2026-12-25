@@ -48,6 +48,7 @@ Out of scope for this index: anything gitignored.
     - When calling `create_tenant` or deciding what owners versus staff may do
     - When updating `tenant.plan` or `stripe_account_id`, changing a `tenant_id`, or removing or demoting a tenant owner
     - When a login could own a second tenant (one owned tenant per login, `create_tenant` 23505)
+    - When the CI `db` job fails at "Start local Supabase", or a test needs a service that CI excludes with `-x`
 - `supabase/app_docs/guest-conversation-agent-rls.md`
   - Conditions:
     - When adding or changing a policy for guests or agent runs, or a table guests or the agent touch
@@ -61,6 +62,7 @@ Out of scope for this index: anything gitignored.
     - When the tenant token writes `kb_document` (embedding columns, `kb_document_write_guard`, `match_kb`, `stale_kb_documents`)
     - When relying on the conversation UNIQUE (one per guest per unit)
     - When changing `send_guest_message` or the `supabase_realtime` publication for `message`
+    - When changing `send_host_message` or `message_host_before_insert` (host messages without a question, the host rate limit, the lock order)
     - When changing `kb_document.confirmed_at`, its triggers, `kb_review_due` or `confirm_kb_entry`
 - `supabase/app_docs/unanswered-question-inbox.md`
   - Conditions:
@@ -162,17 +164,19 @@ Out of scope for this index: anything gitignored.
     - When changing `send_guest_message`, the guest message box or the retry and dedupe logic on `/chats/[conversationId]`
     - When changing the Realtime subscription or the `supabase_realtime` publication for `message`
     - When changing `/chats/[conversationId]` (the thread page, read-only when chat is off or the unit was deleted) or the Realtime reload
+    - When changing the shared message box or its sending (`MessageComposer`, `useMessageSending`, `saveMessage`), used by the guest chat and the host inbox
     - When changing who answers a guest message (`to_host`), the "sent to the host" note or the rate limit line (`rate-limit.ts`)
 - `apps/web/app_docs/host-inbox.md`
   - Conditions:
     - When changing `/dashboard/inbox`, the answer or dismiss actions, or the dashboard navigation and badge
+    - When changing how a host writes without an open question (`sendHostMessageAction`, `send_host_message`, the kept draft)
     - When changing how a host answer is saved as FAQ or sends `kb/changed`
     - When changing the whole-property code warning on the inbox answer form
     - When changing the Dismiss action or its failure handling
     - When changing the host label in the guest chat (`senderLabel`, `conversation_host_name`)
-    - When changing the live inbox list or badge (`InboxLiveRefresh`, `subscribeToQuestionChanges`)
-    - When a live refresh removes or keeps an inbox card (`mergeInboxCards`, drafts)
-    - When changing the waiting time on an inbox card (`waitingText`) or the `host_questions_waiting` reminder schedule
+    - When changing the inbox thread or its live refresh and badge (`InboxThread`, `useInboxRefresh`, `subscribeToQuestionChanges`)
+    - When a live refresh removes or keeps an inbox answer form (`mergeInboxCards`, drafts)
+    - When changing the waiting time in the inbox thread header (`waitingText`) or the `host_questions_waiting` reminder schedule
     - When changing direct items (messages sent on Free) or how later messages attach to an open item
 - `apps/web/app_docs/integration-test-fixture.md`
   - Conditions:
@@ -232,6 +236,7 @@ Out of scope for this index: anything gitignored.
 - `apps/web/app_docs/guest-chats-inbox.md`
   - Conditions:
     - When changing `/chats`, `/chats/[conversationId]`, the conversation list, its previews or the two-pane layout
+    - When changing `ChatList`, `ChatHeader` or `MessageBubble`, which the host inbox shares
     - When changing where `startChat` sends the guest or the stay page's "Chat with us" button
     - When changing how a host message is labelled for the guest
 - `apps/web/app_docs/stay-listing.md`

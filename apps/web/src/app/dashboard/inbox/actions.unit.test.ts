@@ -13,11 +13,13 @@ const CLIENT_ID = "00000000-0000-0000-0009-00000000000a";
 
 const state = vi.hoisted(() => ({ client: null as unknown }));
 const notifyKbChanged = vi.hoisted(() => vi.fn(async () => undefined));
+const notifyGuestMessage = vi.hoisted(() => vi.fn(async () => undefined));
 const revalidatePath = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => state.client }));
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/kb-events", () => ({ notifyKbChanged }));
+vi.mock("@/lib/agent-events", () => ({ notifyGuestMessage }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
@@ -28,11 +30,11 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-const { answerQuestionAction, dismissQuestionAction } =
+const { answerQuestionAction, dismissQuestionAction, sendHostMessageAction } =
   await import("@/app/dashboard/inbox/actions");
 
-function use(handler: FakeHandler): FakeCall[] {
-  const fake = fakeSupabase(handler);
+function use(handler: FakeHandler, user?: { id: string } | null): FakeCall[] {
+  const fake = fakeSupabase(handler, user);
   state.client = fake.client;
   return fake.calls;
 }
@@ -78,7 +80,7 @@ describe("answerQuestionAction", () => {
       contentHash: "hash",
       updatedAt: "2026-12-15T10:00:00.123456+00:00",
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox");
+    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox", "layout");
     expect(calls.map((call) => call.table)).toEqual(["rpc:answer_unanswered_question"]);
   });
 
@@ -140,10 +142,73 @@ describe("dismissQuestionAction", () => {
         ["status", "open"],
       ],
     });
-    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox");
+    expect(revalidatePath).toHaveBeenCalledWith("/dashboard/inbox", "layout");
   });
 
   it("answers a bad id with notFound", async () => {
     await expect(dismissQuestionAction("nope")).rejects.toThrow("NOT_FOUND");
+  });
+});
+
+describe("sendHostMessageAction", () => {
+  const CONVERSATION_ID = "00000000-0000-0000-0004-00000000000a";
+  const HOST = { id: "host" };
+  const send = () => sendHostMessageAction(CONVERSATION_ID, CLIENT_ID, " The pool is open. ");
+
+  beforeEach(() => {
+    notifyGuestMessage.mockClear();
+    revalidatePath.mockClear();
+  });
+
+  it("stores the message, refreshes the inbox and never notifies the agent", async () => {
+    const calls = use(
+      () =>
+        ok({
+          id: "m1",
+          created_at: "2026-12-24T10:00:00Z",
+          to_host: false,
+          tenant_id: "tenant",
+          conversation_id: CONVERSATION_ID,
+        }),
+      HOST,
+    );
+    // Exactly these fields: no tenant id goes to the browser.
+    expect(await send()).toEqual({
+      status: "sent",
+      id: "m1",
+      createdAt: "2026-12-24T10:00:00Z",
+      toHost: false,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      table: "rpc:send_host_message",
+      payload: {
+        conversation_id: CONVERSATION_ID,
+        client_message_id: CLIENT_ID,
+        content: "The pool is open.",
+      },
+    });
+    expect(revalidatePath.mock.calls).toEqual([["/dashboard/inbox", "layout"]]);
+    expect(notifyGuestMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ code: "42501", message: "conversation not found" }, { status: "refused" }],
+    [
+      { code: "PT429", message: "too many messages", details: "90" },
+      { status: "limited", retryAfterSeconds: 90 },
+    ],
+  ])("returns the outcome of %o and refreshes nothing", async (error, expected) => {
+    use(() => ({ data: null, error }), HOST);
+    expect(await send()).toEqual(expected);
+    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(notifyGuestMessage).not.toHaveBeenCalled();
+  });
+
+  it("refuses without a user and without a database call", async () => {
+    const calls = use(() => ok(null), null);
+    expect(await send()).toEqual({ status: "refused" });
+    expect(calls).toHaveLength(0);
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });

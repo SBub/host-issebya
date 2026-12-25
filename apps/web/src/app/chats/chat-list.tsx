@@ -1,16 +1,29 @@
-import { Avatar, Box, Flex, Heading, Link, Text } from "@radix-ui/themes";
+import { Avatar, Badge, Box, Flex, Heading, Link, Text } from "@radix-ui/themes";
 import NextLink from "next/link";
-import { listDate, type ChatListRow } from "@/lib/guest-chats";
-import { chatPath } from "@/lib/routes";
+import { listDate, type ChatRow } from "@/lib/guest-chats";
 
-// The left pane of the guest's inbox: the "Messages" title and one row per conversation (avatar
-// letter, unit name, last message date, one-line preview). The open conversation is highlighted.
-export function ChatList({ rows, activeId }: { rows: ChatListRow[]; activeId?: string }) {
+// The left pane of the guest's /chats and the host's /dashboard/inbox: a title and one row per
+// conversation (avatar letter, unit name, last message date, one-line preview, and a caption and a
+// badge when the row has them). The open conversation is highlighted. Keep it a server component:
+// the hrefFor function cannot cross into a client component.
+export function ChatList({
+  rows,
+  activeId,
+  title,
+  emptyText,
+  hrefFor,
+}: {
+  rows: ChatRow[];
+  activeId?: string;
+  title: string;
+  emptyText: string;
+  hrefFor: (id: string) => string;
+}) {
   return (
     <Flex direction="column" height="100%" minHeight="0">
       <Box p="3" style={{ borderBottom: "1px solid var(--gray-a5)" }}>
         <Heading as="h1" size="5">
-          Messages
+          {title}
         </Heading>
       </Box>
       {/* A plain scroll box: Radix ScrollArea lets wide content stretch past the pane. */}
@@ -24,7 +37,7 @@ export function ChatList({ rows, activeId }: { rows: ChatListRow[]; activeId?: s
                   <li key={row.id}>
                     <Link asChild underline="none" highContrast>
                       <NextLink
-                        href={chatPath(row.id)}
+                        href={hrefFor(row.id)}
                         aria-current={active ? "page" : undefined}
                         style={{
                           display: "block",
@@ -42,9 +55,21 @@ export function ChatList({ rows, activeId }: { rows: ChatListRow[]; activeId?: s
                                 {listDate(row.lastAt)}
                               </Text>
                             </Flex>
+                            {row.caption ? (
+                              <Text size="1" color="gray" truncate>
+                                {row.caption}
+                              </Text>
+                            ) : null}
                             <Text size="2" color="gray" truncate>
                               {row.preview}
                             </Text>
+                            {row.badge ? (
+                              <Box mt="1">
+                                <Badge color="amber" size="1">
+                                  {row.badge}
+                                </Badge>
+                              </Box>
+                            ) : null}
                           </Flex>
                         </Flex>
                       </NextLink>
@@ -57,7 +82,7 @@ export function ChatList({ rows, activeId }: { rows: ChatListRow[]; activeId?: s
         ) : (
           <Box p="3">
             <Text as="p" color="gray">
-              No chats yet.
+              {emptyText}
             </Text>
           </Box>
         )}

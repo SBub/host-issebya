@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-270-adw-4eb9e5a1-sdlc_planner-posthog-analytics-consent.md
+- specs/issue-296-adw-71d2b4f5-sdlc_planner-show-saved-analytics-choice.md
 
 Issue #270. Browser code: `src/lib/analytics.ts` (the SDK and the event list),
 `src/lib/analytics-consent.ts` and `src/lib/analytics-consent-store.ts` (the choice),
@@ -56,9 +57,11 @@ those events are counts, not unique visitors, and a funnel across page loads doe
 - **A login:** `public.user_profile`, one row per login, written only through
   `set_analytics_consent`. Only that login and the service role can read it.
 - **The profile wins** over the cookie (`effectiveConsent`).
-- **Changing it:** `/privacy` has the same Accept and Decline buttons. A signed-in user reaches it
-  through "Analytics choice" in the profile menu; anyone can use the "Privacy" link on the home page
-  or the login card.
+- **Changing it:** `/privacy` has the same Accept and Decline buttons and marks the stored choice:
+  its button is disabled and solid, the other one stays enabled. A save is confirmed with "Saved. You
+  accepted analytics." or "Saved. You declined analytics." and refreshes the current-choice line. A
+  signed-in user reaches the page through "Analytics choice" in the profile menu; anyone can use the
+  "Privacy" link on the home page or the login card.
 - `setAnalyticsConsent` saves the profile first and writes the cookie only after that succeeded, so
   the two never disagree. When the save fails, the buttons say so.
 - When the profile cannot be read, the page runs without consent and shows no banner: a choice may
@@ -98,7 +101,7 @@ Eleven events are sent by the browser. `booking_paid` is sent only by the agent 
 | `unit_created`         | none                         | the unit page opens after a successful create                                                                       | `dashboard/units/[unitId]/page.tsx`                                   |
 | `price_preview_used`   | none                         | the first valid amount in "I want to receive", once per mounted form; never the amount                              | `dashboard/unit-price-fields.tsx`                                     |
 | `kb_entry_saved`       | none                         | an entry is created, updated or saved as a split draft; not the inbox's FAQ checkbox                                | `dashboard/kb-form.tsx`, `dashboard/properties/[propertyId]/page.tsx` |
-| `inbox_answered`       | `question_age_minutes`       | the host's answer is saved                                                                                          | `dashboard/inbox/inbox-live-refresh.tsx`                              |
+| `inbox_answered`       | `question_age_minutes`       | the host's answer is saved                                                                                          | `dashboard/inbox/inbox-thread.tsx`                                    |
 | `plan_upgrade_started` | none                         | the host submits "Upgrade to Pro"                                                                                   | `dashboard/plan/plan-forms.tsx`                                       |
 | `booking_paid`         | `unit_id`, `nights`          | the webhook job confirms the booking                                                                                | agent, `src/analytics/booking-paid.ts`                                |
 
@@ -161,6 +164,8 @@ In `apps/web`:
   and after Decline.
 - `src/app/analytics/capture-on-mount.dom.test.tsx`: one event per mount, the key and `clearParam`.
 - `src/app/analytics/consent-banner.dom.test.tsx`: the region, both buttons and a failed save.
+- `src/app/analytics/consent-buttons.dom.test.tsx`: the marked choice, the confirmation and refresh
+  after a save, and a failed save.
 - `tests/integration/analytics-consent.integration.test.ts`: a login saves, changes and reads only
   its own choice (local Supabase).
 

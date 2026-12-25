@@ -46,10 +46,13 @@ Exports:
   users found by email (`userIdsByEmail`), so a failure to list the users never leaves the fixture
   tenants behind. One failing phase does not skip the other; any error is rethrown at the end.
   Returns the merged leftover counts.
-- `setBookingsEnabled(service, enabled)` (issue #197): reads `platform_setting.bookings_enabled`,
-  sets it to `enabled` and returns the previous value. `booking.integration.test.ts` sets it true
-  in `beforeAll` and restores the returned value in `afterAll`. Local-only like the rest, never
-  imported from `src/`.
+- `holdBookingsEnabled(service)` (issue #197): turns `platform_setting.bookings_enabled` on and
+  returns the function that restores the previous value. `booking.integration.test.ts` and
+  `platform-fee.integration.test.ts` call it in `beforeAll` (with
+  `BOOKINGS_SWITCH_HOOK_TIMEOUT_MS`) and call the returned function in `afterAll`. The switch is
+  one row shared by every test file and every checkout on the machine, so the holder keeps a lock
+  (a listening port, 127.0.0.1:54538) and the others wait: without it, one file's restore refuses
+  the other's holds with `bookings_disabled`. Local-only like the rest, never imported from `src/`.
 
 ## Never assert mutable demo data
 
@@ -59,7 +62,7 @@ tenant's plan or name, a seeded unit's `chat_enabled`, prices or existence, or t
 pre-push hook runs these tests, so upgrading the demo host to Pro by hand would block every push.
 
 - Do instead: create a fixture tenant and assert its values. For the platform-wide bookings
-  switch, set it with `setBookingsEnabled` and restore it in `afterAll`.
+  switch, hold it with `holdBookingsEnabled` and restore it in `afterAll`.
 - Still allowed: the fixed seeded ids (`tests/integration/demo-seed.ts`), and logging in as a
   seeded user to check isolation.
 

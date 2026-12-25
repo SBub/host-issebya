@@ -3,6 +3,12 @@
 
 export type AnalyticsConsent = "granted" | "denied";
 
+// What the visitor reads about their choice, on /privacy and after saving it.
+export const CONSENT_TEXT: Record<AnalyticsConsent, string> = {
+  granted: "You accepted analytics.",
+  denied: "You declined analytics.",
+};
+
 export const ANALYTICS_CONSENT_COOKIE = "analytics_consent";
 
 const MAX_AGE_SECONDS = 180 * 24 * 60 * 60;

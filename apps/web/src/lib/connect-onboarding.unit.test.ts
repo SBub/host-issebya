@@ -24,7 +24,7 @@ function fakeStripe() {
 }
 
 describe("createExpressAccount", () => {
-  it("creates a transfers-only Express account keyed by the tenant", async () => {
+  it("creates a transfers-only account with controller properties keyed by the tenant", async () => {
     const stripe = fakeStripe();
     const id = await createExpressAccount({
       stripe,
@@ -36,7 +36,12 @@ describe("createExpressAccount", () => {
     expect(id).toBe("acct_new");
     expect(stripe.accounts.create).toHaveBeenCalledWith(
       {
-        type: "express",
+        controller: {
+          losses: { payments: "stripe" },
+          fees: { payer: "application" },
+          stripe_dashboard: { type: "express" },
+          requirement_collection: "stripe",
+        },
         country: "DE",
         email: "owner@test.local",
         capabilities: { transfers: { requested: true } },
@@ -44,6 +49,8 @@ describe("createExpressAccount", () => {
       },
       { idempotencyKey: `connect-account-${TENANT}-202612180900` },
     );
+    const calls = stripe.accounts.create.mock.calls as unknown as [Record<string, unknown>][];
+    expect(calls[0]?.[0]).not.toHaveProperty("type");
   });
 
   it("two presses in the same 10-minute window use the same key", () => {

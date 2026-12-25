@@ -31,7 +31,7 @@ export function ConsentBanner() {
               <NextLink href={privacyPath}>Privacy</NextLink>
             </Link>
           </Text>
-          <ConsentButtons />
+          <ConsentButtons consent={null} />
         </Flex>
       </Card>
     </Box>

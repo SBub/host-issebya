@@ -1,7 +1,8 @@
 import type { SendMessageResult } from "@/lib/guest-messages";
 
 // The guest thread on /chats/<conversationId> as browser state: rows loaded by the page, messages the
-// guest is sending, and rows arriving through Realtime. Pure, so it is unit tested without a DOM.
+// guest is sending, and rows arriving through Realtime. The host's inbox thread uses the same reducer
+// for the messages the host is sending. Pure, so it is unit tested without a DOM.
 
 export type MessageRow = {
   id: string;
@@ -33,7 +34,8 @@ export type ThreadMessage = {
 };
 
 export type ThreadAction =
-  | { type: "queued"; clientMessageId: string; content: string }
+  // role: who is sending, the guest by default.
+  | { type: "queued"; clientMessageId: string; content: string; role?: Viewer }
   | { type: "sent"; clientMessageId: string; id: string; createdAt: string; toHost: boolean }
   | { type: "limited"; clientMessageId: string; retryAfterSeconds: number }
   | { type: "failed"; clientMessageId: string }
@@ -48,6 +50,8 @@ export const STATUS_TEXT: Record<MessageStatus, string | null> = {
   refused: "Not sent: chat is not available for this unit right now.",
 };
 
+const HOST_REFUSED_TEXT = "Not sent: you cannot write in this conversation.";
+
 export const RETRY_TEXT = "Retry";
 
 export const SENT_TO_HOST_TEXT =
@@ -59,15 +63,25 @@ export const SLOW_REPLY_AFTER_MS = 60_000;
 
 export type ReplyIndicator = "typing" | "slow" | null;
 
-// Who wrote a message, as the guest sees it. A host reply is "Host", so a person never reads as
-// the assistant; the guest never sees the host's (tenant) name.
-export function senderLabel(role: string): string {
-  if (role === "guest") return "You";
+// Who looks at a thread: the guest on /chats, or a host in the inbox.
+export type Viewer = "guest" | "host";
+
+// Who wrote a message, as the viewer sees it: the viewer's own side is "You". For the guest a host
+// reply is "Host", so a person never reads as the assistant; the guest never sees the host's
+// (tenant) name.
+export function senderLabel(role: string, viewer: Viewer = "guest"): string {
+  if (role === viewer) return "You";
+  if (role === "guest") return "Guest";
   if (role === "host") return "Host";
   return "Assistant";
 }
 
-// A new id per message the guest types, made once on Send and reused on every retry.
+// The text after a message the viewer is sending.
+export function statusText(status: MessageStatus, viewer: Viewer = "guest"): string | null {
+  return viewer === "host" && status === "refused" ? HOST_REFUSED_TEXT : STATUS_TEXT[status];
+}
+
+// A new id per message a person types, made once on Send and reused on every retry.
 export function newClientMessageId(): string {
   return crypto.randomUUID();
 }
@@ -103,6 +117,16 @@ export function initialThread(rows: MessageRow[]): ThreadMessage[] {
   return ordered(rows.map(fromRow));
 }
 
+// The loaded rows, then the viewer's own messages that are not among them yet. Derived on render, so
+// a refresh that brings a sent message's row replaces its entry.
+export function withOutgoing(rows: MessageRow[], outgoing: ThreadMessage[]): ThreadMessage[] {
+  const loaded = new Set(rows.map((row) => row.client_message_id));
+  return [
+    ...initialThread(rows),
+    ...outgoing.filter((message) => !loaded.has(message.clientMessageId)),
+  ];
+}
+
 function isPending(message: ThreadMessage, clientMessageId: string): boolean {
   return message.id === null && message.clientMessageId === clientMessageId;
 }
@@ -127,7 +151,7 @@ export function threadReducer(state: ThreadMessage[], action: ThreadAction): Thr
           id: null,
           clientMessageId: action.clientMessageId,
           replyToMessageId: null,
-          role: "guest",
+          role: action.role ?? "guest",
           content: action.content,
           createdAt: null,
           toHost: false,
@@ -196,7 +220,7 @@ export async function deliver(
 ): Promise<ThreadAction> {
   const clientMessageId = message.clientMessageId;
   if (!clientMessageId) {
-    throw new Error("Only a message the guest typed can be delivered");
+    throw new Error("Only a message typed here can be delivered");
   }
   try {
     const result = await send(clientMessageId, message.content);

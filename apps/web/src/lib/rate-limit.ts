@@ -1,5 +1,5 @@
-// The database's guest rate limits (issue #267): 20 messages per conversation per hour and 3 new
-// conversations per guest per 24 hours. A refusal is SQLSTATE PT429 with the whole seconds to wait
+// The database's rate limits: 20 guest messages (issue #267) and 20 host messages (issue #299) per
+// conversation per hour, and 3 new conversations per guest per 24 hours. A refusal is SQLSTATE PT429 with the whole seconds to wait
 // in details.
 export const RATE_LIMIT_CODE = "PT429";
 
@@ -20,6 +20,10 @@ function minutesUp(seconds: number): number {
 
 export function messageLimitText(seconds: number): string {
   return `You have sent many messages in a short time. The host will see all of them. You can write again in ${count(minutesUp(seconds), "minute")}.`;
+}
+
+export function hostMessageLimitText(seconds: number): string {
+  return `You have sent many messages in a short time. You can write again in ${count(minutesUp(seconds), "minute")}.`;
 }
 
 export function conversationLimitText(seconds: number): string {

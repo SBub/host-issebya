@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadThreadMessages } from "@/app/chats/load-chats";
+import { loadInboxConversations } from "@/app/dashboard/inbox/load-inbox";
 import { GUEST_CHAT_SELECT } from "@/lib/guest-chats";
 import { sendGuestMessage } from "@/lib/guest-messages";
-import { loadInboxQuestions } from "@/lib/inbox";
+import { loadMemberTenants } from "@/lib/profiles";
 import {
   cleanupFixture,
   createFixtureTenant,
@@ -276,12 +278,11 @@ describe.skipIf(!env || !service)("guest messages against local Supabase", () =>
     expect(await send("And a crib?")).toMatchObject({ status: "sent", toHost: true });
 
     const owner = await signedInClient(env, free.host);
-    const questions = await loadInboxQuestions(owner);
-    expect(questions).toHaveLength(1);
-    expect(questions[0].context.map((message) => message.content)).toEqual([
-      "Is there parking?",
-      "And a crib?",
-    ]);
+    const inbox = await loadInboxConversations(owner, await loadMemberTenants(owner));
+    expect(inbox.map((row) => row.id)).toEqual([conversationId]);
+    expect(inbox[0].questions).toHaveLength(1);
+    const thread = await loadThreadMessages(owner, conversationId);
+    expect(thread.map((message) => message.content)).toEqual(["Is there parking?", "And a crib?"]);
 
     for (let n = 3; n <= 20; n++) {
       expect((await send(`Message ${n}`)).status).toBe("sent");

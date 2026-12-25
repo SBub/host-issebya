@@ -160,7 +160,8 @@ faq_body, faq_unit_id, faq_secret boolean default false)`: the host's answer in 
   first, capped at 200, with `tenant_name`, `unit_name` (null for a deleted unit),
   `guest_message`, `question` and `context` (the last 6 messages of the conversation up to and
   including the guest message, plus every `to_host` message since, each once, oldest first). RLS
-  decides every row.
+  decides every row. The web app no longer calls it (issue #298): the host inbox reads the
+  tables directly under RLS (`apps/web/app_docs/host-inbox.md`).
 - `conversation_host_name(conversation_id)`: security definer with an empty `search_path`
   (guests cannot read `tenant`). Returns the tenant name only to the conversation's guest or a
   member of its tenant, null otherwise.
@@ -185,7 +186,7 @@ are executable by `service_role` only. Tests: `supabase/tests/host_questions_wai
 ## Realtime
 
 `unanswered_question` is in the `supabase_realtime` publication. Realtime applies the select
-policies per subscriber, so the dashboard inbox badge only hears about the caller's tenants. Each
+policies per subscriber, so the dashboard inbox badge and pages only hears about the caller's tenants. Each
 attached message updates `last_direct_message_at`, so an open inbox refreshes for it too.
 
 ## The kb_document foreign key

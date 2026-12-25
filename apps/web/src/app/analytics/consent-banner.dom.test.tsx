@@ -6,6 +6,7 @@ import type { ConsentResult } from "@/app/analytics/actions";
 const setAnalyticsConsent = vi.hoisted(() =>
   vi.fn<(choice: string) => Promise<ConsentResult>>(async () => ({ status: "saved" })),
 );
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/analytics/actions", () => ({ setAnalyticsConsent }));
 
 const { ConsentBanner } = await import("@/app/analytics/consent-banner");

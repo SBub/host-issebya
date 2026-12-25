@@ -135,11 +135,13 @@ with Stripe that it really belongs to this host, and a double click creates one 
      instead.
   2. Expected: the reply says the host has been asked and will reply here. It does not claim
      anything about the crib.
-  3. As the host, open http://localhost:3011/dashboard/inbox. Expected: a card with the
-     question. Within about a minute, Mailpit shows one email to `host@test.local` about the new
-     question.
+  3. As the host, open http://localhost:3011/dashboard/inbox. Expected: the
+     conversation is first in the list with **Needs your answer**, and opens with the question
+     highlighted and an answer form under it. Within about a minute, Mailpit shows one email to
+     `host@test.local` about the new question.
   4. As the host, type "Yes, a foldable crib is in the bedroom closet." (or a pizza answer), leave
-     **Save to knowledge base** ticked, and press **Send answer**. Expected: the card disappears.
+     **Save to knowledge base** ticked, and press **Send answer**. Expected: the form gives way to
+     a message box with the placeholder "Write to the guest".
   5. As the guest, without reloading: the answer appears within a second as "Demo Host (host):
      ...", with a yellow background, so it is clearly from a person, not the AI.
   6. As the guest, ask the same question again in other words ("Do you have a cot for a baby?").
@@ -188,9 +190,9 @@ with Stripe that it really belongs to this host, and a double click creates one 
      overlap the Airbnb booking), no price, and other dates are suggested.
 - **If a reply is exactly "The host has been asked and will reply here.":** the safety check
   held the reply and handed it to the host. That is a safe outcome, not a broken app; note it.
-- **No card in the host inbox here, by design.** A quote is only an answer, not a request.
+- **Nothing waits in the host inbox here, by design.** A quote is only an answer, not a request.
   While bookings are off, the reply says the host will confirm; after Step 6 the same reply ends
-  with a booking link instead. The inbox gets a card only for questions the agent cannot answer.
+  with a booking link instead. The inbox asks for an answer only for questions the agent cannot answer.
 - **What it proves:** the price comes from the database in whole cents, never from the model. The
   agent checks the calendar with a tool, and the server checks the reply against the calendar
   before it is sent.

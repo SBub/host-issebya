@@ -5,19 +5,22 @@ import {
   subscribeToQuestionChanges,
 } from "@/lib/open-questions-subscription";
 
-// A fake client: the channel records its change handler and its subscribe callback, and every
+// A fake client: the channel records its change handlers and its subscribe callback, and every
 // count answers the current count.
 function fakeClient(counts: number[]) {
   const recorded: {
     onChange: ((payload: unknown) => void) | null;
     onStatus: ((status: string) => void) | null;
     filter: unknown;
+    bindings: { filter: unknown; handler: (payload: unknown) => void }[];
     counts: number;
-  } = { onChange: null, onStatus: null, filter: null, counts: 0 };
+  } = { onChange: null, onStatus: null, filter: null, bindings: [], counts: 0 };
   const channel = {
     on: (_type: string, filter: unknown, handler: (payload: unknown) => void) => {
-      recorded.filter = filter;
-      recorded.onChange = handler;
+      recorded.bindings.push({ filter, handler });
+      // The first binding is always the questions'.
+      recorded.filter ??= filter;
+      recorded.onChange ??= handler;
       return channel;
     },
     subscribe: (callback: (status: string) => void) => {
@@ -156,6 +159,33 @@ describe("subscribeToQuestionChanges", () => {
     recorded.onStatus?.("SUBSCRIBED");
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("with newMessages also calls back with null on every new message, until cleanup", async () => {
+    const { client, recorded } = fakeClient([0]);
+    const onChange = vi.fn();
+    const cleanup = subscribeToQuestionChanges(client, "inbox:list", onChange, {
+      newMessages: true,
+    });
+    await flush();
+
+    expect(recorded.bindings.map((binding) => binding.filter)).toEqual([
+      { event: "*", schema: "public", table: "unanswered_question" },
+      { event: "INSERT", schema: "public", table: "message" },
+    ]);
+    const message = { new: { id: "m1", role: "guest" }, old: {} };
+    recorded.bindings[1].handler(message);
+    expect(onChange.mock.calls).toEqual([[null]]);
+    cleanup();
+    recorded.bindings[1].handler(message);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not listen for messages without newMessages", async () => {
+    const { client, recorded } = fakeClient([0]);
+    subscribeToOpenQuestions(client, vi.fn());
+    await flush();
+    expect(recorded.bindings).toHaveLength(1);
   });
 
   it("keeps the badge on its own topic", async () => {

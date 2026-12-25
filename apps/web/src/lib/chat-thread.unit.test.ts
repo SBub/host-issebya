@@ -9,7 +9,9 @@ import {
   sentToHostNoteKey,
   SLOW_REPLY_AFTER_MS,
   STATUS_TEXT,
+  statusText,
   threadReducer,
+  withOutgoing,
   type MessageRow,
   type ThreadMessage,
 } from "@/lib/chat-thread";
@@ -142,6 +144,48 @@ describe("threadReducer", () => {
     });
     expect(state.filter((message) => message.id === "m2")).toHaveLength(1);
     expect(state).toHaveLength(1);
+  });
+});
+
+describe("a host's own messages", () => {
+  const queuedHost = threadReducer([], {
+    type: "queued",
+    clientMessageId: ID_A,
+    content: "The pool is open.",
+    role: "host",
+  });
+
+  it("keeps the role through a failure, a retry and the result", () => {
+    expect(queuedHost[0]).toMatchObject({ role: "host", status: "sending" });
+    let state = threadReducer(queuedHost, { type: "failed", clientMessageId: ID_A });
+    state = threadReducer(state, { type: "retry", clientMessageId: ID_A });
+    expect(state[0]).toMatchObject({ role: "host", status: "sending", clientMessageId: ID_A });
+    state = threadReducer(state, {
+      type: "sent",
+      clientMessageId: ID_A,
+      id: "h1",
+      createdAt: "t",
+      toHost: false,
+    });
+    expect(state[0]).toMatchObject({ role: "host", status: "sent", id: "h1" });
+  });
+
+  it("shows a message after the loaded rows until its own row is loaded", () => {
+    const pending = withOutgoing([HELLO], queuedHost);
+    expect(pending.map((message) => message.content)).toEqual(["Hello", "The pool is open."]);
+
+    const row = { ...HELLO, id: "h1", role: "host", client_message_id: ID_A };
+    const loaded = withOutgoing([HELLO, row], queuedHost);
+    expect(loaded).toHaveLength(2);
+    expect(loaded.find((message) => message.id === "h1")?.status).toBe("sent");
+  });
+
+  it("words only a refusal differently for the host", () => {
+    expect(statusText("refused", "host")).toBe("Not sent: you cannot write in this conversation.");
+    expect(statusText("refused")).toBe(STATUS_TEXT.refused);
+    for (const status of ["sent", "sending", "failed"] as const) {
+      expect(statusText(status, "host")).toBe(STATUS_TEXT[status]);
+    }
   });
 });
 
@@ -385,5 +429,11 @@ describe("senderLabel", () => {
     for (const role of ["guest", "assistant", "host", "system", ""]) {
       expect(senderLabel(role)).not.toContain("(host)");
     }
+  });
+
+  it("labels the same messages from the host's side", () => {
+    expect(senderLabel("guest", "host")).toBe("Guest");
+    expect(senderLabel("assistant", "host")).toBe("Assistant");
+    expect(senderLabel("host", "host")).toBe("You");
   });
 });

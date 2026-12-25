@@ -20,6 +20,7 @@
 - `specs/issue-267-adw-71034f1f-sdlc_planner-free-plan-guest-messaging-rate-limit.md`
 - `specs/issue-279-adw-d745eeb0-sdlc_planner-kb-review-confirmations.md`
 - `specs/patch/patch-adw-d745eeb0-complete-step-7-docs.md`
+- `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
 
 ## Overview
 
@@ -350,8 +351,10 @@ The worker uses the service role (`createAdminClient`).
 - Host email: to every member of the tenant (owner and staff, distinct emails). Subject
   `New guest question for <tenant>`, the agent's question summary (none for a direct item), link
   `<WEB_APP_URL>/dashboard/inbox`.
-- Guest email: to the guest's login email. Subject `<host> answered your question`, link
-  `/stay/<unit id>`, or `/chats/<conversation id>` when the unit is gone.
+- Guest email: to the guest's login email. Subject `<host> sent you a message`, link
+  `/stay/<unit id>`, or `/chats/<conversation id>` when the unit is gone. The same email goes out for an
+  answer and for a message the host wrote without a question (`send_host_message`, issue #299), one per
+  message.
 - Plain text plus simple escaped HTML (`src/outbox/emails.ts`). Never the guest's message or the
   answer text.
 
