@@ -16,6 +16,19 @@ working together. It uses no paid service and no secret.
 | `guest-message.spec.ts`   | A guest writes to a host on the Free plan, the host answers from the inbox, the guest sees the answer without reload |
 | `privacy-consent.spec.ts` | A logged-out visitor accepts analytics on `/privacy` and the choice survives a reload                                |
 
+## How it works
+
+All paths are under `apps/web/`.
+
+- `playwright.config.ts`: resolves the target, sets the run id, and builds and starts the app when it
+  is local
+- `e2e/support/target.ts`: the base URL and the Supabase URL and keys
+- `e2e/support/web-server-env.ts`: the environment of that web server
+- `e2e/support/namespace.ts`: run id and names
+- `e2e/support/accounts.ts`: test users, login, a host with a unit, the declined consent cookie
+- `scripts/e2e-cleanup.ts`, `e2e-cleanup-args.ts`, `e2e-cleanup-core.ts`: the cleanup command, its
+  target guard, and what it selects and deletes
+
 ## Run it locally
 
 ```sh
@@ -87,6 +100,16 @@ The `e2e` job of `.github/workflows/ci.yml` starts the runner's own local stack 
 `yarn turbo run e2e --filter=./apps/web` with one retry. When it fails, the report, traces and
 screenshots are the `playwright-report` artifact, kept for 7 days. It is not a required check yet.
 The turbo task is separate from `test`, so the pre-push hook does not run it.
+
+## Testing
+
+The suite's own helpers have tests in `yarn turbo run test --filter=./apps/web`:
+
+- `tests/e2e-support.unit.test.ts`: target resolution, names, and the web server env against
+  `.env.example`
+- `scripts/e2e-cleanup.unit.test.ts`: the cleanup's arguments and target guard
+- `tests/integration/e2e-cleanup.integration.test.ts`: what the cleanup deletes and keeps, on the
+  local stack
 
 ## Adding a flow
 
