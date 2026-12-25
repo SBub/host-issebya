@@ -133,6 +133,11 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When changing `user_profile`, its RLS or `set_analytics_consent`
     - When adding a setting that belongs to a login, not to a guest or a tenant
+- `supabase/app_docs/production-migrations.md`
+  - Conditions:
+    - When changing `.github/workflows/migrations.yml`, `scripts/check-prod-migrations.sh`, `scripts/mask-db-url.sh` or another workflow that touches the production database
+    - When a `migrate` or `prod-migration-sync` run fails
+    - When renaming either job: Vercel Deployment Checks wait for `migrate`, and the `protect-main` ruleset requires `prod-migration-sync`
 
 ## apps/web
 
@@ -417,9 +422,3 @@ Out of scope for this index: anything gitignored.
   - Conditions:
     - When a plan or spec needs to check the no-em-dash rule: run `yarn check:em-dash`, never a recursive grep
     - When changing lefthook pre-commit or the CI `check` job
-
-- `.github/workflows/migrations.yml` with root `README.md`, "Releasing"
-  - Conditions:
-    - When changing a workflow that touches the production database, or `scripts/check-prod-migrations.sh` or `scripts/mask-db-url.sh`
-    - When a `migrate` or `prod-migration-sync` run fails
-    - When renaming either job: Vercel Deployment Checks wait for `migrate`, and the `protect-main` ruleset requires `prod-migration-sync`
