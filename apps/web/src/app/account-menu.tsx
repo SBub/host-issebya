@@ -2,7 +2,7 @@ import { Button, Flex, Link } from "@radix-ui/themes";
 import NextLink from "next/link";
 import { bookingsEnabled, posthogConfig } from "@/lib/env";
 import { loadMemberships } from "@/lib/host-content";
-import { countOpenQuestions } from "@/lib/open-questions-subscription";
+import { countWaitingConversations } from "@/lib/open-questions-subscription";
 import { canManageBilling, canManagePayouts } from "@/lib/permissions";
 import { hasGuestProfile, isMember } from "@/lib/profiles";
 import { accountMenuItems, dashboardNavItems, payoutsPath, planPath } from "@/lib/routes";
@@ -50,11 +50,11 @@ export async function AccountMenu() {
   // top bar; each only for the roles that may open it.
   let hostLinks: { label: string; href: string }[] = [];
   let hostMenuLinks: { label: string; href: string }[] = [];
-  let openCount = 0;
+  let waitingCount = 0;
   if (member) {
-    const [memberships, open] = await Promise.all([
+    const [memberships, waiting] = await Promise.all([
       loadMemberships(supabase, user.id),
-      countOpenQuestions(supabase),
+      countWaitingConversations(supabase),
     ]);
     const all = dashboardNavItems({
       bookingsEnabled: bookingsEnabled(),
@@ -64,7 +64,7 @@ export async function AccountMenu() {
     const inMenu = (href: string) => href === payoutsPath || href === planPath;
     hostLinks = all.filter((item) => !inMenu(item.href));
     hostMenuLinks = all.filter((item) => inMenu(item.href));
-    openCount = open ?? 0;
+    waitingCount = waiting ?? 0;
   }
 
   return (
@@ -75,7 +75,7 @@ export async function AccountMenu() {
         guestLinks={guestLinks}
         hostLinks={hostLinks}
         hostMenuLinks={hostMenuLinks}
-        openCount={openCount}
+        waitingCount={waitingCount}
         analyticsChoice={posthogConfig() !== null}
         signOut={signOut}
       />
