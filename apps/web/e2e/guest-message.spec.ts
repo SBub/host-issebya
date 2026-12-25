@@ -52,7 +52,10 @@ test("a guest writes to a Free plan host and sees the answer live", async ({
     await expect(
       host.getByRole("link").filter({ hasText: names.unit }).getByText("Needs your answer"),
     ).toBeVisible();
-    await expect(host.getByRole("listitem").getByText(`Guest: ${QUESTION}`)).toBeVisible();
+    // Scoped to the list row: once the thread pane opens, its message bubble has the same text.
+    await expect(
+      host.getByRole("link").filter({ hasText: names.unit }).getByText(`Guest: ${QUESTION}`),
+    ).toBeVisible();
     await expect(badge).toBeVisible();
   });
 
