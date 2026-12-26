@@ -67,7 +67,8 @@ What the job prints for the pgTAP step:
 | `::error::`   | Any other assertion failed, a test file did not finish, or the output does not prove that all tests ran. Step fails. |
 
 A file that aborts on an SQL error always fails the step, whatever is listed: a dropped column often
-looks like this.
+looks like this. So does a bad line in the list file: no `--` separator, an empty description or
+reason, or a description listed twice.
 
 Which one to use:
 
