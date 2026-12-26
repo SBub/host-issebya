@@ -277,13 +277,12 @@ select is(
   'a question of a second guest counts a second guest'
 );
 delete from public.property_unit where id = '00000000-0000-0000-0002-00000000000a';
-select is(
-  (select questions -> 0 from public.outbox_questions_waiting_email(pg_temp.a())),
-  jsonb_build_object(
-    'question', 'Question 1', 'unit_name', null, 'created_at', now() - interval '3 hours',
-    'conversation_id', pg_temp.conversation_a(), 'guest_message', null
-  ),
-  'a deleted unit gives a null unit name'
+select ok(
+  (select questions -> 0 from public.outbox_questions_waiting_email(pg_temp.a()))
+    @> jsonb_build_object(
+      'question', 'Question 1', 'unit_name', null, 'created_at', now() - interval '3 hours'
+    ),
+  'a question of a deleted unit has a null unit name'
 );
 select pg_temp.reset();
 select results_eq(

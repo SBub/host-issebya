@@ -55,4 +55,5 @@ its own env file). Nothing else needs to change.
 
 `yarn workspace dev-stack test` runs the unit tests of the preflight checks and the log line
 prefixer. They also cover the migration lint scripts in `scripts/` and `.squawk.toml`
-(`src/migration-lint.unit.test.ts`).
+(`src/migration-lint.unit.test.ts`), and the filter of the `old-code-new-schema` job,
+`scripts/check-n1-pgtap.sh` (`src/n1-pgtap.unit.test.ts`).

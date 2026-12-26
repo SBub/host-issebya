@@ -256,7 +256,17 @@ jobs:
         id: pgtap
         if: steps.new.outputs.count != '0'
         working-directory: main
-        run: supabase test db
+        # --debug makes pg_prove print the TAP lines. The script decides: a failing assertion fails
+        # the step unless it is listed in n1-known-schema-checks.txt or its description starts with
+        # [schema].
+        run: |
+          set -o pipefail
+          tap="$RUNNER_TEMP/main-pgtap.tap"
+          status=0
+          echo "::group::pgTAP output"
+          supabase test db --debug | tee "$tap" || status=$?
+          echo "::endgroup::"
+          bash ../pr/scripts/check-n1-pgtap.sh "$tap" "$status" ../pr/supabase/tests/n1-known-schema-checks.txt
 
       # The steps below also run when only the pgTAP step failed, so one run reports both suites.
       - name: Enable Corepack

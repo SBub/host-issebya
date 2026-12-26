@@ -441,7 +441,7 @@ select is(
     'kb_review_emails_to_queue', 'open_booking_conflicts', 'queue_kb_review_emails',
     'queue_waiting_question_reminders', 'settle_late_payment', 'tenant_can_take_bookings',
     'unit_local_today', 'waiting_question_reminders_to_queue']::text[],
-  'the service role may execute only these fourteen private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210, queue_waiting_question_reminders since #264, kb_review_due and queue_kb_review_emails since #279, the two _to_queue functions since #338)'
+  '[schema] the service role may execute only these fourteen private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210, queue_waiting_question_reminders since #264, kb_review_due and queue_kb_review_emails since #279, the two _to_queue functions since #338)'
 );
 select tests.authenticate_as('00000000-0000-0000-0000-0000000000a1');
 select throws_ok(
