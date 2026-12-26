@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { anyDue, ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { createAdminClient } from "@/lib/supabase";
 
 // Charge ledger repair (docs/design/multi-tenant.md D8): a guest-reply run that was cancelled,
@@ -31,9 +32,19 @@ async function sweepStaleReservationsRpc(): Promise<ReservationSweepResult> {
 }
 
 export const reservationSweeperFunction = inngest.createFunction(
-  { id: "reservation-sweeper", triggers: [{ cron: "15 * * * *" }] },
-  async ({ step }) =>
-    sweepStaleReservations({
-      sweep: () => step.run("sweep-reservations", sweepStaleReservationsRpc),
+  {
+    id: "reservation-sweeper",
+    triggers: scheduledTriggers("reservation-sweeper", "15 * * * *"),
+    middleware: [ReplayMiddleware],
+  },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: () => anyDue("stale_reservations_due"),
+      idle: { released: 0, charged: 0 },
+      work: () =>
+        sweepStaleReservations({
+          sweep: () => step.run("sweep-reservations", sweepStaleReservationsRpc),
+        }),
     }),
 );

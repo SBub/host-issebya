@@ -48,7 +48,8 @@ test scope).
 1. Cause: a question is inserted into `unanswered_question`, or a host message into `message`.
 2. An AFTER INSERT trigger (security definer, empty `search_path`,
    `on conflict on constraint outbox_dedupe_key_key do nothing`) writes one `public.outbox` row.
-3. `outbox-worker` (`src/outbox/outbox-worker.ts`, cron `* * * * *`, batch 20) runs
+3. `outbox-worker` (`src/outbox/outbox-worker.ts`, cron `*/5 * * * *`, batch 20) stops
+   when `outbox_due` says no row is due (see `inngest-executions-budget.md`), else runs
    `step.run("claim")`, which calls `claim_outbox`.
 4. One `step.run("send-<id>")` per claimed row runs `processOutboxRow`
    (`src/outbox/process-outbox.ts`).
@@ -439,9 +440,9 @@ Setup:
 
 Then:
 
-1. Escalate a question (ask the demo unit's chat something not in the KB); within a minute the host
+1. Escalate a question (ask the demo unit's chat something not in the KB); within 5 minutes the host
    email appears in Mailpit at http://127.0.0.1:54534 with a link to `/dashboard/inbox`.
-2. Answer it from the inbox and do not open the chat; after about 5 minutes the guest email arrives
+2. Answer it from the inbox and do not open the chat; after 5 to 10 minutes the guest email arrives
    with the chat link.
 3. Answer another and open the chat within 5 minutes; no guest email, and the row is `skipped`
    (`select status, last_error from outbox where dedupe_key = 'guest-notify-<message id>'` in
@@ -508,4 +509,4 @@ Then:
 ## Future
 
 Preferences, unsubscribe,
-and a post-insert event to cut the up to one minute latency are out of scope.
+and a post-insert event to cut the up to 5 minutes of latency are out of scope.

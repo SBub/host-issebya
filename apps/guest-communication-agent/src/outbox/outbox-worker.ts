@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { anyDue, ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import {
   bookingConflictEmailContext,
   bookingEmailContext,
@@ -50,11 +51,21 @@ function liveOutboxDeps(): OutboxDeps {
 // Rows claimed by a run that dies stay sending until their lease (locked_until) expires; a later
 // run claims them again.
 export const outboxWorkerFunction = inngest.createFunction(
-  { id: "outbox-worker", triggers: [{ cron: "* * * * *" }] },
-  async ({ step }) => {
-    const rows = await step.run("claim", () => claimOutbox(OUTBOX_BATCH_SIZE));
-    return processOutboxBatch(rows, (row) =>
-      step.run(`send-${row.id}`, () => processOutboxRow(row, liveOutboxDeps())),
-    );
+  {
+    id: "outbox-worker",
+    triggers: scheduledTriggers("outbox-worker", "*/5 * * * *"),
+    middleware: [ReplayMiddleware],
   },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: () => anyDue("outbox_due"),
+      idle: { sent: 0, skipped: 0, retry: 0, failed: 0 },
+      work: async () => {
+        const rows = await step.run("claim", () => claimOutbox(OUTBOX_BATCH_SIZE));
+        return processOutboxBatch(rows, (row) =>
+          step.run(`send-${row.id}`, () => processOutboxRow(row, liveOutboxDeps())),
+        );
+      },
+    }),
 );

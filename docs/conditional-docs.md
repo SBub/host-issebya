@@ -385,6 +385,12 @@ Out of scope for this index: anything gitignored.
     - When changing `src/analytics/booking-paid.ts` or the `trackPaid` step of `stripe-booking-event`
     - When a paid booking is missing in PostHog
 
+- `apps/guest-communication-agent/app_docs/inngest-executions-budget.md`
+  - Conditions:
+    - When adding or changing a scheduled Inngest function, its schedule or its empty-run check
+    - When Inngest usage nears the plan's monthly limit
+    - When a scheduled job does not run on a Vercel Preview
+
 ---
 
 ## packages/dev-stack

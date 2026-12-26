@@ -78,7 +78,7 @@ conversation_id, message_id}`; `tenant_id` comes from the stored row, never the 
   drops the duplicate; nothing is sent for a `toHost` message (the host answers it), on `limited` or
   on `refused`. The browser gets `{status, id, createdAt, toHost}`, never the tenant id. A send error
   is logged with ids only and swallowed: the message is stored and the GCA sweeper re-sends it
-  within about 3 minutes. The event name and id rule are duplicated in
+  within about 11 minutes. The event name and id rule are duplicated in
   `apps/guest-communication-agent/src/tenant-agent/events.ts`; change both together.
 - Reply indicator (issue #32): `replyIndicator(messages, waitingSince, now)` in
   `src/lib/chat-thread.ts` returns `typing` ("Typing...", `TYPING_TEXT`) from Send or Retry until

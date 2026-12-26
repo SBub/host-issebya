@@ -1,9 +1,10 @@
 import { ICAL_FEED_SYNC_EVENT, type IcalFeedSyncData, icalSyncEventId } from "@/ical/events";
 import { type ClaimedFeed, claimDueIcalFeeds } from "@/ical/ical-db";
 import { inngest } from "@/lib/inngest";
+import { anyDue, ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 
-// Every minute: claim the due feeds (FOR UPDATE SKIP LOCKED, next_sync_at moved 15 minutes ahead
-// as a lease) and fan out one ical/feed.sync event per feed. The claim is a memoized step, so a
+// Every 15 minutes: claim the due feeds (FOR UPDATE SKIP LOCKED, next_sync_at moved 15 minutes
+// ahead as a lease) and fan out one ical/feed.sync event per feed. The claim is a memoized step, so a
 // retried run re-sends the same ids and Inngest drops them.
 
 const CLAIM_BATCH_SIZE = 500;
@@ -38,12 +39,22 @@ export async function fanOutDueFeeds({
 }
 
 export const icalSchedulerFunction = inngest.createFunction(
-  { id: "ical-scheduler", triggers: [{ cron: "* * * * *" }] },
-  async ({ step }) => {
-    const sent = await fanOutDueFeeds({
-      claim: () => step.run("claim", () => claimDueIcalFeeds(CLAIM_BATCH_SIZE)),
-      send: (chunk, events) => step.sendEvent(`fan-out-${chunk}`, events),
-    });
-    return { sent };
+  {
+    id: "ical-scheduler",
+    triggers: scheduledTriggers("ical-scheduler", "*/15 * * * *"),
+    middleware: [ReplayMiddleware],
   },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: () => anyDue("ical_feeds_due"),
+      idle: { sent: 0 },
+      work: async () => {
+        const sent = await fanOutDueFeeds({
+          claim: () => step.run("claim", () => claimDueIcalFeeds(CLAIM_BATCH_SIZE)),
+          send: (chunk, events) => step.sendEvent(`fan-out-${chunk}`, events),
+        });
+        return { sent };
+      },
+    }),
 );

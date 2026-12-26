@@ -3,7 +3,7 @@
 -- mark_ical_unchanged and outbox_ical_feed_failing_email. The three health writes are fenced by
 -- sync_version (issue #117). None is open to members or anon.
 begin;
-select plan(33);
+select plan(35);
 select tests.seed_two_tenants();
 
 -- claim_due_ical_feeds -----------------------------------------------------------------------
@@ -46,6 +46,24 @@ select is(
   'the next claim takes the other due feed'
 );
 reset role;
+
+-- The 5 minute grace (issue #338): the lease is as long as the scheduler's period, so without it a
+-- feed misses every second tick.
+update public.ical_feed set next_sync_at = now() + interval '4 minutes'
+  where id = '00000000-0000-0000-0009-00000000000a';
+update public.ical_feed set next_sync_at = now() + interval '6 minutes'
+  where id = '00000000-0000-0000-0009-00000000000b';
+select results_eq(
+  $$select id, slot from public.claim_due_ical_feeds(500)$$,
+  $$values ('00000000-0000-0000-0009-00000000000a'::uuid,
+    private.ical_sync_slot(now() + interval '4 minutes'))$$,
+  'a feed due in 4 minutes is claimed with the slot of its own next_sync_at, one due in 6 is not'
+);
+select is(
+  (select next_sync_at from public.ical_feed where id = '00000000-0000-0000-0009-00000000000a'),
+  now() + interval '15 minutes',
+  'an early claim leases for 15 minutes from now'
+);
 
 -- record_ical_fetch_failure ------------------------------------------------------------------
 update public.ical_feed set last_success_at = now() - interval '1 hour',

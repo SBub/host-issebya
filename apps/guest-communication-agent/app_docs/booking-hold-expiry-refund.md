@@ -11,11 +11,11 @@
 
 ## Overview
 
-Unpaid booking holds free their nights within about a minute of `hold_expires_at`, and a guest's payment is never lost or kept without a booking. Two lanes can disagree about one booking (expiry: Stripe `checkout.session.expired` or the sweeper; payment: a possibly late `checkout.session.completed`). This slice makes them agree: a late payment reconfirms the booking when the nights are still free, otherwise it is refunded in full and the guest is emailed.
+The nights of an unpaid booking hold are bookable again at `hold_expires_at` (availability ignores an expired hold); the sweeper cleans the hold up within about 10 minutes. A guest's payment is never lost or kept without a booking. Two lanes can disagree about one booking (expiry: Stripe `checkout.session.expired` or the sweeper; payment: a possibly late `checkout.session.completed`). This slice makes them agree: a late payment reconfirms the booking when the nights are still free, otherwise it is refunded in full and the guest is emailed.
 
 ## How it works
 
-- `src/bookings/hold-sweeper.ts`: Inngest cron `booking-hold-sweeper` (every minute, concurrency 1). Claims due holds and unsettled expired or cancelled bookings (batch of 50), asks Stripe about each Checkout session first: paid is confirmed or reconfirmed (or refunded), open is expired and then released, expired is released. Also confirms a hold whose M4.4 job never recorded the payment. No guest message on a plain expiry.
+- `src/bookings/hold-sweeper.ts`: Inngest cron `booking-hold-sweeper` (every 10 minutes, concurrency 1). A run stops when `booking_sweep_due` finds no cause (see `inngest-executions-budget.md`). Claims due holds and unsettled expired or cancelled bookings (batch of 50), asks Stripe about each Checkout session first: paid is confirmed or reconfirmed (or refunded), open is expired and then released, expired is released. Also confirms a hold whose M4.4 job never recorded the payment. No guest message on a plain expiry.
 - `src/bookings/stripe-booking-event.ts`: the `stripe-booking-event` job now handles a union of `checkout.session.completed` and `checkout.session.expired` (events in `src/bookings/events.ts`). Expired releases the hold; a `refund_required` outcome sends `booking/refund.requested`.
 - `src/bookings/booking-refund.ts`: Inngest function `booking-refund` (triggered by `booking/refund.requested`, concurrency keyed per booking, 4 retries, `onFailure` records the failure). Lists Stripe refunds before creating one, idempotency key `booking-refund-<payment_id>`, then records the result.
 - `src/bookings/booking-db.ts`: RPC wrappers for the service-role functions below.
@@ -47,7 +47,7 @@ Late payment rules: an expired or cancelled booking with a paid payment is recon
 ## How to Use
 
 1. Set `BOOKINGS_ENABLED` for the pilot tenant in Stripe test mode (see `apps/web/app_docs/guest-booking.md`).
-2. Create a hold and let it lapse: the sweeper releases it within about a minute.
+2. Create a hold and let it lapse: the sweeper releases it within about 10 minutes.
 3. To test a late payment, pay a session after its hold expired: the booking reconfirms if the nights are free, else the guest is refunded and receives `guest_booking_refunded`.
 
 ## Configuration
