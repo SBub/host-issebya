@@ -3,6 +3,7 @@
 **Specifications:**
 
 - specs/issue-313-adw-9c72f46f-sdlc_planner-enforce-backward-compatible-migrations.md
+- specs/issue-340-adw-60345228-sdlc_planner-n1-warn-known-schema-checks.md
 
 ## Overview
 
@@ -40,9 +41,45 @@ migration that works only on an empty or seeded database. See [`docs/staging.md`
   out the pull request into `pr/` and `main` into `main/`, starts the stack with the new schema from
   `pr/`, then runs pgTAP and the `web` and agent integration tests from `main/`. With no new
   migration it skips the rest and passes.
+- `scripts/check-n1-pgtap.sh`: reads the pgTAP output of `old-code-new-schema` and decides whether the
+  step fails. See the next section.
 - `.github/actions/supabase-start` (which runs `scripts/ci-start-supabase.sh` and
   `scripts/ci-supabase-image-cache.sh`) and `scripts/ci-export-supabase-env.sh`: CI runner only,
   shared by the `db` and `old-code-new-schema` jobs. Never run them on a developer machine.
+
+## Schema-shape checks in `old-code-new-schema`
+
+Some tests compare the exact catalog: the full list of functions a role may execute, or a whole JSON
+row. On `main` such a test fails as soon as a migration adds a function or a field, although old code
+never calls the function and ignores the field. That is not an N-1 break, so the job only warns:
+
+- **`supabase/tests/n1-known-schema-checks.txt`** lists descriptions of tests on `main`, one per line:
+  `<exact description> -- <reason>`. The reason names the migration that made the test fail. The job
+  reads the pull request's copy of the file.
+- **`[schema]`** at the start of a description has the same effect without a line in the file.
+
+What the job prints for the pgTAP step:
+
+| Line          | Meaning                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `::warning::` | A listed or `[schema]` assertion failed. The step still passes.                                                      |
+| `::notice::`  | A listed description passes, or is no longer in `main`'s tests. Remove its line.                                     |
+| `::error::`   | Any other assertion failed, a test file did not finish, or the output does not prove that all tests ran. Step fails. |
+
+A file that aborts on an SQL error always fails the step, whatever is listed: a dropped column often
+looks like this.
+
+Which one to use:
+
+- `@>` (containment) when the test is about content. An added field then does not matter.
+- `[schema]` when the exact shape is the point, for example an allowlist of grants.
+- The list file only for a test that is already on `main`, where the description cannot change before
+  the next release.
+
+The limit: these failures only warn, also when the changed function or field is one that old code
+really uses. That case needs a behaviour test of its own. The reviewer checks each new line in the
+list and its reason, because a pull request can excuse a real failure there. The `db` job is not
+affected: develop's own tests must all pass, `[schema]` ones included.
 
 ## Splitting a destructive change
 
@@ -77,12 +114,14 @@ exclusion for one migration.
 ## When `old-code-new-schema` fails
 
 1. The error lines name the suite: pgTAP, integration tests or both. Open that step's log for the
-   names of the failing tests. The tests are `main`'s, not the pull request's.
+   names of the failing tests. The tests are `main`'s, not the pull request's. For pgTAP, the
+   `::error::` lines name the file and the description; warnings are not the cause.
 2. If the start step failed instead, a migration did not apply; the log shows the SQL error.
 3. If the test fails because production code needs the old shape, split the change as above.
 4. If the test only pins an internal value that the migration changes on purpose (for example the
-   platform fee percentage), deployed code may still work. There is no bypass: read the test and let
-   the owner decide.
+   platform fee percentage), deployed code may still work. Read the test and let the owner decide.
+   Only a check of the schema's exact shape may go into `n1-known-schema-checks.txt`; there is no
+   bypass for a test of behaviour.
 
 ## Testing
 
@@ -90,6 +129,9 @@ exclusion for one migration.
 `packages/dev-stack/src/migration-lint.unit.test.ts`, which covers the lint scripts and
 `.squawk.toml`. Those files are inputs of the `dev-stack#test` task in `turbo.json`, so changing one
 reruns the tests; add a new lint script there too.
+
+The same command runs `packages/dev-stack/src/n1-pgtap.unit.test.ts`, which covers
+`scripts/check-n1-pgtap.sh` with sample pgTAP output and checks that the real list file parses.
 
 ## Rehearsal
 

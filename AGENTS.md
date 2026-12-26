@@ -50,6 +50,9 @@ schema. So every migration must work with the code that is in production now.
 - An intentional exception is one comment on the line above the statement, naming the release:
   `-- squawk-ignore ban-drop-column -- unused since v0.3.0`. For a compatible drop and recreate:
   `-- squawk-ignore ban-drop-function -- recreated below, callers from v0.3.0 still work`.
+- A new test in `supabase/tests/` that checks the exact catalog (an allowlist, a whole JSON row) starts
+  its description with `[schema]`, so it only warns when it runs on a newer schema. A test about
+  content uses containment (`@>`) instead of whole-row equality.
 - Check with `yarn lint:migrations`.
 
 ## Finding the right documentation

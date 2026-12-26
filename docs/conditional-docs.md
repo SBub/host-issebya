@@ -139,6 +139,7 @@ Out of scope for this index: anything gitignored.
     - When adding a migration, above all one that drops, renames, retypes or tightens something
     - When the CI job `migration-lint` or `old-code-new-schema` fails
     - When changing `.squawk.toml` or a `squawk-ignore` comment
+    - When writing a pgTAP test that compares an allowlist or a whole JSON row, or changing `supabase/tests/n1-known-schema-checks.txt`
 - `supabase/app_docs/production-migrations.md`
   - Conditions:
     - When changing `.github/workflows/migrations.yml`, `scripts/check-prod-migrations.sh`, `scripts/mask-db-url.sh` or another workflow that touches the production database
