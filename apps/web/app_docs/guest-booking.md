@@ -397,7 +397,7 @@ Payment webhook (test mode only):
 - A payment after the hold expired or was cancelled is reconfirmed when the nights are free, else
   refunded in full (M4.5, issue #164). `payment_after_expiry` stays only on rows stored before
   M4.5.
-- The hold sweeper (`apps/guest-communication-agent/src/bookings/hold-sweeper.ts`, every minute)
+- The hold sweeper (`apps/guest-communication-agent/src/bookings/hold-sweeper.ts`, every 10 minutes)
   isolates each booking: a failing check counts as `error` and the others go on; after 5 failures
   in a row the booking is skipped for 1 hour (`booking_sweeper_failure`). The refund event of a
   `refund_required` booking is sent right after its check, so a later failure never loses it

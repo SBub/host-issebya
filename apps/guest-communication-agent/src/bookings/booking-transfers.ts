@@ -11,6 +11,7 @@ import {
 } from "@/bookings/booking-db";
 import { retrieveLatestChargeId } from "@/bookings/stripe-booking-event";
 import { inngest } from "@/lib/inngest";
+import { anyDue, ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { createAdminClient } from "@/lib/supabase";
 import { agentStripe } from "@/stripe/client";
 
@@ -356,7 +357,8 @@ function liveTransferDeps(): TransferDeps {
 export const bookingTransfersFunction = inngest.createFunction(
   {
     id: "booking-transfers",
-    triggers: [{ cron: "17 * * * *" }],
+    triggers: scheduledTriggers("booking-transfers", "17 * * * *"),
+    middleware: [ReplayMiddleware],
     concurrency: { limit: 1 },
     retries: 3,
     // A failed claim knows no booking: claimed rows stay pending and are claimed again after 1 hour.
@@ -364,19 +366,25 @@ export const bookingTransfersFunction = inngest.createFunction(
       console.error("[transfers] run failed", { error: errorText(error) });
     },
   },
-  async ({ step }) =>
-    runBookingTransfers({
-      claim: () =>
-        step.run("claim", () => claimDueTransfersRpc(createAdminClient(), CLAIM_BATCH_SIZE)),
-      runOne: (row) =>
-        step.run(`transfer-${row.booking_id}`, () => transferBooking(row, liveTransferDeps())),
-      reconcile: (row) =>
-        step.run(`transfer-reconcile-${row.booking_id}`, () =>
-          reconcileTransfer(row, liveTransferDeps()),
-        ),
-      noteError: (bookingId, error) =>
-        step.run(`transfer-error-${bookingId}`, () =>
-          noteTransferErrorRpc(createAdminClient(), bookingId, error),
-        ),
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: () => anyDue("transfers_due"),
+      idle: {},
+      work: () =>
+        runBookingTransfers({
+          claim: () =>
+            step.run("claim", () => claimDueTransfersRpc(createAdminClient(), CLAIM_BATCH_SIZE)),
+          runOne: (row) =>
+            step.run(`transfer-${row.booking_id}`, () => transferBooking(row, liveTransferDeps())),
+          reconcile: (row) =>
+            step.run(`transfer-reconcile-${row.booking_id}`, () =>
+              reconcileTransfer(row, liveTransferDeps()),
+            ),
+          noteError: (bookingId, error) =>
+            step.run(`transfer-error-${bookingId}`, () =>
+              noteTransferErrorRpc(createAdminClient(), bookingId, error),
+            ),
+        }),
     }),
 );

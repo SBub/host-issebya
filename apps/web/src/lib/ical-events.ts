@@ -21,7 +21,7 @@ async function defaultSend(event: IcalFeedSyncEvent): Promise<unknown> {
 
 // Asks the agent to sync one feed now. A failed send is logged with the feed id only and
 // swallowed: request_ical_sync already made the feed due, so the scheduler sends the same event
-// within a minute.
+// at its next run, within 15 minutes.
 export async function notifyIcalSync(
   request: { feedId: string; source: string; slot: string; syncVersion: number },
   send: (event: IcalFeedSyncEvent) => Promise<unknown> = defaultSend,

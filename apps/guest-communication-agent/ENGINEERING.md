@@ -80,7 +80,7 @@ reuses it instead of paying for the model call or repeating the write. Three rul
 Step results are stored by Inngest, so they never hold a database token.
 
 Storing a row and sending its event are two writes, and the second can be lost. Sweepers repair
-that: `guest-reply-sweeper` re-sends unanswered messages every 2 minutes with the same event id,
+that: `guest-reply-sweeper` re-sends unanswered messages every 10 minutes with the same event id,
 which Inngest deduplicates; `kb-embedding-sweeper` finds entries whose embedding is behind their
 text; `reservation-sweeper` settles stale reservations; `booking-hold-sweeper` settles expired
 holds and unsettled payments with Stripe.

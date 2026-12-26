@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { createAdminClient } from "@/lib/supabase";
 import {
   GUEST_MESSAGE_SENT_EVENT,
@@ -7,7 +8,7 @@ import {
 } from "@/tenant-agent/events";
 
 // Dual write repair (docs/design/multi-tenant.md D3): a guest message is stored before its event
-// is sent, so a lost send leaves it unanswered. Every 2 minutes this re-sends the event of each
+// is sent, so a lost send leaves it unanswered. Every 10 minutes this re-sends the event of each
 // unanswered newest guest message with the same id; Inngest drops the ones that already arrived.
 
 export interface GuestMessageEvent {
@@ -49,8 +50,11 @@ export async function sweepUnansweredMessages({
 // Service role in src/tenant-agent/ is for id-level reads only (this one, and kb_document_tenant and
 // stale_kb_documents for embeddings): the function returns ids only and is executable
 // by service_role alone; every read of message content goes through the agent token.
-async function findUnansweredMessages(): Promise<GuestMessageSentData[]> {
-  const { data, error } = await createAdminClient().rpc("unanswered_guest_messages");
+async function findUnansweredMessages(maxRows?: number): Promise<GuestMessageSentData[]> {
+  const { data, error } = await createAdminClient().rpc(
+    "unanswered_guest_messages",
+    maxRows === undefined ? {} : { max_rows: maxRows },
+  );
   if (error) {
     throw new Error(`[tenant-agent] unanswered_guest_messages failed: ${error.message}`);
   }
@@ -58,12 +62,22 @@ async function findUnansweredMessages(): Promise<GuestMessageSentData[]> {
 }
 
 export const guestReplySweeperFunction = inngest.createFunction(
-  { id: "guest-reply-sweeper", triggers: [{ cron: "*/2 * * * *" }] },
-  async ({ step }) => {
-    const resent = await sweepUnansweredMessages({
-      findUnanswered: () => step.run("find-unanswered", findUnansweredMessages),
-      send: (events) => step.sendEvent("resend-guest-messages", events),
-    });
-    return { resent };
+  {
+    id: "guest-reply-sweeper",
+    triggers: scheduledTriggers("guest-reply-sweeper", "*/10 * * * *"),
+    middleware: [ReplayMiddleware],
   },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: async () => (await findUnansweredMessages(1)).length > 0,
+      idle: { resent: 0 },
+      work: async () => {
+        const resent = await sweepUnansweredMessages({
+          findUnanswered: () => step.run("find-unanswered", () => findUnansweredMessages()),
+          send: (events) => step.sendEvent("resend-guest-messages", events),
+        });
+        return { resent };
+      },
+    }),
 );

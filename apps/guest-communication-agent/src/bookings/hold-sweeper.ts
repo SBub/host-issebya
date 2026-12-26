@@ -15,11 +15,12 @@ import {
 import { type BookingRefundEvent, bookingRefundEvent } from "@/bookings/events";
 import { retrieveLatestChargeId } from "@/bookings/stripe-booking-event";
 import { inngest } from "@/lib/inngest";
+import { anyDue, ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { createAdminClient } from "@/lib/supabase";
 import { agentStripe } from "@/stripe/client";
 
-// Every minute (issue #164, docs/design/multi-tenant.md D5): holds past hold_expires_at and expired
-// or cancelled bookings with an unsettled payment, and refunds waiting for more than 10 minutes
+// Every 10 minutes (issue #164, docs/design/multi-tenant.md D5): holds past hold_expires_at and
+// expired or cancelled bookings with an unsettled payment, and refunds waiting for more than 10 minutes
 // (issue #166), whose refund event is sent again. Stripe is asked about each Checkout session
 // before anything is released: a paid session is confirmed (or reconfirmed, or refunded), an open
 // one is expired first, an expired one is released. No guest message on expiry. Each booking is
@@ -147,7 +148,7 @@ export interface CheckDeps {
 
 // The body of one check step. It catches its own error: a step that throws is retried with
 // backoff before the run sees it, which would stall the one-at-a-time cron on one bad booking.
-// The next minute's run is the retry.
+// The next run is the retry.
 export async function checkBooking(
   booking: ClaimedBooking,
   deps: CheckDeps,
@@ -280,22 +281,34 @@ function liveCheckDeps(): CheckDeps {
 }
 
 export const bookingHoldSweeperFunction = inngest.createFunction(
-  { id: "booking-hold-sweeper", triggers: [{ cron: "* * * * *" }], concurrency: { limit: 1 } },
-  async ({ step }) =>
-    sweepHolds({
-      claimHolds: () =>
-        step.run("claim", () => claimExpiredHoldsRpc(createAdminClient(), CLAIM_BATCH_SIZE)),
-      claimUnsettled: () =>
-        step.run("claim-unsettled", () =>
-          claimUnsettledBookingsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
-        ),
-      claimStaleRefunds: () =>
-        step.run("claim-stale-refunds", () =>
-          claimStaleRefundsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
-        ),
-      check: (booking) =>
-        step.run(`check-${booking.bookingId}`, () => checkBooking(booking, liveCheckDeps())),
-      requestRefund: (event) => step.sendEvent(`request-refund-${event.data.booking_id}`, event),
-      resendRefunds: (events) => step.sendEvent("resend-refunds", events),
+  {
+    id: "booking-hold-sweeper",
+    triggers: scheduledTriggers("booking-hold-sweeper", "*/10 * * * *"),
+    middleware: [ReplayMiddleware],
+    concurrency: { limit: 1 },
+  },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: () => anyDue("booking_sweep_due"),
+      idle: {},
+      work: () =>
+        sweepHolds({
+          claimHolds: () =>
+            step.run("claim", () => claimExpiredHoldsRpc(createAdminClient(), CLAIM_BATCH_SIZE)),
+          claimUnsettled: () =>
+            step.run("claim-unsettled", () =>
+              claimUnsettledBookingsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
+            ),
+          claimStaleRefunds: () =>
+            step.run("claim-stale-refunds", () =>
+              claimStaleRefundsRpc(createAdminClient(), CLAIM_BATCH_SIZE),
+            ),
+          check: (booking) =>
+            step.run(`check-${booking.bookingId}`, () => checkBooking(booking, liveCheckDeps())),
+          requestRefund: (event) =>
+            step.sendEvent(`request-refund-${event.data.booking_id}`, event),
+          resendRefunds: (events) => step.sendEvent("resend-refunds", events),
+        }),
     }),
 );

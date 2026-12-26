@@ -118,7 +118,7 @@ separate OpenRouter key with a low credit limit.
 
 Nobody sets `NODE_ENV`, `NEXT_RUNTIME`, `PORT` or the `VERCEL_*` variables: the platform does. Keep
 "Automatically expose System Environment Variables" on, because the Inngest SDK reads the branch name
-from them. A preview runs with `NODE_ENV=production`, so the agent's start checks apply.
+from them, and the agent reads `VERCEL_ENV`: without it the schedules would run on staging. A preview runs with `NODE_ENV=production`, so the agent's start checks apply.
 
 ## 3. Vercel, protection bypass
 
@@ -138,8 +138,24 @@ ever gets it.
 - [ ] Check: in the environment switcher choose the branch environment `develop`, open Apps.
       `host-issebya-agent` must be there, synced, with its functions listed.
 
-Branch environments use the same monthly allowance as production, and the agent's cron jobs run in them
-too, three of them every minute. Inngest archives an environment 3 days after its last deploy. Look at the
+Branch environments use the same monthly allowance as production. The agent's schedules do not run on
+staging, so only real test traffic uses executions. To start a scheduled job by hand: Inngest dashboard,
+environment `develop`, Events, Send event, for example `{ "name": "cron/outbox-worker.run", "data": {} }`.
+**No outbox email (a booking confirmation, a host notification) leaves staging until
+`cron/outbox-worker.run` is sent.** Login codes come from Supabase and are not affected. The ten names:
+
+- `cron/outbox-worker.run`
+- `cron/booking-hold-sweeper.run`
+- `cron/guest-reply-sweeper.run`
+- `cron/ical-scheduler.run`
+- `cron/waiting-questions-reminder.run`
+- `cron/reservation-sweeper.run`
+- `cron/kb-embedding-sweeper.run`
+- `cron/booking-transfers.run`
+- `cron/online-eval-sampler.run`
+- `cron/kb-review-email.run`
+
+Inngest archives an environment 3 days after its last deploy. Look at the
 usage page now and then, and archive `develop` by hand after a release when the usage matters. The next
 deploy brings it back. The booking flow of
 the suite needs them: the web app hands Stripe's webhook to the agent through Inngest. So `develop` must

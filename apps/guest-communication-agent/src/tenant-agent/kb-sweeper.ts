@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { createAdminClient } from "@/lib/supabase";
 import {
   KB_CHANGED_EVENT,
@@ -52,8 +53,11 @@ export async function sweepStaleKbDocuments({
 }
 
 // Service role, ids and hashes only (see sweeper.ts).
-async function findStaleKbDocuments(): Promise<StaleKbDocument[]> {
-  const { data, error } = await createAdminClient().rpc("stale_kb_documents");
+async function findStaleKbDocuments(maxRows?: number): Promise<StaleKbDocument[]> {
+  const { data, error } = await createAdminClient().rpc(
+    "stale_kb_documents",
+    maxRows === undefined ? {} : { max_rows: maxRows },
+  );
   if (error) {
     throw new Error(`[tenant-agent] stale_kb_documents failed: ${error.message}`);
   }
@@ -61,15 +65,25 @@ async function findStaleKbDocuments(): Promise<StaleKbDocument[]> {
 }
 
 export const kbEmbeddingSweeperFunction = inngest.createFunction(
-  { id: "kb-embedding-sweeper", triggers: [{ cron: "0 * * * *" }] },
-  async ({ step }) => {
-    // A memoized step, so a replay builds the same ids.
-    const sweepHour = await step.run("sweep-hour", () => sweepHourUtc(new Date()));
-    const resent = await sweepStaleKbDocuments({
-      sweepHour,
-      findStale: () => step.run("find-stale", findStaleKbDocuments),
-      send: (events) => step.sendEvent("resend-kb-changed", events),
-    });
-    return { resent };
+  {
+    id: "kb-embedding-sweeper",
+    triggers: scheduledTriggers("kb-embedding-sweeper", "0 * * * *"),
+    middleware: [ReplayMiddleware],
   },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: async () => (await findStaleKbDocuments(1)).length > 0,
+      idle: { resent: 0 },
+      work: async () => {
+        // A memoized step, so a replay builds the same ids.
+        const sweepHour = await step.run("sweep-hour", () => sweepHourUtc(new Date()));
+        const resent = await sweepStaleKbDocuments({
+          sweepHour,
+          findStale: () => step.run("find-stale", () => findStaleKbDocuments()),
+          send: (events) => step.sendEvent("resend-kb-changed", events),
+        });
+        return { resent };
+      },
+    }),
 );
