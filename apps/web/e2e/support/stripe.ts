@@ -70,7 +70,7 @@ export async function payOnCheckout(page: Page): Promise<void> {
   await form.getByRole("textbox", { name: "Name on card" }).fill("E2E Guest");
 
   // Stripe chooses these fields by the runner's IP address.
-  const country = form.getByRole("combobox", { name: "Country" });
+  const country = form.getByRole("combobox", { name: "Country", exact: true });
   if (await country.isVisible()) {
     await country.selectOption("DE");
   }
