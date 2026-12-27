@@ -89,6 +89,7 @@
         "$TURBO_ROOT$/scripts/check-prod-migrations.sh",
         "$TURBO_ROOT$/scripts/mask-db-url.sh",
         "$TURBO_ROOT$/scripts/check-staging-secrets.sh",
+        "$TURBO_ROOT$/scripts/check-staging-grants.sh",
         "$TURBO_ROOT$/scripts/check-n1-pgtap.sh",
         "$TURBO_ROOT$/supabase/tests/n1-known-schema-checks.txt",
         "$TURBO_ROOT$/scripts/wait-for-vercel-preview.sh",

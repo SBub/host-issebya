@@ -92,6 +92,14 @@ jobs:
           HAS_VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET != '' }}
         run: bash scripts/check-staging-secrets.sh
 
+      # Before the wait for Vercel: without the default grants every test would fail.
+      - name: Check the grants of the staging database
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+        run: bash scripts/check-staging-grants.sh
+
       # The head commit, not the merge commit GitHub checks out: Vercel builds the branch.
       - name: Wait for the Vercel preview
         id: preview

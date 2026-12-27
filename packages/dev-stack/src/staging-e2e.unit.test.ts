@@ -68,6 +68,122 @@ describe("check-staging-secrets.sh", () => {
   });
 });
 
+describe("check-staging-grants.sh", () => {
+  const SECRET_KEY = "sb_secret_made_up";
+  const LEGACY_KEY = "eyJmade.up.key";
+  const MISSING =
+    '::error::Staging grants missing: the service role cannot read public.tenant. See docs/staging.md, "Default grants".\n';
+  const OK = { status: 200, body: "[]" };
+  const denied = (what: string) => ({
+    status: 403,
+    body: JSON.stringify({ code: "42501", message: `permission denied for ${what}` }),
+  });
+
+  /**
+   * Runs the script with a fake `curl` that saves its arguments and stdin per call, and prints the
+   * next answer, or exits with the given code.
+   */
+  function checkGrants(answers: ({ status: number; body: string } | number)[], key = SECRET_KEY) {
+    answers.forEach((answer, index) => {
+      if (typeof answer === "number") {
+        writeFileSync(join(dir, `exit-${index}`), String(answer));
+      } else {
+        writeFileSync(join(dir, `answer-${index}`), `${answer.body}\n${answer.status}`);
+      }
+    });
+    const curl = join(dir, "curl");
+    writeFileSync(
+      curl,
+      `#!/usr/bin/env bash
+index="$(cat "${dir}/count" 2>/dev/null || echo 0)"
+echo "$((index + 1))" > "${dir}/count"
+printf '%s\\n' "$@" > "${dir}/args-$index"
+cat > "${dir}/stdin-$index"
+if [ -f "${dir}/exit-$index" ]; then exit "$(cat "${dir}/exit-$index")"; fi
+cat "${dir}/answer-$index"
+`,
+    );
+    chmodSync(curl, 0o755);
+    const { status, stdout } = runScript("check-staging-grants.sh", {
+      PATH: `${dir}:${process.env.PATH}`,
+      STAGING_SUPABASE_URL: "https://staging.example.com",
+      STAGING_SUPABASE_SERVICE_ROLE_KEY: key,
+    });
+    const calls = Array.from(
+      { length: Number(readFileSync(join(dir, "count"), "utf8")) },
+      (_, i) => ({
+        args: readFileSync(join(dir, `args-${i}`), "utf8"),
+        headers: readFileSync(join(dir, `stdin-${i}`), "utf8")
+          .trim()
+          .split("\n"),
+      }),
+    );
+    return { status, stdout, calls };
+  }
+
+  it("passes when the table and the RPC both answer", () => {
+    const { status, stdout, calls } = checkGrants([OK, OK]);
+    expect(status).toBe(0);
+    expect(stdout).toBe("Staging grants: ok\n");
+    expect(calls.map(({ args }) => /^https:.*$/m.exec(args)?.[0])).toEqual([
+      "https://staging.example.com/rest/v1/tenant?select=id&limit=1",
+      "https://staging.example.com/rest/v1/rpc/outbox_due",
+    ]);
+  });
+
+  it("names the missing grants when the table is denied, and stops there", () => {
+    const { status, stdout, calls } = checkGrants([denied("table tenant")]);
+    expect(status).toBe(1);
+    expect(stdout).toBe(`public.tenant: permission denied for table tenant\n${MISSING}`);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("names the RPC when only that is denied", () => {
+    const { status, stdout } = checkGrants([OK, denied("function outbox_due")]);
+    expect(status).toBe(1);
+    expect(stdout).toBe(
+      `public.outbox_due(): permission denied for function outbox_due\n${MISSING}`,
+    );
+  });
+
+  it("reads the last answer of a retried call", () => {
+    const last = denied("table tenant");
+    const first = JSON.stringify({ code: "PGRST002", message: "Could not query the database" });
+    const { status, stdout } = checkGrants([{ ...last, body: first + last.body }]);
+    expect(status).toBe(1);
+    expect(stdout).toContain(MISSING);
+  });
+
+  it.each([
+    ["a wrong key", 401, '{"message":"Invalid API key"}', "401: Invalid API key"],
+    ["an answer that is not JSON", 502, "<html>Bad gateway</html>", "502: no message"],
+  ])("gives %s its own text", (_, httpStatus, body, text) => {
+    const { status, stdout } = checkGrants([{ status: httpStatus, body }]);
+    expect(status).toBe(1);
+    expect(stdout).toBe(`::error::Staging grants check: public.tenant answered ${text}\n`);
+  });
+
+  it("fails with curl's exit code when there is no answer", () => {
+    const { status, stdout } = checkGrants([6]);
+    expect(status).toBe(1);
+    expect(stdout).toContain("::error::");
+    expect(stdout).toContain("curl exit code 6");
+  });
+
+  it.each([
+    ["a new secret key as apikey only", SECRET_KEY, [`apikey: ${SECRET_KEY}`]],
+    [
+      "a legacy key also as the bearer token",
+      LEGACY_KEY,
+      [`apikey: ${LEGACY_KEY}`, `Authorization: Bearer ${LEGACY_KEY}`],
+    ],
+  ])("sends %s, and never shows it", (_, key, headers) => {
+    const { stdout, calls } = checkGrants([OK, OK], key);
+    expect(calls.map((call) => call.headers)).toEqual([headers, headers]);
+    expect(stdout + calls.map((call) => call.args).join("")).not.toContain(key);
+  });
+});
+
 describe("wait-for-vercel-preview.sh", () => {
   const SHA = "0123abc";
   const WEB = "host-issebya-web";
@@ -214,6 +330,16 @@ describe("staging-e2e.yml", () => {
     }
   });
 
+  it("checks the grants after the migrations and before the wait for Vercel", () => {
+    const workflow = readRepoFile(".github/workflows/staging-e2e.yml");
+    const job = workflow.slice(workflow.indexOf("needs: staging-migrate"));
+    const beforeWait = job.slice(0, job.indexOf("bash scripts/wait-for-vercel-preview.sh"));
+    const step = beforeWait
+      .split("- name: ")
+      .find((block) => block.includes("run: bash scripts/check-staging-grants.sh"));
+    expect(step).toContain("if: steps.secrets.outputs.ready == 'true'");
+  });
+
   it("gives the optional Stripe key to the tests, through turbo, and to the cleanup", () => {
     const workflow = readRepoFile(".github/workflows/staging-e2e.yml");
     const line = "STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}";
@@ -252,6 +378,15 @@ describe("docs/staging.md", () => {
     "`account.updated`",
   ])("has the Stripe step %s", (text) => {
     expect(doc).toContain(text);
+  });
+
+  it("has the section the grants check points at", () => {
+    expect(doc).toMatch(/^### Default grants$/m);
+    for (const grant of ["all on tables", "all on sequences", "execute on functions"]) {
+      expect(doc).toContain(
+        `alter default privileges for role postgres in schema public grant ${grant} to anon, authenticated, service_role;`,
+      );
+    }
   });
 
   it("names every online eval variable", () => {

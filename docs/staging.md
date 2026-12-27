@@ -9,11 +9,11 @@ and on demand (Actions, Staging e2e, Run workflow). Run it from `develop`. The w
 `main`, but `main` is the production branch, so its branch URL serves the production build with the
 Production settings, not staging.
 
-| Job               | What it does                                                                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `staging-migrate` | Applies the pending migrations to the staging database. Its data is kept, as in production                                         |
-| `staging-e2e`     | Waits for the Vercel preview of the head commit, then runs the [Playwright suite](../apps/web/app_docs/e2e.md) of `apps/web` on it |
-| `staging-cleanup` | Deletes test data older than 7 days, also after a failed run                                                                       |
+| Job               | What it does                                                                                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `staging-migrate` | Applies the pending migrations to the staging database. Its data is kept, as in production                                                                                             |
+| `staging-e2e`     | Checks that the service role can read the database, waits for the Vercel preview of the head commit, then runs the [Playwright suite](../apps/web/app_docs/e2e.md) of `apps/web` on it |
+| `staging-cleanup` | Deletes test data older than 7 days, also after a failed run                                                                                                                           |
 
 It is free as long as every service stays in its free plan. A nightly run is prepared in the
 workflow but commented out until the product has real users.
@@ -26,6 +26,11 @@ is the slug of the Vercel team, the first part of every address under `vercel.co
 
 ## 1. Supabase, the staging project
 
+- [ ] **New project:** when you create it, keep the Data API option that exposes new tables automatically
+      turned on. It grants `anon`, `authenticated` and `service_role` access to everything new in `public`,
+      and the migrations rely on that. Supabase turns it off by default for new projects since 2026-05-30
+      ([changelog](https://supabase.com/changelog/45329)), and its label in the dashboard may change. A
+      project created without it needs "Default grants" below.
 - [ ] **Connection string.** Connect (top bar), Session pooler, port 5432. Replace the password
       placeholder with the database password, percent-encoded (`@` becomes `%40`). Keep it for step 6.
 - [ ] **Agent signing key.** Project Settings, JWT Keys: import an ES256 key made for staging only.
@@ -54,6 +59,35 @@ is the slug of the Vercel team, the first part of every address under `vercel.co
 
 **Before each release:** a free project pauses after about a week of low activity. Open its dashboard,
 press Resume project if it is paused, wait until it is up, then re-run the workflow.
+
+### Default grants
+
+Only when the project was created without the option of "New project" above, or a backup was restored into
+such a project. Run this in the SQL Editor of the staging project:
+
+```sql
+alter default privileges for role postgres in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant execute on functions to anon, authenticated, service_role;
+```
+
+It changes only objects created later. On an empty project, run it before the first `staging-migrate` and
+nothing else is needed.
+
+Objects that already exist need their grants copied from the local schema:
+
+1. Check out the commit whose migrations staging has.
+2. Run `yarn supabase start`, then `yarn supabase migration up --local`.
+3. Run `bash scripts/print-local-grants.sh`. It reads the access lists (ACLs) of the schemas `public` and
+   `private` in the local database, for `anon`, `authenticated`, `service_role` and `PUBLIC`, and prints
+   them as `grant` statements.
+4. Run the output in the SQL Editor of the staging project. It is one transaction: "does not exist" means
+   the local schema and staging differ, and nothing changed.
+
+Never use `grant all on all tables` instead. Migrations revoke some rights on purpose, and that would give
+them back.
+
+Then re-run the workflow: the check must pass.
 
 ## 2. Vercel, environment variables of both projects
 
@@ -217,6 +251,11 @@ while a secret is missing the jobs pass without testing anything.
   such as a hotfix. Bring that branch up to date with `develop`.
 - **A migration that staging already applied was edited:** staging does not apply it again and keeps the
   old shape. Add a new migration instead (root `AGENTS.md`).
+- **"Staging grants missing":** see "Default grants" in step 1. If the grants are right,
+  `STAGING_SUPABASE_SERVICE_ROLE_KEY` may hold the publishable key: that role may read `tenant` but not call
+  `outbox_due`. The line above the error names the call.
+- **"Staging grants check: ...":** the Data API gave another error, or no answer. Look at the URL, the key
+  and whether the project is paused.
 - **"No Vercel preview ... after 900 seconds":** look at the web project's deployments in Vercel. The build
   is queued, or the branch is not connected.
 - **"No preview was built for this commit":** `scripts/vercel-ignore.sh` skips the commits of `-adw-`
