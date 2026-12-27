@@ -442,7 +442,8 @@ Out of scope for this index: anything gitignored.
 
 - `docs/staging.md`
   - Conditions:
-    - When changing `.github/workflows/staging-e2e.yml`, `scripts/check-staging-secrets.sh` or `scripts/wait-for-vercel-preview.sh`
+    - When changing `.github/workflows/staging-e2e.yml`, `scripts/check-staging-secrets.sh`, `scripts/check-staging-grants.sh`, `scripts/print-local-grants.sh` or `scripts/wait-for-vercel-preview.sh`
+    - When creating a hosted Supabase project or restoring a backup into a new one: it needs the default grants (step 1, "Default grants")
     - When adding a Stripe webhook event or endpoint: staging has its own (section 5)
     - When a `staging-migrate`, `staging-e2e` or `staging-cleanup` job fails or skips
     - When adding an environment variable to either app: its Preview value belongs in the tables there, and a unit test in `packages/dev-stack` fails until it is
