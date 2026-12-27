@@ -13,16 +13,16 @@ import { InboxBadge } from "@/app/dashboard/inbox-badge";
 import { ProfileMenu } from "@/app/profile-menu";
 
 // The links in the top bar. Under /dashboard the user is hosting: Dashboard, Inbox (with the live
-// open-question badge) and Bookings, with Payouts and Plan in the profile menu. Anywhere else the
-// user is travelling: Messages and Trips. The path comes from usePathname because the root layout
-// is not re-rendered on client navigation, so a server-read path would go stale.
+// badge of waiting conversations) and Bookings, with Payouts and Plan in the profile menu. Anywhere
+// else the user is travelling: Messages and Trips. The path comes from usePathname because the root
+// layout is not re-rendered on client navigation, so a server-read path would go stale.
 export function HeaderNav({
   email,
   hostItem,
   guestLinks,
   hostLinks,
   hostMenuLinks,
-  openCount,
+  waitingCount,
   analyticsChoice,
   signOut,
 }: {
@@ -31,7 +31,7 @@ export function HeaderNav({
   guestLinks: AccountMenuItem[];
   hostLinks: DashboardNavItem[];
   hostMenuLinks: DashboardNavItem[];
-  openCount: number;
+  waitingCount: number;
   // Whether analytics is on, so there is a choice to change.
   analyticsChoice: boolean;
   signOut: () => Promise<void>;
@@ -59,7 +59,7 @@ export function HeaderNav({
                 {item.label}
               </NextLink>
             </Link>
-            {hosting && item.href === inboxPath ? <InboxBadge initialCount={openCount} /> : null}
+            {hosting && item.href === inboxPath ? <InboxBadge initialCount={waitingCount} /> : null}
           </Flex>
         );
       })}

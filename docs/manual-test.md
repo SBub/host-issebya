@@ -137,7 +137,7 @@ with Stripe that it really belongs to this host, and a double click creates one 
      anything about the crib.
   3. As the host, open http://localhost:3011/dashboard/inbox. Expected: the
      conversation is first in the list with **Needs your answer**, and opens with the question
-     highlighted and an answer form under it. Within about a minute, Mailpit shows one email to
+     highlighted and an answer form under it. Within about 5 minutes, Mailpit shows one email to
      `host@test.local` about the new question.
   4. As the host, type "Yes, a foldable crib is in the bedroom closet." (or a pizza answer), leave
      **Save to knowledge base** ticked, and press **Send answer**. Expected: the form gives way to
@@ -236,7 +236,7 @@ machine only). A host can then take bookings only if their own Stripe payout acc
   5. In the Stripe terminal, expected: `--> checkout.session.completed [evt_...]` followed by
      `<-- [200] POST http://localhost:3011/api/stripe/webhook`. Write the `evt_...` id down as
      `<EVT1>`.
-  6. Within about a minute Mailpit shows two emails: "Your stay at Garden Apartment is confirmed"
+  6. Within about 5 minutes Mailpit shows two emails: "Your stay at Garden Apartment is confirmed"
      to the guest, and "New booking: Garden Apartment, Sun, 21 Feb 2027 to Wed, 24 Feb 2027" to
      the host.
   7. As the host, open http://localhost:3011/dashboard/bookings. Expected: the new stay is listed.
@@ -260,7 +260,7 @@ machine only). A host can then take bookings only if their own Stripe payout acc
      select count(*) from public.stripe_event where event_id = '<EVT1>';
      ```
      Expected: `confirmed`, and `1`.
-  3. Wait one minute. Expected: no new email in Mailpit.
+  3. Wait 6 minutes. Expected: no new email in Mailpit.
 - **What it proves:** Stripe delivers events "at least once", so repeats happen in real life. The
   event id is UNIQUE in the database, so a repeat is recognised and applied zero more times, and
   the outbox's dedupe keys stop a second email.
@@ -273,7 +273,7 @@ machine only). A host can then take bookings only if their own Stripe payout acc
      Expected: "Cancelled. Guest will get a full refund."
   2. Click the button again if it is still shown, or reload the page. Expected: Status
      "Cancelled", and no second refund is started.
-  3. Within about a minute Mailpit shows two emails to the guest: "Your stay at Garden Apartment
+  3. Within about 5 minutes Mailpit shows two emails to the guest: "Your stay at Garden Apartment
      was cancelled" and then "Your refund for Garden Apartment has been sent". Neither contains a
      Stripe id (`pi_` or `re_`).
   4. In the Studio SQL Editor run

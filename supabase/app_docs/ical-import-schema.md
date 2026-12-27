@@ -130,13 +130,14 @@ RLS is enabled on both tables; every policy is `to authenticated` with the membe
 
 ## Functions
 
-Every function is `security definer` with `search_path = ''`.
+Every function is `security definer` with `search_path = ''`, except where the table says otherwise.
 
 | Function                                                                                                                         | Caller                                                            | Grant                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------- |
 | `private.ical_sync_slot(ts)`                                                                                                     | the two functions below that return a slot                        | none (internal)                                       |
 | `request_ical_sync(feed_id)`                                                                                                     | the dashboard's Sync now                                          | `authenticated`                                       |
 | `claim_due_ical_feeds(batch_size default 500)`                                                                                   | the agent's `ical-scheduler` cron                                 | `service_role`                                        |
+| `ical_feeds_due()`                                                                                                               | the scheduler's empty-run check; security invoker                 | `service_role`                                        |
 | `sync_blocked_dates(feed_id, events, etag, content_hash, expected_version, keep_uids default '{}', unreadable_events default 0)` | `ical-feed-sync`, apply                                           | `service_role`                                        |
 | `mark_ical_unchanged(feed_id, expected_version)`                                                                                 | `ical-feed-sync`, 304 or same hash                                | `service_role`                                        |
 | `record_ical_empty_hold(feed_id, expected_version)`                                                                              | `ical-feed-sync`, suspicious empty fetch                          | `service_role`                                        |
@@ -166,11 +167,14 @@ set; `check_availability` now also returns it as `calendar_degraded` (issue #155
   the caller's tenants, and returns `(source, slot, sync_version)`. No row when the feed is not the
   caller's. `sync_version` goes into the event data as the fence for the run's `onFailure`
   (issue #128).
-- `claim_due_ical_feeds`: picks up to `batch_size` (clamped to 1 to 1000) due feeds ordered by
-  `next_sync_at`, `FOR UPDATE SKIP LOCKED`, moves each 15 minutes ahead as a lease and returns
+- `claim_due_ical_feeds`: picks up to `batch_size` (clamped to 1 to 1000) feeds due now or within the
+  next 5 minutes, ordered by `next_sync_at`, `FOR UPDATE SKIP LOCKED`, moves each to 15 minutes from
+  now as a lease and returns
   `(id, source, slot, sync_version)` with the slot of the old `next_sync_at` and the feed's
   `sync_version` (the fence for the run's `onFailure`, issue #128). If the per-feed run never happens,
   the feed is claimed again after the lease with a new slot.
+- `ical_feeds_due`: whether `claim_due_ical_feeds` would claim a feed now, with the same 5 minutes.
+  Read only (issue #338, migration `20261226154905_scheduled_jobs_due.sql`).
 - `sync_blocked_dates`: one transaction scoped to one feed. Locks the feed `FOR NO KEY UPDATE` (since
   issue #210; `FOR UPDATE` before), which still re-reads the latest committed row; when its `sync_version` differs from `expected_version` it
   returns `status = 'stale'` with `0, 0` and writes nothing, so a concurrent apply that committed

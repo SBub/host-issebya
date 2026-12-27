@@ -11,6 +11,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Same limit as apps/web: parallel test runs load the machine enough to pass the 5 s default.
+    testTimeout: 30000,
     // Dummy values: tests never reach a real project through them. Integration tests read the
     // local stack's own URL and keys.
     env: {

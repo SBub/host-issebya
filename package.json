@@ -23,7 +23,9 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "knip": "knip",
-    "check:em-dash": "bash scripts/check-no-em-dash.sh"
+    "check:em-dash": "bash scripts/check-no-em-dash.sh",
+    "squawk": "squawk --config .squawk.toml",
+    "lint:migrations": "bash scripts/lint-new-migrations.sh"
   },
   "devDependencies": {
     "eslint": "^9",
@@ -33,6 +35,7 @@
     "knip": "^6.27.0",
     "lefthook": "^2.1.10",
     "prettier": "^3.8.1",
+    "squawk-cli": "2.77.0",
     "supabase": "^2.116.0",
     "turbo": "^2.10.13",
     "typescript": "^5.9.3"

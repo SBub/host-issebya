@@ -1,5 +1,6 @@
 import type { GetStepTools } from "inngest";
 import { inngest } from "@/lib/inngest";
+import { ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { type OnlineEvalConfig, readOnlineEvalConfig } from "@/online-evals/config";
 import { createEvalScoreStore, type EvalScoreStore } from "@/online-evals/eval-db";
 import { type JudgeVersions, planSample, type SamplePlan } from "@/online-evals/sample";
@@ -88,17 +89,26 @@ export async function runSampler({
 }
 
 export const onlineEvalSamplerFunction = inngest.createFunction(
-  { id: "online-eval-sampler", triggers: [{ cron: "40 * * * *" }] },
-  async ({ step }) => {
+  {
+    id: "online-eval-sampler",
+    triggers: scheduledTriggers("online-eval-sampler", "40 * * * *"),
+    middleware: [ReplayMiddleware],
+  },
+  async ({ step, isReplay }) => {
     const config = readOnlineEvalConfig();
-    return runSampler({
-      step,
-      deps: {
-        scoreStore: createEvalScoreStore(),
-        config,
-        versions: currentJudgeVersions(config.judgeModel),
-        now: () => new Date(),
-      },
+    const scoreStore = createEvalScoreStore();
+    const versions = currentJudgeVersions(config.judgeModel);
+    async function hasCandidate() {
+      const { samplePercent } = config;
+      const found = await scoreStore.candidates({ versions, samplePercent, maxRows: 1 });
+      return found.length > 0;
+    }
+    return runWhenDue<SamplerResult>({
+      isReplay,
+      isDue: hasCandidate,
+      idle: { candidates: 0, sent: 0, stoppedTenants: [], usdCapReached: false },
+      work: () =>
+        runSampler({ step, deps: { scoreStore, config, versions, now: () => new Date() } }),
     });
   },
 );

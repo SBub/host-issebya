@@ -101,7 +101,7 @@ id-level reads (the sweepers and `kb_document_tenant`).
 
 ## Sweeper
 
-`sweeper.ts`, function `guest-reply-sweeper`, cron `*/2 * * * *`. With the service role it reads
+`sweeper.ts`, function `guest-reply-sweeper`, cron `*/10 * * * *`. With the service role it reads
 `unanswered_guest_messages` (ids only) and re-sends each event with the same id, so Inngest drops
 the ones that already arrived. It never re-sends a `to_host` message: the function returns nothing for
 a conversation whose newest guest message is one (issue #267). Service role uses in `src/tenant-agent/` are id-level reads only:

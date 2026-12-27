@@ -3,7 +3,8 @@ import { formatPrice } from "@/tenant-agent/prompt";
 export interface HostQuestionContext {
   recipients: string[];
   tenantName: string;
-  question: string;
+  // The agent's question; for a direct item the guest's latest message, null when there is none.
+  question: string | null;
   unitName: string | null;
   questionStatus: string;
   // A guest message sent on the Free plan, not a question from the assistant.
@@ -129,7 +130,14 @@ export interface HostQuestionsWaitingContext {
   // Guests, not questions: one guest may have several open questions.
   guestCount: number;
   // The questions open now, oldest first.
-  questions: { question: string; unitName: string | null; createdAt: string }[];
+  questions: {
+    question: string;
+    unitName: string | null;
+    createdAt: string;
+    conversationId: string;
+    // The guest's latest message of a direct item; null for an agent question or when there is none.
+    guestMessage: string | null;
+  }[];
 }
 
 // What the host_kb_review email needs, read at send time. Never an entry's body.
@@ -164,18 +172,48 @@ function baseUrl(webAppUrl: string): string {
   return webAppUrl.replace(/\/+$/, "");
 }
 
-function htmlPage(paragraphs: string[], link: string, linkLabel: string): string {
-  const body = paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join("\n");
-  return `${body}\n<p><a href="${escapeHtml(link)}">${escapeHtml(linkLabel)}</a></p>`;
+// A paragraph with a link is a link as a whole.
+type Paragraph = string | { text: string; link: string };
+
+function htmlParagraph(paragraph: Paragraph): string {
+  if (typeof paragraph === "string") {
+    return `<p>${escapeHtml(paragraph)}</p>`;
+  }
+  return `<p><a href="${escapeHtml(paragraph.link)}">${escapeHtml(paragraph.text)}</a></p>`;
 }
 
-// Never the guest's message text: only the agent's summary of the question, and for a direct
-// message (no agent involved) only that there is one.
+function htmlPage(paragraphs: Paragraph[], link: string, linkLabel: string): string {
+  return [...paragraphs, { text: linkLabel, link }].map(htmlParagraph).join("\n");
+}
+
+const PREVIEW_MAX = 140;
+
+// The guest's words in a host email: one quoted line of plain text, or null when nothing is left to
+// show. Allowed for a direct message only, because the host needs to see the question and the email
+// goes only to the tenant's own members. Keep it short and never log it.
+function messagePreview(message: string | null): string | null {
+  const text = (message ?? "").replace(/\s+/g, " ").trim();
+  if (!text) {
+    return null;
+  }
+  // Code points, so the cut never splits an emoji's surrogate pair.
+  const chars = Array.from(text);
+  if (chars.length <= PREVIEW_MAX) {
+    return `"${text}"`;
+  }
+  const head = chars.slice(0, PREVIEW_MAX).join("");
+  // The cut already falls between two words when the next character is a space.
+  const lastSpace = chars[PREVIEW_MAX] === " " ? -1 : head.lastIndexOf(" ");
+  return `"${(lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd()}..."`;
+}
+
+// An agent question shows the agent's summary, a direct message its preview (messagePreview).
 export function hostNewQuestionEmail(ctx: HostQuestionContext, webAppUrl: string): Email {
   const link = `${baseUrl(webAppUrl)}/dashboard/inbox`;
   const where = ctx.unitName ? ` about ${ctx.unitName}` : "";
+  const preview = ctx.direct ? messagePreview(ctx.question) : null;
   const paragraphs = ctx.direct
-    ? [`A guest sent you a message${where}.`]
+    ? [`A guest sent you a message${where}.`, ...(preview ? [`Message: ${preview}`] : [])]
     : [
         `A guest asked a question${where} that the assistant could not answer.`,
         `Question: ${ctx.question}`,
@@ -210,7 +248,7 @@ function waitingText(since: string, now: Date): string {
 
 const WAITING_QUESTIONS_MAX = 10;
 
-// Like hostNewQuestionEmail: the agent's summaries, never the guests' message text.
+// Like hostNewQuestionEmail: the agent's summary, or the preview of a direct message.
 export function hostQuestionsWaitingEmail(
   ctx: HostQuestionsWaitingContext,
   webAppUrl: string,
@@ -219,17 +257,17 @@ export function hostQuestionsWaitingEmail(
   const link = `${baseUrl(webAppUrl)}/dashboard/inbox`;
   const lines = ctx.questions
     .slice(0, WAITING_QUESTIONS_MAX)
-    .map(
-      ({ question, unitName, createdAt }) =>
-        `${unitName ?? "Deleted unit"}, ${waitingText(createdAt, now)}: ${question}`,
-    );
+    .map(({ question, unitName, createdAt, conversationId, guestMessage }) => ({
+      text: `${unitName ?? "Deleted unit"}, ${waitingText(createdAt, now)}: ${messagePreview(guestMessage) ?? question}`,
+      link: `${link}/${conversationId}`,
+    }));
   return {
     to: ctx.recipients,
     subject:
       ctx.guestCount === 1
         ? "A guest is waiting for your answer"
         : `${ctx.guestCount} guests are waiting for your answer`,
-    text: `${lines.join("\n")}\n\nAnswer in your Inbox: ${link}\n`,
+    text: `${lines.map(({ text }) => text).join("\n")}\n\nAnswer in your Inbox: ${link}\n`,
     html: htmlPage(lines, link, "Answer in your Inbox"),
   };
 }

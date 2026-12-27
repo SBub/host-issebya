@@ -1,4 +1,5 @@
 import { inngest } from "@/lib/inngest";
+import { anyDue, ReplayMiddleware, runWhenDue, scheduledTriggers } from "@/lib/scheduled";
 import { createAdminClient } from "@/lib/supabase";
 
 // Knowledge base review (docs/design/multi-tenant.md D6, issue #279): every day the database finds
@@ -27,9 +28,19 @@ export async function queueKbReviewEmailsRpc(): Promise<number> {
 
 // 08:00 UTC.
 export const kbReviewEmailFunction = inngest.createFunction(
-  { id: "kb-review-email", triggers: [{ cron: "0 8 * * *" }] },
-  async ({ step }) =>
-    queueKbReviewEmails({
-      queue: () => step.run("queue-emails", queueKbReviewEmailsRpc),
+  {
+    id: "kb-review-email",
+    triggers: scheduledTriggers("kb-review-email", "0 8 * * *"),
+    middleware: [ReplayMiddleware],
+  },
+  async ({ step, isReplay }) =>
+    runWhenDue({
+      isReplay,
+      isDue: () => anyDue("kb_review_emails_due"),
+      idle: { queued: 0 },
+      work: () =>
+        queueKbReviewEmails({
+          queue: () => step.run("queue-emails", queueKbReviewEmailsRpc),
+        }),
     }),
 );

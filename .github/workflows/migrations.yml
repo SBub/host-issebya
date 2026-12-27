@@ -1,0 +1,102 @@
+# Production database migrations. This is the only place that touches the production database:
+# `migrate` applies pending migrations after a merge to main, `prod-migration-sync` only reads the
+# migration history on a pull request into main. Never `supabase link`: it needs Management API
+# rights. The secret is given only to the steps that need it.
+name: Migrations
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Vercel Deployment Checks wait for a check with exactly this name. Do not rename the job.
+  migrate:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: prod-migrations
+      cancel-in-progress: false
+    steps:
+      # workflow_dispatch can be started from any branch; only main may migrate production.
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # supabase/config.toml needs this gitignored file, see the db job in ci.yml.
+      - name: Generate throwaway JWT signing key
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --yes
+
+      - name: Mask the parts of the database URL
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/mask-db-url.sh
+
+      # Without --include-all: a migration older than production's last one fails instead of being
+      # applied out of order. With nothing pending this prints "up to date" and succeeds.
+      - name: Apply pending migrations
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --yes
+
+  prod-migration-sync:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The pull request merged into main.
+      - uses: actions/checkout@v4
+
+      # The current main, to tell its migrations from the new ones.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-tree
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.116.0
+
+      # supabase/config.toml needs this gitignored file, see the db job in ci.yml.
+      - name: Generate throwaway JWT signing key
+        run: |
+          echo '[]' > supabase/signing_keys.json
+          supabase gen signing-key --algorithm ES256 --yes
+
+      - name: Mask the parts of the database URL
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash scripts/mask-db-url.sh
+
+      # Read-only. In json mode a failure is reported on stdout, so print it from the file.
+      - name: Read the production migration history
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          list="$RUNNER_TEMP/prod-migrations.json"
+          if ! supabase migration list --db-url "$SUPABASE_DB_URL" --output-format json > "$list"; then
+            jq -r '.error.message // "no details"' "$list" || true
+            echo "::error::Could not read the production migration history."
+            exit 1
+          fi
+
+      - name: Compare production with the repository
+        run: bash scripts/check-prod-migrations.sh . main-tree "$RUNNER_TEMP/prod-migrations.json"

@@ -55,6 +55,10 @@ next-env.d.ts
 # impeccable plugin hook cache
 .impeccable/
 
+# Playwright e2e output (yarn workspace web e2e)
+apps/web/test-results/
+apps/web/playwright-report/
+
 # tenant-agent eval reports and the embedding cache: local artefacts
 apps/guest-communication-agent/evals/results/
 apps/guest-communication-agent/evals/.cache/

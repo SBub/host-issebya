@@ -31,7 +31,7 @@ function renderNav(analyticsChoice = false) {
         ]}
         hostLinks={ALL.filter((item) => !inMenu(item.href))}
         hostMenuLinks={ALL.filter((item) => inMenu(item.href))}
-        openCount={3}
+        waitingCount={3}
         analyticsChoice={analyticsChoice}
         signOut={async () => {}}
       />

@@ -499,7 +499,7 @@ Agent job stripe-booking-event (one run per booking at a time):
       the tenant cannot take bookings; else the unit's stale holds are expired and the booking
       is reconfirmed when the nights are free, refunded otherwise
 
-Stripe webhook checkout.session.expired, or sweeper every minute:
+Stripe webhook checkout.session.expired, or sweeper every 10 minutes:
   booking hold ──► expired (dates free again); no guest message on expiry
   sweeper: each booking is isolated; 5 failed checks in a row skip it for 1 hour
 
@@ -618,8 +618,8 @@ Rules:
 
 Additions after review:
 
-- Expiring stale holds happens in three places: the sweeper (every minute; it never messages the
-  guest on expiry), inside the "Pay" transaction for that unit, and before a late payment's
+- Expiring stale holds happens in three places: the sweeper (every 10 minutes; it never messages
+  the guest on expiry), inside the "Pay" transaction for that unit, and before a late payment's
   reconfirm (`private.settle_late_payment`, issue #205); an expired hold would otherwise still
   block the exclusion constraint until the sweeper runs.
 - As built in issue #205: the sweeper isolates each booking (a failing check is counted as
@@ -646,7 +646,7 @@ Additions after review:
   confirmed), so "confirmed but no email" cannot happen. No dual write.
 - **UNIQUE `outbox.dedupe_key`** (for example `booking:<id>:confirmation`): one email per booking even
   if the webhook runs twice.
-- A worker (Inngest function, triggered on insert or every minute) sends pending rows, passing
+- A worker (Inngest function, every 5 minutes) sends pending rows, passing
   `outbox.id` as the provider's idempotency key when the provider supports one, then marks the row
   sent with `sent_at` and `provider_message_id`. Failures retry with backoff and are counted in
   `attempts`.
@@ -654,7 +654,7 @@ Additions after review:
   key covers it when supported, otherwise a rare duplicate is accepted.
 - Built in M2.2 (issue #52, migration `20261215164115_outbox_notifications.sql`): statuses
   `pending`, `sending`, `sent`, `failed`, `skipped`, plus `send_after` and `locked_until`; rows are
-  written by AFTER INSERT triggers; the `outbox-worker` Inngest cron claims every minute with
+  written by AFTER INSERT triggers; the `outbox-worker` Inngest cron claims every 5 minutes with
   `FOR UPDATE SKIP LOCKED` and a 5 minute lease, retries after 1, 5, 15 and 60 minutes, and marks
   a row `failed` after 5 attempts; Resend gets `Idempotency-Key = outbox.id`. See
   `apps/guest-communication-agent/app_docs/outbox-email-notifications.md`.
@@ -679,8 +679,9 @@ Two directions:
 
 Job:
 
-- `ical_feed.next_sync_at` spreads the 3,000 feeds over the 15 minutes (no spike every 15 minutes).
-- An Inngest cron every minute selects due feeds and sends one event per feed (fan-out).
+- An Inngest cron every 15 minutes claims the feeds due by `ical_feed.next_sync_at`, or within the
+  next 5 minutes, and sends one event per feed (fan-out). The feeds of a tick start together and
+  queue behind the concurrency limits below (issue #338).
 - A per-feed function fetches with a 10 s timeout and retries with backoff. Concurrency limits:
   overall (5, the maximum of the free Inngest plan) and per source (3, throttle Airbnb
   separately), so one slow or failing feed holds one run, not the whole sync (traditional queue

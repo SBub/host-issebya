@@ -36,9 +36,13 @@ Both functions are registered in `src/app/api/inngest/route.ts`.
 
 ## How sync works
 
-1. `ical-scheduler` runs every minute (`* * * * *`). In a memoized step it calls
+1. `ical-scheduler` runs every 15 minutes (`*/15 * * * *`) and stops when `ical_feeds_due` says no
+   feed is due (see `inngest-executions-budget.md`). In a memoized step it calls
    `claim_due_ical_feeds(500)`, which locks due feeds with `FOR UPDATE SKIP LOCKED` and moves each
-   15 minutes ahead as a lease. It sends one `ical/feed.sync` event per feed, in chunks of 500, with
+   to 15 minutes from now as a lease. A feed due within the next 5 minutes is claimed too: the lease
+   starts a few seconds after the tick, so without this grace a feed would miss every second tick
+   and sync only every 30 minutes, when bookings are already refused. The longest gap between
+   scheduled syncs is under 25 minutes. It sends one `ical/feed.sync` event per feed, in chunks of 500, with
    the id `ical-<feed_id>-<slot>`. A retried run re-sends the same ids and Inngest drops them.
 2. `ical-feed-sync` handles one event. Concurrency: 5 runs overall and 3 per `event.data.source`, so
    one slow platform cannot take every slot. 5 is the Inngest plan's maximum

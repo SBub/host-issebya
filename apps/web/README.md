@@ -63,3 +63,6 @@ against the local Supabase. Without `.env.development` it reads the local stack 
 The integration tests that chat run on a fixture tenant they create and delete themselves
 (`tests/integration/fixture-tenant.ts`), so a run leaves no rows in the local database. See
 `app_docs/integration-test-fixture.md`.
+
+`yarn workspace web e2e` runs the Playwright browser tests against a production build and the local
+Supabase. Setup, variables and cleanup: [`app_docs/e2e.md`](app_docs/e2e.md).

@@ -194,7 +194,13 @@ const questionsWaiting: HostQuestionsWaitingContext = {
   recipients: ["owner@test.local", "staff@test.local"],
   guestCount: 1,
   questions: [
-    { question: "Is there a crib?", unitName: "Unit A", createdAt: "2026-12-14T10:00:00Z" },
+    {
+      question: "Is there a crib?",
+      unitName: "Unit A",
+      createdAt: "2026-12-14T10:00:00Z",
+      conversationId: "00000000-0000-0000-0004-00000000000a",
+      guestMessage: null,
+    },
   ],
 };
 

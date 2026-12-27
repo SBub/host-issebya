@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bookingConflictEmailContext,
+  hostQuestionEmailContext,
   markFailed,
   markSent,
   type OutboxRow,
@@ -138,6 +139,33 @@ describe("payout blocked email context", () => {
   });
 });
 
+describe("host question email context", () => {
+  afterEach(() => {
+    fake.rpcResult.data = null;
+  });
+
+  it("keeps a null question for a direct item without a guest message", async () => {
+    fake.rpcResult.data = [
+      {
+        recipients: ["owner@test.local"],
+        tenant_name: "Tenant A",
+        question: null,
+        unit_name: "Unit A",
+        question_status: "open",
+        direct: true,
+      },
+    ];
+    await expect(hostQuestionEmailContext("question-1")).resolves.toEqual({
+      recipients: ["owner@test.local"],
+      tenantName: "Tenant A",
+      question: null,
+      unitName: "Unit A",
+      questionStatus: "open",
+      direct: true,
+    });
+  });
+});
+
 describe("questions waiting email context", () => {
   afterEach(() => {
     fake.rpcResult.data = null;
@@ -150,8 +178,20 @@ describe("questions waiting email context", () => {
         recipients: ["owner@test.local"],
         guest_count: 2,
         questions: [
-          { question: "A crib?", unit_name: "Unit A", created_at: "2026-12-14T10:00:00+00:00" },
-          { question: "A pool?", unit_name: null, created_at: "2026-12-14T11:00:00+00:00" },
+          {
+            question: "New message from the guest",
+            unit_name: "Unit A",
+            created_at: "2026-12-14T10:00:00+00:00",
+            conversation_id: "conversation-1",
+            guest_message: "Is there a crib?",
+          },
+          {
+            question: "A pool?",
+            unit_name: null,
+            created_at: "2026-12-14T11:00:00+00:00",
+            conversation_id: "conversation-2",
+            guest_message: null,
+          },
         ],
       },
     ];
@@ -159,8 +199,20 @@ describe("questions waiting email context", () => {
       recipients: ["owner@test.local"],
       guestCount: 2,
       questions: [
-        { question: "A crib?", unitName: "Unit A", createdAt: "2026-12-14T10:00:00+00:00" },
-        { question: "A pool?", unitName: null, createdAt: "2026-12-14T11:00:00+00:00" },
+        {
+          question: "New message from the guest",
+          unitName: "Unit A",
+          createdAt: "2026-12-14T10:00:00+00:00",
+          conversationId: "conversation-1",
+          guestMessage: "Is there a crib?",
+        },
+        {
+          question: "A pool?",
+          unitName: null,
+          createdAt: "2026-12-14T11:00:00+00:00",
+          conversationId: "conversation-2",
+          guestMessage: null,
+        },
       ],
     });
     expect(fake.rpc).toHaveBeenCalledWith("outbox_questions_waiting_email", {

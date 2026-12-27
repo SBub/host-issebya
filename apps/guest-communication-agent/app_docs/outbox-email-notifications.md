@@ -21,6 +21,7 @@
 - `specs/issue-279-adw-d745eeb0-sdlc_planner-kb-review-confirmations.md`
 - `specs/patch/patch-adw-d745eeb0-complete-step-7-docs.md`
 - `specs/issue-299-adw-c839e752-sdlc_planner-host-write-to-guest.md`
+- `specs/issue-314-adw-8b085ce2-sdlc_planner-host-email-guest-message-preview.md`
 
 ## Overview
 
@@ -47,7 +48,8 @@ test scope).
 1. Cause: a question is inserted into `unanswered_question`, or a host message into `message`.
 2. An AFTER INSERT trigger (security definer, empty `search_path`,
    `on conflict on constraint outbox_dedupe_key_key do nothing`) writes one `public.outbox` row.
-3. `outbox-worker` (`src/outbox/outbox-worker.ts`, cron `* * * * *`, batch 20) runs
+3. `outbox-worker` (`src/outbox/outbox-worker.ts`, cron `*/5 * * * *`, batch 20) stops
+   when `outbox_due` says no row is due (see `inngest-executions-budget.md`), else runs
    `step.run("claim")`, which calls `claim_outbox`.
 4. One `step.run("send-<id>")` per claimed row runs `processOutboxRow`
    (`src/outbox/process-outbox.ts`).
@@ -85,9 +87,13 @@ same for both:
 - An agent question: "A guest asked a question about <unit> that the assistant could not answer." and
   a "Question:" line with the agent's summary.
 - A direct item (a guest message sent on Free, issue #267): "A guest sent you a message about
-  <unit>." and no "Question:" line. Without a unit it reads "A guest sent you a message."
+  <unit>." and a line `Message: "<preview>"` with the guest's latest message (issue #314, see
+  "Recipients and links"). No "Question:" line. Without a unit it reads "A guest sent you a message."
+  Without a guest message, or with one of spaces only, there is no "Message:" line.
 
-Neither ever holds the guest's text. A later message that attaches to an open item writes no row, so
+For a direct item the reader returns the latest guest message of the conversation as `question`,
+uncut, or null when there is none (migration
+`supabase/migrations/20261225102233_host_email_message_preview.sql`). A later message that attaches to an open item writes no row, so
 the hosts get one email per item.
 
 `host_quota_warning` is queued by `reserve_reply`, not a trigger (see
@@ -224,10 +230,14 @@ The waiting questions digest (issue #264, migration
 - The digest is built from the questions open at send time. Its context reader is
   `outbox_questions_waiting_email(tenant_id)` (service role), read by `questionsWaitingEmailContext`
   (`src/outbox/outbox-db.ts`): every member's email, `guest_count` (distinct guests) and the open
-  questions, oldest first. `hostQuestionsWaitingEmail` (`src/outbox/emails.ts`) has the subject
+  questions, oldest first. Each question has `conversation_id` and `guest_message` (issue #314): the
+  latest guest message of a direct item's conversation, uncut, null for an agent question or when
+  there is none. `question` stays the stored text. `hostQuestionsWaitingEmail` (`src/outbox/emails.ts`) has the subject
   `A guest is waiting for your answer` or `<n> guests are waiting for your answer` (guests, not
   questions), at most 10 lines `<unit>, waiting 5 hours: <question>` ("Deleted unit" when the unit
-  is gone) and the link `<WEB_APP_URL>/dashboard/inbox`.
+  is gone) and the link `<WEB_APP_URL>/dashboard/inbox`. A direct item shows its quoted preview
+  instead of the question, or the stored fixed text when there is nothing to preview. In HTML each
+  whole line links to its conversation, `<WEB_APP_URL>/dashboard/inbox/<conversation id>`.
 - A payload without `tenant_id` fails; the skips are `tenant_gone`, `no_open_questions` and
   `no_recipients`, in that order.
 - Known limits: a question ignored for more than 7 days also silences the reminders of newer
@@ -349,14 +359,19 @@ The worker uses the service role (`createAdminClient`).
 ## Recipients and links
 
 - Host email: to every member of the tenant (owner and staff, distinct emails). Subject
-  `New guest question for <tenant>`, the agent's question summary (none for a direct item), link
+  `New guest question for <tenant>`, the agent's question summary or the preview of a direct message, link
   `<WEB_APP_URL>/dashboard/inbox`.
 - Guest email: to the guest's login email. Subject `<host> sent you a message`, link
   `/stay/<unit id>`, or `/chats/<conversation id>` when the unit is gone. The same email goes out for an
   answer and for a message the host wrote without a question (`send_host_message`, issue #299), one per
   message.
-- Plain text plus simple escaped HTML (`src/outbox/emails.ts`). Never the guest's message or the
-  answer text.
+- Plain text plus simple escaped HTML (`src/outbox/emails.ts`).
+- Preview rule (issue #314, `messagePreview` in `src/outbox/emails.ts`): the two host question emails
+  show the guest's latest message of a direct item, because the host needs to see what is asked. It
+  is allowed because it is short and goes only to the tenant's own members. One line of plain text in
+  quotes, whitespace collapsed, at most 140 characters, cut at a word boundary with "..." when
+  longer. Never log it, and never put it in the payload or in `last_error`.
+- The guest email never holds the message or answer text.
 
 ## Environment and providers
 
@@ -405,8 +420,9 @@ Two paths can send an email twice:
 Resend's `Idempotency-Key` (the outbox id) covers both within its 24 hour key window; with SMTP
 (local only) a rare duplicate is accepted.
 
-`host_questions_waiting` and `host_kb_review` are the exceptions: the text of the first changes with
-time, and the entry list of the second can change between two attempts, so a resend of an accepted
+`host_questions_waiting`, `host_kb_review` and `host_new_question` are the exceptions: the text of the
+first changes with time, the entry list of the second can change between two attempts, and a newer
+guest message changes the preview of the third (direct items only), so a resend of an accepted
 email can carry a different body under the same key. Resend answers that with 409
 `invalid_idempotent_request` ("this idempotency key has already been used on a request that had a
 different payload", https://resend.com/docs/dashboard/emails/idempotency-keys) and does not process
@@ -424,9 +440,9 @@ Setup:
 
 Then:
 
-1. Escalate a question (ask the demo unit's chat something not in the KB); within a minute the host
+1. Escalate a question (ask the demo unit's chat something not in the KB); within 5 minutes the host
    email appears in Mailpit at http://127.0.0.1:54534 with a link to `/dashboard/inbox`.
-2. Answer it from the inbox and do not open the chat; after about 5 minutes the guest email arrives
+2. Answer it from the inbox and do not open the chat; after 5 to 10 minutes the guest email arrives
    with the chat link.
 3. Answer another and open the chat within 5 minutes; no guest email, and the row is `skipped`
    (`select status, last_error from outbox where dedupe_key = 'guest-notify-<message id>'` in
@@ -485,7 +501,12 @@ Then:
   `tests/outbox/process-outbox.unit.test.ts` (send, the skips, a payload without `tenant_id`) and
   `tests/outbox/outbox-db.unit.test.ts` (the context reader).
 
+- The message preview (issue #314): pgTAP `supabase/tests/host_email_message_preview.test.sql` (the
+  latest guest message of the right conversation and tenant only, never a host message, never one for
+  an agent question); `tests/outbox/emails.unit.test.ts` (preview, cut, fallback, escaping, a link per
+  digest line) and `tests/outbox/outbox-db.unit.test.ts` (the new fields).
+
 ## Future
 
 Preferences, unsubscribe,
-and a post-insert event to cut the up to one minute latency are out of scope.
+and a post-insert event to cut the up to 5 minutes of latency are out of scope.
