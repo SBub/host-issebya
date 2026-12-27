@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { E2E_PREFIX, isE2eEmail } from "../../scripts/e2e-cleanup-core";
 import { ANALYTICS_CONSENT_COOKIE } from "../../src/lib/analytics-consent";
@@ -51,10 +51,21 @@ async function loginCode(email: string): Promise<string> {
 }
 
 // Logs in through the real form. The page must already show it; the caller asserts where it lands.
+// Hosted Supabase allows one code per address every 60 seconds (local: 1 second), and reading a code
+// for a setup session counts too. When the form shows that limit, wait the seconds it names and ask
+// again, as a person would; the test's timeout grows by the same amount.
 export async function login(page: Page, email: string): Promise<void> {
   const codeField = page.getByLabel("Code", { exact: true });
+  const tooSoon = page.getByText(/you can only request this after \d+ seconds/i);
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByRole("button", { name: "Send code" }).click();
+  await expect(codeField.or(tooSoon)).toBeVisible();
+  if (await tooSoon.isVisible()) {
+    const seconds = Number((await tooSoon.textContent())?.match(/(\d+) seconds/)?.[1] ?? 60) + 2;
+    test.info().setTimeout(test.info().timeout + seconds * 1000);
+    await page.waitForTimeout(seconds * 1000);
+    await page.getByRole("button", { name: "Send code" }).click();
+  }
   await expect(codeField).toBeVisible();
   await codeField.fill(await loginCode(email));
   await page.getByRole("button", { name: "Log in", exact: true }).click();
