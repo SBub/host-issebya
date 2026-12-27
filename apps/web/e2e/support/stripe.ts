@@ -55,28 +55,35 @@ export async function payOnCheckout(page: Page): Promise<void> {
   // Before any card is typed: only a test mode session.
   expect(new URL(page.url()).pathname).toContain("cs_test_");
 
-  const cardNumber = page.getByRole("textbox", { name: "Card number" });
-  await expect(cardNumber).toBeVisible({ timeout: 30_000 });
+  // Checkout draws its payment form inside one frame. With several payment methods the card fields
+  // stay folded until "Card" is chosen; with only cards they are open.
+  const form = page.frameLocator('iframe[title="Secure embedded form frame"]');
+  const cardNumber = form.getByRole("textbox", { name: "Card number" });
+  const cardMethod = form.getByRole("button", { name: "Card", exact: true });
+  await expect(cardNumber.or(cardMethod)).toBeVisible({ timeout: 30_000 });
+  if (!(await cardNumber.isVisible())) {
+    await cardMethod.click();
+  }
   await cardNumber.fill("4242 4242 4242 4242");
-  await page.getByRole("textbox", { name: "Expiration" }).fill("12 / 34");
-  await page.getByRole("textbox", { name: "CVC" }).fill("123");
-  await page.getByRole("textbox", { name: "Cardholder name" }).fill("E2E Guest");
+  await form.getByRole("textbox", { name: /^Expiration/ }).fill("12 / 34");
+  await form.getByRole("textbox", { name: "Security code" }).fill("123");
+  await form.getByRole("textbox", { name: "Name on card" }).fill("E2E Guest");
 
   // Stripe chooses these fields by the runner's IP address.
-  const country = page.getByRole("combobox", { name: "Country or region" });
+  const country = form.getByRole("combobox", { name: "Country" });
   if (await country.isVisible()) {
     await country.selectOption("DE");
   }
-  const postalCode = page.getByRole("textbox", { name: /ZIP|Postal code/i });
+  const postalCode = form.getByRole("textbox", { name: /ZIP|Postal code/i });
   if (await postalCode.isVisible()) {
     await postalCode.fill("10115");
   }
   // Ticked, it asks for a phone number.
-  const saveCard = page.getByRole("checkbox", { name: /Save my information/i });
-  if (await saveCard.isVisible()) {
+  const saveCard = form.getByRole("checkbox", { name: /Save my information/i });
+  if ((await saveCard.isVisible()) && (await saveCard.isChecked())) {
     await saveCard.uncheck();
   }
 
   // Never "Pay with Link".
-  await page.getByRole("button", { name: /^Pay(?! with)/ }).click();
+  await form.getByRole("button", { name: "Pay", exact: true }).click();
 }
