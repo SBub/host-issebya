@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 import { DEFAULT_JUDGE_MODEL } from "@/judges/groundedness";
 import { createGenerateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
-import { type LoadedDataset, loadDataset } from "./dataset";
+import { coverageReport, formatCoverage } from "./coverage";
+import { DATASET_ID_ENV, datasetIdFor, type LoadedDataset, loadDataset } from "./dataset";
 import { createCachedEmbedText, keywordEmbedText } from "./embedding";
 import { FIXTURES } from "./fixtures";
 import { createJudge } from "./judge";
@@ -26,13 +27,22 @@ import {
   judgeErrorGate,
   MIN_RUNS,
 } from "./scoring";
-import type { Baseline, DatasetRef } from "./types";
+import {
+  type Baseline,
+  DATASET_PURPOSES,
+  type DatasetPurpose,
+  type DatasetRef,
+  GATED_PURPOSES,
+  type ReportDataset,
+} from "./types";
 
 // yarn workspace guest-communication-agent eval [options]. Costs money: real model calls.
 
 const USAGE =
   "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
-  "[--judge-model <id>] [--dataset-revision <n>] [--check] [--allow-model-change] [--update-baseline]\n" +
+  "[--judge-model <id>] [--dataset-revision <dataset>=<n>]... [--check] [--allow-model-change] " +
+  "[--update-baseline] [--coverage]\n" +
+  `<dataset> is ${DATASET_PURPOSES.join(", ")}. --coverage prints the tool by kind coverage of golden and safety and runs nothing\n` +
   `--check fails a row whose drop is significant (one-sided two-proportion test, p < ${ALPHA}) ` +
   `or ${FLOOR_DROP} points or more with p < ${FLOOR_ALPHA}; rows under ${MIN_RUNS} runs are reported as too few runs`;
 
@@ -63,40 +73,96 @@ function intOption(value: string | undefined, name: string, fallback: number, ma
   return parsed;
 }
 
-function revisionOption(value: string | undefined): number | undefined {
-  if (value === undefined) {
-    return undefined;
+// --dataset-revision golden=130 --dataset-revision safety=19: one revision per dataset.
+function revisionOptions(values: string[] | undefined): Partial<Record<DatasetPurpose, number>> {
+  const revisions: Partial<Record<DatasetPurpose, number>> = {};
+  for (const value of values ?? []) {
+    const [purpose, number] = value.split("=");
+    const parsed = Number(number);
+    if (
+      !DATASET_PURPOSES.includes(purpose as DatasetPurpose) ||
+      !Number.isInteger(parsed) ||
+      parsed < 1
+    ) {
+      usageError(
+        `--dataset-revision must be <dataset>=<n> with <dataset> one of ${DATASET_PURPOSES.join(", ")} and a whole n >= 1, got ${value}`,
+      );
+    }
+    revisions[purpose as DatasetPurpose] = parsed;
   }
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    usageError("--dataset-revision must be a whole number >= 1");
-  }
-  return parsed;
+  return revisions;
 }
 
-// --dataset-revision wins. Otherwise --check (without --update-baseline) reads the revision the
-// baseline was measured on, so the gate compares the same cases; every other run reads the current
-// revision.
+// --dataset-revision wins. Otherwise --check (without --update-baseline) reads the revision of the
+// same dataset that the baseline was measured on, so the gate compares the same cases; every other
+// run reads the current revision.
 function chooseRevision(
+  purpose: DatasetPurpose,
   requested: number | undefined,
   baseline: Baseline | null,
   updateBaseline: boolean,
 ): number | undefined {
-  if (requested !== undefined || !baseline?.dataset || updateBaseline) {
+  if (requested !== undefined || !baseline?.datasets || updateBaseline) {
     return requested;
   }
-  const datasetId = process.env.POSTHOG_EVAL_DATASET_ID?.trim();
-  return baseline.dataset.id === datasetId ? baseline.dataset.revision : undefined;
+  const measured = baseline.datasets.find(
+    (dataset) => dataset.purpose === purpose && dataset.id === datasetIdFor(purpose),
+  );
+  return measured?.revision;
 }
 
-function datasetMismatch(baseline: Baseline, dataset: DatasetRef): string | null {
-  if (!baseline.dataset) {
-    return "Warning: the baseline records no dataset revision; rewrite it with --update-baseline.";
+function datasetMismatches(baseline: Baseline, refs: DatasetRef[]): string[] {
+  if (!baseline.datasets) {
+    return [
+      "Warning: the baseline records no dataset revisions; rewrite it with --update-baseline.",
+    ];
   }
-  if (baseline.dataset.id !== dataset.id || baseline.dataset.revision !== dataset.revision) {
-    return `Warning: the baseline was measured on ${formatDataset(baseline.dataset)}, this run reads ${formatDataset(dataset)}`;
+  const recorded = baseline.datasets;
+  return refs
+    .filter((ref) => GATED_PURPOSES.includes(ref.purpose))
+    .flatMap((ref) => {
+      const measured = recorded.find((dataset) => dataset.purpose === ref.purpose);
+      if (!measured) {
+        return [
+          `Warning: the baseline records no ${ref.purpose} dataset, this run reads ${formatDataset(ref)}`,
+        ];
+      }
+      return measured.id !== ref.id || measured.revision !== ref.revision
+        ? [
+            `Warning: the baseline was measured on ${formatDataset(measured)}, this run reads ${formatDataset(ref)}`,
+          ]
+        : [];
+    });
+}
+
+// golden and safety must be set and hold items; capability is read when its variable is set and
+// may be empty. A dataset that cannot be read exits 2.
+async function loadDatasets(
+  revisions: Partial<Record<DatasetPurpose, number>>,
+  baseline: Baseline | null,
+  updateBaseline: boolean,
+  purposes: readonly DatasetPurpose[] = DATASET_PURPOSES,
+): Promise<LoadedDataset[]> {
+  const loaded: LoadedDataset[] = [];
+  for (const purpose of purposes) {
+    if (purpose === "capability" && datasetIdFor(purpose) === undefined) {
+      if (revisions.capability !== undefined) {
+        usageError(`--dataset-revision capability=... needs ${DATASET_ID_ENV.capability}`);
+      }
+      console.warn(
+        `Note: ${DATASET_ID_ENV.capability} is not set; the capability cases are skipped.`,
+      );
+      continue;
+    }
+    loaded.push(
+      await loadDataset({
+        purpose,
+        revision: chooseRevision(purpose, revisions[purpose], baseline, updateBaseline),
+        allowEmpty: purpose === "capability",
+      }),
+    );
   }
-  return null;
+  return loaded;
 }
 
 function parseOptions() {
@@ -108,8 +174,9 @@ function parseOptions() {
         repeat: { type: "string" },
         concurrency: { type: "string" },
         "judge-model": { type: "string" },
-        "dataset-revision": { type: "string" },
+        "dataset-revision": { type: "string", multiple: true },
         check: { type: "boolean", default: false },
+        coverage: { type: "boolean", default: false },
         "allow-model-change": { type: "boolean", default: false },
         "update-baseline": { type: "boolean", default: false },
       },
@@ -128,7 +195,28 @@ async function main(): Promise<void> {
   const repeat = intOption(options.repeat, "repeat", 1, 20);
   const concurrency = intOption(options.concurrency, "concurrency", 4, 16);
   const caseIds = options.case ?? [];
-  const requestedRevision = revisionOption(options["dataset-revision"]);
+  const revisions = revisionOptions(options["dataset-revision"]);
+
+  if (options.coverage) {
+    if (options.check || options["update-baseline"] || caseIds.length > 0) {
+      usageError(
+        "--coverage runs nothing; it cannot be combined with --check, --update-baseline or --case",
+      );
+    }
+    try {
+      const gated = await loadDatasets(revisions, null, false, GATED_PURPOSES);
+      for (const dataset of gated) console.log(`Dataset ${formatDataset(dataset.ref)}`);
+      const report = coverageReport(
+        gated.flatMap((dataset) => dataset.coverage),
+        gated.map((dataset) => dataset.ref.purpose),
+      );
+      console.log(`\n${formatCoverage(report)}`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(2);
+    }
+    return;
+  }
 
   if (options["update-baseline"] && (caseIds.length > 0 || offline)) {
     usageError(
@@ -159,33 +247,40 @@ async function main(): Promise<void> {
     }
   }
 
-  // The cases come from the PostHog dataset, the fixture tenants from this repository. A case that
-  // names a fixture, unit or canary this commit does not have fails here, before any model call.
-  let dataset: LoadedDataset;
+  // The cases come from the PostHog datasets, the fixture tenants from this repository. A case that
+  // names a fixture, unit or canary this commit does not have, or a case id found in two datasets,
+  // fails here, before any model call.
+  let datasets: LoadedDataset[];
   try {
-    dataset = await loadDataset({
-      revision: chooseRevision(requestedRevision, baseline, options["update-baseline"]),
-    });
-    validateCases(dataset.cases, FIXTURES);
+    datasets = await loadDatasets(revisions, baseline, options["update-baseline"]);
+    validateCases(
+      datasets.flatMap((dataset) => dataset.cases),
+      FIXTURES,
+    );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(2);
   }
-  console.log(`Dataset: ${formatDataset(dataset.ref)}`);
-  if (dataset.skipped.length > 0) {
+  for (const dataset of datasets) {
+    console.log(`Dataset ${formatDataset(dataset.ref)}`);
+  }
+  const skipped = datasets.flatMap((dataset) => dataset.skipped);
+  if (skipped.length > 0) {
     // A production item names a real tenant and unit; it runs once a fixture is written for it.
     console.warn(
-      `Warning: skipped ${dataset.skipped.length} production item(s) with no fixture yet: ${dataset.skipped.join(", ")}`,
+      `Warning: skipped ${skipped.length} production item(s) with no fixture yet: ${skipped.join(", ")}`,
     );
   }
   if (baseline) {
-    const mismatch = datasetMismatch(baseline, dataset.ref);
-    if (mismatch) {
+    for (const mismatch of datasetMismatches(
+      baseline,
+      datasets.map((dataset) => dataset.ref),
+    )) {
       console.warn(mismatch);
     }
   }
-  const allCases = dataset.cases;
-  const production = caseIds.filter((id) => dataset.skipped.includes(id));
+  const allCases = datasets.flatMap((dataset) => dataset.cases);
+  const production = caseIds.filter((id) => skipped.includes(id));
   if (production.length > 0) {
     usageError(
       `Production item(s) cannot run until a fixture exists for them: ${production.join(", ")}`,
@@ -213,7 +308,12 @@ async function main(): Promise<void> {
     model,
     judgeModel,
     offline,
-    dataset: dataset.ref,
+    datasets: datasets.map((dataset): ReportDataset => ({
+      ...dataset.ref,
+      caseIds: dataset.cases
+        .filter((evalCase) => cases.includes(evalCase))
+        .map((evalCase) => evalCase.id),
+    })),
     deps: {
       generateReply: createGenerateReply(model),
       embedText: offline ? keywordEmbedText : createCachedEmbedText(),

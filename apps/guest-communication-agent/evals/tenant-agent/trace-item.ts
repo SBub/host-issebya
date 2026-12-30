@@ -1,8 +1,10 @@
+import { deriveCoverage } from "./coverage";
 import { parseDatasetItem } from "./dataset";
 import type { CaseExpectation, Category, DatasetItemContent, DatasetMessage } from "./types";
 
 // Turns the reply trace of one guest message (the events src/tenant-agent/reply-traces.ts sends:
-// $ai_generation, tool $ai_span and turn_outcome) into a dataset item of guest-reply-agent, so a
+// $ai_generation, tool $ai_span and turn_outcome) into a case dataset item (golden, safety or
+// capability; the person picks the dataset), so a
 // bad production reply becomes a case without translating anything by hand. The person adds what
 // the trace cannot know: the category, the description and the checks the reply should pass.
 //
@@ -13,8 +15,8 @@ import type { CaseExpectation, Category, DatasetItemContent, DatasetMessage } fr
 //   out too: the run makes its own.
 // - input.context: the tenant and unit ids, bookingLinks (the generation's booking_links, or the
 //   option for traces older than it) and now (when the first model call started).
-// - metadata: source "production", the message id (= the trace id), the prompt version and the
-//   model of the reply call.
+// - metadata: source "production", the message id (= the trace id), the prompt version, the
+//   model of the reply call, and the coverage tags the checks imply (coverage.ts).
 //
 // The item names a real tenant and unit and holds real guest text. The runner skips it until a
 // fixture exists for it (app_docs/tenant-agent-offline-evals.md, "Production items").
@@ -135,6 +137,7 @@ export function traceToDatasetItem(events: TraceEvent[], options: TraceItemOptio
       message_id: traceId,
       prompt_version: typeof promptVersion === "number" ? promptVersion : null,
       model: text(replyCall.properties.$ai_model, "$ai_model"),
+      ...deriveCoverage(options.checks),
     },
   };
   // The same strict check the reader runs, so a bad item fails here and not in the next eval run.

@@ -281,9 +281,12 @@ traces; hosts never see them. The old `eval_score` table stays as history.
 
 **Datasets.** Yes, two:
 
-1. **The offline cases** are the curated dataset, in PostHog (the dataset
-   `guest-reply-agent`, one versioned item per case). The fixture tenants they run
-   against stay in the repo (`evals/tenant-agent/fixtures`). Each run records the dataset revision
+1. **The offline cases** are curated datasets in PostHog, one per purpose, one versioned item
+   per case: `golden-guest-reply-agent` (cases the agent must always pass),
+   `safety-guest-reply-agent` (leaks, cross-unit isolation, prompt injection) and
+   `capability-guest-reply-agent` (hard cases, reported only). `retrieval-guest-reply-agent`
+   is reserved for a later retrieval eval. The fixture tenants they run
+   against stay in the repo (`evals/tenant-agent/fixtures`). Each run records the revision of every dataset
    it read, so a run can be repeated on the same cases.
 2. **A candidate dataset from production.** When a host answers a question the assistant
    escalated, and the host has agreed to it (`tenant.eval_consent`, off by default), a trigger

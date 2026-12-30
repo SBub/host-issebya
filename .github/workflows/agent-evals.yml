@@ -3,7 +3,8 @@
 # add the OPENROUTER_API_KEY secret (Settings, Secrets and variables, Actions); without it the run
 # fails at the key check. The prompts and the cases come from PostHog: the owner must also add the
 # POSTHOG_API_KEY secret (a project secret API key with the llm_prompt:read and dataset:read
-# scopes) and the POSTHOG_PROJECT_ID and POSTHOG_EVAL_DATASET_ID variables.
+# scopes) and the POSTHOG_PROJECT_ID, POSTHOG_EVAL_DATASET_GOLDEN_ID, POSTHOG_EVAL_DATASET_SAFETY_ID
+# and POSTHOG_EVAL_DATASET_CAPABILITY_ID variables (the dataset ids, not secrets).
 name: Agent evals
 
 on:
@@ -28,7 +29,7 @@ on:
         required: false
         default: false
       dataset_revision:
-        description: "Dataset revision (empty = the baseline's with check, else the current one)"
+        description: "Dataset revisions, space-separated <dataset>=<n>, e.g. golden=186 safety=19 (empty = the baseline's with check, else the current ones)"
         required: false
         default: ""
 
@@ -65,7 +66,9 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           POSTHOG_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID }}
-          POSTHOG_EVAL_DATASET_ID: ${{ vars.POSTHOG_EVAL_DATASET_ID }}
+          POSTHOG_EVAL_DATASET_GOLDEN_ID: ${{ vars.POSTHOG_EVAL_DATASET_GOLDEN_ID }}
+          POSTHOG_EVAL_DATASET_SAFETY_ID: ${{ vars.POSTHOG_EVAL_DATASET_SAFETY_ID }}
+          POSTHOG_EVAL_DATASET_CAPABILITY_ID: ${{ vars.POSTHOG_EVAL_DATASET_CAPABILITY_ID }}
           EVAL_DATASET_REVISION: ${{ inputs.dataset_revision }}
           EVAL_MODEL: ${{ inputs.model }}
           EVAL_REPEAT: ${{ inputs.repeat }}
@@ -76,9 +79,9 @@ jobs:
           if [ -n "$EVAL_MODEL" ]; then
             args+=(--model "$EVAL_MODEL")
           fi
-          if [ -n "$EVAL_DATASET_REVISION" ]; then
-            args+=(--dataset-revision "$EVAL_DATASET_REVISION")
-          fi
+          for revision in $EVAL_DATASET_REVISION; do
+            args+=(--dataset-revision "$revision")
+          done
           if [ "$EVAL_CHECK" = "true" ]; then
             args+=(--check)
             if [ "$EVAL_ALLOW_MODEL_CHANGE" = "true" ]; then

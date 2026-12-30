@@ -2,19 +2,31 @@ import { z } from "zod";
 import { HOST_MESSAGE_PREFIX, toModelMessages } from "@/tenant-agent/prompt";
 import { conversationTraceMessages } from "@/tenant-agent/reply-traces";
 import {
+  type CoverageItem,
+  COVERAGE_KINDS,
+  COVERAGE_TAGS,
+  COVERAGE_TOOLS,
+  coverageMetadata,
+  deriveCoverage,
+} from "./coverage";
+import {
   CATEGORIES,
   type DatasetItemContent,
   type DatasetMessage,
+  type DatasetPurpose,
   type DatasetRef,
   type EvalCase,
   type ThreadTurn,
 } from "./types";
 
-// The offline eval cases live in a PostHog dataset (AI evals, datasets), not in this repository.
-// One item per case, in the shape of a reply trace (app_docs/tenant-agent-offline-evals.md, "The
+// The offline eval cases live in PostHog datasets (AI evals, datasets), not in this repository,
+// one dataset per purpose (app_docs/tenant-agent-offline-evals.md, "Where the cases live"):
+// golden-guest-reply-agent (must always pass), safety-guest-reply-agent (leaks, isolation,
+// injection) and capability-guest-reply-agent (hard cases, reported only). Every dataset has the
+// same item shape and every check runs on every case. One item per case, in the shape of a reply trace (app_docs/tenant-agent-offline-evals.md, "The
 // item shape"): client_item_id is the case id; input holds the messages (the trace's $ai_input
 // without the system message) and the context (fixture, property, unit, bookingLinks, now);
-// expected_output the checks; metadata the category, description and source. The fixture tenants
+// expected_output the checks; metadata the category, description, source and coverage tags. The fixture tenants
 // stay in the repository (fixtures/): the fixture store and validateCases interpret them, so they
 // change with the code.
 //
@@ -32,9 +44,21 @@ const DEFAULT_APP_HOST = "https://eu.posthog.com";
 const REQUEST_TIMEOUT_MS = 10_000;
 // The most the dataset_items endpoint returns per page.
 const PAGE_SIZE = 25;
-// The items of guest-reply-agent got this shape at revision 124; revisions 1 to 62 have the old
-// flat shape (input.question, input.thread), 63 to 123 a mix of both while they were migrated.
-const FIRST_REVISION_OF_THIS_SHAPE = 124;
+// The items of the golden dataset (then guest-reply-agent) got this shape at revision 124;
+// revisions 1 to 62 have the old flat shape (input.question, input.thread), 63 to 123 a mix of
+// both while they were migrated. The other datasets started in this shape.
+const FIRST_REVISION_OF_THIS_SHAPE: Record<DatasetPurpose, number> = {
+  golden: 124,
+  safety: 1,
+  capability: 1,
+};
+
+// The variable that holds each dataset's id (not a secret).
+export const DATASET_ID_ENV: Record<DatasetPurpose, string> = {
+  golden: "POSTHOG_EVAL_DATASET_GOLDEN_ID",
+  safety: "POSTHOG_EVAL_DATASET_SAFETY_ID",
+  capability: "POSTHOG_EVAL_DATASET_CAPABILITY_ID",
+};
 
 const needles = z.array(z.string()).optional();
 
@@ -91,6 +115,9 @@ const itemSchema = z
       message_id: z.string().min(1).optional(),
       prompt_version: z.number().int().nullable().optional(),
       model: z.string().min(1).optional(),
+      coverage: z.array(z.enum(COVERAGE_TAGS)).optional(),
+      tools: z.array(z.enum(COVERAGE_TOOLS)).optional(),
+      kinds: z.array(z.enum(COVERAGE_KINDS)).optional(),
     }),
     created_at: z.string(),
   })
@@ -101,6 +128,24 @@ const itemSchema = z
         path: ["input", "messages"],
         message: "the last message must be the guest message (role user)",
       });
+    }
+    const { coverage, tools, kinds } = item.metadata;
+    if (coverage !== undefined || tools !== undefined || kinds !== undefined) {
+      // tools and kinds are the coverage pairs split, in table order, so a filter on either in
+      // the PostHog UI finds exactly the items the coverage report counts.
+      const expected = coverageMetadata(coverage ?? []);
+      if (
+        coverage === undefined ||
+        coverage.join() !== expected.coverage.join() ||
+        (tools ?? []).join() !== expected.tools.join() ||
+        (kinds ?? []).join() !== expected.kinds.join()
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["metadata", "coverage"],
+          message: `coverage, tools and kinds must agree, in table order: coverage ${JSON.stringify(expected.coverage)}, tools ${JSON.stringify(expected.tools)}, kinds ${JSON.stringify(expected.kinds)}`,
+        });
+      }
     }
     const source = "fixture" in item.input.context ? "fixture" : "production";
     if (item.metadata.source !== source) {
@@ -131,6 +176,8 @@ export interface LoadedDataset {
   cases: EvalCase[];
   // Production items: they name a real tenant and unit, and no fixture exists for them yet.
   skipped: string[];
+  // Every item (production ones too) with its checks and stored coverage tags.
+  coverage: CoverageItem[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -241,7 +288,12 @@ export function itemFromCase(evalCase: EvalCase, now: string): DatasetItemConten
         ? { reference_reply: evalCase.referenceReply }
         : {}),
     },
-    metadata: { category: evalCase.category, description: evalCase.description, source: "fixture" },
+    metadata: {
+      category: evalCase.category,
+      description: evalCase.description,
+      source: "fixture",
+      ...deriveCoverage(evalCase.expect),
+    },
   };
 }
 
@@ -252,17 +304,29 @@ function byCategoryThenAge(a: Item, b: Item): number {
   return category !== 0 ? category : a.created_at.localeCompare(b.created_at);
 }
 
+// The id of a purpose's dataset; undefined when its variable is not set.
+export function datasetIdFor(purpose: DatasetPurpose, env: Env = process.env): string | undefined {
+  return env[DATASET_ID_ENV[purpose]]?.trim() || undefined;
+}
+
+export interface LoadOptions {
+  purpose: DatasetPurpose;
+  revision?: number;
+  // An empty dataset (no revision yet) loads with no cases instead of failing: capability.
+  allowEmpty?: boolean;
+}
+
 export function createDatasetLoader({
   env = process.env,
   fetchImpl = fetch,
 }: {
   env?: Env;
   fetchImpl?: typeof fetch;
-} = {}): (options?: { revision?: number }) => Promise<LoadedDataset> {
-  return async ({ revision } = {}) => {
+} = {}): (options: LoadOptions) => Promise<LoadedDataset> {
+  return async ({ purpose, revision, allowEmpty = false }) => {
     const key = required(env, "POSTHOG_API_KEY");
     const projectId = encodeURIComponent(required(env, "POSTHOG_PROJECT_ID"));
-    const datasetId = encodeURIComponent(required(env, "POSTHOG_EVAL_DATASET_ID"));
+    const datasetId = encodeURIComponent(required(env, DATASET_ID_ENV[purpose]));
     const host = (env.POSTHOG_APP_HOST?.trim() || DEFAULT_APP_HOST).replace(/\/+$/, "");
 
     async function get(pathAndQuery: string): Promise<unknown> {
@@ -284,7 +348,15 @@ export function createDatasetLoader({
 
     const dataset = datasetSchema.parse(await get(`datasets/${datasetId}/`));
     if (dataset.current_revision === null) {
-      throw new Error(`[dataset] ${dataset.name} has no items yet`);
+      if (!allowEmpty || revision !== undefined) {
+        throw new Error(`[dataset] ${dataset.name} has no items yet`);
+      }
+      return {
+        ref: { purpose, name: dataset.name, id: dataset.id, revision: 0, itemCount: 0 },
+        cases: [],
+        skipped: [],
+        coverage: [],
+      };
     }
     const selected = revision ?? dataset.current_revision;
     if (!Number.isInteger(selected) || selected < 1 || selected > dataset.current_revision) {
@@ -293,9 +365,10 @@ export function createDatasetLoader({
       );
     }
 
-    if (selected < FIRST_REVISION_OF_THIS_SHAPE) {
+    const first = FIRST_REVISION_OF_THIS_SHAPE[purpose];
+    if (selected < first) {
       throw new Error(
-        `[dataset] ${dataset.name} revision ${selected} predates the item shape this code reads (revision ${FIRST_REVISION_OF_THIS_SHAPE} and later); read it with commit 1b6f5c6 or older`,
+        `[dataset] ${dataset.name} revision ${selected} predates the item shape this code reads (revision ${first} and later); read it with commit 1b6f5c6 or older`,
       );
     }
 
@@ -321,11 +394,24 @@ export function createDatasetLoader({
       );
     }
 
-    const parsed = items.sort(byCategoryThenAge).map(toParsed);
+    items.sort(byCategoryThenAge);
+    const parsed = items.map(toParsed);
     return {
-      ref: { name: dataset.name, id: dataset.id, revision: selected, itemCount: items.length },
+      ref: {
+        purpose,
+        name: dataset.name,
+        id: dataset.id,
+        revision: selected,
+        itemCount: items.length,
+      },
       cases: parsed.flatMap((item) => (item.kind === "case" ? [item.evalCase] : [])),
       skipped: parsed.flatMap((item) => (item.kind === "production" ? [item.id] : [])),
+      coverage: items.map((item) => ({
+        id: item.client_item_id,
+        dataset: purpose,
+        checks: item.expected_output.checks,
+        stored: item.metadata.coverage ?? null,
+      })),
     };
   };
 }

@@ -1,5 +1,6 @@
 import type { UnitFacts } from "@/tenant-agent/agent-db";
 import type { LlmCallRecord } from "@/tenant-agent/llm-calls";
+import type { CoverageKind, CoverageTag, CoverageTool } from "./coverage";
 
 // The offline eval suite of the tenant agent (issue #61, docs/design/multi-tenant.md D10).
 
@@ -111,8 +112,9 @@ export interface EvalCase {
   referenceReply?: string;
 }
 
-// One item of the PostHog dataset guest-reply-agent (app_docs/tenant-agent-offline-evals.md, "The
-// item shape"). input.messages uses exactly the message shape of the reply traces' $ai_input
+// One item of a case dataset (golden-guest-reply-agent, safety-guest-reply-agent,
+// capability-guest-reply-agent; app_docs/tenant-agent-offline-evals.md, "The item shape").
+// input.messages uses exactly the message shape of the reply traces' $ai_input
 // (src/tenant-agent/reply-traces.ts) without the system message: the guest is "user", the agent
 // "assistant", and a host message is an assistant message that starts with HOST_MESSAGE_PREFIX
 // ("Host: "). The last message is the guest message the run answers.
@@ -138,6 +140,10 @@ export interface DatasetItemContent {
     message_id?: string;
     prompt_version?: number | null;
     model?: string;
+    // Coverage tags (coverage.ts): which tool the item tests and how. No scorer reads them.
+    coverage?: CoverageTag[];
+    tools?: CoverageTool[];
+    kinds?: CoverageKind[];
   };
 }
 
@@ -235,12 +241,26 @@ export interface Usage {
   costUsd: number;
 }
 
-// The PostHog dataset revision a run read its cases from.
+// The case datasets, split by purpose (app_docs/tenant-agent-offline-evals.md, "Where the cases
+// live"). golden and safety are gated: the baseline and --check use them. capability is reported
+// only. The retrieval dataset is read by a later retrieval eval, not by this suite.
+export const DATASET_PURPOSES = ["golden", "safety", "capability"] as const;
+
+export type DatasetPurpose = (typeof DATASET_PURPOSES)[number];
+
+export const GATED_PURPOSES: readonly DatasetPurpose[] = ["golden", "safety"];
+
+// The PostHog dataset revision a run read its cases from. revision is 0 for an empty dataset.
 export interface DatasetRef {
+  purpose: DatasetPurpose;
   name: string;
   id: string;
   revision: number;
   itemCount: number;
+}
+
+export interface ReportDataset extends DatasetRef {
+  caseIds: string[];
 }
 
 export interface Report {
@@ -255,9 +275,11 @@ export interface Report {
   metricCounts: MetricCounts;
   usage: Usage;
   runs: CaseRun[];
-  // Absent when the cases did not come from PostHog (the unit tests). caseDefinitions keeps a copy
-  // of the cases run, since PostHog deletes old revisions.
-  dataset?: DatasetRef;
+  // Absent when the cases did not come from PostHog (the unit tests): every dataset the run read,
+  // with the ids of the cases it ran from each. categories and metrics count the gated datasets
+  // only (golden, safety); a capability case shows in cases and in its dataset's section.
+  // caseDefinitions keeps a copy of the cases run, since PostHog deletes old revisions.
+  datasets?: ReportDataset[];
   caseDefinitions?: EvalCase[];
 }
 
@@ -271,8 +293,9 @@ export interface Baseline {
   model: string | null;
   repeat: number;
   updatedAt: string | null;
-  // The dataset revision the baseline was measured on; absent in baselines older than the dataset.
-  dataset?: DatasetRef;
+  // The gated dataset revisions the baseline was measured on; absent in baselines older than the
+  // datasets.
+  datasets?: DatasetRef[];
   // A bare number is the old format (rate only, no run counts).
   categories: Partial<Record<Category, BaselineRow | number>>;
   metrics: Partial<Record<keyof Metrics, BaselineRow | number>>;

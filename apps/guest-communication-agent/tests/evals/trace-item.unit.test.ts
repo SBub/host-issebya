@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
+import { deriveCoverage } from "../../evals/tenant-agent/coverage";
 import { caseMessages, parseDatasetItem } from "../../evals/tenant-agent/dataset";
 import { traceToDatasetItem, type TraceEvent } from "../../evals/tenant-agent/trace-item";
 import type { ThreadTurn } from "../../evals/tenant-agent/types";
@@ -162,6 +163,7 @@ describe("traceToDatasetItem", () => {
         message_id: CTX.messageId,
         prompt_version: 7,
         model: "deepseek/deepseek-v4-flash",
+        ...deriveCoverage(OPTIONS.checks),
       },
     });
     // No system prompt, no tool call, no tool result in the item.

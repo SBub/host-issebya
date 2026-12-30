@@ -122,7 +122,7 @@ input and `$ai_output_state` the text the model got back.
   a trigger stores one `eval_candidate` (redacted). `yarn workspace guest-communication-agent
 eval:consent --tenant <uuid> --on|--off` sets `tenant.eval_consent` (revoking deletes the
   candidates), and `eval:export-candidates [--tenant <uuid>] [--since <YYYY-MM-DD>] [--out <path>]`
-  writes them as draft cases for a human to rewrite into the PostHog dataset `guest-reply-agent`.
+  writes them as draft cases for a human to rewrite into a PostHog case dataset (`golden-guest-reply-agent`, `safety-guest-reply-agent` or `capability-guest-reply-agent`).
   The export is never uploaded. Code: `src/online-evals/candidates.ts`, `candidate-export.ts`,
   `evals/online/`.
 - The table `eval_candidate`, its answer trigger, `tenant.eval_consent` and

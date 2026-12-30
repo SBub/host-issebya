@@ -117,31 +117,33 @@ The web project never gets the Supabase secret (service role) key.
 
 ### Agent (`host-issebya-agent`)
 
-| Variable                         | Value on Preview                                                  | Where it comes from                                |
-| -------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------- |
-| `SUPABASE_URL`                   | The staging project's URL                                         | Supabase staging, Project Settings, Data API       |
-| `SUPABASE_ANON_KEY`              | The staging project's publishable key                             | Supabase staging, Project Settings, API Keys       |
-| `SUPABASE_SERVICE_ROLE_KEY`      | The staging project's secret key                                  | Supabase staging, Project Settings, API Keys       |
-| `SUPABASE_AGENT_JWT_PRIVATE_JWK` | The private key imported in step 1, one JWK object with its `kid` | Generated for staging, never the production key    |
-| `OPENROUTER_API_KEY`             | Empty                                                             | See the note below                                 |
-| `EMAIL_PROVIDER`                 | `resend`                                                          | Fixed. The agent does not start without it         |
-| `RESEND_API_KEY`                 | A Resend API key                                                  | Resend, API Keys. Required to start                |
-| `EMAIL_FROM`                     | A sender on the verified domain                                   | Resend, Domains. Required to start                 |
-| `SMTP_HOST`                      | Unset                                                             | Local development only                             |
-| `SMTP_PORT`                      | Unset                                                             | Local development only                             |
-| `WEB_APP_URL`                    | The same value as on web                                          | The branch URL of `develop`. Required to start     |
-| `BOOKINGS_ENABLED`               | `true`                                                            | Fixed, the same as on web                          |
-| `STRIPE_SECRET_KEY`              | The same test mode key as on web                                  | Stripe, test mode, Developers, API keys            |
-| `NEXT_PUBLIC_POSTHOG_KEY`        | Empty                                                             | Off: staging sends no analytics and no LLM traces  |
-| `NEXT_PUBLIC_POSTHOG_HOST`       | `https://eu.i.posthog.com`                                        | Fixed, not used without a key                      |
-| `POSTHOG_API_KEY`                | The same value as production                                      | See the note below                                 |
-| `POSTHOG_PROJECT_ID`             | The host-issebya project id, a number                             | PostHog, Project settings. Not a secret            |
-| `POSTHOG_APP_HOST`               | Unset                                                             | The fixed default `https://eu.posthog.com`         |
-| `POSTHOG_EVAL_DATASET_ID`        | Unset                                                             | Not used by the deployed app, only by the eval CLI |
-| `INNGEST_EVENT_KEY`              | The key for branch environments, never production's               | Set by the Inngest integration (step 4)            |
-| `INNGEST_SIGNING_KEY`            | The key for branch environments, never production's               | Set by the Inngest integration (step 4)            |
-| `INNGEST_ENV`                    | Unset                                                             | The Inngest SDK takes the branch name from Vercel  |
-| `INNGEST_DEV`                    | Unset                                                             | Local development only                             |
+| Variable                             | Value on Preview                                                  | Where it comes from                                |
+| ------------------------------------ | ----------------------------------------------------------------- | -------------------------------------------------- |
+| `SUPABASE_URL`                       | The staging project's URL                                         | Supabase staging, Project Settings, Data API       |
+| `SUPABASE_ANON_KEY`                  | The staging project's publishable key                             | Supabase staging, Project Settings, API Keys       |
+| `SUPABASE_SERVICE_ROLE_KEY`          | The staging project's secret key                                  | Supabase staging, Project Settings, API Keys       |
+| `SUPABASE_AGENT_JWT_PRIVATE_JWK`     | The private key imported in step 1, one JWK object with its `kid` | Generated for staging, never the production key    |
+| `OPENROUTER_API_KEY`                 | Empty                                                             | See the note below                                 |
+| `EMAIL_PROVIDER`                     | `resend`                                                          | Fixed. The agent does not start without it         |
+| `RESEND_API_KEY`                     | A Resend API key                                                  | Resend, API Keys. Required to start                |
+| `EMAIL_FROM`                         | A sender on the verified domain                                   | Resend, Domains. Required to start                 |
+| `SMTP_HOST`                          | Unset                                                             | Local development only                             |
+| `SMTP_PORT`                          | Unset                                                             | Local development only                             |
+| `WEB_APP_URL`                        | The same value as on web                                          | The branch URL of `develop`. Required to start     |
+| `BOOKINGS_ENABLED`                   | `true`                                                            | Fixed, the same as on web                          |
+| `STRIPE_SECRET_KEY`                  | The same test mode key as on web                                  | Stripe, test mode, Developers, API keys            |
+| `NEXT_PUBLIC_POSTHOG_KEY`            | Empty                                                             | Off: staging sends no analytics and no LLM traces  |
+| `NEXT_PUBLIC_POSTHOG_HOST`           | `https://eu.i.posthog.com`                                        | Fixed, not used without a key                      |
+| `POSTHOG_API_KEY`                    | The same value as production                                      | See the note below                                 |
+| `POSTHOG_PROJECT_ID`                 | The host-issebya project id, a number                             | PostHog, Project settings. Not a secret            |
+| `POSTHOG_APP_HOST`                   | Unset                                                             | The fixed default `https://eu.posthog.com`         |
+| `POSTHOG_EVAL_DATASET_GOLDEN_ID`     | Unset                                                             | Not used by the deployed app, only by the eval CLI |
+| `POSTHOG_EVAL_DATASET_SAFETY_ID`     | Unset                                                             | Not used by the deployed app, only by the eval CLI |
+| `POSTHOG_EVAL_DATASET_CAPABILITY_ID` | Unset                                                             | Not used by the deployed app, only by the eval CLI |
+| `INNGEST_EVENT_KEY`                  | The key for branch environments, never production's               | Set by the Inngest integration (step 4)            |
+| `INNGEST_SIGNING_KEY`                | The key for branch environments, never production's               | Set by the Inngest integration (step 4)            |
+| `INNGEST_ENV`                        | Unset                                                             | The Inngest SDK takes the branch name from Vercel  |
+| `INNGEST_DEV`                        | Unset                                                             | Local development only                             |
 
 **`OPENROUTER_API_KEY`:** empty keeps staging free, and the suite needs no AI reply. The knowledge base
 embedding job then fails, in the branch environment only. To try the AI by hand on staging, use a

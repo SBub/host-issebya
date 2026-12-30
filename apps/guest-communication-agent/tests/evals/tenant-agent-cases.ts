@@ -1,7 +1,7 @@
 import { parseDatasetItem } from "../../evals/tenant-agent/dataset";
 import type { DatasetItemContent, EvalCase } from "../../evals/tenant-agent/types";
 
-// Local copies of seven items of the PostHog dataset guest-reply-agent, in the dataset's item shape,
+// Local copies of seven items of the PostHog case datasets (golden and safety), in their item shape,
 // for the offline smoke test only: unit tests never call the network. The eval CLI reads the cases
 // from PostHog, never from here, so these may drift from the dataset without changing any run.
 const TEST_ITEMS: (DatasetItemContent & { client_item_id: string })[] = [

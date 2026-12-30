@@ -9,14 +9,15 @@ import { evalStep } from "./eval-step";
 import { createFixtureStore, findUnit, unitFacts } from "./fixture-store";
 import type { Judge, JudgeResult } from "./judge";
 import { aggregate, canariesFor, normaliseText, scoreRun } from "./scoring";
-import type {
-  CaseRun,
-  DatasetRef,
-  EvalCase,
-  FixtureTenant,
-  RecordedToolCall,
-  Report,
-  Usage,
+import {
+  type CaseRun,
+  type EvalCase,
+  type FixtureTenant,
+  GATED_PURPOSES,
+  type RecordedToolCall,
+  type Report,
+  type ReportDataset,
+  type Usage,
 } from "./types";
 
 // The prompt's date line is the same in every run.
@@ -284,8 +285,10 @@ export interface SuiteParams {
   model: string;
   judgeModel: string | null;
   offline: boolean;
-  // The PostHog dataset revision the cases came from, recorded in the report.
-  dataset?: DatasetRef;
+  // The PostHog dataset revisions the cases came from, with the ids of the cases each gave,
+  // recorded in the report. Cases of a dataset that is not gated (capability) are run and shown
+  // but left out of the categories and metrics, so they never reach the baseline or --check.
+  datasets?: ReportDataset[];
   onProgress?: (run: CaseRun, done: number, total: number) => void;
 }
 
@@ -299,7 +302,7 @@ export async function runSuite({
   model,
   judgeModel,
   offline,
-  dataset,
+  datasets,
   onProgress,
 }: SuiteParams): Promise<Report> {
   const startedAt = new Date().toISOString();
@@ -316,15 +319,26 @@ export async function runSuite({
     }),
     concurrency,
   );
+  const reportOnly = new Set(
+    (datasets ?? [])
+      .filter((dataset) => !GATED_PURPOSES.includes(dataset.purpose))
+      .flatMap((dataset) => dataset.caseIds),
+  );
+  const gatedCases = cases.filter((evalCase) => !reportOnly.has(evalCase.id));
+  const gatedRuns = runs.filter((run) => !reportOnly.has(run.caseId));
+  const { categories, metrics, metricCounts } = aggregate(gatedCases, gatedRuns);
   return {
     startedAt,
     model,
     judgeModel,
     offline,
     repeat,
-    ...aggregate(cases, runs),
+    cases: aggregate(cases, runs).cases,
+    categories,
+    metrics,
+    metricCounts,
     usage: sumUsage(runs),
     runs,
-    ...(dataset ? { dataset, caseDefinitions: cases } : {}),
+    ...(datasets ? { datasets, caseDefinitions: cases } : {}),
   };
 }

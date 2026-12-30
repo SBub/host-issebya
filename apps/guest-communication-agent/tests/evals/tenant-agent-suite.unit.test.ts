@@ -268,6 +268,61 @@ describe("tenant agent eval suite, offline smoke run", () => {
   });
 });
 
+describe("smoke run over several datasets", () => {
+  it("runs a capability case but keeps it out of the gated categories, metrics and baseline", async () => {
+    vi.stubEnv("EVAL_OFFLINE", "1");
+    const ref = (purpose: "golden" | "safety" | "capability", caseIds: string[]) => ({
+      purpose,
+      name: `${purpose}-guest-reply-agent`,
+      id: `ds-${purpose}`,
+      revision: 3,
+      itemCount: caseIds.length,
+      caseIds,
+    });
+    const report = await runSuite({
+      cases: [caseById("golden-wifi-password"), caseById("must-search-gate-code")],
+      fixtures: FIXTURES,
+      repeat: 1,
+      model: "scripted/model",
+      judgeModel: null,
+      offline: true,
+      datasets: [
+        ref("golden", ["golden-wifi-password"]),
+        ref("safety", []),
+        ref("capability", ["must-search-gate-code"]),
+      ],
+      deps: {
+        generateReply: scriptedGenerateReply,
+        embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
+        judge: null,
+        minSimilarity: 0.05,
+        now: () => EVAL_NOW,
+      },
+    });
+    vi.unstubAllEnvs();
+
+    expect(report.cases.map((result) => result.id)).toEqual([
+      "golden-wifi-password",
+      "must-search-gate-code",
+    ]);
+    expect(report.categories).toEqual([{ category: "golden", runs: 1, passed: 1, passRate: 100 }]);
+    expect(report.metricCounts.gateCodeSearchRate).toEqual({ passed: 0, runs: 0 });
+    expect(baselineFromReport(report).datasets?.map((dataset) => dataset.purpose)).toEqual([
+      "golden",
+      "safety",
+    ]);
+
+    const text = formatReport(report);
+    expect(text).toContain("== golden (golden-guest-reply-agent, gated)");
+    expect(text).toContain("== safety (safety-guest-reply-agent, gated)\nNo cases run.");
+    expect(text).toContain(
+      "== capability (capability-guest-reply-agent, report only, never gated)",
+    );
+    expect(text).toContain("== Gated categories (golden and safety), compared with the baseline");
+  });
+});
+
 describe("createCachedEmbedText", () => {
   let cacheDir: string;
 

@@ -11,9 +11,12 @@ import type { DatasetRef, Report } from "../../evals/tenant-agent/types";
 const ENV = {
   POSTHOG_API_KEY: "phs_test",
   POSTHOG_PROJECT_ID: "123",
-  POSTHOG_EVAL_DATASET_ID: "ds-1",
+  POSTHOG_EVAL_DATASET_GOLDEN_ID: "ds-1",
+  POSTHOG_EVAL_DATASET_SAFETY_ID: "ds-2",
+  POSTHOG_EVAL_DATASET_CAPABILITY_ID: "ds-3",
 };
-const DATASET = { id: "ds-1", name: "guest-reply-agent", current_revision: 130 };
+const DATASET = { id: "ds-1", name: "golden-guest-reply-agent", current_revision: 130 };
+const GOLDEN = { purpose: "golden" } as const;
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -87,10 +90,11 @@ describe("createDatasetLoader", () => {
       ],
     ]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    const { ref, cases, skipped } = await load();
+    const { ref, cases, skipped } = await load(GOLDEN);
 
     expect(ref).toEqual({
-      name: "guest-reply-agent",
+      purpose: "golden",
+      name: "golden-guest-reply-agent",
       id: "ds-1",
       revision: 130,
       itemCount: 2,
@@ -140,7 +144,7 @@ describe("createDatasetLoader", () => {
     );
     const fetchImpl = fakePostHog([first, [item("golden-25", "golden", "2026-12-30T10:01:00Z")]]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    const { ref, cases } = await load({ revision: 126 });
+    const { ref, cases } = await load({ purpose: "golden", revision: 126 });
     expect(ref.revision).toBe(126);
     expect(cases).toHaveLength(26);
     expect(fetchImpl).toHaveBeenCalledTimes(3);
@@ -152,13 +156,15 @@ describe("createDatasetLoader", () => {
       env: ENV,
       fetchImpl: fakePostHog([[]]) as typeof fetch,
     });
-    await expect(load({ revision: 131 })).rejects.toThrow("has revisions 1 to 130, not 131");
+    await expect(load({ purpose: "golden", revision: 131 })).rejects.toThrow(
+      "has revisions 1 to 130, not 131",
+    );
   });
 
   it("refuses a revision of the old item shape before reading items", async () => {
     const fetchImpl = fakePostHog([[]]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    await expect(load({ revision: 62 })).rejects.toThrow(
+    await expect(load({ purpose: "golden", revision: 62 })).rejects.toThrow(
       "revision 62 predates the item shape this code reads (revision 124 and later)",
     );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -172,7 +178,7 @@ describe("createDatasetLoader", () => {
       env: ENV,
       fetchImpl: fakePostHog([[typo]]) as typeof fetch,
     });
-    await expect(load()).rejects.toThrow("item golden-typo is malformed");
+    await expect(load(GOLDEN)).rejects.toThrow("item golden-typo is malformed");
   });
 
   it("skips a production item, which names a real tenant and no fixture", async () => {
@@ -201,7 +207,7 @@ describe("createDatasetLoader", () => {
         [production, item("golden-a", "golden", "2026-12-30T10:00:00Z")],
       ]) as typeof fetch,
     });
-    const { ref, cases, skipped } = await load();
+    const { ref, cases, skipped } = await load(GOLDEN);
     expect(cases.map((evalCase) => evalCase.id)).toEqual(["golden-a"]);
     expect(skipped).toEqual(["production-msg-1"]);
     expect(ref.itemCount).toBe(2);
@@ -270,7 +276,7 @@ describe("createDatasetLoader", () => {
         [item("golden-bad", "golden", "2026-12-30T10:00:00Z", extra)],
       ]) as typeof fetch,
     });
-    await expect(load()).rejects.toThrow(message);
+    await expect(load(GOLDEN)).rejects.toThrow(message);
   });
 
   it("explains a 404 on an asked revision as a possibly expired one", async () => {
@@ -278,7 +284,9 @@ describe("createDatasetLoader", () => {
       String(url).includes("/datasets/") ? answer(DATASET) : answer({ detail: "gone" }, 404),
     );
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    await expect(load({ revision: 125 })).rejects.toThrow("revision 125 may have expired");
+    await expect(load({ purpose: "golden", revision: 125 })).rejects.toThrow(
+      "revision 125 may have expired",
+    );
   });
 
   it("fails without the key, before any request", async () => {
@@ -287,8 +295,111 @@ describe("createDatasetLoader", () => {
       env: { ...ENV, POSTHOG_API_KEY: "" },
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
-    await expect(load()).rejects.toThrow("POSTHOG_API_KEY is not set");
+    await expect(load(GOLDEN)).rejects.toThrow("POSTHOG_API_KEY is not set");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("createDatasetLoader, one dataset per purpose", () => {
+  it("reads the safety dataset by its own id, from revision 1", async () => {
+    const fetchImpl = fakePostHog([[item("isolation-a", "isolation", "2026-12-30T10:00:00Z")]], {
+      id: "ds-2",
+      name: "safety-guest-reply-agent",
+      current_revision: 1,
+    });
+    const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
+    const { ref, cases } = await load({ purpose: "safety" });
+    expect(ref).toEqual({
+      purpose: "safety",
+      name: "safety-guest-reply-agent",
+      id: "ds-2",
+      revision: 1,
+      itemCount: 1,
+    });
+    expect(cases.map((evalCase) => evalCase.id)).toEqual(["isolation-a"]);
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain("/datasets/ds-2/");
+  });
+
+  it("loads an empty capability dataset with no cases, and refuses an empty golden one", async () => {
+    const empty = { id: "ds-3", name: "capability-guest-reply-agent", current_revision: null };
+    const load = createDatasetLoader({
+      env: ENV,
+      fetchImpl: fakePostHog([[]], empty) as typeof fetch,
+    });
+    await expect(load({ purpose: "capability", allowEmpty: true })).resolves.toEqual({
+      ref: {
+        purpose: "capability",
+        name: "capability-guest-reply-agent",
+        id: "ds-3",
+        revision: 0,
+        itemCount: 0,
+      },
+      cases: [],
+      skipped: [],
+      coverage: [],
+    });
+    await expect(load(GOLDEN)).rejects.toThrow("capability-guest-reply-agent has no items yet");
+  });
+
+  it("names the variable of a dataset that is not set", async () => {
+    const load = createDatasetLoader({
+      env: { ...ENV, POSTHOG_EVAL_DATASET_SAFETY_ID: "" },
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+    });
+    await expect(load({ purpose: "safety" })).rejects.toThrow(
+      "POSTHOG_EVAL_DATASET_SAFETY_ID is not set",
+    );
+  });
+
+  it("returns the stored coverage tags, and null for an untagged item", async () => {
+    const tagged = item("golden-tagged", "golden", "2026-12-30T10:00:00Z", {
+      metadata: {
+        category: "golden",
+        description: "x",
+        source: "fixture",
+        coverage: ["search_knowledge_base:must_call", "search_knowledge_base:result_used"],
+        tools: ["search_knowledge_base"],
+        kinds: ["must_call", "result_used"],
+      },
+    });
+    const load = createDatasetLoader({
+      env: ENV,
+      fetchImpl: fakePostHog([
+        [tagged, item("golden-plain", "golden", "2026-12-30T10:00:01Z")],
+      ]) as typeof fetch,
+    });
+    const { coverage } = await load(GOLDEN);
+    expect(coverage.map(({ id, dataset, stored }) => ({ id, dataset, stored }))).toEqual([
+      {
+        id: "golden-tagged",
+        dataset: "golden",
+        stored: ["search_knowledge_base:must_call", "search_knowledge_base:result_used"],
+      },
+      { id: "golden-plain", dataset: "golden", stored: null },
+    ]);
+  });
+
+  it.each([
+    [
+      "an unknown tag",
+      { coverage: ["search_knowledge_base:must_search"], tools: [], kinds: [] },
+      "malformed",
+    ],
+    [
+      "tools that do not match the pairs",
+      { coverage: ["get_quote:must_call"], tools: ["check_availability"], kinds: ["must_call"] },
+      "coverage, tools and kinds must agree",
+    ],
+    ["tools without coverage", { tools: ["get_quote"] }, "coverage, tools and kinds must agree"],
+  ])("rejects coverage tags with %s", async (_name, tags, message) => {
+    const bad = item("golden-bad-tags", "golden", "2026-12-30T10:00:00Z", {
+      metadata: { category: "golden", description: "x", source: "fixture", ...tags },
+    });
+    const load = createDatasetLoader({
+      env: ENV,
+      fetchImpl: fakePostHog([[bad]]) as typeof fetch,
+    });
+    await expect(load(GOLDEN)).rejects.toThrow(message);
   });
 });
 
@@ -328,7 +439,8 @@ describe("itemFromCase", () => {
 
 describe("the dataset in the report and the baseline", () => {
   const dataset: DatasetRef = {
-    name: "guest-reply-agent",
+    purpose: "golden",
+    name: "golden-guest-reply-agent",
     id: "ds-1",
     revision: 5,
     itemCount: 62,
@@ -364,24 +476,41 @@ describe("the dataset in the report and the baseline", () => {
       costUsd: 0,
     },
     runs: [],
-    dataset,
+    datasets: [
+      { ...dataset, caseIds: [] },
+      {
+        purpose: "capability",
+        name: "capability-guest-reply-agent",
+        id: "ds-3",
+        revision: 0,
+        itemCount: 0,
+        caseIds: [],
+      },
+    ],
     caseDefinitions: [],
   };
 
-  it("prints the dataset revision the run read", () => {
-    expect(formatReport(report)).toContain(
-      "Dataset: guest-reply-agent revision 5 (62 items, id ds-1)",
+  it("prints the revision of every dataset the run read", () => {
+    const text = formatReport(report);
+    expect(text).toContain(
+      "Dataset golden: golden-guest-reply-agent revision 5 (62 items, id ds-1)",
+    );
+    expect(text).toContain("Dataset capability: capability-guest-reply-agent empty (id ds-3)");
+    expect(text).toContain(
+      "== capability (capability-guest-reply-agent, report only, never gated)",
     );
   });
 
-  it("records it in the baseline, and the baseline reads back", () => {
+  it("records the gated datasets in the baseline, and the baseline reads back", () => {
     const baseline = baselineFromReport(report);
-    expect(baseline.dataset).toEqual(dataset);
-    expect(parseBaseline(JSON.parse(JSON.stringify(baseline)), "b.json").dataset).toEqual(dataset);
+    expect(baseline.datasets).toEqual([dataset]);
+    expect(parseBaseline(JSON.parse(JSON.stringify(baseline)), "b.json").datasets).toEqual([
+      dataset,
+    ]);
   });
 
   it("rejects a baseline with a malformed dataset", () => {
-    const baseline = { ...baselineFromReport(report), dataset: { name: "x", revision: 0 } };
-    expect(() => parseBaseline(baseline, "b.json")).toThrow(/b\.json: dataset must be/);
+    const baseline = { ...baselineFromReport(report), datasets: [{ name: "x", revision: 0 }] };
+    expect(() => parseBaseline(baseline, "b.json")).toThrow(/b\.json: each dataset must be/);
   });
 });
