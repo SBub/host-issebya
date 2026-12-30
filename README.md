@@ -280,8 +280,10 @@ are stored in `eval_score` with the judge version; hosts never see them.
 
 **Datasets.** Yes, two:
 
-1. **The offline cases** are the curated dataset, in the repo (`evals/tenant-agent/cases` and
-   `fixtures`).
+1. **The offline cases** are the curated dataset, in PostHog (the dataset
+   `guest-reply-agent-offline-evals`, one versioned item per case). The fixture tenants they run
+   against stay in the repo (`evals/tenant-agent/fixtures`). Each run records the dataset revision
+   it read, so a run can be repeated on the same cases.
 2. **A candidate dataset from production.** When a host answers a question the assistant
    escalated, and the host has agreed to it (`tenant.eval_consent`, off by default), a trigger
    stores the question and the answer as an `eval_candidate`, with email addresses and phone

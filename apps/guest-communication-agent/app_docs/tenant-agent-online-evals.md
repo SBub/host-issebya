@@ -135,7 +135,9 @@ yarn workspace guest-communication-agent eval:export-candidates [--tenant <uuid>
 ```
 
 It writes the candidates as fixture JSON for a human to review. Nothing is added to the suite
-automatically. The export only returns candidates of tenants whose consent is on now; a tenant
+automatically, and the export is never uploaded to PostHog: a person rewrites a candidate as a
+synthetic case and adds it to the dataset `guest-reply-agent-offline-evals` by hand (see
+`tenant-agent-offline-evals.md`). The export only returns candidates of tenants whose consent is on now; a tenant
 that revoked consent exports nothing.
 
 ## Configuration

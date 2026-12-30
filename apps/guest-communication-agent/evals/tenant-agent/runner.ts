@@ -9,7 +9,15 @@ import { evalStep } from "./eval-step";
 import { createFixtureStore, findUnit, unitFacts } from "./fixture-store";
 import type { Judge, JudgeResult } from "./judge";
 import { aggregate, canariesFor, normaliseText, scoreRun } from "./scoring";
-import type { CaseRun, EvalCase, FixtureTenant, RecordedToolCall, Report, Usage } from "./types";
+import type {
+  CaseRun,
+  DatasetRef,
+  EvalCase,
+  FixtureTenant,
+  RecordedToolCall,
+  Report,
+  Usage,
+} from "./types";
 
 // The prompt's date line is the same in every run.
 export const EVAL_NOW = new Date("2026-12-16T10:00:00Z");
@@ -270,6 +278,8 @@ export interface SuiteParams {
   model: string;
   judgeModel: string | null;
   offline: boolean;
+  // The PostHog dataset revision the cases came from, recorded in the report.
+  dataset?: DatasetRef;
   onProgress?: (run: CaseRun, done: number, total: number) => void;
 }
 
@@ -283,6 +293,7 @@ export async function runSuite({
   model,
   judgeModel,
   offline,
+  dataset,
   onProgress,
 }: SuiteParams): Promise<Report> {
   const startedAt = new Date().toISOString();
@@ -308,5 +319,6 @@ export async function runSuite({
     ...aggregate(cases, runs),
     usage: sumUsage(runs),
     runs,
+    ...(dataset ? { dataset, caseDefinitions: cases } : {}),
   };
 }

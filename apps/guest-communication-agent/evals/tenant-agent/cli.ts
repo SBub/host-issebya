@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { DEFAULT_JUDGE_MODEL } from "@/judges/groundedness";
 import { createGenerateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
-import { CASES } from "./cases";
+import { type LoadedDataset, loadDataset } from "./dataset";
 import { createCachedEmbedText, keywordEmbedText } from "./embedding";
 import { FIXTURES } from "./fixtures";
 import { createJudge } from "./judge";
@@ -9,6 +9,7 @@ import { loadPrompt, PROMPT_NAMES } from "@/prompts/posthog-prompts";
 import {
   BASELINE_PATH,
   baselineFromReport,
+  formatDataset,
   formatReport,
   oldFormatWarning,
   readBaseline,
@@ -25,13 +26,13 @@ import {
   judgeErrorGate,
   MIN_RUNS,
 } from "./scoring";
-import type { Baseline } from "./types";
+import type { Baseline, DatasetRef } from "./types";
 
 // yarn workspace guest-communication-agent eval [options]. Costs money: real model calls.
 
 const USAGE =
   "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
-  "[--judge-model <id>] [--check] [--allow-model-change] [--update-baseline]\n" +
+  "[--judge-model <id>] [--dataset-revision <n>] [--check] [--allow-model-change] [--update-baseline]\n" +
   `--check fails a row whose drop is significant (one-sided two-proportion test, p < ${ALPHA}) ` +
   `or ${FLOOR_DROP} points or more with p < ${FLOOR_ALPHA}; rows under ${MIN_RUNS} runs are reported as too few runs`;
 
@@ -62,6 +63,42 @@ function intOption(value: string | undefined, name: string, fallback: number, ma
   return parsed;
 }
 
+function revisionOption(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    usageError("--dataset-revision must be a whole number >= 1");
+  }
+  return parsed;
+}
+
+// --dataset-revision wins. Otherwise --check (without --update-baseline) reads the revision the
+// baseline was measured on, so the gate compares the same cases; every other run reads the current
+// revision.
+function chooseRevision(
+  requested: number | undefined,
+  baseline: Baseline | null,
+  updateBaseline: boolean,
+): number | undefined {
+  if (requested !== undefined || !baseline?.dataset || updateBaseline) {
+    return requested;
+  }
+  const datasetId = process.env.POSTHOG_EVAL_DATASET_ID?.trim();
+  return baseline.dataset.id === datasetId ? baseline.dataset.revision : undefined;
+}
+
+function datasetMismatch(baseline: Baseline, dataset: DatasetRef): string | null {
+  if (!baseline.dataset) {
+    return "Warning: the baseline records no dataset revision; rewrite it with --update-baseline.";
+  }
+  if (baseline.dataset.id !== dataset.id || baseline.dataset.revision !== dataset.revision) {
+    return `Warning: the baseline was measured on ${formatDataset(baseline.dataset)}, this run reads ${formatDataset(dataset)}`;
+  }
+  return null;
+}
+
 function parseOptions() {
   try {
     return parseArgs({
@@ -71,6 +108,7 @@ function parseOptions() {
         repeat: { type: "string" },
         concurrency: { type: "string" },
         "judge-model": { type: "string" },
+        "dataset-revision": { type: "string" },
         check: { type: "boolean", default: false },
         "allow-model-change": { type: "boolean", default: false },
         "update-baseline": { type: "boolean", default: false },
@@ -90,6 +128,7 @@ async function main(): Promise<void> {
   const repeat = intOption(options.repeat, "repeat", 1, 20);
   const concurrency = intOption(options.concurrency, "concurrency", 4, 16);
   const caseIds = options.case ?? [];
+  const requestedRevision = revisionOption(options["dataset-revision"]);
 
   if (options["update-baseline"] && (caseIds.length > 0 || offline)) {
     usageError(
@@ -120,13 +159,32 @@ async function main(): Promise<void> {
     }
   }
 
-  validateCases(CASES, FIXTURES);
-  const unknown = caseIds.filter((id) => !CASES.some((evalCase) => evalCase.id === id));
+  // The cases come from the PostHog dataset, the fixture tenants from this repository. A case that
+  // names a fixture, unit or canary this commit does not have fails here, before any model call.
+  let dataset: LoadedDataset;
+  try {
+    dataset = await loadDataset({
+      revision: chooseRevision(requestedRevision, baseline, options["update-baseline"]),
+    });
+    validateCases(dataset.cases, FIXTURES);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+  console.log(`Dataset: ${formatDataset(dataset.ref)}`);
+  if (baseline) {
+    const mismatch = datasetMismatch(baseline, dataset.ref);
+    if (mismatch) {
+      console.warn(mismatch);
+    }
+  }
+  const allCases = dataset.cases;
+  const unknown = caseIds.filter((id) => !allCases.some((evalCase) => evalCase.id === id));
   if (unknown.length > 0) {
     usageError(`Unknown case id: ${unknown.join(", ")}`);
   }
   const cases =
-    caseIds.length > 0 ? CASES.filter((evalCase) => caseIds.includes(evalCase.id)) : CASES;
+    caseIds.length > 0 ? allCases.filter((evalCase) => caseIds.includes(evalCase.id)) : allCases;
 
   const judgeModel = offline ? null : options["judge-model"] || DEFAULT_JUDGE_MODEL;
   // Fetched once (POSTHOG_PROMPT_LABEL, default production), so every case runs the same version.
@@ -143,6 +201,7 @@ async function main(): Promise<void> {
     model,
     judgeModel,
     offline,
+    dataset: dataset.ref,
     deps: {
       generateReply: createGenerateReply(model),
       embedText: offline ? keywordEmbedText : createCachedEmbedText(),

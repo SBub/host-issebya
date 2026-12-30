@@ -8,7 +8,7 @@ import {
   JUDGE_ERROR_LIMIT,
   judgeErrorGate,
 } from "./scoring";
-import type { Baseline, Report } from "./types";
+import type { Baseline, DatasetRef, Report } from "./types";
 
 const EVALS_DIR = path.join(import.meta.dirname, "..");
 const RESULTS_DIR = path.join(EVALS_DIR, "results");
@@ -46,6 +46,10 @@ const STATUS_LABELS = {
   significant: `FAIL (p < ${ALPHA})`,
 };
 
+export function formatDataset(dataset: DatasetRef): string {
+  return `${dataset.name} revision ${dataset.revision} (${dataset.itemCount} items, id ${dataset.id})`;
+}
+
 export function oldFormatWarning(comparison: Comparison): string | null {
   const count = comparison.oldFormat.length;
   return count === 0
@@ -60,6 +64,7 @@ export function formatReport(report: Report, comparison?: Comparison): string {
       `Tenant agent eval: model ${report.model}, judge ${report.judgeModel ?? "off"}, ` +
         `${report.offline ? "offline keyword search" : "real embeddings"}, repeat ${report.repeat}`,
       `Started ${report.startedAt}`,
+      ...(report.dataset ? [`Dataset: ${formatDataset(report.dataset)}`] : []),
     ].join("\n"),
   );
 
@@ -197,6 +202,21 @@ export function parseBaseline(raw: unknown, source: string): Baseline {
       throw new Error(`${source}: ${field} must be a string or null`);
     }
   }
+  if (raw.dataset !== undefined) {
+    const dataset = raw.dataset;
+    if (
+      !isPlainObject(dataset) ||
+      typeof dataset.name !== "string" ||
+      typeof dataset.id !== "string" ||
+      !Number.isInteger(dataset.revision) ||
+      (dataset.revision as number) < 1 ||
+      !Number.isInteger(dataset.itemCount)
+    ) {
+      throw new Error(
+        `${source}: dataset must be { name, id, revision, itemCount } with a whole revision >= 1`,
+      );
+    }
+  }
   for (const [field, prefix] of [
     ["categories", "category"],
     ["metrics", "metric"],
@@ -242,6 +262,7 @@ export function baselineFromReport(report: Report): Baseline {
     model: report.model,
     repeat: report.repeat,
     updatedAt: report.startedAt,
+    ...(report.dataset ? { dataset: report.dataset } : {}),
     categories,
     metrics,
   };

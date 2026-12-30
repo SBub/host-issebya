@@ -201,6 +201,14 @@ export interface Usage {
   costUsd: number;
 }
 
+// The PostHog dataset revision a run read its cases from.
+export interface DatasetRef {
+  name: string;
+  id: string;
+  revision: number;
+  itemCount: number;
+}
+
 export interface Report {
   startedAt: string;
   model: string;
@@ -213,6 +221,10 @@ export interface Report {
   metricCounts: MetricCounts;
   usage: Usage;
   runs: CaseRun[];
+  // Absent when the cases did not come from PostHog (the unit tests). caseDefinitions keeps a copy
+  // of the cases run, since PostHog deletes old revisions.
+  dataset?: DatasetRef;
+  caseDefinitions?: EvalCase[];
 }
 
 export interface BaselineRow {
@@ -225,6 +237,8 @@ export interface Baseline {
   model: string | null;
   repeat: number;
   updatedAt: string | null;
+  // The dataset revision the baseline was measured on; absent in baselines older than the dataset.
+  dataset?: DatasetRef;
   // A bare number is the old format (rate only, no run counts).
   categories: Partial<Record<Category, BaselineRow | number>>;
   metrics: Partial<Record<keyof Metrics, BaselineRow | number>>;

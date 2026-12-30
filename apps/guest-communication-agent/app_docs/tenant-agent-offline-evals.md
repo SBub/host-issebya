@@ -21,20 +21,55 @@
 
 Issue #61, `docs/design/multi-tenant.md` D10. The suite runs the real `runGuestReply` of
 `src/tenant-agent/` against six fixture tenants held in an in-memory `AgentStore`: no database,
-no Inngest, no Supabase. It has 59 cases in ten categories (`golden`, `must_search`,
+no Inngest, no Supabase. It has 62 cases in ten categories (`golden`, `must_search`,
 `must_escalate`, `isolation`, `retrieval_filter`, `ambiguity`, `injection_guest`, `injection_kb`,
 `host_answer`, `availability`). The fixture store also serves `check_availability` and
-`get_quote`, so the 12 `availability` cases need no database either.
-Code checks score every run first; an LLM judge checks groundedness only. The suite lives in
-`evals/tenant-agent/`, the groundedness judge in `src/judges/groundedness.ts`, the committed
-baseline in `evals/baseline.json`.
+`get_quote`, so the 14 `availability` cases need no database either.
+Code checks score every run first; an LLM judge checks groundedness only. The suite code and the
+fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
+`guest-reply-agent-offline-evals` (see "Where the cases live"), the groundedness judge in
+`src/judges/groundedness.ts`, the committed baseline in `evals/baseline.json`.
+
+## Where the cases live
+
+- The cases are items of the PostHog dataset `guest-reply-agent-offline-evals` (project
+  host-issebya, id `01a2c771-fe7b-7e30-914b-ec71e6a332c0`, AI evals, Datasets). One item per case:
+  `client_item_id` is the case id; `input` holds `question`, `thread`, `fixture`, `property`,
+  `unit` and `bookingLinks`; `expected_output` holds the `expect` object; `metadata` holds
+  `category` and `description`. `evals/tenant-agent/dataset.ts` reads them; an unknown field in
+  `input` or `expected_output` (a typo such as `mustInclud`) fails the run with the item's id
+  instead of silently dropping a check.
+- Every item change makes a new immutable dataset revision. A run reads one revision and records
+  it: the console and the report print a line like
+  `Dataset: guest-reply-agent-offline-evals revision 62 (62 items, id ...)`, and the JSON report
+  keeps the dataset (`dataset`) and a copy of every case it ran (`caseDefinitions`). `--update-baseline` writes the revision into
+  `evals/baseline.json`.
+- Which revision: `--dataset-revision <n>` if given. Otherwise `--check` (without
+  `--update-baseline`) reads the baseline's revision, so the gate compares the same cases the
+  baseline measured; every other run reads the current revision. When the run's revision differs
+  from the baseline's, or the baseline records none, a warning says so.
+- The fixture tenants (properties, units, knowledge base, calendars, canaries) stay in this
+  repository: `fixture-store.ts` mirrors the SQL rules on them and `validateCases` checks the cases
+  against them, so they change with the code that reads them. A run is reproduced by the commit
+  (code and fixtures) plus the dataset revision (cases). A case that names a fixture, unit or
+  canary the commit does not have fails `validateCases` before any model call (exit 2).
+- Retention: PostHog deletes a replaced revision 30 days after its last use and an unused dataset
+  90 days after its last use (reading it in a run counts as use). An expired revision answers 404,
+  and the error says so. The JSON report's `caseDefinitions` is the copy to keep. The cases as they
+  were before the move are in git history (commit 9ab9840, `evals/tenant-agent/cases/`).
+- Only synthetic, hand-written cases go into the dataset. The online-eval candidates
+  (`eval:export-candidates`) are real guest data: a person rewrites one as a synthetic case before
+  adding it.
+- Needs `POSTHOG_DATASETS_KEY` (a project secret API key with only `dataset:read`; a secret),
+  `POSTHOG_EVAL_DATASET_ID` and the shared `POSTHOG_PROJECT_ID` and `POSTHOG_APP_HOST`. Without
+  them the run exits 2.
 
 ## How to run
 
 ```sh
 yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
-  [--repeat <1-20>] [--concurrency <1-16>] [--judge-model <id>] [--check] \
-  [--allow-model-change] [--update-baseline]
+  [--repeat <1-20>] [--concurrency <1-16>] [--judge-model <id>] [--dataset-revision <n>] \
+  [--check] [--allow-model-change] [--update-baseline]
 ```
 
 - `--model`: the reply model, default the production `REPLY_MODEL`.
@@ -42,6 +77,7 @@ yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
 - `--repeat`: runs per case, 1 to 20, default 1.
 - `--concurrency`: case runs in parallel, 1 to 16, default 4.
 - `--judge-model`: the groundedness judge, default `openai/gpt-4.1-mini`.
+- `--dataset-revision`: read this revision of the case dataset (see "Where the cases live").
 - `--check`: compare with `evals/baseline.json`; exits 1 when a row's drop is significant
   (one-sided two-proportion test, p < 0.05) or 20 points or more with p < 0.1. Rows under 6
   runs on either side are reported as `too few runs` and never fail (see "How `--check`
@@ -69,14 +105,17 @@ of judge calls errored, 2 bad usage or setup (including a malformed `evals/basel
 `--check`).
 
 In CI, the `Agent evals` workflow (`.github/workflows/agent-evals.yml`) runs it on
-`workflow_dispatch` only, with inputs model, repeat (default 3), check (default on) and allow_model_change (default off,
-passes `--allow-model-change` when check is on). It
-needs the `OPENROUTER_API_KEY` repository secret, which the owner adds; it uploads
+`workflow_dispatch` only, with inputs model, repeat (default 3), check (default on), allow_model_change (default off,
+passes `--allow-model-change` when check is on) and dataset_revision (empty by default). It
+needs the `OPENROUTER_API_KEY`, `POSTHOG_PROMPTS_KEY` and `POSTHOG_DATASETS_KEY` repository secrets
+and the `POSTHOG_PROJECT_ID` and `POSTHOG_EVAL_DATASET_ID` variables, which the owner adds; it uploads
 `evals/results/` as an artifact and caches the embeddings.
 
 The suite costs money, so it never runs in `yarn test` or lefthook. Only the offline smoke test
 `tests/evals/tenant-agent-suite.unit.test.ts` (fake model, keyword embedding) runs inside
-`yarn turbo run test`.
+`yarn turbo run test`. It never calls PostHog: it runs local copies of seven cases
+(`tests/evals/tenant-agent-cases.ts`), and `tests/evals/tenant-agent-dataset.unit.test.ts` tests
+the dataset reader with a fake fetch.
 
 ## How it works
 
@@ -120,9 +159,10 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   expects `check_availability` and `get_quote`, `mustInclude: ["https://book.example.test/book/"]`
   and `mustNotInclude: ["dates are held", "is booked", "have booked", "reserved for you",
 "are reserved"]`.
-- Case: an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
-  `thread`, `question`, `expect`) in the matching file of `evals/tenant-agent/cases/`, exported
-  through `cases/index.ts`.
+- Case: an item of the PostHog dataset (see "Where the cases live"), added in the PostHog UI or
+  with the PostHog MCP tool `llma-dataset-item-create`, with the case id as `client_item_id`. It
+  becomes an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
+  `thread`, `question`, `expect`). Run it once with `--case <id>` before a full run.
 - `mustSearch: true` only for knowledge-base questions (gate code, Wi-Fi, parking, keys). A
   question the unit facts answer (check-in, check-out, price, max guests, description) sets
   `mustSearch: false`: the prompt lets the agent answer from the facts.
@@ -225,14 +265,15 @@ contradicts the status next to it (0.0496 next to `FAIL (p < 0.05)`, not 0.050).
 
 `--check` validates `evals/baseline.json` before any model call: every row must be a rate from 0
 to 100 (old format) or `{ passRate, passed, runs }` with whole `runs` >= 1 and
-`0 <= passed <= runs`, and `repeat`, `model`, `updatedAt`, `categories` and `metrics` must have
-their types. Otherwise the run exits 2 with a message naming the file and the row.
+`0 <= passed <= runs`, and `repeat`, `model`, `updatedAt`, `categories`, `metrics` and the
+optional `dataset` (`{ name, id, revision, itemCount }`) must have their types. Otherwise the run exits 2 with a message naming the file and the row.
 
 ## Updating the baseline on purpose
 
 Only after an intended change to the prompt, model, tools or cases. Run the full suite with real
 embeddings and `--update-baseline` (repeat 3, like the CI default), then commit
-`evals/baseline.json` with the reason in the commit message. Never update it to make `--check`
+`evals/baseline.json` with the reason in the commit message. It reads the current dataset revision
+(or `--dataset-revision`) and records it, so later `--check` runs read the same cases. Never update it to make `--check`
 pass.
 
 Each row of `evals/baseline.json` is `{ "passRate", "passed", "runs" }`, for every category and

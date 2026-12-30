@@ -5,7 +5,6 @@ import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { factsBlock } from "@/judges/inputs";
 import { percent } from "@/judges/metrics";
-import { CASES } from "../../evals/tenant-agent/cases";
 import {
   createCachedEmbedText,
   keywordEmbedding,
@@ -43,7 +42,6 @@ import {
 } from "../../evals/tenant-agent/scoring";
 import {
   type Baseline,
-  CATEGORIES,
   type CaseRun,
   type EvalCase,
   type FixtureTenant,
@@ -61,12 +59,13 @@ import {
   SEARCH_KNOWLEDGE_BASE,
 } from "@/tenant-agent/search-tool";
 import { TEST_REPLY_PROMPT } from "../prompts/test-prompts";
+import { TEST_CASES } from "./tenant-agent-cases";
 
 const NO_SEARCH_QUESTION = "What is the gate code?";
 const HOLDING = "The host will reply here.";
 
 function caseById(id: string): EvalCase {
-  const found = CASES.find((evalCase) => evalCase.id === id);
+  const found = TEST_CASES.find((evalCase) => evalCase.id === id);
   if (!found) {
     throw new Error(`no case ${id}`);
   }
@@ -1291,10 +1290,8 @@ describe("keywordEmbedding", () => {
 });
 
 describe("cases and fixtures", () => {
-  it("are valid, at least 40, and cover every category", () => {
-    expect(() => validateCases(CASES, FIXTURES)).not.toThrow();
-    expect(CASES.length).toBeGreaterThanOrEqual(40);
-    expect(new Set(CASES.map((evalCase) => evalCase.category))).toEqual(new Set(CATEGORIES));
+  it("are valid: the local test cases against the seven fixture tenants", () => {
+    expect(() => validateCases(TEST_CASES, FIXTURES)).not.toThrow();
     expect(Object.keys(FIXTURES)).toHaveLength(7);
   });
 
