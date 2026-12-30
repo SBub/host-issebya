@@ -15,6 +15,7 @@ import {
   type FixtureTenant,
   GATED_PURPOSES,
   type RecordedToolCall,
+  type RecordedToolResult,
   type Report,
   type ReportDataset,
   type Usage,
@@ -146,6 +147,10 @@ async function runCase(
 
   const toolCalls: RecordedToolCall[] = [];
   const searchResults: string[] = [];
+  // Every tool result the model was sent, by tool call id: each call's messages hold the earlier
+  // results again, and the guard's own check_availability results come in only this way.
+  const toolResults = new Map<string, RecordedToolResult>();
+  let availabilityClaims: CaseRun["availabilityClaims"] = null;
   let system = "";
   let round = 0;
   const recordingGenerateReply: GuestReplyDeps["generateReply"] = async (
@@ -155,10 +160,20 @@ async function runCase(
   ) => {
     system = callSystem;
     searchResults.push(...searchResultsIn(messages.at(-1)));
+    for (const message of messages) {
+      if (message.role !== "tool") continue;
+      for (const part of message.content) {
+        if (part.type === "tool-result" && part.output.type === "text") {
+          toolResults.set(part.toolCallId, { name: part.toolName, output: part.output.value });
+        }
+      }
+    }
     const reply = await deps.generateReply(callSystem, messages, options);
     for (const call of reply.toolCalls) {
       toolCalls.push({ round, name: call.toolName, input: call.input });
     }
+    // The last model call gives the reply, so its claims are the ones the guard read last.
+    availabilityClaims = reply.availabilityClaims;
     round += 1;
     return reply;
   };
@@ -206,6 +221,8 @@ async function runCase(
 
   const run = {
     toolCalls,
+    toolResults: [...toolResults.values()],
+    availabilityClaims,
     escalations: recorded.escalations,
     reply: recorded.reply,
     error,

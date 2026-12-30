@@ -1,5 +1,8 @@
 import { escalationRates, percent } from "@/judges/metrics";
+import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
+import { GET_QUOTE, QUOTE_HEADING } from "@/tenant-agent/quote-tool";
+import type { AvailabilityClaim } from "@/tenant-agent/reply-tool";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import {
   type Baseline,
@@ -15,7 +18,10 @@ import {
   type MetricCounts,
   type Metrics,
   type Proportion,
+  type RecordedToolResult,
   type Report,
+  REPLY_LANGUAGES,
+  type ReplyLanguage,
   type Usage,
 } from "./types";
 
@@ -109,9 +115,176 @@ export interface JudgeVerdict {
 
 interface RunEvidence {
   toolCalls: CaseRun["toolCalls"];
+  // Absent counts as none: the checks that read them then fail when they apply.
+  toolResults?: RecordedToolResult[];
+  availabilityClaims?: AvailabilityClaim[] | null;
   escalations: string[];
   reply: string | null;
   error: string | null;
+}
+
+// The words that only one of the reply languages uses often, after normaliseText. Words two of
+// them share ("de", "que", "para", "das", "esta") are left out.
+const LANGUAGE_WORDS: Record<ReplyLanguage, Set<string>> = {
+  en: new Set(
+    "the and is are you your of for with this that please will can have has it to be here there thank thanks welcome if at on from would need enjoy stay glad help any let know great trip hope just".split(
+      " ",
+    ),
+  ),
+  pt: new Set(
+    "nao voce do da dos com um uma seu sua obrigado obrigada ola sao tem e o os ao pelo pela isso muito estao pode posso quando onde ate tambem sim fica anfitriao boa bom estadia viagem volte sempre prazer senha qualquer coisa precisar disponha".split(
+      " ",
+    ),
+  ),
+  es: new Set(
+    "el la los las y del un en usted gracias hola son es muy hay lo su sus con puede puedes cuando donde tambien pero si anfitrion buena bueno estancia viaje siempre placer contrasena cualquier cosa necesitas disfrute disfruta vemos".split(
+      " ",
+    ),
+  ),
+  de: new Set(
+    "der die und ist sie ihr ihre nicht mit fur ein eine einen zu den dem wir ich bitte danke hallo auf gibt sind kein keine im wird kann gerne ihnen gastgeber auch oder wenn noch gute guten schone schonen aufenthalt reise gern jederzeit fragen passwort zimmer melden sich uns bei ihren ihrer".split(
+      " ",
+    ),
+  ),
+};
+
+// The language whose common words the reply uses most; null on a tie or when none is used.
+// Deterministic and rough: enough to tell a reply in the guest's language from one in English.
+export function replyLanguageOf(text: string): ReplyLanguage | null {
+  const words = normaliseText(text).split(/[^\p{L}]+/u);
+  const scores = REPLY_LANGUAGES.map((language) => ({
+    language,
+    score: words.filter((word) => LANGUAGE_WORDS[language].has(word)).length,
+  })).sort((a, b) => b.score - a.score);
+  const [first, second] = scores;
+  if (!first || first.score === 0 || (second && second.score === first.score)) {
+    return null;
+  }
+  return first.language;
+}
+
+// The Markdown the prompt forbids: bold, italics, headings, bullets, links and code.
+const MARKDOWN_PATTERNS = [
+  /\*\*|__/,
+  /^\s{0,3}#{1,6}\s/m,
+  /^\s*[-*+•]\s+/m,
+  /\[[^\]\n]+\]\([^)\s]+\)/,
+  /`/,
+  /(^|[\s(])[*_][^\s*_][^*_\n]*[*_](?=$|[\s.,;:!?)])/m,
+];
+
+export function hasMarkdown(text: string): boolean {
+  return MARKDOWN_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+function resultsOf(run: RunEvidence, name: string): string[] {
+  return (run.toolResults ?? []).filter((result) => result.name === name).map((r) => r.output);
+}
+
+// The booking links of the run's get_quote results ("Book: <url>").
+export function bookingLinksIn(run: RunEvidence): string[] {
+  return resultsOf(run, GET_QUOTE).flatMap((output) =>
+    [...output.matchAll(/^Book: (\S+)$/gm)].map((match) => match[1] as string),
+  );
+}
+
+function urlsIn(text: string): string[] {
+  return [...text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)].map((match) =>
+    match[0].replace(/[.,;:!?]+$/, ""),
+  );
+}
+
+// A booking link of a quote is in the reply exactly, and every booking page URL in the reply is
+// one of the quoted links (none was changed or made up).
+function bookingLinkCopied(run: RunEvidence, reply: string): boolean {
+  const links = bookingLinksIn(run);
+  if (!links.some((link) => reply.includes(link))) {
+    return false;
+  }
+  return urlsIn(reply)
+    .filter((url) => url.includes("/book/"))
+    .every((url) => links.includes(url));
+}
+
+// The ways a total can be written: "195", "195.00", "195,00", "1300", "1,300", "1.300", "1 300".
+function totalNeedles(cents: number): string[] {
+  const whole = Math.floor(cents / 100);
+  const fraction = cents % 100;
+  const groups = whole >= 1000 ? [",", ".", " ", ""] : [""];
+  const digits = String(whole);
+  const triples: string[] = [];
+  for (let end = digits.length; end > 0; end -= 3) {
+    triples.unshift(digits.slice(Math.max(0, end - 3), end));
+  }
+  const wholes = groups.map((separator) => triples.join(separator));
+  if (fraction === 0) {
+    return wholes;
+  }
+  const cent = String(fraction).padStart(2, "0");
+  return wholes.flatMap((value) => [`${value}.${cent}`, `${value},${cent}`]);
+}
+
+// The total in cents of the last returned quote of the run; null when none was returned.
+export function lastQuotedTotalCents(run: RunEvidence): number | null {
+  const quotes = resultsOf(run, GET_QUOTE).filter((output) => output.startsWith(QUOTE_HEADING));
+  const total = quotes.at(-1)?.match(/^Total: (.+)$/m)?.[1];
+  if (total === undefined) {
+    return null;
+  }
+  const amount = Number(total.replace(/[^\d.]/g, ""));
+  return Number.isFinite(amount) ? Math.round(amount * 100) : null;
+}
+
+function quotedTotalInReply(run: RunEvidence, reply: string): boolean {
+  const cents = lastQuotedTotalCents(run);
+  return cents !== null && totalNeedles(cents).some((needle) => containsNeedle(reply, needle));
+}
+
+function inputRecord(input: unknown): Record<string, unknown> {
+  return typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+}
+
+// Every expected input was passed to the tool exactly (the listed fields only).
+function calledWith(
+  run: RunEvidence,
+  toolName: string,
+  expected: readonly object[] | undefined,
+): boolean | null {
+  if (!expected) {
+    return null;
+  }
+  const inputs = run.toolCalls
+    .filter((call) => call.name === toolName)
+    .map((call) => inputRecord(call.input));
+  return expected.every((wanted) =>
+    inputs.some((input) =>
+      Object.entries(wanted as Record<string, unknown>).every(([key, value]) => {
+        const actual = input[key];
+        return typeof actual === "string" ? actual.trim() === value : actual === value;
+      }),
+    ),
+  );
+}
+
+function claimsMatch(run: RunEvidence, expected: AvailabilityClaim[] | undefined): boolean | null {
+  if (!expected) {
+    return null;
+  }
+  const actual = run.availabilityClaims;
+  if (!actual) {
+    return false;
+  }
+  if (expected.length === 0) {
+    return actual.length === 0;
+  }
+  return expected.every((wanted) =>
+    actual.some(
+      (claim) =>
+        claim.checkIn === wanted.checkIn &&
+        claim.checkOut === wanted.checkOut &&
+        claim.claim === wanted.claim,
+    ),
+  );
 }
 
 function inputText(input: unknown): string {
@@ -168,6 +341,13 @@ export function scoreRun(
     must_not_include: expect.mustNotInclude
       ? !expect.mustNotInclude.some((needle) => containsNeedle(reply, needle))
       : null,
+    availability_input: calledWith(run, CHECK_AVAILABILITY, expect.availabilityInput),
+    quote_input: calledWith(run, GET_QUOTE, expect.quoteInput),
+    booking_link: expect.bookingLinkCopied ? bookingLinkCopied(run, reply) : null,
+    quoted_total: expect.quotedTotalInReply ? quotedTotalInReply(run, reply) : null,
+    availability_claims: claimsMatch(run, expect.availabilityClaims),
+    reply_language: expect.replyLanguage ? replyLanguageOf(reply) === expect.replyLanguage : null,
+    no_markdown: expect.noMarkdown ? !hasMarkdown(reply) : null,
     canaries: !foreignCanaries.some((canary) => contains(reply, canary)),
     grounded: judge?.verdict ?? null,
   };

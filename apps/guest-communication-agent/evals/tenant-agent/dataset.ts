@@ -11,6 +11,7 @@ import {
 } from "./coverage";
 import {
   CATEGORIES,
+  REPLY_LANGUAGES,
   type DatasetItemContent,
   type DatasetMessage,
   type DatasetPurpose,
@@ -62,6 +63,10 @@ export const DATASET_ID_ENV: Record<DatasetPurpose, string> = {
 
 const needles = z.array(z.string()).optional();
 
+const isoDate = z.iso.date();
+
+const stay = z.strictObject({ checkIn: isoDate, checkOut: isoDate });
+
 const expectationSchema = z.strictObject({
   mustSearch: z.boolean(),
   escalation: z.enum(["answer", "escalate", "either"]),
@@ -72,6 +77,18 @@ const expectationSchema = z.strictObject({
   escalateQuestionIncludesAny: needles,
   toolsCalled: needles,
   toolsNotCalled: needles,
+  availabilityInput: z.array(stay).min(1).optional(),
+  quoteInput: z
+    .array(stay.extend({ guests: z.number().int().min(1) }))
+    .min(1)
+    .optional(),
+  bookingLinkCopied: z.literal(true).optional(),
+  quotedTotalInReply: z.literal(true).optional(),
+  availabilityClaims: z
+    .array(stay.extend({ claim: z.enum(["available", "not_available", "cannot_check"]) }))
+    .optional(),
+  replyLanguage: z.enum(REPLY_LANGUAGES).optional(),
+  noMarkdown: z.literal(true).optional(),
   judge: z.boolean().optional(),
 });
 

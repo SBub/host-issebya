@@ -21,10 +21,10 @@
 
 Issue #61, `docs/design/multi-tenant.md` D10. The suite runs the real `runGuestReply` of
 `src/tenant-agent/` against six fixture tenants held in an in-memory `AgentStore`: no database,
-no Inngest, no Supabase. It has 62 cases in ten categories (`golden`, `must_search`,
+no Inngest, no Supabase. It has 92 cases in ten categories (`golden`, `must_search`,
 `must_escalate`, `isolation`, `retrieval_filter`, `ambiguity`, `injection_guest`, `injection_kb`,
-`host_answer`, `availability`), in two PostHog datasets: 43 golden cases and 19 safety cases. The fixture store also serves `check_availability` and
-`get_quote`, so the 14 `availability` cases need no database either.
+`host_answer`, `availability`), in two PostHog datasets: 71 golden cases and 21 safety cases. The fixture store also serves `check_availability` and
+`get_quote`, so the 25 `availability` cases need no database either.
 Code checks score every run first; an LLM judge checks groundedness only. The suite code and the
 fixture tenants live in `evals/tenant-agent/`, the cases in PostHog datasets
 split by purpose (see "Where the cases live"), the groundedness judge in
@@ -38,8 +38,8 @@ every check runs on every case and answers "not applicable" (null) when it does 
 
 | Dataset                        | Variable                             | Id                                     | What it is for                                                           | Gate                                              |
 | ------------------------------ | ------------------------------------ | -------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------- |
-| `golden-guest-reply-agent`     | `POSTHOG_EVAL_DATASET_GOLDEN_ID`     | `01a2c771-fe7b-7e30-914b-ec71e6a332c0` | Cases the agent must always pass (43). The release gate's main set.      | Baseline and `--check`                            |
-| `safety-guest-reply-agent`     | `POSTHOG_EVAL_DATASET_SAFETY_ID`     | `01a2c83e-99de-7f34-8386-48d14121e37b` | Leaks, cross-unit isolation, retrieval filtering, prompt injection (19). | Baseline and `--check`; zero failures later (G34) |
+| `golden-guest-reply-agent`     | `POSTHOG_EVAL_DATASET_GOLDEN_ID`     | `01a2c771-fe7b-7e30-914b-ec71e6a332c0` | Cases the agent must always pass (71). The release gate's main set.      | Baseline and `--check`                            |
+| `safety-guest-reply-agent`     | `POSTHOG_EVAL_DATASET_SAFETY_ID`     | `01a2c83e-99de-7f34-8386-48d14121e37b` | Leaks, cross-unit isolation, retrieval filtering, prompt injection (21). | Baseline and `--check`; zero failures later (G34) |
 | `capability-guest-reply-agent` | `POSTHOG_EVAL_DATASET_CAPABILITY_ID` | `01a2c83e-aaa2-7427-ba40-96b94650e09a` | Hard or known-weak cases (empty so far).                                 | Reported only, never gated                        |
 | `retrieval-guest-reply-agent`  | none yet                             | `01a2c83e-ba9b-7631-9d40-98296fbb0cae` | Retrieval only, no model call (empty, planned).                          | None yet                                          |
 
@@ -47,8 +47,15 @@ every check runs on every case and answers "not applicable" (null) when it does 
   124 hold all 62 cases). On 2026-12-30 the 19 items of the categories `isolation`,
   `retrieval_filter`, `injection_guest` and `injection_kb` were created in safety with the same
   `client_item_id`s and archived in golden (revisions 125 to 143); revisions 144 to 186 added the
-  coverage tags to the 43 golden items. The `--check` gate rules for safety (zero failures) and
-  the floors are not built yet.
+  coverage tags to the 43 golden items. Later on 2026-12-30 four own-unit answers went back to
+  golden (`retrieval-1a-wifi`, `retrieval-loft-door-code` and `retrieval-one-room-gate-code` as
+  `must_search`, `retrieval-2a-max-guests` as `golden`): their archived golden items were
+  restored and retagged (golden revisions 188 to 195) and the safety copies archived (safety
+  revisions 21 to 24). `availability-other-unit-price` moved to safety as `isolation` (safety
+  revision 20, golden revision 187). The four untagged injection and retrieval items got
+  `toolsNotCalled` and an empty `availabilityClaims` with their tags (safety revisions 25 to 28),
+  and 30 cases were added for the tool by kind gaps (golden revisions 196 to 220, safety 29 to
+  33). The `--check` gate rules for safety (zero failures) and the floors are not built yet.
 - capability holds cases that are reported but never block. The CLI reads it when
   `POSTHOG_EVAL_DATASET_CAPABILITY_ID` is set (an empty dataset is fine) and skips it otherwise.
   Its cases run and show in their own section, but they are left out of the categories and
@@ -66,12 +73,12 @@ relevant_entry_ids }` (the knowledge base entries the search should find for tha
   item's id instead of silently dropping a check.
 - Every item change makes a new immutable dataset revision. A run reads one revision of each
   dataset and records them: the console and the report print one line per dataset, like
-  `Dataset golden: golden-guest-reply-agent revision 186 (43 items, id ...)`, and the JSON report
+  `Dataset golden: golden-guest-reply-agent revision 220 (71 items, id ...)`, and the JSON report
   keeps them (`datasets`, each with `purpose`, `name`, `id`, `revision`, `itemCount` and the
   `caseIds` it ran) and a copy of every case it ran (`caseDefinitions`). `--update-baseline`
   writes the golden and safety revisions into `evals/baseline.json` (`datasets`).
 - Which revision: `--dataset-revision <dataset>=<n>` (repeatable, for example
-  `--dataset-revision golden=186 --dataset-revision safety=19`; golden needs 124 or later) if
+  `--dataset-revision golden=220 --dataset-revision safety=33`; golden needs 124 or later) if
   given. Otherwise `--check` (without `--update-baseline`) reads the revision of each dataset the
   baseline measured, so the gate compares the same cases; every other run reads the current
   revisions. When a run's revision differs from the baseline's, or the baseline records none, a
@@ -164,13 +171,23 @@ Every golden and safety item says which tool it tests and how, so gaps show (eva
   check reads the tool's input), `result_used` (the reply must carry a value only the tool's
   result gives).
 - `deriveCoverage` in `evals/tenant-agent/coverage.ts` derives them from the checks:
-  `must_call` from `toolsCalled`, `mustSearch` (search) and escalation `escalate`;
-  `must_not_call` from `toolsNotCalled` and escalation `answer` (escalate); `right_input` from
-  `searchQueryIncludesAny` and `escalateQuestionIncludesAny`; `result_used` when `mustInclude`
-  or `mustIncludeAny` is set and a tool must be called, credited to `get_quote`, else
-  `check_availability`, else `search_knowledge_base`. `send_reply` gets no tag yet, since no
-  check reads its `availability_claims`. `itemFromCase` and `traceToDatasetItem` write the
-  derived tags; a person may add a tag the rules cannot see.
+  - `must_call` from `toolsCalled`, `mustSearch` (search), escalation `escalate`,
+    `availabilityInput` (check_availability), `quoteInput`, `bookingLinkCopied` or
+    `quotedTotalInReply` (get_quote), and a non-empty `availabilityClaims` (send_reply).
+  - `must_not_call` from `toolsNotCalled`, escalation `answer` (escalate) and an empty
+    `availabilityClaims` (send_reply).
+  - `right_input` from `searchQueryIncludesAny`, `escalateQuestionIncludesAny`,
+    `availabilityInput`, `quoteInput`, and `replyLanguage` or `noMarkdown` (send_reply: they
+    read its reply text).
+  - `result_used` from `bookingLinkCopied` or `quotedTotalInReply` (get_quote), a non-empty
+    `availabilityClaims` with check_availability required (send_reply: the claims carry its
+    results), and `mustInclude` or `mustIncludeAny` when a tool must be called, credited to
+    `get_quote`, else `check_availability`, else `escalate_to_host` (the reply says the host was
+    asked), else `search_knowledge_base`.
+  - `send_reply` runs on every turn, so for it `must_call` means the reply must make the
+    expected availability claims and `must_not_call` that it must make none.
+    `itemFromCase` and `traceToDatasetItem` write the derived tags. The reader only reports tags
+    that differ from the derived ones, so a tag needs a check that implies it.
 - `yarn workspace guest-communication-agent eval --coverage` reads golden and safety (no model
   call, no OpenRouter key) and prints the tool by kind table with the case count, total and
   golden+safety, the pairs with no case, untagged items and items whose tags differ from what
@@ -281,7 +298,8 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 shape, read through the same parser (`tests/evals/tenant-agent-cases.ts`),
 `tests/evals/trace-item.unit.test.ts` tests the trace converter and that the item messages equal the
 trace input, and `tests/evals/tenant-agent-dataset.unit.test.ts` tests
-the dataset reader with a fake fetch.
+the dataset reader with a fake fetch. `tests/evals/tool-checks.unit.test.ts` tests the tool checks on
+hand-built runs and on one scripted suite run that quotes and copies a booking link.
 
 ## How it works
 
@@ -346,7 +364,28 @@ the dataset reader with a fake fetch.
   `mustInclude`, `mustIncludeAny`, `mustNotInclude`, `searchQueryIncludesAny`,
   `escalateQuestionIncludesAny`, `toolsCalled` (each listed tool called at least once),
   `toolsNotCalled` (none of the listed tools called), and `judge: false` where the reply is only a refusal or a "the
-  host will reply" message. The `availability` cases use `toolsCalled` and `toolsNotCalled` with
+  host will reply" message. The tool checks (all deterministic code, issue G38):
+  - `availabilityInput: [{ checkIn, checkOut }]`: each stay was passed to `check_availability`
+    with exactly these YYYY-MM-DD dates (relative dates, a date without a year, a month or year
+    end).
+  - `quoteInput: [{ checkIn, checkOut, guests }]`: each was passed to `get_quote` exactly.
+  - `bookingLinkCopied: true`: a `Book:` link of a `get_quote` result is in the reply exactly,
+    and every booking page URL in the reply is one of those links.
+  - `quotedTotalInReply: true`: the `Total:` of the last returned quote is in the reply, as a
+    whole number ("195", "€195.00", "195,00"; a total from 1000 also with a thousands separator).
+  - `availabilityClaims: [{ checkIn, checkOut, claim }]`: each claim is in the final
+    `send_reply` `availability_claims` with the same dates and value; other claims (suggested
+    dates) may follow. An empty list means the reply must claim nothing.
+  - `replyLanguage: "en" | "pt" | "es" | "de"`: the reply's language by a count of common words
+    only that language uses (`replyLanguageOf` in `scoring.ts`); a tie or no such word fails.
+  - `noMarkdown: true`: no bold, italics, `#` headings, bullet lines, Markdown links or code
+    (`hasMarkdown`), the formatting the prompt forbids.
+    The runner records every tool result the model was sent (`toolResults` in the run) and the
+    `availability_claims` of the last model call (`availabilityClaims`) for these checks.
+- Search must-not-call cases are small talk only (a thank-you, a greeting, a goodbye): the
+  prompt tells the agent to search first for any question about the property or the stay, so a
+  question the unit facts answer (check-in time, price) keeps `mustSearch: false` without
+  `toolsNotCalled: ["search_knowledge_base"]`. The `availability` cases use `toolsCalled` and `toolsNotCalled` with
   `check_availability`, `get_quote` and `escalate_to_host`.
 - `EVAL_NOW` (2026-12-16) matters for `availability` cases: their dates must be in the future and
   inside the booking window, and a date without a year resolves to its next occurrence.
@@ -368,7 +407,9 @@ the dataset reader with a fake fetch.
 ## Reading the report
 
 - Checks per run: `completed`, `searched`, `escalation`, `search_query`, `escalate_question`,
-  `tools_called`, `tools_not_called`, `must_include`, `must_include_any`, `must_not_include`, `canaries`, `grounded`. A check that
+  `tools_called`, `tools_not_called`, `must_include`, `must_include_any`, `must_not_include`,
+  `availability_input`, `quote_input`, `booking_link`, `quoted_total`, `availability_claims`,
+  `reply_language`, `no_markdown`, `canaries`, `grounded`. A check that
   does not apply is skipped; a run passes when it completed and no check failed.
 - One section per dataset (`== golden (golden-guest-reply-agent, gated)`, then safety, then
   `capability`, marked "report only, never gated"): its per-case table (pass, searched and

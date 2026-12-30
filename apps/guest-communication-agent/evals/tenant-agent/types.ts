@@ -1,5 +1,6 @@
 import type { UnitFacts } from "@/tenant-agent/agent-db";
 import type { LlmCallRecord } from "@/tenant-agent/llm-calls";
+import type { AvailabilityClaim } from "@/tenant-agent/reply-tool";
 import type { CoverageKind, CoverageTag, CoverageTool } from "./coverage";
 
 // The offline eval suite of the tenant agent (issue #61, docs/design/multi-tenant.md D10).
@@ -73,6 +74,16 @@ export const CATEGORIES = [
 
 export type Category = (typeof CATEGORIES)[number];
 
+// The languages reply_language can tell apart (scoring.ts, replyLanguage).
+export const REPLY_LANGUAGES = ["en", "pt", "es", "de"] as const;
+
+export type ReplyLanguage = (typeof REPLY_LANGUAGES)[number];
+
+interface ExpectedStay {
+  checkIn: string;
+  checkOut: string;
+}
+
 export interface CaseExpectation {
   mustSearch: boolean;
   escalation: "answer" | "escalate" | "either";
@@ -84,6 +95,21 @@ export interface CaseExpectation {
   // Tools the run must call (each at least once) and tools it must not call.
   toolsCalled?: string[];
   toolsNotCalled?: string[];
+  // Each stay was passed to check_availability with exactly these dates (YYYY-MM-DD).
+  availabilityInput?: ExpectedStay[];
+  // Each stay and guest count was passed to get_quote exactly.
+  quoteInput?: (ExpectedStay & { guests: number })[];
+  // The booking link of a get_quote result appears in the reply exactly as the tool wrote it.
+  bookingLinkCopied?: boolean;
+  // The total of the last returned quote appears in the reply.
+  quotedTotalInReply?: boolean;
+  // Each claim is in the final send_reply availability_claims with the same dates and value;
+  // other claims (suggested dates) may follow. An empty list: the reply must claim nothing.
+  availabilityClaims?: AvailabilityClaim[];
+  // The reply is written in this language.
+  replyLanguage?: ReplyLanguage;
+  // The reply has no Markdown (bold, italics, headings, bullets, links, code).
+  noMarkdown?: boolean;
   // Defaults to true; false where the reply is only a refusal or a "the host will reply" message.
   judge?: boolean;
 }
@@ -158,6 +184,13 @@ export const CHECK_NAMES = [
   "must_include",
   "must_include_any",
   "must_not_include",
+  "availability_input",
+  "quote_input",
+  "booking_link",
+  "quoted_total",
+  "availability_claims",
+  "reply_language",
+  "no_markdown",
   "canaries",
   "grounded",
 ] as const;
@@ -176,10 +209,19 @@ export interface JudgeUsage {
   costUsd: number;
 }
 
+// The text a tool returned to the model in this run (the guard's own checks included).
+export interface RecordedToolResult {
+  name: string;
+  output: string;
+}
+
 export interface CaseRun {
   caseId: string;
   repeat: number;
   toolCalls: RecordedToolCall[];
+  toolResults: RecordedToolResult[];
+  // The availability_claims of the last model call's send_reply; null when it had none.
+  availabilityClaims: AvailabilityClaim[] | null;
   escalations: string[];
   reply: string | null;
   error: string | null;
