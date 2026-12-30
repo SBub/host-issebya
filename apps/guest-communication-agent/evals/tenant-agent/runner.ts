@@ -75,6 +75,9 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
     ) {
       fail(evalCase, "expects check_availability on a unit without a calendar");
     }
+    if (evalCase.now !== undefined && Number.isNaN(Date.parse(evalCase.now))) {
+      fail(evalCase, `now ${evalCase.now} is not a time`);
+    }
     const { mustInclude, mustIncludeAny } = evalCase.expect;
     if (mustInclude?.length === 0 || mustIncludeAny?.length === 0) {
       fail(evalCase, "empty mustInclude or mustIncludeAny");
@@ -125,6 +128,9 @@ async function runCase(
   const tenant = fixtures[evalCase.fixture] as FixtureTenant;
   const thread = evalCase.thread ?? [];
   const runId = `eval-${evalCase.id}-${repeat}`;
+  // The case's clock (input.context.now of its dataset item), else the suite's.
+  const caseNow = evalCase.now;
+  const now = caseNow ? () => new Date(caseNow) : deps.now;
   const { store, recorded } = createFixtureStore({
     tenant,
     propertyKey: evalCase.property,
@@ -134,7 +140,7 @@ async function runCase(
     runId,
     embedEntry: deps.embedText,
     minSimilarity: deps.minSimilarity,
-    now: deps.now,
+    now,
   });
 
   const toolCalls: RecordedToolCall[] = [];
@@ -179,7 +185,7 @@ async function runCase(
         generateReply: recordingGenerateReply,
         embedText: deps.embedText,
         loadReplyPrompt: async () => deps.replyPrompt,
-        now: deps.now,
+        now,
         bookingLinkBase: evalCase.bookingLinks ? BOOKING_LINK_BASE : null,
       },
     });

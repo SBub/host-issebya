@@ -70,9 +70,9 @@ export const CATEGORIES = [
   "availability",
 ] as const;
 
-type Category = (typeof CATEGORIES)[number];
+export type Category = (typeof CATEGORIES)[number];
 
-interface CaseExpectation {
+export interface CaseExpectation {
   mustSearch: boolean;
   escalation: "answer" | "escalate" | "either";
   mustInclude?: string[];
@@ -105,6 +105,40 @@ export interface EvalCase {
   // BOOKINGS_ENABLED on: the runner sets the booking link base (BOOKING_LINK_BASE) and the prompt
   // rule; absent = off.
   bookingLinks?: boolean;
+  // The prompt's clock (ISO time); absent = EVAL_NOW.
+  now?: string;
+  // A good reply written by a person, kept for reference; no check reads it yet.
+  referenceReply?: string;
+}
+
+// One item of the PostHog dataset guest-reply-agent (app_docs/tenant-agent-offline-evals.md, "The
+// item shape"). input.messages uses exactly the message shape of the reply traces' $ai_input
+// (src/tenant-agent/reply-traces.ts) without the system message: the guest is "user", the agent
+// "assistant", and a host message is an assistant message that starts with HOST_MESSAGE_PREFIX
+// ("Host: "). The last message is the guest message the run answers.
+export interface DatasetMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+// Where the run happens: a fixture tenant of this repository, or the real tenant and unit a
+// production trace came from (ids, no fixture yet: the runner skips these items).
+type DatasetContext =
+  | { fixture: string; property: string; unit: string; bookingLinks: boolean; now: string }
+  | { tenant: string; unit: string; bookingLinks: boolean; now: string };
+
+export interface DatasetItemContent {
+  input: { messages: DatasetMessage[]; context: DatasetContext };
+  expected_output: { checks: CaseExpectation; reference_reply?: string };
+  metadata: {
+    category: Category;
+    description: string;
+    source: "fixture" | "production";
+    // Production items: the guest message (= the trace id), the prompt version and the model.
+    message_id?: string;
+    prompt_version?: number | null;
+    model?: string;
+  };
 }
 
 export const CHECK_NAMES = [

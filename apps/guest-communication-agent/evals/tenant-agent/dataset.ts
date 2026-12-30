@@ -1,11 +1,27 @@
 import { z } from "zod";
-import { CATEGORIES, type DatasetRef, type EvalCase } from "./types";
+import { HOST_MESSAGE_PREFIX, toModelMessages } from "@/tenant-agent/prompt";
+import { conversationTraceMessages } from "@/tenant-agent/reply-traces";
+import {
+  CATEGORIES,
+  type DatasetItemContent,
+  type DatasetMessage,
+  type DatasetRef,
+  type EvalCase,
+  type ThreadTurn,
+} from "./types";
 
 // The offline eval cases live in a PostHog dataset (AI evals, datasets), not in this repository.
-// One item per case: client_item_id is the case id, input the conversation and where it runs
-// (fixture, property, unit), expected_output the expectations, metadata the category and
-// description. The fixture tenants stay in the repository (fixtures/): the fixture store and
-// validateCases interpret them, so they change with the code.
+// One item per case, in the shape of a reply trace (app_docs/tenant-agent-offline-evals.md, "The
+// item shape"): client_item_id is the case id; input holds the messages (the trace's $ai_input
+// without the system message) and the context (fixture, property, unit, bookingLinks, now);
+// expected_output the checks; metadata the category, description and source. The fixture tenants
+// stay in the repository (fixtures/): the fixture store and validateCases interpret them, so they
+// change with the code.
+//
+// The system prompt is never in an item: the runner builds it from the fixture's unit facts, the
+// guest-reply-agent prompt version under test and the context (now, bookingLinks), as production
+// does. A production item (context.tenant instead of context.fixture) names a real tenant and unit;
+// the runner skips it until a fixture exists for it.
 //
 // Every item change makes a new immutable dataset revision. A run reads one revision, the current
 // one unless a revision is asked for, so a rerun of the same revision reads the same cases.
@@ -16,6 +32,9 @@ const DEFAULT_APP_HOST = "https://eu.posthog.com";
 const REQUEST_TIMEOUT_MS = 10_000;
 // The most the dataset_items endpoint returns per page.
 const PAGE_SIZE = 25;
+// The items of guest-reply-agent got this shape at revision 124; revisions 1 to 62 have the old
+// flat shape (input.question, input.thread), 63 to 123 a mix of both while they were migrated.
+const FIRST_REVISION_OF_THIS_SHAPE = 124;
 
 const needles = z.array(z.string()).optional();
 
@@ -32,22 +51,66 @@ const expectationSchema = z.strictObject({
   judge: z.boolean().optional(),
 });
 
-const itemSchema = z.object({
-  client_item_id: z.string().min(1),
-  input: z.strictObject({
-    question: z.string().min(1),
-    thread: z
-      .array(z.strictObject({ role: z.enum(["guest", "assistant", "host"]), content: z.string() }))
-      .optional(),
-    fixture: z.string().min(1),
-    property: z.string().min(1),
-    unit: z.string().min(1),
-    bookingLinks: z.boolean().optional(),
-  }),
-  expected_output: expectationSchema,
-  metadata: z.object({ category: z.enum(CATEGORIES), description: z.string() }),
-  created_at: z.string(),
+const messageSchema = z.strictObject({
+  role: z.enum(["user", "assistant"]),
+  content: z.string(),
 });
+
+const nowSchema = z.iso.datetime({ offset: true });
+
+const fixtureContextSchema = z.strictObject({
+  fixture: z.string().min(1),
+  property: z.string().min(1),
+  unit: z.string().min(1),
+  bookingLinks: z.boolean(),
+  now: nowSchema,
+});
+
+const productionContextSchema = z.strictObject({
+  tenant: z.string().min(1),
+  unit: z.string().min(1),
+  bookingLinks: z.boolean(),
+  now: nowSchema,
+});
+
+const itemSchema = z
+  .object({
+    client_item_id: z.string().min(1),
+    input: z.strictObject({
+      messages: z.array(messageSchema).min(1),
+      context: z.union([fixtureContextSchema, productionContextSchema]),
+    }),
+    expected_output: z.strictObject({
+      checks: expectationSchema,
+      reference_reply: z.string().min(1).optional(),
+    }),
+    metadata: z.strictObject({
+      category: z.enum(CATEGORIES),
+      description: z.string(),
+      source: z.enum(["fixture", "production"]),
+      message_id: z.string().min(1).optional(),
+      prompt_version: z.number().int().nullable().optional(),
+      model: z.string().min(1).optional(),
+    }),
+    created_at: z.string(),
+  })
+  .superRefine((item, ctx) => {
+    if (item.input.messages.at(-1)?.role !== "user") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["input", "messages"],
+        message: "the last message must be the guest message (role user)",
+      });
+    }
+    const source = "fixture" in item.input.context ? "fixture" : "production";
+    if (item.metadata.source !== source) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["metadata", "source"],
+        message: `must be ${source} for this context`,
+      });
+    }
+  });
 
 const pageSchema = z.object({
   count: z.number().int(),
@@ -66,6 +129,8 @@ type Item = z.infer<typeof itemSchema>;
 export interface LoadedDataset {
   ref: DatasetRef;
   cases: EvalCase[];
+  // Production items: they name a real tenant and unit, and no fixture exists for them yet.
+  skipped: string[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -78,19 +143,105 @@ function required(env: Env, name: string): string {
   return value;
 }
 
-function toCase(item: Item): EvalCase {
-  const { input, metadata } = item;
+// The thread turns before the guest message, read back from the messages. A host message is an
+// assistant message with the host prefix, exactly as toModelMessages marks it.
+function threadTurns(messages: DatasetMessage[]): ThreadTurn[] {
+  return messages.map((message): ThreadTurn => {
+    if (message.role === "user") {
+      return { role: "guest", content: message.content };
+    }
+    return message.content.startsWith(HOST_MESSAGE_PREFIX)
+      ? { role: "host", content: message.content.slice(HOST_MESSAGE_PREFIX.length) }
+      : { role: "assistant", content: message.content };
+  });
+}
+
+// The messages of a thread and the guest message, exactly as they appear in a reply trace's
+// $ai_input after the system message.
+export function caseMessages(thread: ThreadTurn[], question: string): DatasetMessage[] {
+  const rows = [...thread, { role: "guest" as const, content: question }];
+  return conversationTraceMessages(toModelMessages(rows)).map((message) => {
+    if ((message.role !== "user" && message.role !== "assistant") || "tool_calls" in message) {
+      throw new Error(`[dataset] a thread gives no ${message.role} message`);
+    }
+    return { role: message.role, content: message.content };
+  });
+}
+
+export type ParsedItem =
+  | { kind: "case"; evalCase: EvalCase }
+  | { kind: "production"; id: string; tenant: string; unit: string };
+
+function toParsed(item: Item): ParsedItem {
+  const { input, metadata, expected_output } = item;
+  const { context } = input;
+  if (!("fixture" in context)) {
+    return {
+      kind: "production",
+      id: item.client_item_id,
+      tenant: context.tenant,
+      unit: context.unit,
+    };
+  }
+  const thread = threadTurns(input.messages.slice(0, -1));
   return {
-    id: item.client_item_id,
-    category: metadata.category,
-    description: metadata.description,
-    fixture: input.fixture,
-    property: input.property,
-    unit: input.unit,
-    ...(input.thread && input.thread.length > 0 ? { thread: input.thread } : {}),
-    question: input.question,
-    expect: item.expected_output,
-    ...(input.bookingLinks ? { bookingLinks: true } : {}),
+    kind: "case",
+    evalCase: {
+      id: item.client_item_id,
+      category: metadata.category,
+      description: metadata.description,
+      fixture: context.fixture,
+      property: context.property,
+      unit: context.unit,
+      ...(thread.length > 0 ? { thread } : {}),
+      question: (input.messages.at(-1) as DatasetMessage).content,
+      expect: expected_output.checks,
+      ...(context.bookingLinks ? { bookingLinks: true } : {}),
+      now: context.now,
+      ...(expected_output.reference_reply !== undefined
+        ? { referenceReply: expected_output.reference_reply }
+        : {}),
+    },
+  };
+}
+
+// Validates one raw dataset item strictly: an unknown field (a typo such as mustInclud) fails with
+// the item's id instead of silently dropping a check.
+function validItem(raw: unknown, where: string): Item {
+  const parsed = itemSchema.safeParse(raw);
+  if (!parsed.success) {
+    const id = (raw as { client_item_id?: unknown })?.client_item_id;
+    throw new Error(
+      `[dataset] ${where}: item ${String(id)} is malformed: ${z.prettifyError(parsed.error)}`,
+    );
+  }
+  return parsed.data;
+}
+
+export function parseDatasetItem(raw: unknown, where = "dataset"): ParsedItem {
+  return toParsed(validItem(raw, where));
+}
+
+// A fixture case as dataset item content: the inverse of parseDatasetItem for fixture items.
+export function itemFromCase(evalCase: EvalCase, now: string): DatasetItemContent {
+  return {
+    input: {
+      messages: caseMessages(evalCase.thread ?? [], evalCase.question),
+      context: {
+        fixture: evalCase.fixture,
+        property: evalCase.property,
+        unit: evalCase.unit,
+        bookingLinks: evalCase.bookingLinks === true,
+        now: evalCase.now ?? now,
+      },
+    },
+    expected_output: {
+      checks: evalCase.expect,
+      ...(evalCase.referenceReply !== undefined
+        ? { reference_reply: evalCase.referenceReply }
+        : {}),
+    },
+    metadata: { category: evalCase.category, description: evalCase.description, source: "fixture" },
   };
 }
 
@@ -142,6 +293,12 @@ export function createDatasetLoader({
       );
     }
 
+    if (selected < FIRST_REVISION_OF_THIS_SHAPE) {
+      throw new Error(
+        `[dataset] ${dataset.name} revision ${selected} predates the item shape this code reads (revision ${FIRST_REVISION_OF_THIS_SHAPE} and later); read it with commit 1b6f5c6 or older`,
+      );
+    }
+
     const items: Item[] = [];
     let total = 0;
     for (let offset = 0; ; offset += PAGE_SIZE) {
@@ -152,14 +309,7 @@ export function createDatasetLoader({
       );
       total = page.count;
       for (const raw of page.results) {
-        const parsed = itemSchema.safeParse(raw);
-        if (!parsed.success) {
-          const id = (raw as { client_item_id?: unknown })?.client_item_id;
-          throw new Error(
-            `[dataset] ${dataset.name} revision ${selected}: item ${String(id)} is malformed: ${z.prettifyError(parsed.error)}`,
-          );
-        }
-        items.push(parsed.data);
+        items.push(validItem(raw, `${dataset.name} revision ${selected}`));
       }
       if (page.next === null || page.results.length === 0) {
         break;
@@ -171,9 +321,11 @@ export function createDatasetLoader({
       );
     }
 
+    const parsed = items.sort(byCategoryThenAge).map(toParsed);
     return {
       ref: { name: dataset.name, id: dataset.id, revision: selected, itemCount: items.length },
-      cases: items.sort(byCategoryThenAge).map(toCase),
+      cases: parsed.flatMap((item) => (item.kind === "case" ? [item.evalCase] : [])),
+      skipped: parsed.flatMap((item) => (item.kind === "production" ? [item.id] : [])),
     };
   };
 }

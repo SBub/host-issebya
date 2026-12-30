@@ -2065,6 +2065,7 @@ describe("guest reply traces", () => {
       $ai_is_error: false,
       $ai_parent_id: IDS.messageId,
       reply_call: false,
+      booking_links: false,
     });
     const firstInput = first.properties.$ai_input as { role: string; content: string }[];
     expect(firstInput[0]?.role).toBe("system");

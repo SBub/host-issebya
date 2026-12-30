@@ -324,6 +324,7 @@ export async function runGuestReply({
           attempt,
           toolChoice,
           willRetry: !lastAttempt,
+          bookingLinks: bookingLinkBase !== null,
           system,
           messages: sent,
           outcome,

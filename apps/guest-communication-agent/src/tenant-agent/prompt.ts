@@ -94,13 +94,19 @@ export function buildSystemPrompt(
   });
 }
 
-export function toModelMessages(rows: ThreadRow[]): ModelMessage[] {
+// How a host message reaches the model: an assistant message with this prefix. The reply traces
+// ($ai_input) and the eval dataset items use the same marking (evals/tenant-agent/dataset.ts).
+export const HOST_MESSAGE_PREFIX = "Host: ";
+
+export function toModelMessages<Row extends Pick<ThreadRow, "role" | "content">>(
+  rows: Row[],
+): ModelMessage[] {
   return rows.map((row): ModelMessage => {
     if (row.role === "guest") {
       return { role: "user", content: row.content };
     }
     if (row.role === "host") {
-      return { role: "assistant", content: `Host: ${row.content}` };
+      return { role: "assistant", content: `${HOST_MESSAGE_PREFIX}${row.content}` };
     }
     return { role: "assistant", content: row.content };
   });

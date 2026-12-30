@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDatasetLoader } from "../../evals/tenant-agent/dataset";
+import {
+  createDatasetLoader,
+  itemFromCase,
+  parseDatasetItem,
+} from "../../evals/tenant-agent/dataset";
+import { TEST_CASES } from "./tenant-agent-cases";
 import { baselineFromReport, formatReport, parseBaseline } from "../../evals/tenant-agent/report";
 import type { DatasetRef, Report } from "../../evals/tenant-agent/types";
 
@@ -8,7 +13,7 @@ const ENV = {
   POSTHOG_PROJECT_ID: "123",
   POSTHOG_EVAL_DATASET_ID: "ds-1",
 };
-const DATASET = { id: "ds-1", name: "guest-reply-agent", current_revision: 5 };
+const DATASET = { id: "ds-1", name: "guest-reply-agent", current_revision: 130 };
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -24,15 +29,19 @@ function item(
     id: `uuid-${id}`,
     client_item_id: id,
     input: {
-      question: `Question of ${id}?`,
-      thread: [],
-      fixture: "one-room",
-      property: "casa-azul",
-      unit: "room",
-      bookingLinks: false,
+      messages: [{ role: "user", content: `Question of ${id}?` }],
+      context: {
+        fixture: "one-room",
+        property: "casa-azul",
+        unit: "room",
+        bookingLinks: false,
+        now: "2026-12-16T10:00:00.000Z",
+      },
     },
-    expected_output: { mustSearch: true, escalation: "answer", mustInclude: ["2580"] },
-    metadata: { category, description: `Case ${id}.` },
+    expected_output: { checks: { mustSearch: true, escalation: "answer", mustInclude: ["2580"] } },
+    metadata: { category, description: `Case ${id}.`, source: "fixture" },
+    source_trace_id: null,
+    source_output: null,
     created_at: createdAt,
     ...extra,
   };
@@ -59,26 +68,34 @@ describe("createDatasetLoader", () => {
       [
         item("must-search-gate-code", "must_search", "2026-12-30T10:00:02Z", {
           input: {
-            question: "What is the gate code?",
-            thread: [{ role: "guest", content: "Hello" }],
-            fixture: "one-room",
-            property: "casa-azul",
-            unit: "room",
-            bookingLinks: true,
+            messages: [
+              { role: "user", content: "Hello" },
+              { role: "assistant", content: "Hi, how can I help?" },
+              { role: "assistant", content: "Host: The gate opens with the code in your email." },
+              { role: "user", content: "What is the gate code?" },
+            ],
+            context: {
+              fixture: "one-room",
+              property: "casa-azul",
+              unit: "room",
+              bookingLinks: true,
+              now: "2026-12-20T08:00:00.000Z",
+            },
           },
         }),
         item("golden-wifi-password", "golden", "2026-12-30T10:00:01Z"),
       ],
     ]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    const { ref, cases } = await load();
+    const { ref, cases, skipped } = await load();
 
     expect(ref).toEqual({
       name: "guest-reply-agent",
       id: "ds-1",
-      revision: 5,
+      revision: 130,
       itemCount: 2,
     });
+    expect(skipped).toEqual([]);
     expect(cases.map((evalCase) => evalCase.id)).toEqual([
       "golden-wifi-password",
       "must-search-gate-code",
@@ -93,15 +110,23 @@ describe("createDatasetLoader", () => {
       unit: "room",
       question: "Question of golden-wifi-password?",
       expect: { mustSearch: true, escalation: "answer", mustInclude: ["2580"] },
+      now: "2026-12-16T10:00:00.000Z",
     });
-    expect(cases[1]?.thread).toEqual([{ role: "guest", content: "Hello" }]);
+    // The host prefix marks a host turn, exactly as toModelMessages writes it.
+    expect(cases[1]?.thread).toEqual([
+      { role: "guest", content: "Hello" },
+      { role: "assistant", content: "Hi, how can I help?" },
+      { role: "host", content: "The gate opens with the code in your email." },
+    ]);
+    expect(cases[1]?.question).toBe("What is the gate code?");
     expect(cases[1]?.bookingLinks).toBe(true);
+    expect(cases[1]?.now).toBe("2026-12-20T08:00:00.000Z");
 
     const [datasetUrl, init] = fetchImpl.mock.calls[0] ?? [];
     expect(datasetUrl).toBe("https://eu.posthog.com/api/projects/123/datasets/ds-1/");
     expect(init?.headers).toEqual({ Authorization: "Bearer phs_test" });
     expect(String(fetchImpl.mock.calls[1]?.[0])).toBe(
-      "https://eu.posthog.com/api/projects/123/dataset_items/?dataset=ds-1&archived=false&revision=5&limit=25&offset=0",
+      "https://eu.posthog.com/api/projects/123/dataset_items/?dataset=ds-1&archived=false&revision=130&limit=25&offset=0",
     );
   });
 
@@ -115,11 +140,11 @@ describe("createDatasetLoader", () => {
     );
     const fetchImpl = fakePostHog([first, [item("golden-25", "golden", "2026-12-30T10:01:00Z")]]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    const { ref, cases } = await load({ revision: 3 });
-    expect(ref.revision).toBe(3);
+    const { ref, cases } = await load({ revision: 126 });
+    expect(ref.revision).toBe(126);
     expect(cases).toHaveLength(26);
     expect(fetchImpl).toHaveBeenCalledTimes(3);
-    expect(String(fetchImpl.mock.calls[2]?.[0])).toContain("&revision=3&limit=25&offset=25");
+    expect(String(fetchImpl.mock.calls[2]?.[0])).toContain("&revision=126&limit=25&offset=25");
   });
 
   it("refuses a revision above the current one", async () => {
@@ -127,12 +152,21 @@ describe("createDatasetLoader", () => {
       env: ENV,
       fetchImpl: fakePostHog([[]]) as typeof fetch,
     });
-    await expect(load({ revision: 6 })).rejects.toThrow("has revisions 1 to 5, not 6");
+    await expect(load({ revision: 131 })).rejects.toThrow("has revisions 1 to 130, not 131");
+  });
+
+  it("refuses a revision of the old item shape before reading items", async () => {
+    const fetchImpl = fakePostHog([[]]);
+    const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
+    await expect(load({ revision: 62 })).rejects.toThrow(
+      "revision 62 predates the item shape this code reads (revision 124 and later)",
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("names the item whose expectations have an unknown field", async () => {
     const typo = item("golden-typo", "golden", "2026-12-30T10:00:00Z", {
-      expected_output: { mustSearch: true, escalation: "answer", mustInclud: ["x"] },
+      expected_output: { checks: { mustSearch: true, escalation: "answer", mustInclud: ["x"] } },
     });
     const load = createDatasetLoader({
       env: ENV,
@@ -141,12 +175,110 @@ describe("createDatasetLoader", () => {
     await expect(load()).rejects.toThrow("item golden-typo is malformed");
   });
 
+  it("skips a production item, which names a real tenant and no fixture", async () => {
+    const production = item("production-msg-1", "golden", "2026-12-30T10:00:03Z", {
+      input: {
+        messages: [{ role: "user", content: "Where do I park?" }],
+        context: {
+          tenant: "11111111-1111-4111-8111-111111111111",
+          unit: "22222222-2222-4222-8222-222222222222",
+          bookingLinks: false,
+          now: "2026-12-30T09:00:00.000Z",
+        },
+      },
+      metadata: {
+        category: "golden",
+        description: "A production reply.",
+        source: "production",
+        message_id: "msg-1",
+        prompt_version: 4,
+        model: "deepseek/deepseek-v4-pro",
+      },
+    });
+    const load = createDatasetLoader({
+      env: ENV,
+      fetchImpl: fakePostHog([
+        [production, item("golden-a", "golden", "2026-12-30T10:00:00Z")],
+      ]) as typeof fetch,
+    });
+    const { ref, cases, skipped } = await load();
+    expect(cases.map((evalCase) => evalCase.id)).toEqual(["golden-a"]);
+    expect(skipped).toEqual(["production-msg-1"]);
+    expect(ref.itemCount).toBe(2);
+  });
+
+  it.each([
+    [
+      "a system message",
+      {
+        input: {
+          messages: [
+            { role: "system", content: "You are the assistant." },
+            { role: "user", content: "Hi?" },
+          ],
+          context: {
+            fixture: "one-room",
+            property: "casa-azul",
+            unit: "room",
+            bookingLinks: false,
+            now: "2026-12-16T10:00:00.000Z",
+          },
+        },
+      },
+      "Invalid option",
+    ],
+    [
+      "a last message that is not the guest's",
+      {
+        input: {
+          messages: [
+            { role: "user", content: "Hi?" },
+            { role: "assistant", content: "Hello!" },
+          ],
+          context: {
+            fixture: "one-room",
+            property: "casa-azul",
+            unit: "room",
+            bookingLinks: false,
+            now: "2026-12-16T10:00:00.000Z",
+          },
+        },
+      },
+      "the last message must be the guest message",
+    ],
+    [
+      "a source that does not match the context",
+      { metadata: { category: "golden", description: "x", source: "production" } },
+      "must be fixture for this context",
+    ],
+    [
+      "the old flat shape",
+      {
+        input: {
+          question: "Hi?",
+          fixture: "one-room",
+          property: "casa-azul",
+          unit: "room",
+        },
+      },
+      "malformed",
+    ],
+  ])("rejects %s", async (_name, extra, message) => {
+    const load = createDatasetLoader({
+      env: ENV,
+      fetchImpl: fakePostHog([
+        [item("golden-bad", "golden", "2026-12-30T10:00:00Z", extra)],
+      ]) as typeof fetch,
+    });
+    await expect(load()).rejects.toThrow(message);
+  });
+
   it("explains a 404 on an asked revision as a possibly expired one", async () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) =>
       String(url).includes("/datasets/") ? answer(DATASET) : answer({ detail: "gone" }, 404),
     );
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    await expect(load({ revision: 2 })).rejects.toThrow("revision 2 may have expired");
+    await expect(load({ revision: 125 })).rejects.toThrow("revision 125 may have expired");
   });
 
   it("fails without the key, before any request", async () => {
@@ -157,6 +289,40 @@ describe("createDatasetLoader", () => {
     });
     await expect(load()).rejects.toThrow("POSTHOG_API_KEY is not set");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("itemFromCase", () => {
+  it.each(TEST_CASES.map((evalCase) => [evalCase.id, evalCase] as const))(
+    "%s: an item written from a case reads back as the same case",
+    (_id, evalCase) => {
+      const item = itemFromCase(evalCase, "2026-12-16T10:00:00.000Z");
+      expect(
+        parseDatasetItem({
+          client_item_id: evalCase.id,
+          ...item,
+          created_at: "2026-12-30T00:00:00Z",
+        }),
+      ).toEqual({ kind: "case", evalCase });
+    },
+  );
+
+  it("writes the host prefix for a host turn", () => {
+    const [first] = TEST_CASES;
+    const item = itemFromCase(
+      {
+        ...(first as (typeof TEST_CASES)[number]),
+        thread: [
+          { role: "guest", content: "Hi" },
+          { role: "host", content: "Welcome!" },
+        ],
+      },
+      "2026-12-16T10:00:00.000Z",
+    );
+    expect(item.input.messages.slice(0, 2)).toEqual([
+      { role: "user", content: "Hi" },
+      { role: "assistant", content: "Host: Welcome!" },
+    ]);
   });
 });
 

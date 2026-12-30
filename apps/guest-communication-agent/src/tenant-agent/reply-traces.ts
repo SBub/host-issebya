@@ -82,14 +82,15 @@ function latencySeconds(startedAt: string, finishedAt: string): number {
   return Math.max(0, (Date.parse(finishedAt) - Date.parse(startedAt)) / 1000);
 }
 
-// OpenAI chat format, which the PostHog trace view renders.
+// OpenAI chat format, which the PostHog trace view renders. The eval dataset items use the same
+// messages (evals/tenant-agent/dataset.ts), so a trace's input becomes an item without translation.
 interface TraceToolCall {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
 }
 
-type TraceMessage =
+export type TraceMessage =
   | { role: "system" | "user"; content: string }
   | { role: "assistant"; content: string; tool_calls?: TraceToolCall[] }
   | { role: "tool"; tool_call_id: string; name: string; content: string };
@@ -129,8 +130,9 @@ function toolOutputText(output: unknown): string {
   return JSON.stringify(output ?? null);
 }
 
-function toTraceMessages(system: string, messages: ModelMessage[]): TraceMessage[] {
-  const out: TraceMessage[] = [{ role: "system", content: system }];
+// The conversation part of $ai_input, without the system message.
+export function conversationTraceMessages(messages: ModelMessage[]): TraceMessage[] {
+  const out: TraceMessage[] = [];
   for (const message of messages) {
     if (message.role === "system" || message.role === "user") {
       out.push({ role: message.role, content: partsText(message.content) });
@@ -160,6 +162,10 @@ function toTraceMessages(system: string, messages: ModelMessage[]): TraceMessage
     }
   }
   return out;
+}
+
+function toTraceMessages(system: string, messages: ModelMessage[]): TraceMessage[] {
+  return [{ role: "system", content: system }, ...conversationTraceMessages(messages)];
 }
 
 type ToolDefinition = {
@@ -233,6 +239,7 @@ export async function generationEvent({
   attempt,
   toolChoice,
   willRetry,
+  bookingLinks,
   system,
   messages,
   outcome,
@@ -243,6 +250,9 @@ export async function generationEvent({
   toolChoice: "any" | "reply";
   // A reply cut by the output limit that guest-reply.ts calls again: not the reply call.
   willRetry: boolean;
+  // BOOKINGS_ENABLED was on, so the system prompt had the booking link rule. Recorded so a trace
+  // can become an eval dataset item (input.context.bookingLinks).
+  bookingLinks: boolean;
   system: string;
   messages: ModelMessage[];
   outcome: GenerationOutcome;
@@ -273,6 +283,7 @@ export async function generationEvent({
     tool_choice: toolChoice,
     reply_call: outcome.ok && isReplyCall(outcome.reply, willRetry),
     guard_regeneration: stepId.startsWith("model-call-guard"),
+    booking_links: bookingLinks,
     ...(outcome.ok ? { truncated: outcome.reply.truncated } : {}),
   });
 }

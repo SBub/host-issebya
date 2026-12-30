@@ -83,11 +83,17 @@ One trace per guest message. Every event has these properties:
 | `reply_call`                            | true for a call whose output is the reply draft: no data tool call, and not a cut reply that is called again                                            |
 | `guard_regeneration`                    | true for the availability guard's regeneration, the draft that replaces the earlier reply call                                                          |
 | `attempt`, `tool_choice`, `truncated`   | the Inngest attempt, `any` or `reply`, whether the output limit cut it                                                                                  |
+| `booking_links`                         | `BOOKINGS_ENABLED` was on, so the system prompt had the booking link rule (the dataset items' `context.bookingLinks`)                                   |
 
 The messages use the OpenAI shape: an assistant message has `tool_calls: [{ id, type: "function",
 function: { name, arguments } }]`, and a tool result is `{ role: "tool", tool_call_id, name,
 content }` with the text the model got. The availability guard's own `check_availability` calls
 and its reminder (a system message) are in the input of the regeneration.
+
+The conversation part of `$ai_input` (everything after the system message, up to the guest
+message) is also the `input.messages` of the eval dataset items, and
+`evals/tenant-agent/trace-item.ts` turns a trace into an item (`tenant-agent-offline-evals.md`, "The
+item shape").
 
 `$ai_span`, one per tool call: `$ai_span_name` is the tool name, `$ai_parent_id` the generation
 that asked for it (the trace for the guard's checks, `guard: true`), `$ai_input_state` the tool

@@ -172,6 +172,12 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   console.log(`Dataset: ${formatDataset(dataset.ref)}`);
+  if (dataset.skipped.length > 0) {
+    // A production item names a real tenant and unit; it runs once a fixture is written for it.
+    console.warn(
+      `Warning: skipped ${dataset.skipped.length} production item(s) with no fixture yet: ${dataset.skipped.join(", ")}`,
+    );
+  }
   if (baseline) {
     const mismatch = datasetMismatch(baseline, dataset.ref);
     if (mismatch) {
@@ -179,6 +185,12 @@ async function main(): Promise<void> {
     }
   }
   const allCases = dataset.cases;
+  const production = caseIds.filter((id) => dataset.skipped.includes(id));
+  if (production.length > 0) {
+    usageError(
+      `Production item(s) cannot run until a fixture exists for them: ${production.join(", ")}`,
+    );
+  }
   const unknown = caseIds.filter((id) => !allCases.some((evalCase) => evalCase.id === id));
   if (unknown.length > 0) {
     usageError(`Unknown case id: ${unknown.join(", ")}`);

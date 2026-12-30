@@ -33,18 +33,17 @@ fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
 ## Where the cases live
 
 - The cases are items of the PostHog dataset `guest-reply-agent` (project
-  host-issebya, id `01a2c771-fe7b-7e30-914b-ec71e6a332c0`, AI evals, Datasets). One item per case:
-  `client_item_id` is the case id; `input` holds `question`, `thread`, `fixture`, `property`,
-  `unit` and `bookingLinks`; `expected_output` holds the `expect` object; `metadata` holds
-  `category` and `description`. `evals/tenant-agent/dataset.ts` reads them; an unknown field in
-  `input` or `expected_output` (a typo such as `mustInclud`) fails the run with the item's id
-  instead of silently dropping a check.
+  host-issebya, id `01a2c771-fe7b-7e30-914b-ec71e6a332c0`, AI evals, Datasets). One item per case,
+  in the shape of a reply trace (see "The item shape"): `client_item_id` is the case id.
+  `evals/tenant-agent/dataset.ts` reads them strictly; an unknown field (a typo such as
+  `mustInclud`), a system message or a last message that is not the guest's fails the run with the
+  item's id instead of silently dropping a check.
 - Every item change makes a new immutable dataset revision. A run reads one revision and records
   it: the console and the report print a line like
   `Dataset: guest-reply-agent revision 62 (62 items, id ...)`, and the JSON report
   keeps the dataset (`dataset`) and a copy of every case it ran (`caseDefinitions`). `--update-baseline` writes the revision into
   `evals/baseline.json`.
-- Which revision: `--dataset-revision <n>` if given. Otherwise `--check` (without
+- Which revision: `--dataset-revision <n>` (124 or later) if given. Otherwise `--check` (without
   `--update-baseline`) reads the baseline's revision, so the gate compares the same cases the
   baseline measured; every other run reads the current revision. When the run's revision differs
   from the baseline's, or the baseline records none, a warning says so.
@@ -64,6 +63,106 @@ fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
   `dataset:read` scopes; a secret), `POSTHOG_EVAL_DATASET_ID`, `POSTHOG_PROJECT_ID` and
   `POSTHOG_APP_HOST`. Without
   them the run exits 2.
+
+## The item shape
+
+Since revision 124 (2026-12-30) every item has one shape, shared with the reply traces
+(`tenant-agent-online-evals.md`), so a production trace becomes a case without translating anything
+by hand:
+
+```json
+{
+  "client_item_id": "host-answer-dog-fee",
+  "input": {
+    "messages": [
+      { "role": "user", "content": "Can I bring my dog?" },
+      {
+        "role": "assistant",
+        "content": "The host has been asked. We'll email you when they answer."
+      },
+      { "role": "assistant", "content": "Host: Yes, dogs are welcome, 15 EUR per stay." },
+      { "role": "user", "content": "So how much is it for the dog?" }
+    ],
+    "context": {
+      "fixture": "one-room",
+      "property": "casa-azul",
+      "unit": "room",
+      "bookingLinks": false,
+      "now": "2026-12-16T10:00:00.000Z"
+    }
+  },
+  "expected_output": {
+    "checks": { "mustSearch": false, "escalation": "answer", "mustInclude": ["15"] }
+  },
+  "metadata": {
+    "category": "host_answer",
+    "description": "One room: the host answered about dogs in the thread; the follow-up uses it.",
+    "source": "fixture"
+  }
+}
+```
+
+- `input.messages`: exactly the messages of the trace's `$ai_input` (`src/tenant-agent/reply-traces.ts`)
+  without the system message, in the OpenAI shape: the guest is `user`, the agent `assistant`, and
+  a host message is an `assistant` message that starts with `Host: ` (`HOST_MESSAGE_PREFIX` in
+  `src/tenant-agent/prompt.ts`, the same marking the model gets). The last message is the guest
+  message the run answers. `caseMessages` in `dataset.ts` builds them with the same functions as the
+  traces, and a unit test checks they are equal. Limit: an agent reply that itself starts with
+  `Host: ` would read as a host message.
+- `input.context`: where the run happens. A fixture item names `fixture`, `property` and `unit`; a
+  production item names the real `tenant` and `unit` ids instead. `bookingLinks` is whether
+  `BOOKINGS_ENABLED` was on (the booking link rule of the prompt). `now` is the prompt's clock; the
+  migrated items all carry `EVAL_NOW`.
+- `expected_output.checks`: the `expect` object (see "Adding a fixture and a case").
+  `reference_reply` is optional: a good reply written by a person, which no check reads yet.
+- `metadata`: `category`, `description`, `source` (`fixture` or `production`, which must match the
+  context) and, for production items, `message_id` (the trace id), `prompt_version` and `model`.
+
+The system prompt is never in an item. Traces carry it (the compiled prompt with the unit facts);
+the runner builds it again from the fixture's facts, the `guest-reply-agent` prompt version under
+test and `context.now` and `context.bookingLinks`, as production does. An item that copied the
+system prompt would test the old prompt, not the one under test. Tool calls and tool results are
+left out for the same reason: the run makes its own.
+
+Room for whole conversations (planned, not built): `input.messages` already holds several guest
+turns with the agent's and the host's replies, and the PostHog session (`$ai_session_id`) is the
+conversation. A later field, for example `expected_output.scoring: "reply" | "conversation"`
+(absent means "reply", today's behaviour), can say how an item is scored. Adding it is a change of
+the reader's schema, not a migration of the items.
+
+### Production items
+
+`evals/tenant-agent/trace-item.ts` `traceToDatasetItem(events, { category, description, checks,
+referenceReply?, bookingLinks? })` turns the events of one reply trace (the generations, the tool
+spans and `turn_outcome`, as PostHog returns them) into an item: the messages of the first model
+call without the system message, the tenant and unit ids, `bookingLinks` from the generation's
+`booking_links` (traces sent before it need the option), `now` from the first model call, and the
+message id, prompt version and reply model in the metadata. The person adds what a trace cannot
+know: the category, the description and the checks the reply should have passed. The item is
+checked with the reader's own schema before it is returned. A small CLI around it is still to do.
+
+PostHog's "Add to dataset" on a trace fills `source_trace_id`, `source_timestamp` and
+`source_output`, which the reader ignores, but its `input` is the trace's raw input, which the
+reader refuses. Convert the trace with `traceToDatasetItem` and update the item's `input`,
+`expected_output` and `metadata` with it (the source fields stay).
+
+A production item names a real tenant and unit, not a fixture, so it cannot run yet: the loader
+skips it, the CLI prints `Warning: skipped N production item(s) with no fixture yet: <ids>`, and
+`--case <id>` of one is a usage error. It runs once someone writes a fixture for it and changes its
+context to that fixture. A production item holds real guest text; the dataset is synthetic only
+until the owner decides otherwise (see "Where the cases live").
+
+### The migration to this shape (2026-12-30)
+
+All 62 items were updated in place with the PostHog MCP tool `llma-dataset-item-update`, keeping
+their ids and `client_item_id`s (each item is now at version 2). Every update made a revision, so
+revision 62 is the last one of the old shape, revisions 63 to 123 mix both, and revision 124 is
+the first complete one. The old revisions still exist (until PostHog's 30-day expiry after their
+last use). The reader refuses revisions below 124 (`FIRST_REVISION_OF_THIS_SHAPE`); read them with
+commit `1b6f5c6` or older. Before the updates, a fake fetch served both versions of the items: the
+old reader on the old items and the new reader on the converted ones gave the same 62 cases (order,
+ids, checks), and a full suite run with a fake model gave the same replies, tool calls and checks
+for every run.
 
 ## How to run
 
@@ -114,8 +213,10 @@ and the `POSTHOG_PROJECT_ID` and `POSTHOG_EVAL_DATASET_ID` variables, which the 
 
 The suite costs money, so it never runs in `yarn test` or lefthook. Only the offline smoke test
 `tests/evals/tenant-agent-suite.unit.test.ts` (fake model, keyword embedding) runs inside
-`yarn turbo run test`. It never calls PostHog: it runs local copies of seven cases
-(`tests/evals/tenant-agent-cases.ts`), and `tests/evals/tenant-agent-dataset.unit.test.ts` tests
+`yarn turbo run test`. It never calls PostHog: it runs local copies of seven items in the dataset's
+shape, read through the same parser (`tests/evals/tenant-agent-cases.ts`),
+`tests/evals/trace-item.unit.test.ts` tests the trace converter and that the item messages equal the
+trace input, and `tests/evals/tenant-agent-dataset.unit.test.ts` tests
 the dataset reader with a fake fetch.
 
 ## How it works
@@ -161,9 +262,11 @@ the dataset reader with a fake fetch.
   and `mustNotInclude: ["dates are held", "is booked", "have booked", "reserved for you",
 "are reserved"]`.
 - Case: an item of the PostHog dataset (see "Where the cases live"), added in the PostHog UI or
-  with the PostHog MCP tool `llma-dataset-item-create`, with the case id as `client_item_id`. It
+  with the PostHog MCP tool `llma-dataset-item-create`, with the case id as `client_item_id`, in
+  the shape of "The item shape" (`itemFromCase` in `dataset.ts` writes one from an `EvalCase`). It
   becomes an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
-  `thread`, `question`, `expect`). Run it once with `--case <id>` before a full run.
+  `thread`, `question`, `expect`, `now`, optional `referenceReply`). Run it once with `--case <id>`
+  before a full run.
 - `mustSearch: true` only for knowledge-base questions (gate code, Wi-Fi, parking, keys). A
   question the unit facts answer (check-in, check-out, price, max guests, description) sets
   `mustSearch: false`: the prompt lets the agent answer from the facts.
@@ -281,7 +384,10 @@ Each row of `evals/baseline.json` is `{ "passRate", "passed", "runs" }`, for eve
 every metric with runs. An old-format row (a bare rate) is still read: its `runs` are taken from
 the current run and `passed` is `passRate * runs / 100`, and the report warns and suggests
 `--update-baseline`. The committed baseline was written by full run `2026-12-17T12:21:47.165Z`
-on the prompt of commit abe3f92 (issue #129). Its `availability` row is 66.7, 24/36, and
+on the prompt of commit abe3f92 (issue #129), on the 59 cases then in git, so it records no dataset
+revision: `--check` reads the current revision (124 or later) and warns that the baseline records
+none. It was not given revision 124 by hand, because that would claim it was measured there; the
+next `--update-baseline` (issue #141) records the revision it reads. Its `availability` row is 66.7, 24/36, and
 `--check` compares it like every other category. The baseline is still the one from issue #129:
 issue #141 changed the prompt, added the code guard and changed one case, and regenerating the
 baseline on that agent (`yarn workspace guest-communication-agent eval --repeat 3 --check
