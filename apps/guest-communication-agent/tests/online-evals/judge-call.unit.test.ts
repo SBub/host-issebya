@@ -42,7 +42,7 @@ async function judgeAndRecord() {
     async (row) => {
       rows.push(row);
     },
-    () => judgeGroundedness("judge-model", INPUT),
+    () => judgeGroundedness("judge-model", "Test groundedness judge.", INPUT),
     (result) => result,
   );
   const outcome = await call.then(

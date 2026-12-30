@@ -278,7 +278,7 @@ makes the model call it.
 
 ## Judge
 
-The prompt is in `src/judges/groundedness.ts` (`judgeGroundedness`), the source of truth, shared
+The prompt is the PostHog prompt `judge-groundedness` (`src/prompts/posthog-prompts.ts`), used by `judgeGroundedness` in `src/judges/groundedness.ts`, shared
 with the online evals (see `tenant-agent-online-evals.md`). `evals/tenant-agent/judge.ts` only
 wires it into the suite (`createJudge`), turning an error into a result. It sees the
 unit facts, the search results, the host's messages and the reply, and returns `grounded` and

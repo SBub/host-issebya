@@ -13,10 +13,11 @@ export interface JudgeResult {
 
 export type Judge = (input: GroundednessInput) => Promise<JudgeResult>;
 
-export function createJudge(model: string): Judge {
+// prompt: the judge-groundedness text from PostHog, fetched once by the CLI.
+export function createJudge(model: string, prompt: string): Judge {
   return async function judge(input: GroundednessInput): Promise<JudgeResult> {
     try {
-      const result = await judgeGroundedness(model, input);
+      const result = await judgeGroundedness(model, prompt, input);
       return {
         verdict: result.output.grounded,
         unsupportedClaims: result.output.unsupported_claims,

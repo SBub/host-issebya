@@ -4,7 +4,7 @@ import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readExportCandidates } from "@/online-evals/candidate-export";
 import { createEvalReadStore, createEvalScoreStore } from "@/online-evals/eval-db";
-import { currentJudgeVersions } from "@/online-evals/versions";
+import { testJudgeVersions } from "../prompts/test-prompts";
 import { createAgentStore, type ReplyTurn } from "@/tenant-agent/agent-db";
 import { SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { localServiceStack } from "../outbox/local-service-stack";
@@ -28,7 +28,7 @@ if (skipReason) {
   console.warn(`[online-evals.integration] skipped: ${skipReason}`);
 }
 
-const VERSIONS = currentJudgeVersions("judge-model");
+const VERSIONS = testJudgeVersions("judge-model");
 const SEARCH_TEXT = "Wi-Fi: the network is CasaAzul, the password is sunny-day-42.";
 
 describe.skipIf(skipReason !== null)("online evals against the local stack", () => {

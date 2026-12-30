@@ -1,7 +1,7 @@
 import { factsBlock, searchResultsIn } from "@/judges/inputs";
 import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { type GuestReplyDeps, runGuestReply } from "@/tenant-agent/guest-reply";
-import { buildSystemPrompt } from "@/tenant-agent/prompt";
+import type { PromptVersion } from "@/prompts/posthog-prompts";
 
 // The web app base of the booking links in the cases with bookingLinks.
 const BOOKING_LINK_BASE = "https://book.example.test";
@@ -18,6 +18,8 @@ interface RunnerDeps {
   generateReply: GuestReplyDeps["generateReply"];
   embedText: GuestReplyDeps["embedText"];
   judge: Judge | null;
+  // The guest-reply-agent version under test, fetched once for the whole suite.
+  replyPrompt: PromptVersion;
   minSimilarity: number;
   now: () => Date;
 }
@@ -168,6 +170,7 @@ async function runCase(
         store,
         generateReply: recordingGenerateReply,
         embedText: deps.embedText,
+        loadReplyPrompt: async () => deps.replyPrompt,
         now: deps.now,
         bookingLinkBase: evalCase.bookingLinks ? BOOKING_LINK_BASE : null,
       },

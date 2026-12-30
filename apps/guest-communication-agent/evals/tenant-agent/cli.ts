@@ -5,6 +5,7 @@ import { CASES } from "./cases";
 import { createCachedEmbedText, keywordEmbedText } from "./embedding";
 import { FIXTURES } from "./fixtures";
 import { createJudge } from "./judge";
+import { loadPrompt, PROMPT_NAMES } from "@/prompts/posthog-prompts";
 import {
   BASELINE_PATH,
   baselineFromReport,
@@ -128,6 +129,12 @@ async function main(): Promise<void> {
     caseIds.length > 0 ? CASES.filter((evalCase) => caseIds.includes(evalCase.id)) : CASES;
 
   const judgeModel = offline ? null : options["judge-model"] || DEFAULT_JUDGE_MODEL;
+  // Fetched once (POSTHOG_PROMPT_LABEL, default production), so every case runs the same version.
+  const replyPrompt = await loadPrompt(PROMPT_NAMES.guestReply);
+  const judgePrompt = judgeModel ? await loadPrompt(PROMPT_NAMES.groundedness) : null;
+  console.log(
+    `Prompts: ${replyPrompt.name} v${replyPrompt.version}${judgePrompt ? `, ${judgePrompt.name} v${judgePrompt.version}` : ""}`,
+  );
   const report = await runSuite({
     cases,
     fixtures: FIXTURES,
@@ -139,7 +146,8 @@ async function main(): Promise<void> {
     deps: {
       generateReply: createGenerateReply(model),
       embedText: offline ? keywordEmbedText : createCachedEmbedText(),
-      judge: judgeModel ? createJudge(judgeModel) : null,
+      judge: judgeModel && judgePrompt ? createJudge(judgeModel, judgePrompt.text) : null,
+      replyPrompt,
       minSimilarity: offline ? 0.05 : 0.3,
       now: () => EVAL_NOW,
     },

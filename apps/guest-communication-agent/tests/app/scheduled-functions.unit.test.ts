@@ -12,6 +12,11 @@ const { rpc, serve } = vi.hoisted(() => ({
 }));
 vi.mock("inngest/next", () => ({ serve }));
 vi.mock("@/lib/supabase", () => ({ createAdminClient: () => ({ rpc }) }));
+// The sampler fetches the judge prompts before its first step: serve stand-ins, never PostHog.
+vi.mock("@/prompts/posthog-prompts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/prompts/posthog-prompts")>()),
+  loadPrompt: async (name: string) => ({ name, version: 1, text: `Test ${name}.`, config: {} }),
+}));
 
 const SCHEDULED = [
   {

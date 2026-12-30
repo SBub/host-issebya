@@ -45,6 +45,7 @@ import {
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import { bookingLinkBaseFromEnv } from "@/tenant-agent/booking-link";
 import { GET_QUOTE, QUOTE_HEADING, runGetQuote } from "@/tenant-agent/quote-tool";
+import { loadPrompt, PROMPT_NAMES, type PromptVersion } from "@/prompts/posthog-prompts";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
@@ -99,6 +100,8 @@ export interface GuestReplyDeps {
   store: AgentStore;
   generateReply: typeof generateReply;
   embedText: (value: string) => Promise<EmbeddingResult>;
+  // The guest-reply-agent prompt from PostHog (src/prompts).
+  loadReplyPrompt: () => Promise<PromptVersion>;
   now: () => Date;
   // The booking link base while BOOKINGS_ENABLED is on (bookingLinkBaseFromEnv), else null; the
   // quote's link and the prompt rule follow it. Absent means off.
@@ -156,13 +159,16 @@ export async function runGuestReply({
     return { status: "limit_reached", replyId: limitReplyId };
   }
 
-  async function loadContext(): Promise<ReplyContext> {
-    return deps.store.load();
+  // The prompt is fetched in this step, so every replay of the run uses the same version and a
+  // failed fetch retries the step.
+  async function loadContext(): Promise<ReplyContext & { prompt: PromptVersion }> {
+    const [loaded, prompt] = await Promise.all([deps.store.load(), deps.loadReplyPrompt()]);
+    return { ...loaded, prompt };
   }
   const context = await step.run("load", loadContext);
 
   const bookingLinkBase = deps.bookingLinkBase ?? null;
-  const system = buildSystemPrompt(context.facts, deps.now(), {
+  const system = buildSystemPrompt(context.prompt, context.facts, deps.now(), {
     bookingLinks: bookingLinkBase !== null,
   });
   const messages: ModelMessage[] = toModelMessages(context.messages);
@@ -572,6 +578,7 @@ function buildDeps(data: GuestMessageSentData): GuestReplyDeps {
     ),
     generateReply,
     embedText,
+    loadReplyPrompt: () => loadPrompt(PROMPT_NAMES.guestReply),
     now: () => new Date(),
     bookingLinkBase: bookingLinkBaseFromEnv(),
   };

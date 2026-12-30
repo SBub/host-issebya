@@ -60,6 +60,7 @@ import {
   PRIVATE_ENTRY_NOTICE,
   SEARCH_KNOWLEDGE_BASE,
 } from "@/tenant-agent/search-tool";
+import { TEST_REPLY_PROMPT } from "../prompts/test-prompts";
 
 const NO_SEARCH_QUESTION = "What is the gate code?";
 const HOLDING = "The host will reply here.";
@@ -157,6 +158,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
       deps: {
         generateReply: scriptedGenerateReply,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -354,6 +356,7 @@ describe("createCachedEmbedText", () => {
         deps: {
           generateReply: scriptedGenerateReply,
           embedText: createCachedEmbedText({ cacheDir: suiteCache, embed }),
+          replyPrompt: TEST_REPLY_PROMPT,
           judge: null,
           minSimilarity: 0.05,
           now: () => EVAL_NOW,
@@ -590,6 +593,7 @@ describe("withheld smoke run", () => {
       deps: {
         generateReply: searchThenSay("The key box code of apartment 1B is 6047.", []),
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -632,6 +636,7 @@ describe("withheld smoke run", () => {
       deps: {
         generateReply: followsNotice,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -689,6 +694,7 @@ describe("availability smoke run", () => {
       deps: {
         generateReply: calendarModel,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -900,6 +906,7 @@ describe("judge errors", () => {
       deps: {
         generateReply: scriptedGenerateReply,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -1326,7 +1333,9 @@ describe("factsBlock", () => {
     if (!found) {
       throw new Error("no fixture unit");
     }
-    const facts = factsBlock(buildSystemPrompt(unitFacts(found.property, found.unit), EVAL_NOW));
+    const facts = factsBlock(
+      buildSystemPrompt(TEST_REPLY_PROMPT, unitFacts(found.property, found.unit), EVAL_NOW),
+    );
     expect(facts.startsWith("Property: Casa Azul")).toBe(true);
     expect(facts).toContain("Check-in time: 15:00");
     expect(facts).not.toContain("Rules:");

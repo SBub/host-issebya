@@ -37,6 +37,7 @@ import {
   testSigningKey,
 } from "./fake-agent-db";
 import { memoizingStep } from "./memoizing-step";
+import { testLoadReplyPrompt } from "../prompts/test-prompts";
 
 // The real model and embedding clients pull in OpenRouter; every test injects its own.
 vi.mock("@/tenant-agent/reply-model", () => ({
@@ -177,7 +178,7 @@ function harness(state: FakeState = happyState()): Harness {
     costUsd: 0.000001,
   }));
   return {
-    deps: { store, generateReply, embedText, now },
+    deps: { store, generateReply, embedText, loadReplyPrompt: testLoadReplyPrompt, now },
     generateReply,
     embedText,
     saveReply,

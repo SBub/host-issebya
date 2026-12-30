@@ -6,6 +6,7 @@ import {
   summariseOnlineReport,
 } from "@/online-evals/report";
 import { currentJudgeVersions } from "@/online-evals/versions";
+import { loadPrompt } from "@/prompts/posthog-prompts";
 import { runMain, serviceClient, usageError } from "./cli-common";
 
 // yarn workspace guest-communication-agent eval:online-report [--days <1-90>]
@@ -38,7 +39,7 @@ async function main(): Promise<void> {
   const days = parseDays();
   const client = serviceClient(USAGE);
   const config = readOnlineEvalConfig();
-  const versions = currentJudgeVersions(config.judgeModel);
+  const versions = await currentJudgeVersions(config.judgeModel, loadPrompt);
   const since = new Date(Date.now() - days * DAY_MS);
   const { data, error } = await client.rpc("eval_online_report", {
     since: since.toISOString(),

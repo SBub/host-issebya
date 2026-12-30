@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EvalReadStore, JudgeInputs } from "@/online-evals/eval-db";
 import type { OnlineEvalEventData } from "@/online-evals/events";
 import { runScoreReply, type ScoreReplyDeps } from "@/online-evals/score-reply";
-import { currentJudgeVersions } from "@/online-evals/versions";
+import { testJudgeVersions, testLoadPrompt } from "../prompts/test-prompts";
 import { memoizingStep } from "../tenant-agent/memoizing-step";
 import {
   escalationJudge,
@@ -20,7 +20,7 @@ const IDS = {
 };
 
 function event(judge: "groundedness" | "escalation"): OnlineEvalEventData {
-  return { ...IDS, judge, judge_version: currentJudgeVersions("judge-model")[judge] };
+  return { ...IDS, judge, judge_version: testJudgeVersions("judge-model")[judge] };
 }
 
 function setup({
@@ -41,6 +41,7 @@ function setup({
     scoreStore: scoreStore.store,
     judgeGroundedness: groundednessJudge(grounded),
     judgeEscalation: escalationJudge(expected),
+    loadPrompt: testLoadPrompt,
     config: { dailyUsdCap: 1, judgeModel: "judge-model" },
     now: () => new Date("2026-12-16T10:00:00Z"),
   };
@@ -60,7 +61,7 @@ describe("runScoreReply groundedness", () => {
       llmCallId: llmCalls[0]?.id,
     });
     const saved = scores.get(
-      scoreKey(IDS.message_id, "groundedness", currentJudgeVersions("judge-model").groundedness),
+      scoreKey(IDS.message_id, "groundedness", testJudgeVersions("judge-model").groundedness),
     );
     expect(saved).toMatchObject({
       verdict: "pass",
@@ -69,6 +70,7 @@ describe("runScoreReply groundedness", () => {
     });
     expect(deps.judgeGroundedness).toHaveBeenCalledWith(
       "judge-model",
+      "Test groundedness judge.",
       expect.objectContaining({
         searchResults: ["Door code: the code is 4821."],
         reply: "The door code is 4821.",
@@ -108,6 +110,7 @@ describe("runScoreReply escalation", () => {
     });
     expect(deps.judgeEscalation).toHaveBeenCalledWith(
       "judge-model",
+      "Test escalation judge.",
       expect.objectContaining({ escalated, guestMessage: "What is the door code?" }),
     );
   });
@@ -158,7 +161,7 @@ describe("runScoreReply skips", () => {
   it("skips an event versioned for another judge model", async () => {
     const { deps } = setup();
     for (const judge of ["groundedness", "escalation"] as const) {
-      const data = { ...event(judge), judge_version: currentJudgeVersions("old-model")[judge] };
+      const data = { ...event(judge), judge_version: testJudgeVersions("old-model")[judge] };
       expect(await run(data, deps)).toEqual({ status: "skipped", reason: "stale_version" });
     }
     expect(deps.judgeGroundedness).not.toHaveBeenCalled();

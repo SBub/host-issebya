@@ -5,6 +5,7 @@ import { type OnlineEvalConfig, readOnlineEvalConfig } from "@/online-evals/conf
 import { createEvalScoreStore, type EvalScoreStore } from "@/online-evals/eval-db";
 import { type JudgeVersions, planSample, type SamplePlan } from "@/online-evals/sample";
 import { currentJudgeVersions } from "@/online-evals/versions";
+import { loadPrompt } from "@/prompts/posthog-prompts";
 
 // Every hour: plan the online eval sample and send one event per (reply, judge) (issue #93, D10).
 // A reached cap is logged (tenant ids only) and never fails the run. Ids and counts only, through
@@ -97,7 +98,9 @@ export const onlineEvalSamplerFunction = inngest.createFunction(
   async ({ step, isReplay }) => {
     const config = readOnlineEvalConfig();
     const scoreStore = createEvalScoreStore();
-    const versions = currentJudgeVersions(config.judgeModel);
+    // Outside a step: a replay refetches (cached per process), so a moved label takes effect at the
+    // next hourly run at the latest.
+    const versions = await currentJudgeVersions(config.judgeModel, loadPrompt);
     async function hasCandidate() {
       const { samplePercent } = config;
       const found = await scoreStore.candidates({ versions, samplePercent, maxRows: 1 });

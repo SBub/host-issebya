@@ -1,7 +1,6 @@
 import type { GetStepTools } from "inngest";
 import { judgeEscalation } from "@/judges/escalation";
 import { judgeGroundedness } from "@/judges/groundedness";
-import { factsBlock } from "@/judges/inputs";
 import { inngest } from "@/lib/inngest";
 import { type OnlineEvalConfig, readOnlineEvalConfig } from "@/online-evals/config";
 import {
@@ -17,10 +16,12 @@ import {
   type OnlineEvalEventData,
   onlineEvalEventDataSchema,
 } from "@/online-evals/events";
-import { currentJudgeVersions } from "@/online-evals/versions";
+import { currentJudgeVersions, JUDGE_PROMPT_NAMES } from "@/online-evals/versions";
+import { type LoadPrompt, loadPrompt } from "@/prompts/posthog-prompts";
+import { judgeVersion } from "@/judges/version";
 import { readAgentSigningKey } from "@/tenant-agent/agent-token";
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
-import { buildSystemPrompt } from "@/tenant-agent/prompt";
+import { formatFacts } from "@/tenant-agent/prompt";
 
 // Scores one sampled reply with one judge, after the reply was sent (issue #93, D10). The judge
 // call is recorded in llm_call with purpose eval_judge, platform cost: this run never reserves a
@@ -35,6 +36,7 @@ export interface ScoreReplyDeps {
   scoreStore: EvalScoreStore;
   judgeGroundedness: typeof judgeGroundedness;
   judgeEscalation: typeof judgeEscalation;
+  loadPrompt: LoadPrompt;
   config: Pick<OnlineEvalConfig, "dailyUsdCap" | "judgeModel">;
   now: () => Date;
 }
@@ -59,8 +61,9 @@ export async function runScoreReply({
   deps: ScoreReplyDeps;
 }): Promise<ScoreReplyResult> {
   // A prompt or the judge model changed after the event was sent: the sampler sends the new
-  // version's event.
-  if (data.judge_version !== currentJudgeVersions(deps.config.judgeModel)[data.judge]) {
+  // version's event. Checked again in the judge step, which uses the prompt it fetches there.
+  const versions = await currentJudgeVersions(deps.config.judgeModel, deps.loadPrompt);
+  if (data.judge_version !== versions[data.judge]) {
     return { status: "skipped", reason: "stale_version" };
   }
 
@@ -91,10 +94,16 @@ export async function runScoreReply({
     return { status: "skipped", reason: "not_eligible" };
   }
 
-  async function judgeReply(): Promise<Verdict> {
+  async function judgeReply(): Promise<Verdict | null> {
     const judged = inputs as JudgeInputs;
-    const facts = factsBlock(buildSystemPrompt(judged.facts, deps.now()));
+    const facts = formatFacts(judged.facts);
     const model = deps.config.judgeModel;
+    // The label may move between the check above and this step: judge only with the prompt the
+    // event's version names.
+    const prompt = await deps.loadPrompt(JUDGE_PROMPT_NAMES[data.judge]);
+    if (judgeVersion(prompt.text, model) !== data.judge_version) {
+      return null;
+    }
     let llmCallId: string | null = null;
     async function record(row: Parameters<EvalScoreStore["recordJudgeCall"]>[1]): Promise<void> {
       llmCallId = await deps.scoreStore.recordJudgeCall(data.tenant_id, row);
@@ -122,7 +131,7 @@ export async function runScoreReply({
         base,
         record,
         () =>
-          deps.judgeGroundedness(model, {
+          deps.judgeGroundedness(model, prompt.text, {
             facts,
             searchResults: judged.searchResults,
             hostMessages: judged.hostMessages,
@@ -144,7 +153,7 @@ export async function runScoreReply({
       base,
       record,
       () =>
-        deps.judgeEscalation(model, {
+        deps.judgeEscalation(model, prompt.text, {
           facts,
           searchResults: judged.searchResults,
           hostMessages: judged.hostMessages,
@@ -169,7 +178,11 @@ export async function runScoreReply({
       llmCallId,
     };
   }
-  const verdict = await step.run("judge", judgeReply);
+  const judgedVerdict = await step.run("judge", judgeReply);
+  if (!judgedVerdict) {
+    return { status: "skipped", reason: "stale_version" };
+  }
+  const verdict: Verdict = judgedVerdict;
 
   async function saveScore(): Promise<null> {
     await deps.scoreStore.insertScore({
@@ -196,6 +209,7 @@ function buildDeps(data: OnlineEvalEventData): ScoreReplyDeps {
     scoreStore: createEvalScoreStore(),
     judgeGroundedness,
     judgeEscalation,
+    loadPrompt,
     config: readOnlineEvalConfig(),
     now: () => new Date(),
   };

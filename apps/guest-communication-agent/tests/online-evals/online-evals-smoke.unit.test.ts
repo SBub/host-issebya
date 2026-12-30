@@ -12,7 +12,7 @@ import {
 } from "@/online-evals/sample";
 import { runSampler, type SamplerDeps } from "@/online-evals/sampler";
 import { runScoreReply, type ScoreReplyDeps } from "@/online-evals/score-reply";
-import { currentJudgeVersions } from "@/online-evals/versions";
+import { testJudgeVersions, testLoadPrompt } from "../prompts/test-prompts";
 import { memoizingStep } from "../tenant-agent/memoizing-step";
 import { escalationJudge, fakeScoreStore, judgeInputs } from "./fakes";
 
@@ -96,16 +96,18 @@ function fakeDatabase(replies: FakeReply[]) {
 }
 
 // Tenant A's replies are judged ungrounded, tenant B's grounded.
-const judgeGroundedness = vi.fn(async (_model: string, input: { reply: string }) => ({
-  output: {
-    grounded: !input.reply.startsWith("Reply a"),
-    unsupported_claims: input.reply.startsWith("Reply a") ? ["an invented door code"] : [],
-  },
-  model: "judge-model",
-  inputTokens: 100,
-  outputTokens: 10,
-  costUsd: 0.001,
-}));
+const judgeGroundedness = vi.fn(
+  async (_model: string, _system: string, input: { reply: string }) => ({
+    output: {
+      grounded: !input.reply.startsWith("Reply a"),
+      unsupported_claims: input.reply.startsWith("Reply a") ? ["an invented door code"] : [],
+    },
+    model: "judge-model",
+    inputTokens: 100,
+    outputTokens: 10,
+    costUsd: 0.001,
+  }),
+);
 
 function harness(replies: FakeReply[]) {
   const db = fakeDatabase(replies);
@@ -117,6 +119,7 @@ function harness(replies: FakeReply[]) {
       scoreStore: db.scoreStore.store,
       judgeGroundedness,
       judgeEscalation,
+      loadPrompt: testLoadPrompt,
       config: { dailyUsdCap: 1, judgeModel: "judge-model" },
       now: () => NOW,
     };
@@ -150,7 +153,7 @@ function harness(replies: FakeReply[]) {
         dailyUsdCap: 1,
         estCostPerJudgeUsd: 0.001,
       },
-      versions: options.versions ?? currentJudgeVersions("judge-model"),
+      versions: options.versions ?? testJudgeVersions("judge-model"),
       now: () => NOW,
     };
     const result = await runSampler({
@@ -269,7 +272,7 @@ describe("online evals, the whole path", () => {
     await sample();
     info.mockClear();
 
-    const versions = { ...currentJudgeVersions("judge-model"), groundedness: "groundedness-v2" };
+    const versions = { ...testJudgeVersions("judge-model"), groundedness: "groundedness-v2" };
     const second = await sample({ versions });
     expect(info).toHaveBeenCalledTimes(1);
     const message = String(info.mock.calls[0]?.[0]);
