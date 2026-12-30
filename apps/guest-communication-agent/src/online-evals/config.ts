@@ -34,7 +34,7 @@ function read<T>(env: Env, name: string, schema: z.ZodType<T>, fallback: T): T {
 
 export function readOnlineEvalConfig(env: Env = process.env): OnlineEvalConfig {
   return {
-    samplePercent: read(env, "ONLINE_EVAL_SAMPLE_PERCENT", integer(0, 100), 20),
+    samplePercent: read(env, "ONLINE_EVAL_SAMPLE_PERCENT", integer(0, 100), 100),
     tenantDailyCap: read(env, "ONLINE_EVAL_TENANT_DAILY_CAP", integer(0, 10_000), 30),
     dailyUsdCap: read(env, "ONLINE_EVAL_DAILY_USD_CAP", amount, 1),
     judgeModel: read(

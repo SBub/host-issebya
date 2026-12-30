@@ -146,7 +146,7 @@ that revoked consent exports nothing.
 
 | variable                              | default                                       |
 | ------------------------------------- | --------------------------------------------- |
-| `ONLINE_EVAL_SAMPLE_PERCENT`          | 20                                            |
+| `ONLINE_EVAL_SAMPLE_PERCENT`          | 100 (every reply while volume is low)         |
 | `ONLINE_EVAL_TENANT_DAILY_CAP`        | 30                                            |
 | `ONLINE_EVAL_DAILY_USD_CAP`           | 1                                             |
 | `ONLINE_EVAL_JUDGE_MODEL`             | `DEFAULT_JUDGE_MODEL` (`openai/gpt-4.1-mini`) |
