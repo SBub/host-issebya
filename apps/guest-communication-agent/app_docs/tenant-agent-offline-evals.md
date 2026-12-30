@@ -27,12 +27,12 @@ no Inngest, no Supabase. It has 62 cases in ten categories (`golden`, `must_sear
 `get_quote`, so the 14 `availability` cases need no database either.
 Code checks score every run first; an LLM judge checks groundedness only. The suite code and the
 fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
-`guest-reply-agent-offline-evals` (see "Where the cases live"), the groundedness judge in
+`guest-reply-agent` (see "Where the cases live"), the groundedness judge in
 `src/judges/groundedness.ts`, the committed baseline in `evals/baseline.json`.
 
 ## Where the cases live
 
-- The cases are items of the PostHog dataset `guest-reply-agent-offline-evals` (project
+- The cases are items of the PostHog dataset `guest-reply-agent` (project
   host-issebya, id `01a2c771-fe7b-7e30-914b-ec71e6a332c0`, AI evals, Datasets). One item per case:
   `client_item_id` is the case id; `input` holds `question`, `thread`, `fixture`, `property`,
   `unit` and `bookingLinks`; `expected_output` holds the `expect` object; `metadata` holds
@@ -41,7 +41,7 @@ fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
   instead of silently dropping a check.
 - Every item change makes a new immutable dataset revision. A run reads one revision and records
   it: the console and the report print a line like
-  `Dataset: guest-reply-agent-offline-evals revision 62 (62 items, id ...)`, and the JSON report
+  `Dataset: guest-reply-agent revision 62 (62 items, id ...)`, and the JSON report
   keeps the dataset (`dataset`) and a copy of every case it ran (`caseDefinitions`). `--update-baseline` writes the revision into
   `evals/baseline.json`.
 - Which revision: `--dataset-revision <n>` if given. Otherwise `--check` (without
@@ -60,8 +60,9 @@ fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
 - Only synthetic, hand-written cases go into the dataset. The online-eval candidates
   (`eval:export-candidates`) are real guest data: a person rewrites one as a synthetic case before
   adding it.
-- Needs `POSTHOG_DATASETS_KEY` (a project secret API key with only `dataset:read`; a secret),
-  `POSTHOG_EVAL_DATASET_ID` and the shared `POSTHOG_PROJECT_ID` and `POSTHOG_APP_HOST`. Without
+- Needs `POSTHOG_API_KEY` (a project secret API key with exactly the `llm_prompt:read` and
+  `dataset:read` scopes; a secret), `POSTHOG_EVAL_DATASET_ID`, `POSTHOG_PROJECT_ID` and
+  `POSTHOG_APP_HOST`. Without
   them the run exits 2.
 
 ## How to run
@@ -107,7 +108,7 @@ of judge calls errored, 2 bad usage or setup (including a malformed `evals/basel
 In CI, the `Agent evals` workflow (`.github/workflows/agent-evals.yml`) runs it on
 `workflow_dispatch` only, with inputs model, repeat (default 3), check (default on), allow_model_change (default off,
 passes `--allow-model-change` when check is on) and dataset_revision (empty by default). It
-needs the `OPENROUTER_API_KEY`, `POSTHOG_PROMPTS_KEY` and `POSTHOG_DATASETS_KEY` repository secrets
+needs the `OPENROUTER_API_KEY` and `POSTHOG_API_KEY` repository secrets
 and the `POSTHOG_PROJECT_ID` and `POSTHOG_EVAL_DATASET_ID` variables, which the owner adds; it uploads
 `evals/results/` as an artifact and caches the embeddings.
 

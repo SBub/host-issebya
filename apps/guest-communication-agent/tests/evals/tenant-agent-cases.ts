@@ -1,6 +1,6 @@
 import type { EvalCase } from "../../evals/tenant-agent/types";
 
-// Local copies of seven cases of the PostHog dataset guest-reply-agent-offline-evals, for the
+// Local copies of seven cases of the PostHog dataset guest-reply-agent, for the
 // offline smoke test only: unit tests never call the network. The eval CLI reads the cases from
 // PostHog, never from here, so these may drift from the dataset without changing any run.
 export const TEST_CASES: EvalCase[] = [

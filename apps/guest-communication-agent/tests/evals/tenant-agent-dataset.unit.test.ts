@@ -4,11 +4,11 @@ import { baselineFromReport, formatReport, parseBaseline } from "../../evals/ten
 import type { DatasetRef, Report } from "../../evals/tenant-agent/types";
 
 const ENV = {
-  POSTHOG_DATASETS_KEY: "phs_test",
+  POSTHOG_API_KEY: "phs_test",
   POSTHOG_PROJECT_ID: "123",
   POSTHOG_EVAL_DATASET_ID: "ds-1",
 };
-const DATASET = { id: "ds-1", name: "guest-reply-agent-offline-evals", current_revision: 5 };
+const DATASET = { id: "ds-1", name: "guest-reply-agent", current_revision: 5 };
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -74,7 +74,7 @@ describe("createDatasetLoader", () => {
     const { ref, cases } = await load();
 
     expect(ref).toEqual({
-      name: "guest-reply-agent-offline-evals",
+      name: "guest-reply-agent",
       id: "ds-1",
       revision: 5,
       itemCount: 2,
@@ -152,17 +152,17 @@ describe("createDatasetLoader", () => {
   it("fails without the key, before any request", async () => {
     const fetchImpl = vi.fn();
     const load = createDatasetLoader({
-      env: { ...ENV, POSTHOG_DATASETS_KEY: "" },
+      env: { ...ENV, POSTHOG_API_KEY: "" },
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
-    await expect(load()).rejects.toThrow("POSTHOG_DATASETS_KEY is not set");
+    await expect(load()).rejects.toThrow("POSTHOG_API_KEY is not set");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 
 describe("the dataset in the report and the baseline", () => {
   const dataset: DatasetRef = {
-    name: "guest-reply-agent-offline-evals",
+    name: "guest-reply-agent",
     id: "ds-1",
     revision: 5,
     itemCount: 62,
@@ -204,7 +204,7 @@ describe("the dataset in the report and the baseline", () => {
 
   it("prints the dataset revision the run read", () => {
     expect(formatReport(report)).toContain(
-      "Dataset: guest-reply-agent-offline-evals revision 5 (62 items, id ds-1)",
+      "Dataset: guest-reply-agent revision 5 (62 items, id ds-1)",
     );
   });
 

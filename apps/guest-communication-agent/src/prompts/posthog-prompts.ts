@@ -1,10 +1,12 @@
 import { z } from "zod";
 
 // The model prompts live in PostHog prompt management, not in this repository. A prompt is fetched
-// by name at a label (POSTHOG_PROMPT_LABEL, default production): publishing a version and releasing
-// it are separate steps, and moving the label back is the rollback. Fetches are cached per name for
-// CACHE_TTL_MS; when a refetch fails, the last good version is used. With nothing cached a failed
-// fetch throws, so the caller's step retries (guest-reply's onFailure then sends the fallback reply).
+// by name at the label "production" in every environment (prod, staging, preview, CI evals):
+// publishing a version and releasing it are separate steps, and moving the label back is the
+// rollback. Experiments happen locally by editing the prompt in PostHog. Fetches are cached per
+// name for CACHE_TTL_MS; when a refetch fails, the last good version is used. With nothing cached a
+// failed fetch throws, so the caller's step retries (guest-reply's onFailure then sends the fallback
+// reply).
 
 export const PROMPT_NAMES = {
   guestReply: "guest-reply-agent",
@@ -25,7 +27,7 @@ export interface PromptVersion {
 export type LoadPrompt = (name: PromptName) => Promise<PromptVersion>;
 
 const DEFAULT_APP_HOST = "https://eu.posthog.com";
-const DEFAULT_LABEL = "production";
+const PROMPT_LABEL = "production";
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 5000;
 
@@ -60,17 +62,16 @@ export function createPromptLoader({
   const cache = new Map<string, { value: PromptVersion; fetchedAt: number }>();
 
   async function fetchPrompt(name: PromptName): Promise<PromptVersion> {
-    const key = required(env, "POSTHOG_PROMPTS_KEY");
+    const key = required(env, "POSTHOG_API_KEY");
     const projectId = required(env, "POSTHOG_PROJECT_ID");
     const host = (env.POSTHOG_APP_HOST?.trim() || DEFAULT_APP_HOST).replace(/\/+$/, "");
-    const label = env.POSTHOG_PROMPT_LABEL?.trim() || DEFAULT_LABEL;
-    const url = `${host}/api/environments/${encodeURIComponent(projectId)}/llm_prompts/name/${encodeURIComponent(name)}/?label=${encodeURIComponent(label)}`;
+    const url = `${host}/api/environments/${encodeURIComponent(projectId)}/llm_prompts/name/${encodeURIComponent(name)}/?label=${PROMPT_LABEL}`;
     const response = await fetchImpl(url, {
       headers: { Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
-      throw new Error(`[prompts] ${name}@${label}: PostHog answered ${response.status}`);
+      throw new Error(`[prompts] ${name}@${PROMPT_LABEL}: PostHog answered ${response.status}`);
     }
     const body = responseSchema.parse(await response.json());
     return { name: body.name, version: body.version, text: body.prompt, config: body.config ?? {} };

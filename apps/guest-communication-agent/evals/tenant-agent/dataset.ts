@@ -109,7 +109,7 @@ export function createDatasetLoader({
   fetchImpl?: typeof fetch;
 } = {}): (options?: { revision?: number }) => Promise<LoadedDataset> {
   return async ({ revision } = {}) => {
-    const key = required(env, "POSTHOG_DATASETS_KEY");
+    const key = required(env, "POSTHOG_API_KEY");
     const projectId = encodeURIComponent(required(env, "POSTHOG_PROJECT_ID"));
     const datasetId = encodeURIComponent(required(env, "POSTHOG_EVAL_DATASET_ID"));
     const host = (env.POSTHOG_APP_HOST?.trim() || DEFAULT_APP_HOST).replace(/\/+$/, "");

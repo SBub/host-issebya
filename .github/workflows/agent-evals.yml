@@ -2,8 +2,8 @@
 # Manual only: it calls the real model through OpenRouter and costs money. The repository owner must
 # add the OPENROUTER_API_KEY secret (Settings, Secrets and variables, Actions); without it the run
 # fails at the key check. The prompts and the cases come from PostHog: the owner must also add the
-# POSTHOG_PROMPTS_KEY and POSTHOG_DATASETS_KEY secrets and the POSTHOG_PROJECT_ID and
-# POSTHOG_EVAL_DATASET_ID variables.
+# POSTHOG_API_KEY secret (a project secret API key with the llm_prompt:read and dataset:read
+# scopes) and the POSTHOG_PROJECT_ID and POSTHOG_EVAL_DATASET_ID variables.
 name: Agent evals
 
 on:
@@ -63,9 +63,8 @@ jobs:
       - name: Run the eval
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          POSTHOG_PROMPTS_KEY: ${{ secrets.POSTHOG_PROMPTS_KEY }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           POSTHOG_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID }}
-          POSTHOG_DATASETS_KEY: ${{ secrets.POSTHOG_DATASETS_KEY }}
           POSTHOG_EVAL_DATASET_ID: ${{ vars.POSTHOG_EVAL_DATASET_ID }}
           EVAL_DATASET_REVISION: ${{ inputs.dataset_revision }}
           EVAL_MODEL: ${{ inputs.model }}

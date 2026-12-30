@@ -187,7 +187,7 @@ async function main(): Promise<void> {
     caseIds.length > 0 ? allCases.filter((evalCase) => caseIds.includes(evalCase.id)) : allCases;
 
   const judgeModel = offline ? null : options["judge-model"] || DEFAULT_JUDGE_MODEL;
-  // Fetched once (POSTHOG_PROMPT_LABEL, default production), so every case runs the same version.
+  // Fetched once at the production label, so every case runs the same version.
   const replyPrompt = await loadPrompt(PROMPT_NAMES.guestReply);
   const judgePrompt = judgeModel ? await loadPrompt(PROMPT_NAMES.groundedness) : null;
   console.log(

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { compilePrompt, createPromptLoader } from "@/prompts/posthog-prompts";
 
-const ENV = { POSTHOG_PROMPTS_KEY: "phs_test", POSTHOG_PROJECT_ID: "123" };
+const ENV = { POSTHOG_API_KEY: "phs_test", POSTHOG_PROJECT_ID: "123" };
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
@@ -26,16 +26,6 @@ describe("createPromptLoader", () => {
       "https://eu.posthog.com/api/environments/123/llm_prompts/name/judge-groundedness/?label=production",
     );
     expect(init?.headers).toEqual({ Authorization: "Bearer phs_test" });
-  });
-
-  it("uses POSTHOG_PROMPT_LABEL, so staging can run a version before production", async () => {
-    const fetchImpl = vi.fn(async (_url: string | URL | Request) => answer(V1));
-    const load = createPromptLoader({
-      env: { ...ENV, POSTHOG_PROMPT_LABEL: "staging" },
-      fetchImpl: fetchImpl as typeof fetch,
-    });
-    await load("judge-groundedness");
-    expect(String(fetchImpl.mock.calls[0]?.[0])).toContain("?label=staging");
   });
 
   it("serves the cache for five minutes, then fetches again", async () => {
@@ -78,7 +68,7 @@ describe("createPromptLoader", () => {
   it("throws without a key and never calls PostHog", async () => {
     const fetchImpl = vi.fn();
     const load = createPromptLoader({ env: { POSTHOG_PROJECT_ID: "123" }, fetchImpl });
-    await expect(load("judge-groundedness")).rejects.toThrow(/POSTHOG_PROMPTS_KEY/);
+    await expect(load("judge-groundedness")).rejects.toThrow(/POSTHOG_API_KEY/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
