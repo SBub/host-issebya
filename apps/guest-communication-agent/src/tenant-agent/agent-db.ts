@@ -50,6 +50,9 @@ export interface UnitFacts {
   houseRules: string | null;
   propertyName: string;
   timezone: string;
+  // The conversation's unit, for the LLM traces only (never in the prompt). Optional: facts built
+  // elsewhere (the offline suite) and step results stored before it existed have none.
+  unitId?: string;
 }
 
 export interface ThreadRow {
@@ -210,10 +213,7 @@ export function failOn(error: { message: string } | null, what: string): void {
 }
 
 // The unit and property facts of a conversation, read under the caller's RLS (a conversation token).
-export async function readUnitFacts(
-  db: SupabaseClient,
-  conversationId: string,
-): Promise<UnitFacts> {
+async function readUnitFacts(db: SupabaseClient, conversationId: string): Promise<UnitFacts> {
   const conversation = await db
     .from("conversation")
     .select("property_id, property_unit_id")
@@ -268,6 +268,7 @@ export async function readUnitFacts(
     houseRules: u.house_rules,
     propertyName: p.name,
     timezone: p.timezone,
+    unitId,
   };
 }
 

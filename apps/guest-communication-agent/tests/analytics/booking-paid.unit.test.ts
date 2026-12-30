@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  bookingPaidEventId,
-  type PaidBooking,
-  sendBookingPaid,
-  uuidV5,
-} from "@/analytics/booking-paid";
+import { bookingPaidEventId, type PaidBooking, sendBookingPaid } from "@/analytics/booking-paid";
+import { uuidV5 } from "@/analytics/posthog";
 
 // booking_paid (issue #270): one stable id per booking, no user id without consent, and no failure
 // or delay of PostHog reaches the payment job.

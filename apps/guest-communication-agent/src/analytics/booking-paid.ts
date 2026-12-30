@@ -1,31 +1,18 @@
-import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PostHog } from "posthog-node";
+import { errorName, posthogHost, posthogKey, uuidV5, withinLimit } from "@/analytics/posthog";
 import { createAdminClient } from "@/lib/supabase";
 
 // The booking_paid product analytics event (issue #270), sent once a payment confirms a booking.
 // Analytics is for learning only: sendBookingPaid never throws and gives up within TIME_LIMIT_MS, so
 // the payment job never depends on PostHog. The browser cannot send this event.
 
-const DEFAULT_HOST = "https://eu.i.posthog.com";
 const REQUEST_TIMEOUT_MS = 3_000;
 // The database read plus both attempts of the request.
 const TIME_LIMIT_MS = 8_000;
 
 // Fixed forever: a new namespace would give a resent event a new id.
 const EVENT_ID_NAMESPACE = "6f0b1a52-3c0e-4d7b-9a55-0d6d1f6f2c70";
-
-// RFC 9562 UUIDv5: the first 16 bytes of SHA-1(namespace bytes + name), with version and variant.
-export function uuidV5(namespace: string, name: string): string {
-  const bytes = createHash("sha1")
-    .update(Buffer.from(namespace.replaceAll("-", ""), "hex"))
-    .update(name, "utf8")
-    .digest()
-    .subarray(0, 16);
-  bytes.writeUInt8((bytes.readUInt8(6) & 0x0f) | 0x50, 6);
-  bytes.writeUInt8((bytes.readUInt8(8) & 0x3f) | 0x80, 8);
-  return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
-}
 
 // The same id for every send of one booking, so PostHog can drop a resent event.
 export function bookingPaidEventId(bookingId: string): string {
@@ -87,30 +74,10 @@ type AnalyticsClient = Pick<PostHog, "captureImmediate" | "on" | "shutdown">;
 
 function createPosthog(key: string): AnalyticsClient {
   return new PostHog(key, {
-    host: process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || DEFAULT_HOST,
+    host: posthogHost(),
     requestTimeout: REQUEST_TIMEOUT_MS,
     fetchRetryCount: 1,
   });
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : "unknown";
-}
-
-async function withinLimit(work: Promise<void>, limitMs: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const limit = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      const error = new Error("time limit reached");
-      error.name = "TimeoutError";
-      reject(error);
-    }, limitMs);
-  });
-  try {
-    await Promise.race([work, limit]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // paidAt is the Stripe event's time, so a late send still counts at the right moment. Without the
@@ -129,7 +96,7 @@ export async function sendBookingPaid(
     limitMs?: number;
   } = {},
 ): Promise<void> {
-  const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
+  const key = posthogKey();
   if (!key) {
     return;
   }
