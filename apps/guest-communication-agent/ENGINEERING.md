@@ -29,7 +29,6 @@ registered function. Raise the constant only when the Inngest plan changes.
 | Billing      | `stripe-billing-event`                                           | [host billing](../web/app_docs/host-billing.md)             |
 | Connect      | `stripe-connect-account`, `stripe-connect-event`                 | [host payouts](../web/app_docs/host-payouts-connect.md)     |
 | iCal         | `ical-scheduler`, `ical-feed-sync`                               | [iCal sync](app_docs/ical-import-sync.md)                   |
-| Online evals | `online-eval-sampler`, `online-eval-score`                       | [online evals](app_docs/tenant-agent-online-evals.md)       |
 
 ## 2. The guest reply
 
@@ -94,8 +93,7 @@ knowledge base text on behalf of a tenant uses a token this app signs itself (`a
 sent with the anon key:
 
 - The conversation token (`agent-db.ts`) carries a `tenant_id` and a `conversation_id`. A
-  `guest-reply` run can only reach its own conversation and what that conversation may see. The
-  online eval judges read a reply through the same kind of token.
+  `guest-reply` run can only reach its own conversation and what that conversation may see.
 - The tenant token (`kb-db.ts`) carries only a `tenant_id`. The embedding job uses it to read
   entries and write their embedding columns.
 
@@ -115,12 +113,9 @@ with `evals/baseline.json` using a test that accounts for sample size. It costs 
 by hand or from the `Agent evals` workflow; only a smoke test with a fake model runs in
 `yarn test`. See [offline evals](app_docs/tenant-agent-offline-evals.md).
 
-**Online** (`src/online-evals/`): every hour a deterministic sample of real replies is scored by
-two judges, groundedness and escalation, within a per-tenant daily cap and a global daily USD cap.
-Hosts never see the scores and never pay for them. See
-[online evals](app_docs/tenant-agent-online-evals.md).
-
-Both use the same groundedness judge in `src/judges/`.
+**Online**: every guest reply is sent to PostHog AI observability as an LLM trace
+(`src/tenant-agent/reply-traces.ts`), and the online evaluations run there on the traces. Hosts
+never see them and never pay for them. See [online evals](app_docs/tenant-agent-online-evals.md).
 
 ## 6. Observability
 
@@ -131,9 +126,8 @@ There is no tracing and no error tracking vendor. What a run did is visible in:
   ids and the model name, never the reply text or a secret value.
 - **`llm_call`**: one row per model or embedding call with tokens, cost, status and timing, written
   through `withLlmCallRecord`. `run_id` links it to the Inngest run.
-- **`eval_score`**: the online judges' verdicts on sampled replies (section 5).
-- **PostHog**: product events, sent from the server (`booking_paid`, `src/analytics/`). LLM
-  generations and server errors are not sent to PostHog yet.
+- **PostHog**: product events sent from the server (`booking_paid`, `src/analytics/`), and the LLM
+  trace of every guest reply (section 5). Server errors are not sent to PostHog yet.
 
 ### Production boot check
 

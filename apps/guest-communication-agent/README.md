@@ -16,7 +16,8 @@ guest messages and sends events, and this app does the work as Inngest functions
   from Stripe events.
 - **iCal import** (`src/ical/`): syncs the hosts' calendar feeds. See
   `app_docs/ical-import-sync.md`.
-- **Online evals** (`src/online-evals/`, `src/judges/`): scores a sample of real replies. See
+- **LLM traces** (`src/tenant-agent/reply-traces.ts`, `src/analytics/ai-capture.ts`): every guest
+  reply is sent to PostHog AI observability, where the online evals run. See
   `app_docs/tenant-agent-online-evals.md`.
 
 Stack: Next.js (one API route) + TypeScript, Vercel AI SDK for the model calls, OpenRouter as the
@@ -46,8 +47,8 @@ Otherwise the preview fails at startup. The value of every variable on Preview i
 `yarn eval` (from this directory) runs the tenant agent's offline eval suite against the real
 model (costs money); see `app_docs/tenant-agent-offline-evals.md`.
 
-The online evals score a sample of real guest replies every hour (see
-`app_docs/tenant-agent-online-evals.md`). `yarn eval:online-report [--days <1-90>]` prints the
-per-tenant scores, `yarn eval:export-candidates` writes the redacted candidate cases of consenting
-tenants as fixture JSON for a human to review, and `yarn eval:consent --tenant <uuid> --on|--off`
-sets a tenant's eval consent. All three use the service role key.
+The online evals run in PostHog on the LLM traces of every guest reply (see
+`app_docs/tenant-agent-online-evals.md`). `yarn eval:export-candidates` writes the redacted
+candidate cases of consenting tenants as fixture JSON for a human to review, and
+`yarn eval:consent --tenant <uuid> --on|--off` sets a tenant's eval consent. Both use the service
+role key.

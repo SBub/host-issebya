@@ -125,7 +125,7 @@ ready to run, not results.
 | Hold outcome                                         | How many held bookings are paid, and how many expire?                                                                                 | `booking.status`                                                               | Measurable now                        | Friction on the payment page.                                                                      |
 | Calendar conflicts                                   | How often does an imported booking overlap a direct one?                                                                              | `booking_conflict`                                                             | Measurable now                        | A guardrail on the double-booking risk of iCal.                                                    |
 | Booking funnel                                       | Where do guests drop out: viewed, dates selected, availability checked, booking page, paid? Do guests who asked a question book more? | PostHog events; `booking_paid` is sent by the server after the payment webhook | Built, off until a PostHog key is set | Where to improve the flow; whether a fast answer increases bookings.                               |
-| Reply quality (guardrail)                            | Are real replies grounded in the host's facts, and did the assistant escalate when it should?                                         | Online eval scores in `eval_score`                                             | Built                                 | A drop after a model or prompt change blocks it or rolls it back.                                  |
+| Reply quality (guardrail)                            | Are real replies grounded in the host's facts, and did the assistant escalate when it should?                                         | Online evals in PostHog, on the LLM traces of every reply                      | Built                                 | A drop after a model or prompt change blocks it or rolls it back.                                  |
 | Leakage and abuse (guardrail)                        | How often is a reply withheld for containing another unit's code, and how often do guests hit the message limit?                      | agent logs, `chat_limit_hit` event                                             | Built                                 | New attack patterns become eval cases.                                                             |
 | Knowledge base freshness                             | What share of entries is older than 6 months without a confirmation?                                                                  | `kb_document.confirmed_at`                                                     | Built                                 | Whether the review email gets hosts to confirm or fix entries.                                     |
 
@@ -273,10 +273,11 @@ right answer, or escalating when it should), so a failure is not always a wrong 
 guest. In production the availability guard also checks every availability or price claim
 against the database before the reply is sent.
 
-**Online evals, on real replies.** An hourly job samples 20 percent of real replies (chosen by a
-hash of the message id, so a rerun picks the same ones), with a per-host daily cap and a daily
-cost cap. Two LLM judges score groundedness and whether the reply should have escalated. Scores
-are stored in `eval_score` with the judge version; hosts never see them.
+**Online evals, on real replies.** Every guest reply is sent to PostHog AI observability as an
+LLM trace: one generation per model call (with the system prompt and its facts, the tool results
+and the draft reply), one span per tool call and a `turn_outcome` span (sent, held, withheld or
+fallback, and whether the question was escalated). The online evaluations run in PostHog on those
+traces; hosts never see them. The old `eval_score` table stays as history.
 
 **Datasets.** Yes, two:
 
@@ -497,14 +498,14 @@ would refuse that file after the merge. Rename it to a newer version before merg
 
 ## Repo layout
 
-| Path                             | What it is                                                                                                                                          |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`                       | The Next.js web app: guest pages, chat, booking and trips, host dashboard, Stripe webhooks, the iCal export feed.                                   |
-| `apps/guest-communication-agent` | The Inngest functions: the AI agent, iCal sync, refunds, payouts, the outbox email worker, sweepers, online evals. Also the eval suite in `evals/`. |
-| `packages/dev-stack`             | Root `yarn dev`: preflight checks, local Supabase, all services in one log stream.                                                                  |
-| `packages/unit-names`            | Unit-name normalisation shared by the web app and the agent.                                                                                        |
-| `packages/test-utils`            | Shared test helpers (only imported by tests).                                                                                                       |
-| `supabase/migrations`            | The database schema: tables, constraints, row-level security, functions, the outbox.                                                                |
-| `supabase/tests`                 | pgTAP tests for the schema, isolation and concurrency.                                                                                              |
-| `supabase/seed.sql`              | Local demo data: two hosts, their units and accounts.                                                                                               |
-| `docs/design`                    | The design document and the observability map.                                                                                                      |
+| Path                             | What it is                                                                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`                       | The Next.js web app: guest pages, chat, booking and trips, host dashboard, Stripe webhooks, the iCal export feed.                                 |
+| `apps/guest-communication-agent` | The Inngest functions: the AI agent, iCal sync, refunds, payouts, the outbox email worker, sweepers, LLM traces. Also the eval suite in `evals/`. |
+| `packages/dev-stack`             | Root `yarn dev`: preflight checks, local Supabase, all services in one log stream.                                                                |
+| `packages/unit-names`            | Unit-name normalisation shared by the web app and the agent.                                                                                      |
+| `packages/test-utils`            | Shared test helpers (only imported by tests).                                                                                                     |
+| `supabase/migrations`            | The database schema: tables, constraints, row-level security, functions, the outbox.                                                              |
+| `supabase/tests`                 | pgTAP tests for the schema, isolation and concurrency.                                                                                            |
+| `supabase/seed.sql`              | Local demo data: two hosts, their units and accounts.                                                                                             |
+| `docs/design`                    | The design document and the observability map.                                                                                                    |

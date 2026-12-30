@@ -16,8 +16,9 @@ Vercel Preview.
 
 - `src/lib/scheduled.ts`: what every scheduled function shares (trigger choice, replay flag, due
   check).
-- The ten scheduled functions in `src/outbox/`, `src/bookings/`, `src/ical/`, `src/tenant-agent/` and
-  `src/online-evals/`: each uses those helpers.
+- The nine scheduled functions in `src/outbox/`, `src/bookings/`, `src/ical/` and
+  `src/tenant-agent/`: each uses those helpers. The hourly `online-eval-sampler` was removed on
+  2026-12-30 (online evals moved to PostHog).
 - `supabase/migrations/20261226154905_scheduled_jobs_due.sql`: the read-only `<name>_due` checks
   (service role only) and the 5 minute grace of `claim_due_ical_feeds`.
 
@@ -31,8 +32,7 @@ Vercel Preview.
 | `ical-scheduler`       | every minute    | `*/15 * * * *` | It matches the 15 minute lease on `next_sync_at`, with the 5 minute grace of `claim_due_ical_feeds` (see `ical-import-sync.md`). |
 
 Unchanged: `waiting-questions-reminder` (every 15 minutes), `reservation-sweeper`,
-`kb-embedding-sweeper`, `booking-transfers`, `online-eval-sampler` (hourly) and `kb-review-email`
-(daily).
+`kb-embedding-sweeper`, `booking-transfers` (hourly) and `kb-review-email` (daily).
 
 ### An empty run costs one execution
 

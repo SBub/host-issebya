@@ -78,14 +78,6 @@ const SCHEDULED = [
     idle: {},
   },
   {
-    id: "online-eval-sampler",
-    cron: "40 * * * *",
-    check: "eval_reply_candidates",
-    lists: true,
-    firstStep: "has-current-scores",
-    idle: { candidates: 0, sent: 0, stoppedTenants: [], usdCapReached: false },
-  },
-  {
     id: "kb-review-email",
     cron: "0 8 * * *",
     check: "kb_review_emails_due",

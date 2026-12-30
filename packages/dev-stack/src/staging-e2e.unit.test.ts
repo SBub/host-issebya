@@ -388,11 +388,4 @@ describe("docs/staging.md", () => {
       );
     }
   });
-
-  it("names every online eval variable", () => {
-    const config = readRepoFile("apps/guest-communication-agent/src/online-evals/config.ts");
-    const names = [...new Set(config.match(/ONLINE_EVAL_[A-Z_]+/g))];
-    expect(names).toHaveLength(7);
-    expect(names.filter((name) => !doc.includes(`\`${name}\``))).toEqual([]);
-  });
 });

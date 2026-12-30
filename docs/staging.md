@@ -117,34 +117,27 @@ The web project never gets the Supabase secret (service role) key.
 
 ### Agent (`host-issebya-agent`)
 
-| Variable                              | Value on Preview                                                  | Where it comes from                               |
-| ------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------- |
-| `SUPABASE_URL`                        | The staging project's URL                                         | Supabase staging, Project Settings, Data API      |
-| `SUPABASE_ANON_KEY`                   | The staging project's publishable key                             | Supabase staging, Project Settings, API Keys      |
-| `SUPABASE_SERVICE_ROLE_KEY`           | The staging project's secret key                                  | Supabase staging, Project Settings, API Keys      |
-| `SUPABASE_AGENT_JWT_PRIVATE_JWK`      | The private key imported in step 1, one JWK object with its `kid` | Generated for staging, never the production key   |
-| `OPENROUTER_API_KEY`                  | Empty                                                             | See the note below                                |
-| `EMAIL_PROVIDER`                      | `resend`                                                          | Fixed. The agent does not start without it        |
-| `RESEND_API_KEY`                      | A Resend API key                                                  | Resend, API Keys. Required to start               |
-| `EMAIL_FROM`                          | A sender on the verified domain                                   | Resend, Domains. Required to start                |
-| `SMTP_HOST`                           | Unset                                                             | Local development only                            |
-| `SMTP_PORT`                           | Unset                                                             | Local development only                            |
-| `WEB_APP_URL`                         | The same value as on web                                          | The branch URL of `develop`. Required to start    |
-| `BOOKINGS_ENABLED`                    | `true`                                                            | Fixed, the same as on web                         |
-| `STRIPE_SECRET_KEY`                   | The same test mode key as on web                                  | Stripe, test mode, Developers, API keys           |
-| `NEXT_PUBLIC_POSTHOG_KEY`             | Empty                                                             | Off: staging sends no analytics                   |
-| `NEXT_PUBLIC_POSTHOG_HOST`            | `https://eu.i.posthog.com`                                        | Fixed, not used without a key                     |
-| `INNGEST_EVENT_KEY`                   | The key for branch environments, never production's               | Set by the Inngest integration (step 4)           |
-| `INNGEST_SIGNING_KEY`                 | The key for branch environments, never production's               | Set by the Inngest integration (step 4)           |
-| `INNGEST_ENV`                         | Unset                                                             | The Inngest SDK takes the branch name from Vercel |
-| `INNGEST_DEV`                         | Unset                                                             | Local development only                            |
-| `ONLINE_EVAL_SAMPLE_PERCENT`          | `0`                                                               | Fixed: no paid judge calls                        |
-| `ONLINE_EVAL_TENANT_DAILY_CAP`        | Unset                                                             | Default in the code                               |
-| `ONLINE_EVAL_DAILY_USD_CAP`           | Unset                                                             | Default in the code                               |
-| `ONLINE_EVAL_JUDGE_MODEL`             | Unset                                                             | Default in the code                               |
-| `ONLINE_EVAL_EST_COST_PER_JUDGE_USD`  | Unset                                                             | Default in the code                               |
-| `ONLINE_EVAL_REPORT_MIN_GROUNDEDNESS` | Unset                                                             | Default in the code                               |
-| `ONLINE_EVAL_REPORT_MIN_SCORED`       | Unset                                                             | Default in the code                               |
+| Variable                         | Value on Preview                                                  | Where it comes from                               |
+| -------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------- |
+| `SUPABASE_URL`                   | The staging project's URL                                         | Supabase staging, Project Settings, Data API      |
+| `SUPABASE_ANON_KEY`              | The staging project's publishable key                             | Supabase staging, Project Settings, API Keys      |
+| `SUPABASE_SERVICE_ROLE_KEY`      | The staging project's secret key                                  | Supabase staging, Project Settings, API Keys      |
+| `SUPABASE_AGENT_JWT_PRIVATE_JWK` | The private key imported in step 1, one JWK object with its `kid` | Generated for staging, never the production key   |
+| `OPENROUTER_API_KEY`             | Empty                                                             | See the note below                                |
+| `EMAIL_PROVIDER`                 | `resend`                                                          | Fixed. The agent does not start without it        |
+| `RESEND_API_KEY`                 | A Resend API key                                                  | Resend, API Keys. Required to start               |
+| `EMAIL_FROM`                     | A sender on the verified domain                                   | Resend, Domains. Required to start                |
+| `SMTP_HOST`                      | Unset                                                             | Local development only                            |
+| `SMTP_PORT`                      | Unset                                                             | Local development only                            |
+| `WEB_APP_URL`                    | The same value as on web                                          | The branch URL of `develop`. Required to start    |
+| `BOOKINGS_ENABLED`               | `true`                                                            | Fixed, the same as on web                         |
+| `STRIPE_SECRET_KEY`              | The same test mode key as on web                                  | Stripe, test mode, Developers, API keys           |
+| `NEXT_PUBLIC_POSTHOG_KEY`        | Empty                                                             | Off: staging sends no analytics and no LLM traces |
+| `NEXT_PUBLIC_POSTHOG_HOST`       | `https://eu.i.posthog.com`                                        | Fixed, not used without a key                     |
+| `INNGEST_EVENT_KEY`              | The key for branch environments, never production's               | Set by the Inngest integration (step 4)           |
+| `INNGEST_SIGNING_KEY`            | The key for branch environments, never production's               | Set by the Inngest integration (step 4)           |
+| `INNGEST_ENV`                    | Unset                                                             | The Inngest SDK takes the branch name from Vercel |
+| `INNGEST_DEV`                    | Unset                                                             | Local development only                            |
 
 **`OPENROUTER_API_KEY`:** empty keeps staging free, and the suite needs no AI reply. The knowledge base
 embedding job then fails, in the branch environment only. To try the AI by hand on staging, use a
@@ -176,7 +169,7 @@ Branch environments use the same monthly allowance as production. The agent's sc
 staging, so only real test traffic uses executions. To start a scheduled job by hand: Inngest dashboard,
 environment `develop`, Events, Send event, for example `{ "name": "cron/outbox-worker.run", "data": {} }`.
 **No outbox email (a booking confirmation, a host notification) leaves staging until
-`cron/outbox-worker.run` is sent.** Login codes come from Supabase and are not affected. The ten names:
+`cron/outbox-worker.run` is sent.** Login codes come from Supabase and are not affected. The nine names:
 
 - `cron/outbox-worker.run`
 - `cron/booking-hold-sweeper.run`
@@ -186,7 +179,6 @@ environment `develop`, Events, Send event, for example `{ "name": "cron/outbox-w
 - `cron/reservation-sweeper.run`
 - `cron/kb-embedding-sweeper.run`
 - `cron/booking-transfers.run`
-- `cron/online-eval-sampler.run`
 - `cron/kb-review-email.run`
 
 Inngest archives an environment 3 days after its last deploy. Look at the

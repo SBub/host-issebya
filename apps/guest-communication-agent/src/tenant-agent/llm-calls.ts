@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // What we pay (issue #59, D8): one llm_call row per model or embedding call, failed calls and
 // retries included, written by the step that made the call (agent token, RLS decides).
 
-// eval_judge: an online eval judge call, platform cost, never charged to the tenant (issue #93).
+// eval_judge: a judge call of the evals, platform cost, never charged to the tenant (issue #93).
 type LlmPurpose = "guest_reply" | "embedding" | "eval_judge";
 
 type LlmCallStatus = "ok" | "error" | "timeout";

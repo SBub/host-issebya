@@ -64,22 +64,22 @@ compare the next week.
 
 ## Unanswered questions
 
-| Signal                                          | Where                                          | Why                                               | Watch for                          | When        |
-| ----------------------------------------------- | ---------------------------------------------- | ------------------------------------------------- | ---------------------------------- | ----------- |
-| Escalation rate per tenant                      | `unanswered_question` / replies                | thin knowledge base, or agent escalating too much | rising, or far above other tenants | weekly      |
-| Time to host answer                             | `answered_at - created_at`                     | guests waiting                                    | p50 over a few hours               | weekly      |
-| Open questions older than 24 h                  | `unanswered_question` status open              | guests ignored                                    | any                                | daily       |
-| Share saved to knowledge base                   | `kb_document.kind = 'faq'` vs answered         | is the loop growing the KB                        | low share                          | monthly     |
-| Same question asked again after an answer       | escalations similar to an existing FAQ         | retrieval miss                                    | any                                | weekly      |
-| Invented answers (no escalation when it should) | `eval_score` (escalation judge), offline evals | the dangerous failure                             | any                                | per release |
+| Signal                                          | Where                                            | Why                                               | Watch for                          | When        |
+| ----------------------------------------------- | ------------------------------------------------ | ------------------------------------------------- | ---------------------------------- | ----------- |
+| Escalation rate per tenant                      | `unanswered_question` / replies                  | thin knowledge base, or agent escalating too much | rising, or far above other tenants | weekly      |
+| Time to host answer                             | `answered_at - created_at`                       | guests waiting                                    | p50 over a few hours               | weekly      |
+| Open questions older than 24 h                  | `unanswered_question` status open                | guests ignored                                    | any                                | daily       |
+| Share saved to knowledge base                   | `kb_document.kind = 'faq'` vs answered           | is the loop growing the KB                        | low share                          | monthly     |
+| Same question asked again after an answer       | escalations similar to an existing FAQ           | retrieval miss                                    | any                                | weekly      |
+| Invented answers (no escalation when it should) | PostHog online evals (escalation), offline evals | the dangerous failure                             | any                                | per release |
 
 ## Evals
 
-| Signal                                       | Where                                                | Why                                      | Watch for                 | When                               |
-| -------------------------------------------- | ---------------------------------------------------- | ---------------------------------------- | ------------------------- | ---------------------------------- |
-| Offline suite score, main and fallback model | `evals/baseline.json`, `Agent evals` workflow report | catch regressions before release         | drop vs last release      | every prompt, model or tool change |
-| Groundedness per tenant (sampled)            | `eval_score` (groundedness judge)                    | invented answers on real knowledge bases | low tenant, falling trend | weekly                             |
-| Escalated vs should have escalated           | `eval_score` (escalation judge)                      | inventing instead of escalating          | any invented fact         | weekly                             |
+| Signal                                       | Where                                                 | Why                                      | Watch for                 | When                               |
+| -------------------------------------------- | ----------------------------------------------------- | ---------------------------------------- | ------------------------- | ---------------------------------- |
+| Offline suite score, main and fallback model | `evals/baseline.json`, `Agent evals` workflow report  | catch regressions before release         | drop vs last release      | every prompt, model or tool change |
+| Groundedness per tenant (sampled)            | PostHog online evals on the LLM traces (groundedness) | invented answers on real knowledge bases | low tenant, falling trend | weekly                             |
+| Escalated vs should have escalated           | PostHog online evals on the LLM traces (escalation)   | inventing instead of escalating          | any invented fact         | weekly                             |
 
 ## To add as the design grows
 

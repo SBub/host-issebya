@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { callJudge, type JudgeCallResult } from "@/judges/judge-call";
 
-// The groundedness judge, shared by the offline eval suite (evals/tenant-agent/) and the online
-// evals (src/online-evals/). Its prompt is the PostHog prompt judge-groundedness (src/prompts).
+// The groundedness judge of the offline eval suite (evals/tenant-agent/). Its prompt is the PostHog
+// prompt judge-groundedness (src/prompts).
 
 export const DEFAULT_JUDGE_MODEL = "openai/gpt-4.1-mini";
 

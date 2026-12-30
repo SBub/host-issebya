@@ -1,6 +1,4 @@
-import type { JudgePrompts } from "@/online-evals/versions";
-import { judgeVersionsFor } from "@/online-evals/versions";
-import { type LoadPrompt, PROMPT_NAMES, type PromptVersion } from "@/prompts/posthog-prompts";
+import { PROMPT_NAMES, type PromptVersion } from "@/prompts/posthog-prompts";
 
 // Stand-ins for the PostHog prompts in unit tests: the real texts live in PostHog and are checked by
 // the eval suites, not here. The reply prompt uses every variable the code fills.
@@ -29,31 +27,4 @@ export const TEST_REPLY_PROMPT: PromptVersion = {
   config: { booking_rule_none: TEST_NO_BOOKING_RULE, booking_rule_links: TEST_BOOKING_LINK_RULE },
 };
 
-const TEST_JUDGE_PROMPTS: JudgePrompts = {
-  groundedness: {
-    name: PROMPT_NAMES.groundedness,
-    version: 1,
-    text: "Test groundedness judge.",
-    config: {},
-  },
-  escalation: {
-    name: PROMPT_NAMES.escalation,
-    version: 1,
-    text: "Test escalation judge.",
-    config: {},
-  },
-};
-
-const BY_NAME: Record<string, PromptVersion> = {
-  [PROMPT_NAMES.guestReply]: TEST_REPLY_PROMPT,
-  [PROMPT_NAMES.groundedness]: TEST_JUDGE_PROMPTS.groundedness,
-  [PROMPT_NAMES.escalation]: TEST_JUDGE_PROMPTS.escalation,
-};
-
-export const testLoadPrompt: LoadPrompt = async (name) => BY_NAME[name] as PromptVersion;
-
 export const testLoadReplyPrompt = async (): Promise<PromptVersion> => TEST_REPLY_PROMPT;
-
-export function testJudgeVersions(model: string) {
-  return judgeVersionsFor(TEST_JUDGE_PROMPTS, model);
-}

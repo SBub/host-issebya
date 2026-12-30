@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { searchResultsIn, turnEvidence } from "@/judges/inputs";
 import { escalationRates, percent } from "@/judges/metrics";
 import { judgeVersion } from "@/judges/version";
-import { testJudgeVersions } from "../prompts/test-prompts";
 import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { ESCALATE_TO_HOST } from "@/tenant-agent/escalate-tool";
 import { GET_QUOTE } from "@/tenant-agent/quote-tool";
@@ -15,14 +14,6 @@ describe("judgeVersion", () => {
     expect(judgeVersion("prompt", "model-a")).not.toBe(judgeVersion("prompt.", "model-a"));
     expect(judgeVersion("prompt", "model-a")).not.toBe(judgeVersion("prompt", "model-b"));
     expect(judgeVersion("prompt", "model-a")).toMatch(/^[0-9a-f]{12}$/);
-  });
-
-  it("gives each judge its own version, and each judge model its own versions", () => {
-    const a = testJudgeVersions("model-a");
-    const b = testJudgeVersions("model-b");
-    expect(a.groundedness).not.toBe(a.escalation);
-    expect(a.groundedness).not.toBe(b.groundedness);
-    expect(a.escalation).not.toBe(b.escalation);
   });
 });
 

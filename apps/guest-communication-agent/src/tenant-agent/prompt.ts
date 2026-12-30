@@ -57,7 +57,7 @@ const BOOKING_RULE_KEYS = {
 } as const;
 
 // The unit facts block of the system prompt; the judges get the same text.
-export function formatFacts(facts: UnitFacts): string {
+function formatFacts(facts: UnitFacts): string {
   return [
     `Property: ${facts.propertyName}`,
     `Unit: ${facts.unitName} (${facts.unitType})`,

@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { callJudge, type JudgeCallResult } from "@/judges/judge-call";
 
-// The escalation judge of the online evals: should the agent have escalated to the host, given
-// what it could see? The verdict compares that with what the agent did. Its prompt is the PostHog
-// prompt judge-escalation (src/prompts).
+// The escalation judge: should the agent have escalated to the host, given what it could see? The
+// verdict compares that with what the agent did. Its prompt is the PostHog prompt judge-escalation
+// (src/prompts). No caller since the online evals moved to PostHog; kept for later.
 
 const verdictSchema = z.object({
   expected: z.enum(["answer", "escalate", "unsure"]),

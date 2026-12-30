@@ -333,9 +333,9 @@ Out of scope for this index: anything gitignored.
     - When `--check` fails on a drop that looks like noise, or exits 2 on a malformed `evals/baseline.json`
 - `apps/guest-communication-agent/app_docs/tenant-agent-online-evals.md`
   - Conditions:
-    - When changing the online eval sampler, scorer, caps or judges (`src/online-evals/`, `src/judges/`)
-    - When changing `eval_score`, `eval_candidate`, `tenant.eval_consent` or the `eval_judge` purpose
-    - When reading `eval:online-report` or exporting candidates with `eval:export-candidates`
+    - When changing the LLM traces sent to PostHog (`src/tenant-agent/reply-traces.ts`, `src/analytics/ai-capture.ts`) or the online evals that read them
+    - When changing `src/judges/`, `eval_candidate`, `tenant.eval_consent` or the `eval_judge` purpose
+    - When exporting candidates with `eval:export-candidates`
 
 - `apps/guest-communication-agent/app_docs/ical-import-sync.md`
   - Conditions:

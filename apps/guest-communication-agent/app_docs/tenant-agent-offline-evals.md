@@ -57,7 +57,7 @@ fixture tenants live in `evals/tenant-agent/`, the cases in the PostHog dataset
   90 days after its last use (reading it in a run counts as use). An expired revision answers 404,
   and the error says so. The JSON report's `caseDefinitions` is the copy to keep. The cases as they
   were before the move are in git history (commit 9ab9840, `evals/tenant-agent/cases/`).
-- Only synthetic, hand-written cases go into the dataset. The online-eval candidates
+- Only synthetic, hand-written cases go into the dataset. The eval candidates
   (`eval:export-candidates`) are real guest data: a person rewrites one as a synthetic case before
   adding it.
 - Needs `POSTHOG_API_KEY` (a project secret API key with exactly the `llm_prompt:read` and
@@ -320,8 +320,8 @@ makes the model call it.
 
 ## Judge
 
-The prompt is the PostHog prompt `judge-groundedness` (`src/prompts/posthog-prompts.ts`), used by `judgeGroundedness` in `src/judges/groundedness.ts`, shared
-with the online evals (see `tenant-agent-online-evals.md`). `evals/tenant-agent/judge.ts` only
+The prompt is the PostHog prompt `judge-groundedness` (`src/prompts/posthog-prompts.ts`), used by `judgeGroundedness` in `src/judges/groundedness.ts`, kept in
+the repository; the online evals now run in PostHog (see `tenant-agent-online-evals.md`). `evals/tenant-agent/judge.ts` only
 wires it into the suite (`createJudge`), turning an error into a result. It sees the
 unit facts, the search results, the host's messages and the reply, and returns `grounded` and
 `unsupported_claims`. Default model `openai/gpt-4.1-mini`, changed with `--judge-model`.
