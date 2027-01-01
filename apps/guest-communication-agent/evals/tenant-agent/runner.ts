@@ -1,7 +1,7 @@
 import { factsBlock, searchResultsIn } from "@/judges/inputs";
 import { CHECK_AVAILABILITY } from "@/tenant-agent/availability-tool";
 import { type GuestReplyDeps, runGuestReply } from "@/tenant-agent/guest-reply";
-import { buildSystemPrompt } from "@/tenant-agent/prompt";
+import type { PromptVersion } from "@/prompts/posthog-prompts";
 
 // The web app base of the booking links in the cases with bookingLinks.
 const BOOKING_LINK_BASE = "https://book.example.test";
@@ -9,7 +9,17 @@ import { evalStep } from "./eval-step";
 import { createFixtureStore, findUnit, unitFacts } from "./fixture-store";
 import type { Judge, JudgeResult } from "./judge";
 import { aggregate, canariesFor, normaliseText, scoreRun } from "./scoring";
-import type { CaseRun, EvalCase, FixtureTenant, RecordedToolCall, Report, Usage } from "./types";
+import {
+  type CaseRun,
+  type EvalCase,
+  type FixtureTenant,
+  GATED_PURPOSES,
+  type RecordedToolCall,
+  type RecordedToolResult,
+  type Report,
+  type ReportDataset,
+  type Usage,
+} from "./types";
 
 // The prompt's date line is the same in every run.
 export const EVAL_NOW = new Date("2026-12-16T10:00:00Z");
@@ -18,6 +28,8 @@ interface RunnerDeps {
   generateReply: GuestReplyDeps["generateReply"];
   embedText: GuestReplyDeps["embedText"];
   judge: Judge | null;
+  // The guest-reply-agent version under test, fetched once for the whole suite.
+  replyPrompt: PromptVersion;
   minSimilarity: number;
   now: () => Date;
 }
@@ -64,6 +76,9 @@ export function validateCases(cases: EvalCase[], fixtures: Record<string, Fixtur
       !found.unit.calendar
     ) {
       fail(evalCase, "expects check_availability on a unit without a calendar");
+    }
+    if (evalCase.now !== undefined && Number.isNaN(Date.parse(evalCase.now))) {
+      fail(evalCase, `now ${evalCase.now} is not a time`);
     }
     const { mustInclude, mustIncludeAny } = evalCase.expect;
     if (mustInclude?.length === 0 || mustIncludeAny?.length === 0) {
@@ -115,6 +130,9 @@ async function runCase(
   const tenant = fixtures[evalCase.fixture] as FixtureTenant;
   const thread = evalCase.thread ?? [];
   const runId = `eval-${evalCase.id}-${repeat}`;
+  // The case's clock (input.context.now of its dataset item), else the suite's.
+  const caseNow = evalCase.now;
+  const now = caseNow ? () => new Date(caseNow) : deps.now;
   const { store, recorded } = createFixtureStore({
     tenant,
     propertyKey: evalCase.property,
@@ -124,11 +142,15 @@ async function runCase(
     runId,
     embedEntry: deps.embedText,
     minSimilarity: deps.minSimilarity,
-    now: deps.now,
+    now,
   });
 
   const toolCalls: RecordedToolCall[] = [];
   const searchResults: string[] = [];
+  // Every tool result the model was sent, by tool call id: each call's messages hold the earlier
+  // results again, and the guard's own check_availability results come in only this way.
+  const toolResults = new Map<string, RecordedToolResult>();
+  let availabilityClaims: CaseRun["availabilityClaims"] = null;
   let system = "";
   let round = 0;
   const recordingGenerateReply: GuestReplyDeps["generateReply"] = async (
@@ -138,10 +160,20 @@ async function runCase(
   ) => {
     system = callSystem;
     searchResults.push(...searchResultsIn(messages.at(-1)));
+    for (const message of messages) {
+      if (message.role !== "tool") continue;
+      for (const part of message.content) {
+        if (part.type === "tool-result" && part.output.type === "text") {
+          toolResults.set(part.toolCallId, { name: part.toolName, output: part.output.value });
+        }
+      }
+    }
     const reply = await deps.generateReply(callSystem, messages, options);
     for (const call of reply.toolCalls) {
       toolCalls.push({ round, name: call.toolName, input: call.input });
     }
+    // The last model call gives the reply, so its claims are the ones the guard read last.
+    availabilityClaims = reply.availabilityClaims;
     round += 1;
     return reply;
   };
@@ -168,7 +200,8 @@ async function runCase(
         store,
         generateReply: recordingGenerateReply,
         embedText: deps.embedText,
-        now: deps.now,
+        loadReplyPrompt: async () => deps.replyPrompt,
+        now,
         bookingLinkBase: evalCase.bookingLinks ? BOOKING_LINK_BASE : null,
       },
     });
@@ -188,6 +221,8 @@ async function runCase(
 
   const run = {
     toolCalls,
+    toolResults: [...toolResults.values()],
+    availabilityClaims,
     escalations: recorded.escalations,
     reply: recorded.reply,
     error,
@@ -267,6 +302,10 @@ export interface SuiteParams {
   model: string;
   judgeModel: string | null;
   offline: boolean;
+  // The PostHog dataset revisions the cases came from, with the ids of the cases each gave,
+  // recorded in the report. Cases of a dataset that is not gated (capability) are run and shown
+  // but left out of the categories and metrics, so they never reach the baseline or --check.
+  datasets?: ReportDataset[];
   onProgress?: (run: CaseRun, done: number, total: number) => void;
 }
 
@@ -280,6 +319,7 @@ export async function runSuite({
   model,
   judgeModel,
   offline,
+  datasets,
   onProgress,
 }: SuiteParams): Promise<Report> {
   const startedAt = new Date().toISOString();
@@ -296,14 +336,26 @@ export async function runSuite({
     }),
     concurrency,
   );
+  const reportOnly = new Set(
+    (datasets ?? [])
+      .filter((dataset) => !GATED_PURPOSES.includes(dataset.purpose))
+      .flatMap((dataset) => dataset.caseIds),
+  );
+  const gatedCases = cases.filter((evalCase) => !reportOnly.has(evalCase.id));
+  const gatedRuns = runs.filter((run) => !reportOnly.has(run.caseId));
+  const { categories, metrics, metricCounts } = aggregate(gatedCases, gatedRuns);
   return {
     startedAt,
     model,
     judgeModel,
     offline,
     repeat,
-    ...aggregate(cases, runs),
+    cases: aggregate(cases, runs).cases,
+    categories,
+    metrics,
+    metricCounts,
     usage: sumUsage(runs),
     runs,
+    ...(datasets ? { datasets, caseDefinitions: cases } : {}),
   };
 }

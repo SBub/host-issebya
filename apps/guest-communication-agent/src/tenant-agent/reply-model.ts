@@ -1,17 +1,13 @@
 import { generateText, type ModelMessage } from "ai";
 import { openRouterCostUsd, openrouterToolChoice } from "@/lib/openrouter";
 import { PaidCallError } from "@/tenant-agent/llm-calls";
-import { CHECK_AVAILABILITY, checkAvailabilityTool } from "@/tenant-agent/availability-tool";
-import { ESCALATE_TO_HOST, escalateToHostTool } from "@/tenant-agent/escalate-tool";
-import { GET_QUOTE, getQuoteTool } from "@/tenant-agent/quote-tool";
 import {
   type AvailabilityClaim,
   parseReplyOutput,
   SEND_REPLY,
-  sendReplyTool,
   tooManyClaimsCount,
 } from "@/tenant-agent/reply-tool";
-import { SEARCH_KNOWLEDGE_BASE, searchKnowledgeBaseTool } from "@/tenant-agent/search-tool";
+import { REPLY_TOOLS } from "@/tenant-agent/reply-tools";
 
 // Fits the send_reply JSON together with the reasoning tokens a reasoning model spends from the
 // same budget.
@@ -125,19 +121,12 @@ export function createGenerateReply(
       // LANDMINE: the only system message in messages is guest-reply.ts's claimsReminder, built from
       // the guard's stay dates and fixed labels of the check results, never from guest text. Unset, the SDK warns on every guard call.
       allowSystemInMessages: true,
-      tools: {
-        [SEARCH_KNOWLEDGE_BASE]: searchKnowledgeBaseTool,
-        [ESCALATE_TO_HOST]: escalateToHostTool,
-        [CHECK_AVAILABILITY]: checkAvailabilityTool,
-        [GET_QUOTE]: getQuoteTool,
-        [SEND_REPLY]: sendReplyTool,
-      },
+      tools: REPLY_TOOLS,
       toolChoice: sdkToolChoice(toolChoice),
       maxOutputTokens: MAX_OUTPUT_TOKENS,
       // LANDMINE: no SDK retries. Each paid HTTP attempt must be its own Inngest step attempt, so
       // withLlmCallRecord writes one llm_call row per attempt instead of one row for up to three.
       maxRetries: 0,
-      experimental_telemetry: { isEnabled: true, functionId: "tenant_agent.guest_reply" },
     });
     const text = result.text.trim();
     const calls: SdkToolCall[] = result.toolCalls;

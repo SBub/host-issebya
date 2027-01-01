@@ -1,5 +1,6 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 import type { GetStepTools } from "inngest";
+import { createTraceSink, noTraceSink, type TraceSink } from "@/analytics/ai-capture";
 import { inngest } from "@/lib/inngest";
 import { todayIn } from "@/lib/local-date";
 import {
@@ -45,7 +46,20 @@ import {
 import { withLlmCallRecord } from "@/tenant-agent/llm-calls";
 import { bookingLinkBaseFromEnv } from "@/tenant-agent/booking-link";
 import { GET_QUOTE, QUOTE_HEADING, runGetQuote } from "@/tenant-agent/quote-tool";
+import { loadPrompt, PROMPT_NAMES, type PromptVersion } from "@/prompts/posthog-prompts";
 import { type GeneratedReply, generateReply, REPLY_MODEL } from "@/tenant-agent/reply-model";
+import {
+  generationEvent,
+  generationSpanId,
+  type HoldReason,
+  type ReplyTraceContext,
+  replyTraceId,
+  type ToolSpan,
+  toolSpanEvent,
+  traceEnvironment,
+  turnOutcomeEvent,
+  turnOutcomeOf,
+} from "@/tenant-agent/reply-traces";
 import { runSearchKnowledgeBase, SEARCH_KNOWLEDGE_BASE } from "@/tenant-agent/search-tool";
 import { type StayDates, stayDatesSchema } from "@/tenant-agent/stay-dates";
 import { findOtherUnitSecrets } from "@/tenant-agent/unit-secrets";
@@ -95,14 +109,22 @@ interface GuardStepResult {
 
 type StepTools = GetStepTools<typeof inngest>;
 
+// traceSpanId: the generation's span id in the LLM trace, so the tool spans hang under the call that
+// asked for them. Model-call steps stored before traces existed have none.
+type ModelRound = GeneratedReply & { traceSpanId?: string };
+
 export interface GuestReplyDeps {
   store: AgentStore;
   generateReply: typeof generateReply;
   embedText: (value: string) => Promise<EmbeddingResult>;
+  // The guest-reply-agent prompt from PostHog (src/prompts).
+  loadReplyPrompt: () => Promise<PromptVersion>;
   now: () => Date;
   // The booking link base while BOOKINGS_ENABLED is on (bookingLinkBaseFromEnv), else null; the
   // quote's link and the prompt rule follow it. Absent means off.
   bookingLinkBase?: string | null;
+  // The LLM traces in PostHog (reply-traces.ts). Absent means none are sent.
+  traces?: TraceSink;
 }
 
 export type GuestReplyResult =
@@ -114,16 +136,35 @@ export interface GuestReplyParams {
   data: GuestMessageSentData;
   // The Inngest run id, recorded on every llm_call row of the run.
   runId: string;
+  // The Inngest attempt of the step being run (0 first): a retried step's trace events get new ids.
+  attempt?: number;
   step: StepTools;
   deps: GuestReplyDeps;
+}
+
+function traceContext(
+  data: GuestMessageSentData,
+  runId: string,
+  extra: Pick<ReplyTraceContext, "unitId" | "prompt">,
+): ReplyTraceContext {
+  return {
+    tenantId: data.tenant_id,
+    conversationId: data.conversation_id,
+    messageId: data.message_id,
+    runId,
+    environment: traceEnvironment(),
+    ...extra,
+  };
 }
 
 export async function runGuestReply({
   data,
   runId,
+  attempt = 0,
   step,
   deps,
 }: GuestReplyParams): Promise<GuestReplyResult> {
+  const traces = deps.traces ?? noTraceSink;
   async function checkMessage(): Promise<CheckResult> {
     return deps.store.check(data.message_id);
   }
@@ -156,18 +197,28 @@ export async function runGuestReply({
     return { status: "limit_reached", replyId: limitReplyId };
   }
 
-  async function loadContext(): Promise<ReplyContext> {
-    return deps.store.load();
+  // The prompt is fetched in this step, so every replay of the run uses the same version and a
+  // failed fetch retries the step.
+  async function loadContext(): Promise<ReplyContext & { prompt: PromptVersion }> {
+    const [loaded, prompt] = await Promise.all([deps.store.load(), deps.loadReplyPrompt()]);
+    return { ...loaded, prompt };
   }
   const context = await step.run("load", loadContext);
 
   const bookingLinkBase = deps.bookingLinkBase ?? null;
-  const system = buildSystemPrompt(context.facts, deps.now(), {
+  const system = buildSystemPrompt(context.prompt, context.facts, deps.now(), {
     bookingLinks: bookingLinkBase !== null,
   });
   const messages: ModelMessage[] = toModelMessages(context.messages);
   const turnMessages: ModelMessage[] = [];
-  const rounds: GeneratedReply[] = [];
+  const rounds: ModelRound[] = [];
+  const traceCtx = traceContext(data, runId, {
+    unitId: context.facts.unitId ?? null,
+    prompt: { name: context.prompt.name, version: context.prompt.version },
+  });
+  const traceId = replyTraceId(data.message_id);
+  // Rebuilt from step results, so a replay lists the same spans.
+  const toolSpans: ToolSpan[] = [];
   // One successful escalation per turn: a later call gets a fixed answer without a step or a
   // database call. An invalid call does not count, so the model can correct its input.
   let escalated = false;
@@ -261,25 +312,54 @@ export async function runGuestReply({
     toolChoice: "any" | "reply",
     warnUnstructured: boolean,
     lastAttempt: boolean,
-  ): Promise<GeneratedReply> {
-    async function callModel(): Promise<GeneratedReply> {
-      const reply = await withLlmCallRecord(
-        {
-          conversationId: data.conversation_id,
-          runId,
-          purpose: "guest_reply",
+  ): Promise<ModelRound> {
+    async function callModel(): Promise<ModelRound> {
+      // The input of this call, before the loop adds the tool results.
+      const sent = [...messages];
+      const startedAt = deps.now().toISOString();
+      const generation = (outcome: Parameters<typeof generationEvent>[0]["outcome"]) =>
+        generationEvent({
+          ctx: traceCtx,
+          stepId,
+          attempt,
+          toolChoice,
+          willRetry: !lastAttempt,
+          bookingLinks: bookingLinkBase !== null,
+          system,
+          messages: sent,
+          outcome,
+        });
+      let reply: GeneratedReply;
+      try {
+        reply = await withLlmCallRecord(
+          {
+            conversationId: data.conversation_id,
+            runId,
+            purpose: "guest_reply",
+            model: REPLY_MODEL,
+          },
+          deps.store.recordLlmCall,
+          () => deps.generateReply(system, messages, { toolChoice }),
+          (result) => ({
+            model: result.model,
+            inputTokens: result.inputTokens,
+            outputTokens: result.outputTokens,
+            costUsd: result.costUsd,
+          }),
+          deps.now,
+        );
+      } catch (error) {
+        const failed = await generation({
+          ok: false,
+          error,
           model: REPLY_MODEL,
-        },
-        deps.store.recordLlmCall,
-        () => deps.generateReply(system, messages, { toolChoice }),
-        (result) => ({
-          model: result.model,
-          inputTokens: result.inputTokens,
-          outputTokens: result.outputTokens,
-          costUsd: result.costUsd,
-        }),
-        deps.now,
-      );
+          startedAt,
+          finishedAt: deps.now().toISOString(),
+        });
+        await traces.send([failed]);
+        throw error;
+      }
+      await traces.send([await generation({ ok: true, reply })]);
       if (
         warnUnstructured &&
         reply.availabilityClaims === null &&
@@ -287,9 +367,9 @@ export async function runGuestReply({
       ) {
         warnInvalidStructured(reply);
       }
-      return reply;
+      return { ...reply, traceSpanId: generationSpanId(traceCtx, stepId, attempt) };
     }
-    return step.run(stepId, callModel);
+    return step.run(stepId, callModel) as Promise<ModelRound>;
   }
 
   // A reply cut by the output limit is retried once as its own step (one llm_call row per paid
@@ -298,7 +378,7 @@ export async function runGuestReply({
     stepId: string,
     toolChoice: "any" | "reply",
     warnUnstructured = false,
-  ): Promise<GeneratedReply> {
+  ): Promise<ModelRound> {
     const reply = await modelStep(stepId, toolChoice, warnUnstructured, false);
     if (reply.truncated !== true) {
       return reply;
@@ -327,8 +407,20 @@ export async function runGuestReply({
     };
 
     const results: ToolResultPart[] = [];
+    const parentId = reply.traceSpanId ?? traceId;
     for (const [index, call] of reply.toolCalls.entries()) {
-      const value = await runTool(call, `tool-${round}-${index}`);
+      const stepId = `tool-${round}-${index}`;
+      const value = await runTool(call, stepId);
+      toolSpans.push({
+        stepId,
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        input: call.input,
+        output: value,
+        parentId,
+        guard: false,
+        timestamp: reply.finishedAt,
+      });
       results.push({
         type: "tool-result",
         toolCallId: call.toolCallId,
@@ -342,8 +434,8 @@ export async function runGuestReply({
     turnMessages.push(assistantMessage, toolMessage);
   }
 
-  const first = rounds[0] as GeneratedReply;
-  let last = rounds.at(-1) as GeneratedReply;
+  const first = rounds[0] as ModelRound;
+  let last = rounds.at(-1) as ModelRound;
 
   // Must run before secret-check and save-reply, which act on the reply actually sent. Its
   // check_availability calls are server-side, not tool calls of the model.
@@ -418,6 +510,16 @@ export async function runGuestReply({
         deps: { store: deps.store },
       });
       values.push(value);
+      toolSpans.push({
+        stepId: toolCallId,
+        toolCallId,
+        toolName: CHECK_AVAILABILITY,
+        input: stay,
+        output: value,
+        parentId: traceId,
+        guard: true,
+        timestamp: last.finishedAt,
+      });
       callParts.push({ type: "tool-call", toolCallId, toolName: CHECK_AVAILABILITY, input: stay });
       resultParts.push({
         type: "tool-result",
@@ -506,6 +608,29 @@ export async function runGuestReply({
   const guestQuestion =
     latestGuestText.trim().slice(0, MAX_QUESTION_LENGTH) || DEFAULT_WITHHELD_QUESTION;
 
+  function holdReasonOf(hold: boolean): HoldReason | null {
+    if (!hold) return null;
+    if (secretCheck.privateEntry) return "private_entry";
+    if (secretCheck.unitIds.length > 0) return "secret_check";
+    return final.availabilityClaims == null ? "invalid_reply" : "availability_guard";
+  }
+
+  // Whether an unanswered_question exists for the guest message: the model's escalate_to_host or a
+  // hold. Only for the trace: a read error counts as what this run knows.
+  async function escalatedAfterTurn(): Promise<boolean> {
+    try {
+      return await deps.store.isEscalated(data.message_id);
+    } catch {
+      return escalated || secretCheck.withheld || holdForHost;
+    }
+  }
+
+  // The known costs of the turn; null when no call reported one.
+  function sumCost(): number | null {
+    const costs = rounds.flatMap((reply) => (reply.costUsd === null ? [] : [reply.costUsd]));
+    return costs.length === 0 ? null : costs.reduce((sum, cost) => sum + cost, 0);
+  }
+
   // Both writes are idempotent per guest message, so a retry or an escalation the model already
   // made in this turn is reused.
   async function saveReply(): Promise<string> {
@@ -523,7 +648,26 @@ export async function runGuestReply({
       fallback: false,
     };
     const text = hold ? HOLDING_REPLY_TEXT : final.text;
-    return deps.store.saveReply(data.message_id, text, turn);
+    const savedId = await deps.store.saveReply(data.message_id, text, turn);
+    // After the save, so the guest never waits for PostHog.
+    const heldReason = holdReasonOf(hold);
+    await traces.send([
+      ...toolSpans.map((span) => toolSpanEvent(traceCtx, span)),
+      turnOutcomeEvent(traceCtx, {
+        replyId: savedId,
+        guestMessage: latestGuestText,
+        replyText: text,
+        outcome: turnOutcomeOf(heldReason),
+        escalated: await escalatedAfterTurn(),
+        heldReason,
+        rounds: rounds.length,
+        toolCalls: toolSpans.length,
+        totalCostUsd: sumCost(),
+        startedAt: first.startedAt,
+        finishedAt: final.finishedAt,
+      }),
+    ]);
+    return savedId;
   }
   const replyId = await step.run("save-reply", saveReply);
 
@@ -540,6 +684,7 @@ export type GuestReplyFailureResult =
 // failed run never keeps a reply counted and the fallback is never charged.
 export async function handleGuestReplyFailure({
   data,
+  runId,
   step,
   deps,
 }: GuestReplyParams): Promise<GuestReplyFailureResult> {
@@ -551,15 +696,40 @@ export async function handleGuestReplyFailure({
     }
     const escalated = await deps.store.isEscalated(data.message_id);
     const text = escalated ? HOLDING_REPLY_TEXT : FALLBACK_REPLY_TEXT;
+    const finishedAt = deps.now().toISOString();
     const replyId = await deps.store.saveReply(data.message_id, text, {
       messages: [],
       model: null,
       input_tokens: null,
       output_tokens: null,
       started_at: null,
-      finished_at: deps.now().toISOString(),
+      finished_at: finishedAt,
       fallback: true,
     });
+    // The failed run's generations are already in the trace (same trace id, the guest message);
+    // this closes it with the fallback. The prompt is the cached version, if it loads at all.
+    const traces = deps.traces ?? noTraceSink;
+    if (traces !== noTraceSink) {
+      const prompt = await deps.loadReplyPrompt().then(
+        (loaded) => ({ name: loaded.name, version: loaded.version }),
+        () => null,
+      );
+      await traces.send([
+        turnOutcomeEvent(traceContext(data, runId, { unitId: null, prompt }), {
+          replyId,
+          guestMessage: null,
+          replyText: text,
+          outcome: "fallback",
+          escalated,
+          heldReason: null,
+          rounds: 0,
+          toolCalls: 0,
+          totalCostUsd: null,
+          startedAt: finishedAt,
+          finishedAt,
+        }),
+      ]);
+    }
     return { status: "fallback", replyId };
   }) as Promise<GuestReplyFailureResult>;
 }
@@ -572,8 +742,10 @@ function buildDeps(data: GuestMessageSentData): GuestReplyDeps {
     ),
     generateReply,
     embedText,
+    loadReplyPrompt: () => loadPrompt(PROMPT_NAMES.guestReply),
     now: () => new Date(),
     bookingLinkBase: bookingLinkBaseFromEnv(),
+    traces: createTraceSink(),
   };
 }
 
@@ -606,11 +778,17 @@ export const guestReplyFunction = inngest.createFunction(
       });
     },
   },
-  async ({ event, step, runId }) => {
+  async ({ event, step, runId, attempt }) => {
     const parsed = guestMessageSentDataSchema.safeParse(event.data);
     if (!parsed.success) {
       return { status: "skipped", reason: "invalid" } satisfies GuestReplyResult;
     }
-    return runGuestReply({ data: parsed.data, runId, step, deps: buildDeps(parsed.data) });
+    return runGuestReply({
+      data: parsed.data,
+      runId,
+      attempt,
+      step,
+      deps: buildDeps(parsed.data),
+    });
   },
 );

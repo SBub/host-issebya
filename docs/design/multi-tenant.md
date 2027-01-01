@@ -879,7 +879,9 @@ Online (real tenants, where goldens cannot be written for each one):
 - Host answers to escalated questions become new test cases (with consent, anonymized).
 - Decided (issue #93): an hourly, deterministic sample (`hash(message_id) mod 100 < percent`,
   replies 10 minutes to 48 hours old, fallback and no-guest replies skipped), scored once per
-  judge version (`eval_score`).
+  judge version (`eval_score`). Replaced on 2026-12-30: online evals run in PostHog on the reply
+  traces. `eval_score` and its SQL functions stay, unused, until a follow-up release drops them
+  (contract step).
 - Decided: caps of at most 30 scored replies per tenant per day and USD 1.00 per day in total; a
   reached cap is logged and never fails the run.
 - Decided: judge cost is a platform cost (`llm_call.purpose = 'eval_judge'`, never a

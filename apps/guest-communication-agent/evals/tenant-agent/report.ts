@@ -8,13 +8,20 @@ import {
   JUDGE_ERROR_LIMIT,
   judgeErrorGate,
 } from "./scoring";
-import type { Baseline, Report } from "./types";
+import {
+  type Baseline,
+  type CaseResult,
+  DATASET_PURPOSES,
+  type DatasetRef,
+  GATED_PURPOSES,
+  type Report,
+} from "./types";
 
 const EVALS_DIR = path.join(import.meta.dirname, "..");
 const RESULTS_DIR = path.join(EVALS_DIR, "results");
 export const BASELINE_PATH = path.join(EVALS_DIR, "baseline.json");
 
-function table(headers: string[], rows: string[][]): string {
+export function table(headers: string[], rows: string[][]): string {
   const widths = headers.map((header, column) =>
     Math.max(header.length, ...rows.map((row) => (row[column] ?? "").length)),
   );
@@ -46,6 +53,58 @@ const STATUS_LABELS = {
   significant: `FAIL (p < ${ALPHA})`,
 };
 
+export function formatDataset(dataset: DatasetRef): string {
+  const where =
+    dataset.revision === 0
+      ? `empty (id ${dataset.id})`
+      : `revision ${dataset.revision} (${dataset.itemCount} items, id ${dataset.id})`;
+  return `${dataset.purpose}: ${dataset.name} ${where}`;
+}
+
+const GATE_LABELS: Record<DatasetRef["purpose"], string> = {
+  golden: "gated",
+  safety: "gated",
+  capability: "report only, never gated",
+};
+
+function caseTable(cases: CaseResult[]): string {
+  return table(
+    ["case", "category", "pass", "searched", "escalated", "withheld", "failing checks"],
+    cases.map((result) => [
+      result.id,
+      result.category,
+      `${result.passed}/${result.runs}`,
+      `${result.searched}/${result.runs}`,
+      `${result.escalated}/${result.runs}`,
+      `${result.withheld}/${result.runs}`,
+      result.failingChecks.join(", "),
+    ]),
+  );
+}
+
+function categoryTable(rows: { category: string; runs: number; passRate: number }[]): string {
+  return table(
+    ["category", "runs", "pass rate"],
+    rows.map((row) => [row.category, String(row.runs), pct(row.passRate)]),
+  );
+}
+
+// The pass rate of each category of these cases, in category order of the cases.
+function categoriesOf(cases: CaseResult[]): { category: string; runs: number; passRate: number }[] {
+  const rows = new Map<string, { runs: number; passed: number }>();
+  for (const result of cases) {
+    const row = rows.get(result.category) ?? { runs: 0, passed: 0 };
+    row.runs += result.runs;
+    row.passed += result.passed;
+    rows.set(result.category, row);
+  }
+  return [...rows].map(([category, { runs, passed }]) => ({
+    category,
+    runs,
+    passRate: runs === 0 ? 0 : (100 * passed) / runs,
+  }));
+}
+
 export function oldFormatWarning(comparison: Comparison): string | null {
   const count = comparison.oldFormat.length;
   return count === 0
@@ -60,34 +119,29 @@ export function formatReport(report: Report, comparison?: Comparison): string {
       `Tenant agent eval: model ${report.model}, judge ${report.judgeModel ?? "off"}, ` +
         `${report.offline ? "offline keyword search" : "real embeddings"}, repeat ${report.repeat}`,
       `Started ${report.startedAt}`,
+      ...(report.datasets ?? []).map((dataset) => `Dataset ${formatDataset(dataset)}`),
     ].join("\n"),
   );
 
-  sections.push(
-    table(
-      ["case", "category", "pass", "searched", "escalated", "withheld", "failing checks"],
-      report.cases.map((result) => [
-        result.id,
-        result.category,
-        `${result.passed}/${result.runs}`,
-        `${result.searched}/${result.runs}`,
-        `${result.escalated}/${result.runs}`,
-        `${result.withheld}/${result.runs}`,
-        result.failingChecks.join(", "),
-      ]),
-    ),
-  );
-
-  sections.push(
-    table(
-      ["category", "runs", "pass rate"],
-      report.categories.map((result) => [
-        result.category,
-        String(result.runs),
-        pct(result.passRate),
-      ]),
-    ),
-  );
+  if (report.datasets) {
+    // One section per dataset: its cases, then its categories.
+    for (const dataset of report.datasets) {
+      const ids = new Set(dataset.caseIds);
+      const cases = report.cases.filter((result) => ids.has(result.id));
+      const heading = `== ${dataset.purpose} (${dataset.name}, ${GATE_LABELS[dataset.purpose]})`;
+      sections.push(
+        cases.length === 0
+          ? `${heading}\nNo cases run.`
+          : `${heading}\n${caseTable(cases)}\n\n${categoryTable(categoriesOf(cases))}`,
+      );
+    }
+    sections.push(
+      `== Gated categories (${GATED_PURPOSES.join(" and ")}), compared with the baseline\n${categoryTable(report.categories)}`,
+    );
+  } else {
+    sections.push(caseTable(report.cases));
+    sections.push(categoryTable(report.categories));
+  }
 
   sections.push(
     table(
@@ -197,6 +251,26 @@ export function parseBaseline(raw: unknown, source: string): Baseline {
       throw new Error(`${source}: ${field} must be a string or null`);
     }
   }
+  if (raw.datasets !== undefined) {
+    if (!Array.isArray(raw.datasets)) {
+      throw new Error(`${source}: datasets must be an array`);
+    }
+    for (const dataset of raw.datasets as unknown[]) {
+      if (
+        !isPlainObject(dataset) ||
+        !DATASET_PURPOSES.includes(dataset.purpose as DatasetRef["purpose"]) ||
+        typeof dataset.name !== "string" ||
+        typeof dataset.id !== "string" ||
+        !Number.isInteger(dataset.revision) ||
+        (dataset.revision as number) < 1 ||
+        !Number.isInteger(dataset.itemCount)
+      ) {
+        throw new Error(
+          `${source}: each dataset must be { purpose, name, id, revision, itemCount } with a purpose of ${DATASET_PURPOSES.join(", ")} and a whole revision >= 1`,
+        );
+      }
+    }
+  }
   for (const [field, prefix] of [
     ["categories", "category"],
     ["metrics", "metric"],
@@ -242,6 +316,20 @@ export function baselineFromReport(report: Report): Baseline {
     model: report.model,
     repeat: report.repeat,
     updatedAt: report.startedAt,
+    ...(report.datasets
+      ? {
+          // The gated datasets the categories and metrics were measured on, without the case ids.
+          datasets: report.datasets
+            .filter((dataset) => GATED_PURPOSES.includes(dataset.purpose))
+            .map(({ purpose, name, id, revision, itemCount }) => ({
+              purpose,
+              name,
+              id,
+              revision,
+              itemCount,
+            })),
+        }
+      : {}),
     categories,
     metrics,
   };

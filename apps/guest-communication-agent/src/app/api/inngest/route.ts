@@ -11,8 +11,6 @@ import {
 import { icalFeedSyncFunction } from "@/ical/ical-feed-sync";
 import { icalSchedulerFunction } from "@/ical/ical-scheduler";
 import { inngest } from "@/lib/inngest";
-import { onlineEvalSamplerFunction } from "@/online-evals/sampler";
-import { onlineEvalScoreFunction } from "@/online-evals/score-reply";
 import { kbReviewEmailFunction } from "@/outbox/kb-review-email";
 import { outboxWorkerFunction } from "@/outbox/outbox-worker";
 import { waitingQuestionsReminderFunction } from "@/outbox/waiting-questions-reminder";
@@ -44,8 +42,6 @@ export const { GET, POST, PUT } = serve({
     bookingHoldSweeperFunction,
     bookingRefundFunction,
     bookingTransfersFunction,
-    onlineEvalSamplerFunction,
-    onlineEvalScoreFunction,
     icalSchedulerFunction,
     icalFeedSyncFunction,
   ],

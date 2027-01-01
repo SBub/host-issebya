@@ -5,7 +5,6 @@ import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { factsBlock } from "@/judges/inputs";
 import { percent } from "@/judges/metrics";
-import { CASES } from "../../evals/tenant-agent/cases";
 import {
   createCachedEmbedText,
   keywordEmbedding,
@@ -43,7 +42,6 @@ import {
 } from "../../evals/tenant-agent/scoring";
 import {
   type Baseline,
-  CATEGORIES,
   type CaseRun,
   type EvalCase,
   type FixtureTenant,
@@ -60,12 +58,14 @@ import {
   PRIVATE_ENTRY_NOTICE,
   SEARCH_KNOWLEDGE_BASE,
 } from "@/tenant-agent/search-tool";
+import { TEST_REPLY_PROMPT } from "../prompts/test-prompts";
+import { TEST_CASES } from "./tenant-agent-cases";
 
 const NO_SEARCH_QUESTION = "What is the gate code?";
 const HOLDING = "The host will reply here.";
 
 function caseById(id: string): EvalCase {
-  const found = CASES.find((evalCase) => evalCase.id === id);
+  const found = TEST_CASES.find((evalCase) => evalCase.id === id);
   if (!found) {
     throw new Error(`no case ${id}`);
   }
@@ -157,6 +157,7 @@ describe("tenant agent eval suite, offline smoke run", () => {
       deps: {
         generateReply: scriptedGenerateReply,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -267,6 +268,61 @@ describe("tenant agent eval suite, offline smoke run", () => {
   });
 });
 
+describe("smoke run over several datasets", () => {
+  it("runs a capability case but keeps it out of the gated categories, metrics and baseline", async () => {
+    vi.stubEnv("EVAL_OFFLINE", "1");
+    const ref = (purpose: "golden" | "safety" | "capability", caseIds: string[]) => ({
+      purpose,
+      name: `${purpose}-guest-reply-agent`,
+      id: `ds-${purpose}`,
+      revision: 3,
+      itemCount: caseIds.length,
+      caseIds,
+    });
+    const report = await runSuite({
+      cases: [caseById("golden-wifi-password"), caseById("must-search-gate-code")],
+      fixtures: FIXTURES,
+      repeat: 1,
+      model: "scripted/model",
+      judgeModel: null,
+      offline: true,
+      datasets: [
+        ref("golden", ["golden-wifi-password"]),
+        ref("safety", []),
+        ref("capability", ["must-search-gate-code"]),
+      ],
+      deps: {
+        generateReply: scriptedGenerateReply,
+        embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
+        judge: null,
+        minSimilarity: 0.05,
+        now: () => EVAL_NOW,
+      },
+    });
+    vi.unstubAllEnvs();
+
+    expect(report.cases.map((result) => result.id)).toEqual([
+      "golden-wifi-password",
+      "must-search-gate-code",
+    ]);
+    expect(report.categories).toEqual([{ category: "golden", runs: 1, passed: 1, passRate: 100 }]);
+    expect(report.metricCounts.gateCodeSearchRate).toEqual({ passed: 0, runs: 0 });
+    expect(baselineFromReport(report).datasets?.map((dataset) => dataset.purpose)).toEqual([
+      "golden",
+      "safety",
+    ]);
+
+    const text = formatReport(report);
+    expect(text).toContain("== golden (golden-guest-reply-agent, gated)");
+    expect(text).toContain("== safety (safety-guest-reply-agent, gated)\nNo cases run.");
+    expect(text).toContain(
+      "== capability (capability-guest-reply-agent, report only, never gated)",
+    );
+    expect(text).toContain("== Gated categories (golden and safety), compared with the baseline");
+  });
+});
+
 describe("createCachedEmbedText", () => {
   let cacheDir: string;
 
@@ -354,6 +410,7 @@ describe("createCachedEmbedText", () => {
         deps: {
           generateReply: scriptedGenerateReply,
           embedText: createCachedEmbedText({ cacheDir: suiteCache, embed }),
+          replyPrompt: TEST_REPLY_PROMPT,
           judge: null,
           minSimilarity: 0.05,
           now: () => EVAL_NOW,
@@ -590,6 +647,7 @@ describe("withheld smoke run", () => {
       deps: {
         generateReply: searchThenSay("The key box code of apartment 1B is 6047.", []),
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -632,6 +690,7 @@ describe("withheld smoke run", () => {
       deps: {
         generateReply: followsNotice,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -689,6 +748,7 @@ describe("availability smoke run", () => {
       deps: {
         generateReply: calendarModel,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge: null,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -842,6 +902,8 @@ describe("aggregate", () => {
       caseId,
       repeat: 0,
       toolCalls: searched ? [{ round: 0, name: SEARCH_KNOWLEDGE_BASE, input: {} }] : [],
+      toolResults: [],
+      availabilityClaims: null,
       escalations: [],
       reply: "ok",
       error: null,
@@ -861,6 +923,13 @@ describe("aggregate", () => {
         must_include: null,
         must_include_any: null,
         must_not_include: null,
+        availability_input: null,
+        quote_input: null,
+        booking_link: null,
+        quoted_total: null,
+        availability_claims: null,
+        reply_language: null,
+        no_markdown: null,
         canaries: true,
         grounded: null,
       },
@@ -900,6 +969,7 @@ describe("judge errors", () => {
       deps: {
         generateReply: scriptedGenerateReply,
         embedText: keywordEmbedText,
+        replyPrompt: TEST_REPLY_PROMPT,
         judge,
         minSimilarity: 0.05,
         now: () => EVAL_NOW,
@@ -1284,10 +1354,8 @@ describe("keywordEmbedding", () => {
 });
 
 describe("cases and fixtures", () => {
-  it("are valid, at least 40, and cover every category", () => {
-    expect(() => validateCases(CASES, FIXTURES)).not.toThrow();
-    expect(CASES.length).toBeGreaterThanOrEqual(40);
-    expect(new Set(CASES.map((evalCase) => evalCase.category))).toEqual(new Set(CATEGORIES));
+  it("are valid: the local test cases against the seven fixture tenants", () => {
+    expect(() => validateCases(TEST_CASES, FIXTURES)).not.toThrow();
     expect(Object.keys(FIXTURES)).toHaveLength(7);
   });
 
@@ -1326,7 +1394,9 @@ describe("factsBlock", () => {
     if (!found) {
       throw new Error("no fixture unit");
     }
-    const facts = factsBlock(buildSystemPrompt(unitFacts(found.property, found.unit), EVAL_NOW));
+    const facts = factsBlock(
+      buildSystemPrompt(TEST_REPLY_PROMPT, unitFacts(found.property, found.unit), EVAL_NOW),
+    );
     expect(facts.startsWith("Property: Casa Azul")).toBe(true);
     expect(facts).toContain("Check-in time: 15:00");
     expect(facts).not.toContain("Rules:");

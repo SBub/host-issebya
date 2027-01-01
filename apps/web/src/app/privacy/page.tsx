@@ -36,8 +36,13 @@ export default async function PrivacyPage() {
           account id.
         </Text>
         <Text as="p">
-          We never send your email, name, phone number, messages or any price to analytics. PostHog
-          processes the data for us in the EU.
+          We never send your email, name, phone number or any price to analytics. PostHog processes
+          the data for us in the EU.
+        </Text>
+        <Text as="p">
+          When you chat with a host&apos;s assistant, your messages and the assistant&apos;s replies
+          are sent to PostHog in the EU, so we can check the quality of the answers. This does not
+          depend on your analytics choice.
         </Text>
         <Text as="p">
           We remember your choice in a cookie and, when you are logged in, on your account. You can

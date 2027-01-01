@@ -1,6 +1,7 @@
 import { NoObjectGeneratedError } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { judgeEscalation } from "@/judges/escalation";
 import { type GroundednessInput, judgeGroundedness } from "@/judges/groundedness";
 import { type LlmCallRecord, PaidCallError, withLlmCallRecord } from "@/tenant-agent/llm-calls";
 
@@ -42,7 +43,7 @@ async function judgeAndRecord() {
     async (row) => {
       rows.push(row);
     },
-    () => judgeGroundedness("judge-model", INPUT),
+    () => judgeGroundedness("judge-model", "Test groundedness judge.", INPUT),
     (result) => result,
   );
   const outcome = await call.then(
@@ -106,6 +107,28 @@ describe("callJudge cost record", () => {
       costUsd: null,
       inputTokens: null,
       outputTokens: null,
+    });
+  });
+});
+
+// Kept for later use in PostHog or the offline suite: no job calls it since the online evals moved
+// to PostHog.
+describe("judgeEscalation", () => {
+  it("parses a valid verdict", async () => {
+    mocks.model = new MockLanguageModelV3({
+      doGenerate: answer('{"expected":"escalate","reason":"The knowledge base has no answer."}'),
+    });
+    const result = await judgeEscalation("judge-model", "Test escalation judge.", {
+      facts: "Unit: Casa Azul",
+      searchResults: [],
+      hostMessages: [],
+      guestMessage: "Is there a sauna nearby?",
+      escalated: true,
+      reply: "I've asked the host.",
+    });
+    expect(result.output).toEqual({
+      expected: "escalate",
+      reason: "The knowledge base has no answer.",
     });
   });
 });

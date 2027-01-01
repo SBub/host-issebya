@@ -96,8 +96,7 @@
         "$TURBO_ROOT$/.github/workflows/staging-e2e.yml",
         "$TURBO_ROOT$/docs/staging.md",
         "$TURBO_ROOT$/apps/web/.env.example",
-        "$TURBO_ROOT$/apps/guest-communication-agent/.env.example",
-        "$TURBO_ROOT$/apps/guest-communication-agent/src/online-evals/config.ts"
+        "$TURBO_ROOT$/apps/guest-communication-agent/.env.example"
       ]
     },
     "website#test": {

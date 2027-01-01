@@ -15,7 +15,6 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "eval": "tsx --env-file-if-exists=.env.development evals/tenant-agent/cli.ts",
-    "eval:online-report": "tsx --env-file-if-exists=.env.development evals/online/report-cli.ts",
     "eval:export-candidates": "tsx --env-file-if-exists=.env.development evals/online/export-candidates-cli.ts",
     "eval:consent": "tsx --env-file-if-exists=.env.development evals/online/consent-cli.ts",
     "lint": "eslint .",

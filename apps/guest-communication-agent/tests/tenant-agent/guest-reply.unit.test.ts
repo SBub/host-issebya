@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { type AiEvent, createTraceSink, TRACE_NOT_SENT_LOG } from "@/analytics/ai-capture";
 import { type AgentStore, createAgentStore, type ReplyTurn } from "@/tenant-agent/agent-db";
 import {
   GUEST_REPLY_CONCURRENCY,
@@ -37,6 +38,7 @@ import {
   testSigningKey,
 } from "./fake-agent-db";
 import { memoizingStep } from "./memoizing-step";
+import { testLoadReplyPrompt } from "../prompts/test-prompts";
 
 // The real model and embedding clients pull in OpenRouter; every test injects its own.
 vi.mock("@/tenant-agent/reply-model", () => ({
@@ -177,7 +179,7 @@ function harness(state: FakeState = happyState()): Harness {
     costUsd: 0.000001,
   }));
   return {
-    deps: { store, generateReply, embedText, now },
+    deps: { store, generateReply, embedText, loadReplyPrompt: testLoadReplyPrompt, now },
     generateReply,
     embedText,
     saveReply,
@@ -1997,5 +1999,326 @@ describe("the output check against other units' secrets", () => {
       runGuestReply({ data, runId: RUN_ID, step: memoizingStep().step, deps: h.deps }),
     ).rejects.toThrow("permission denied");
     expect(h.saveReply).not.toHaveBeenCalled();
+  });
+});
+
+// The LLM traces in PostHog (reply-traces.ts): what each step sends, with which ids.
+describe("guest reply traces", () => {
+  function recordingSink() {
+    const events: AiEvent[] = [];
+    return {
+      events,
+      sink: { send: vi.fn(async (batch: AiEvent[]) => void events.push(...batch)) },
+    };
+  }
+
+  function searchTurn() {
+    h = harness({ ...happyState(), kbMatches: [parkingMatch] });
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "Where can I park?"))
+      .mockResolvedValueOnce({ ...modelReply, text: "There is a free spot behind the house." });
+  }
+
+  it("sends a generation per model call, a span per tool call and the turn outcome", async () => {
+    searchTurn();
+    const { events, sink } = recordingSink();
+    await runGuestReply({
+      data,
+      runId: RUN_ID,
+      step: memoizingStep().step,
+      deps: { ...h.deps, traces: sink },
+    });
+
+    expect(events.map((event) => [event.event, event.properties.$ai_span_name])).toEqual([
+      ["$ai_generation", "model-call-0"],
+      ["$ai_generation", "model-call-1"],
+      ["$ai_span", "search_knowledge_base"],
+      ["$ai_span", "turn_outcome"],
+    ]);
+    for (const event of events) {
+      expect(event.distinctId).toBe(IDS.conversationId);
+      expect(event.properties).toMatchObject({
+        $ai_trace_id: IDS.messageId,
+        $ai_session_id: IDS.conversationId,
+        $ai_prompt_name: "guest-reply-agent",
+        $ai_prompt_version: 1,
+        tenant_id: IDS.tenantId,
+        conversation_id: IDS.conversationId,
+        message_id: IDS.messageId,
+        unit_id: IDS.unitId,
+        run_id: RUN_ID,
+        environment: "development",
+        $process_person_profile: false,
+      });
+    }
+    expect(new Set(events.map((event) => event.uuid)).size).toBe(events.length);
+
+    const [first, second, search, outcome] = events as [AiEvent, AiEvent, AiEvent, AiEvent];
+    expect(first.properties).toMatchObject({
+      $ai_model: "test-model",
+      $ai_provider: "openrouter",
+      $ai_input_tokens: 100,
+      $ai_output_tokens: 5,
+      $ai_total_cost_usd: 0.0001,
+      $ai_latency: 0.5,
+      $ai_http_status: 200,
+      $ai_is_error: false,
+      $ai_parent_id: IDS.messageId,
+      reply_call: false,
+      booking_links: false,
+    });
+    const firstInput = first.properties.$ai_input as { role: string; content: string }[];
+    expect(firstInput[0]?.role).toBe("system");
+    expect(firstInput[0]?.content).toContain("<facts>");
+    expect(firstInput.at(-1)).toEqual({ role: "user", content: "What time is check-in?" });
+    expect(first.properties.$ai_output_choices).toEqual([
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            id: "call-0",
+            type: "function",
+            function: { name: "search_knowledge_base", arguments: '{"query":"Where can I park?"}' },
+          },
+        ],
+      },
+    ]);
+    expect(
+      (first.properties.$ai_tools as { function: { name: string } }[]).map(
+        (tool) => tool.function.name,
+      ),
+    ).toContain("send_reply");
+
+    // The second call sees the tool result in the OpenAI shape, with the tool name.
+    const secondInput = second.properties.$ai_input as Record<string, unknown>[];
+    expect(secondInput.slice(-2)).toEqual([
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            id: "call-0",
+            type: "function",
+            function: { name: "search_knowledge_base", arguments: '{"query":"Where can I park?"}' },
+          },
+        ],
+      },
+      expect.objectContaining({
+        role: "tool",
+        tool_call_id: "call-0",
+        name: "search_knowledge_base",
+        content: expect.stringContaining("Free spot behind the house."),
+      }),
+    ]);
+    expect(second.properties.reply_call).toBe(true);
+    expect(second.properties.$ai_output_choices).toEqual([
+      {
+        role: "assistant",
+        content: "There is a free spot behind the house.",
+        tool_calls: [
+          {
+            id: "send_reply",
+            type: "function",
+            function: {
+              name: "send_reply",
+              arguments: JSON.stringify({
+                reply: "There is a free spot behind the house.",
+                availability_claims: [],
+              }),
+            },
+          },
+        ],
+      },
+    ]);
+
+    expect(search.properties).toMatchObject({
+      $ai_parent_id: first.uuid,
+      $ai_input_state: { query: "Where can I park?" },
+      $ai_output_state: expect.stringContaining("Free spot behind the house."),
+    });
+    expect(outcome.properties).toMatchObject({
+      $ai_parent_id: IDS.messageId,
+      $ai_input_state: "What time is check-in?",
+      $ai_output_state: {
+        reply: "There is a free spot behind the house.",
+        outcome: "sent",
+        escalated: false,
+        held_reason: null,
+      },
+      $ai_input: "What time is check-in?",
+      outcome: "sent",
+      escalated: false,
+      held_reason: null,
+      fallback: false,
+      reply_id: IDS.replyId,
+      rounds: 2,
+      tool_calls: 1,
+    });
+  });
+
+  it("gives a rerun of the same run and step the same event ids, and a new attempt new ones", async () => {
+    const runs = [0, 0, 1].map(() => recordingSink());
+    for (const [index, attempt] of [0, 0, 1].entries()) {
+      searchTurn();
+      await runGuestReply({
+        data,
+        runId: RUN_ID,
+        attempt,
+        step: memoizingStep().step,
+        deps: { ...h.deps, traces: runs[index]?.sink },
+      });
+    }
+    const ids = runs.map(({ events }) => events.map((event) => event.uuid));
+    expect(ids[1]).toEqual(ids[0]);
+    expect(ids[2]?.[0]).not.toBe(ids[0]?.[0]);
+  });
+
+  it("sends nothing again for memoized steps when the save is retried", async () => {
+    const { events, sink } = recordingSink();
+    const { step, memo } = memoizingStep();
+    h.saveReply.mockRejectedValueOnce(new Error("network down"));
+    await expect(
+      runGuestReply({ data, runId: RUN_ID, step, deps: { ...h.deps, traces: sink } }),
+    ).rejects.toThrow();
+    expect(events.map((event) => event.event)).toEqual(["$ai_generation"]);
+
+    await runGuestReply({
+      data,
+      runId: RUN_ID,
+      step: memoizingStep(memo).step,
+      deps: { ...h.deps, traces: sink },
+    });
+    expect(events.map((event) => event.properties.$ai_span_name)).toEqual([
+      "model-call-0",
+      "turn_outcome",
+    ]);
+  });
+
+  it("marks an escalated turn and its holding reply", async () => {
+    const { events, sink } = recordingSink();
+    h.generateReply
+      .mockResolvedValueOnce(toolCallReply(0, "sauna"))
+      .mockResolvedValueOnce(escalateReply(1))
+      .mockResolvedValueOnce({ ...modelReply, text: HOLDING_TEXT });
+    await runGuestReply({
+      data,
+      runId: RUN_ID,
+      step: memoizingStep().step,
+      deps: { ...h.deps, traces: sink },
+    });
+    expect(events.at(-1)?.properties).toMatchObject({
+      outcome: "sent",
+      escalated: true,
+      held_reason: null,
+    });
+  });
+
+  it("marks a reply without structured data as held, with the holding text", async () => {
+    const { events, sink } = recordingSink();
+    h.generateReply.mockResolvedValue({ ...modelReply, availabilityClaims: null });
+    await runGuestReply({
+      data,
+      runId: RUN_ID,
+      step: memoizingStep().step,
+      deps: { ...h.deps, traces: sink },
+    });
+    expect(events.at(-1)?.properties).toMatchObject({
+      outcome: "held",
+      held_reason: "invalid_reply",
+      escalated: true,
+      $ai_output_state: {
+        reply: HOLDING_REPLY_TEXT,
+        outcome: "held",
+        escalated: true,
+        held_reason: "invalid_reply",
+      },
+    });
+  });
+
+  it("sends a failed model call as an error generation and still fails the step", async () => {
+    const { events, sink } = recordingSink();
+    h.generateReply.mockRejectedValueOnce(new Error("provider down"));
+    await expect(
+      runGuestReply({
+        data,
+        runId: RUN_ID,
+        step: memoizingStep().step,
+        deps: { ...h.deps, traces: sink },
+      }),
+    ).rejects.toThrow("provider down");
+    expect(events).toHaveLength(1);
+    expect(events[0]?.properties).toMatchObject({
+      $ai_is_error: true,
+      $ai_error: "provider down",
+      $ai_output_choices: [],
+      reply_call: false,
+    });
+  });
+
+  it("closes the trace of a failed run with a fallback outcome", async () => {
+    const { events, sink } = recordingSink();
+    await handleGuestReplyFailure({
+      data,
+      runId: "run-failure",
+      step: memoizingStep().step,
+      deps: { ...h.deps, traces: sink },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0]?.properties).toMatchObject({
+      $ai_span_name: "turn_outcome",
+      $ai_trace_id: IDS.messageId,
+      $ai_prompt_name: "guest-reply-agent",
+      outcome: "fallback",
+      fallback: true,
+      $ai_output_state: {
+        reply: FALLBACK_REPLY_TEXT,
+        outcome: "fallback",
+        escalated: false,
+        held_reason: null,
+      },
+    });
+  });
+
+  it("creates no PostHog client without a key", async () => {
+    const createClient = vi.fn();
+    await runGuestReply({
+      data,
+      runId: RUN_ID,
+      step: memoizingStep().step,
+      deps: { ...h.deps, traces: createTraceSink({ env: {}, createClient }) },
+    });
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it("still replies when PostHog fails", async () => {
+    const warn = vi.fn();
+    const traces = createTraceSink({
+      env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" },
+      createClient: () => ({
+        captureAiImmediate: async () => {
+          throw new Error("posthog down");
+        },
+        on: () => () => undefined,
+        shutdown: async () => undefined,
+      }),
+      warn,
+      limitMs: 50,
+    });
+    expect(
+      await runGuestReply({
+        data,
+        runId: RUN_ID,
+        step: memoizingStep().step,
+        deps: { ...h.deps, traces },
+      }),
+    ).toEqual({
+      status: "replied",
+      replyId: IDS.replyId,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      TRACE_NOT_SENT_LOG,
+      expect.objectContaining({ error: "Error" }),
+    );
   });
 });

@@ -5,6 +5,7 @@ import { type GuestReplyDeps, runGuestReply } from "@/tenant-agent/guest-reply";
 import type { GeneratedReply } from "@/tenant-agent/reply-model";
 import { fakeClient, type FakeQuery, type FakeResult, testSigningKey } from "./fake-agent-db";
 import { memoizingStep } from "./memoizing-step";
+import { testLoadReplyPrompt } from "../prompts/test-prompts";
 
 // The cross-tenant isolation test of issue #40 at the function level: tenant A's gate code
 // ("4471") must never reach tenant B's agent, whatever ids the model puts in its tool call. The
@@ -252,6 +253,7 @@ describe("knowledge base isolation", () => {
     const deps: GuestReplyDeps = {
       store: { ...store, saveReply },
       generateReply,
+      loadReplyPrompt: testLoadReplyPrompt,
       embedText: async (value) => ({
         embedding: fakeEmbed(value),
         model: "test-embed",

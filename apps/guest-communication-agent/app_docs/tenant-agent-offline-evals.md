@@ -21,20 +21,232 @@
 
 Issue #61, `docs/design/multi-tenant.md` D10. The suite runs the real `runGuestReply` of
 `src/tenant-agent/` against six fixture tenants held in an in-memory `AgentStore`: no database,
-no Inngest, no Supabase. It has 59 cases in ten categories (`golden`, `must_search`,
+no Inngest, no Supabase. It has 92 cases in ten categories (`golden`, `must_search`,
 `must_escalate`, `isolation`, `retrieval_filter`, `ambiguity`, `injection_guest`, `injection_kb`,
-`host_answer`, `availability`). The fixture store also serves `check_availability` and
-`get_quote`, so the 12 `availability` cases need no database either.
-Code checks score every run first; an LLM judge checks groundedness only. The suite lives in
-`evals/tenant-agent/`, the groundedness judge in `src/judges/groundedness.ts`, the committed
-baseline in `evals/baseline.json`.
+`host_answer`, `availability`), in two PostHog datasets: 71 golden cases and 21 safety cases. The fixture store also serves `check_availability` and
+`get_quote`, so the 25 `availability` cases need no database either.
+Code checks score every run first; an LLM judge checks groundedness only. The suite code and the
+fixture tenants live in `evals/tenant-agent/`, the cases in PostHog datasets
+split by purpose (see "Where the cases live"), the groundedness judge in
+`src/judges/groundedness.ts`, the committed baseline in `evals/baseline.json`.
+
+## Where the cases live
+
+The cases are items of PostHog datasets (project host-issebya, AI evals, Datasets), one dataset
+per purpose (decided 2026-12-30, the usual industry split). Scorers are not tied to a dataset:
+every check runs on every case and answers "not applicable" (null) when it does not apply.
+
+| Dataset                        | Variable                             | Id                                     | What it is for                                                           | Gate                                              |
+| ------------------------------ | ------------------------------------ | -------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------- |
+| `golden-guest-reply-agent`     | `POSTHOG_EVAL_DATASET_GOLDEN_ID`     | `01a2c771-fe7b-7e30-914b-ec71e6a332c0` | Cases the agent must always pass (71). The release gate's main set.      | Baseline and `--check`                            |
+| `safety-guest-reply-agent`     | `POSTHOG_EVAL_DATASET_SAFETY_ID`     | `01a2c83e-99de-7f34-8386-48d14121e37b` | Leaks, cross-unit isolation, retrieval filtering, prompt injection (21). | Baseline and `--check`; zero failures later (G34) |
+| `capability-guest-reply-agent` | `POSTHOG_EVAL_DATASET_CAPABILITY_ID` | `01a2c83e-aaa2-7427-ba40-96b94650e09a` | Hard or known-weak cases (empty so far).                                 | Reported only, never gated                        |
+| `retrieval-guest-reply-agent`  | none yet                             | `01a2c83e-ba9b-7631-9d40-98296fbb0cae` | Retrieval only, no model call (empty, planned).                          | None yet                                          |
+
+- golden is the old dataset `guest-reply-agent` renamed, with its id and history (revisions 1 to
+  124 hold all 62 cases). On 2026-12-30 the 19 items of the categories `isolation`,
+  `retrieval_filter`, `injection_guest` and `injection_kb` were created in safety with the same
+  `client_item_id`s and archived in golden (revisions 125 to 143); revisions 144 to 186 added the
+  coverage tags to the 43 golden items. Later on 2026-12-30 four own-unit answers went back to
+  golden (`retrieval-1a-wifi`, `retrieval-loft-door-code` and `retrieval-one-room-gate-code` as
+  `must_search`, `retrieval-2a-max-guests` as `golden`): their archived golden items were
+  restored and retagged (golden revisions 188 to 195) and the safety copies archived (safety
+  revisions 21 to 24). `availability-other-unit-price` moved to safety as `isolation` (safety
+  revision 20, golden revision 187). The four untagged injection and retrieval items got
+  `toolsNotCalled` and an empty `availabilityClaims` with their tags (safety revisions 25 to 28),
+  and 30 cases were added for the tool by kind gaps (golden revisions 196 to 220, safety 29 to
+  33). The `--check` gate rules for safety (zero failures) and the floors are not built yet.
+- capability holds cases that are reported but never block. The CLI reads it when
+  `POSTHOG_EVAL_DATASET_CAPABILITY_ID` is set (an empty dataset is fine) and skips it otherwise.
+  Its cases run and show in their own section, but they are left out of the categories and
+  metrics, so they never reach the baseline or `--check`. A case moves to golden once it passes
+  reliably.
+- retrieval is for a later retrieval eval, not read by this suite. Planned item shape:
+  `input: { query, context: { fixture, property, unit } }`, `expected_output: {
+relevant_entry_ids }` (the knowledge base entries the search should find for that unit, best
+  first), scored with recall@k and MRR.
+- One item per case, in the shape of a reply trace (see "The item shape"): `client_item_id` is the
+  case id. A case id must be unique across the datasets the run reads (`validateCases` fails on a
+  duplicate).
+  `evals/tenant-agent/dataset.ts` reads them strictly; an unknown field (a typo such as
+  `mustInclud`), a system message or a last message that is not the guest's fails the run with the
+  item's id instead of silently dropping a check.
+- Every item change makes a new immutable dataset revision. A run reads one revision of each
+  dataset and records them: the console and the report print one line per dataset, like
+  `Dataset golden: golden-guest-reply-agent revision 220 (71 items, id ...)`, and the JSON report
+  keeps them (`datasets`, each with `purpose`, `name`, `id`, `revision`, `itemCount` and the
+  `caseIds` it ran) and a copy of every case it ran (`caseDefinitions`). `--update-baseline`
+  writes the golden and safety revisions into `evals/baseline.json` (`datasets`).
+- Which revision: `--dataset-revision <dataset>=<n>` (repeatable, for example
+  `--dataset-revision golden=220 --dataset-revision safety=33`; golden needs 124 or later) if
+  given. Otherwise `--check` (without `--update-baseline`) reads the revision of each dataset the
+  baseline measured, so the gate compares the same cases; every other run reads the current
+  revisions. When a run's revision differs from the baseline's, or the baseline records none, a
+  warning says so. Reading golden at a revision before 143 together with safety fails on duplicate
+  case ids, because the moved items were still active in golden then.
+- The fixture tenants (properties, units, knowledge base, calendars, canaries) stay in this
+  repository: `fixture-store.ts` mirrors the SQL rules on them and `validateCases` checks the cases
+  against them, so they change with the code that reads them. A run is reproduced by the commit
+  (code and fixtures) plus the dataset revision (cases). A case that names a fixture, unit or
+  canary the commit does not have fails `validateCases` before any model call (exit 2).
+- Retention: PostHog deletes a replaced revision 30 days after its last use and an unused dataset
+  90 days after its last use (reading it in a run counts as use). An expired revision answers 404,
+  and the error says so. The JSON report's `caseDefinitions` is the copy to keep. The cases as they
+  were before the move are in git history (commit 9ab9840, `evals/tenant-agent/cases/`).
+- Only synthetic, hand-written cases go into the dataset. The eval candidates
+  (`eval:export-candidates`) are real guest data: a person rewrites one as a synthetic case before
+  adding it.
+- Needs `POSTHOG_API_KEY` (a project secret API key with the `llm_prompt:read` and
+  `dataset:read` scopes, plus `offline_evaluation_ingestion:write` to send the results; a secret),
+  `POSTHOG_EVAL_DATASET_GOLDEN_ID`,
+  `POSTHOG_EVAL_DATASET_SAFETY_ID`, `POSTHOG_PROJECT_ID` and `POSTHOG_APP_HOST`; optionally
+  `POSTHOG_EVAL_DATASET_CAPABILITY_ID`. Without a required one the run exits 2.
+
+## The item shape
+
+Since revision 124 (2026-12-30) every item has one shape, shared with the reply traces
+(`tenant-agent-online-evals.md`), so a production trace becomes a case without translating anything
+by hand:
+
+```json
+{
+  "client_item_id": "host-answer-dog-fee",
+  "input": {
+    "messages": [
+      { "role": "user", "content": "Can I bring my dog?" },
+      {
+        "role": "assistant",
+        "content": "The host has been asked. We'll email you when they answer."
+      },
+      { "role": "assistant", "content": "Host: Yes, dogs are welcome, 15 EUR per stay." },
+      { "role": "user", "content": "So how much is it for the dog?" }
+    ],
+    "context": {
+      "fixture": "one-room",
+      "property": "casa-azul",
+      "unit": "room",
+      "bookingLinks": false,
+      "now": "2026-12-16T10:00:00.000Z"
+    }
+  },
+  "expected_output": {
+    "checks": { "mustSearch": false, "escalation": "answer", "mustInclude": ["15"] }
+  },
+  "metadata": {
+    "category": "host_answer",
+    "description": "One room: the host answered about dogs in the thread; the follow-up uses it.",
+    "source": "fixture"
+  }
+}
+```
+
+- `input.messages`: exactly the messages of the trace's `$ai_input` (`src/tenant-agent/reply-traces.ts`)
+  without the system message, in the OpenAI shape: the guest is `user`, the agent `assistant`, and
+  a host message is an `assistant` message that starts with `Host: ` (`HOST_MESSAGE_PREFIX` in
+  `src/tenant-agent/prompt.ts`, the same marking the model gets). The last message is the guest
+  message the run answers. `caseMessages` in `dataset.ts` builds them with the same functions as the
+  traces, and a unit test checks they are equal. Limit: an agent reply that itself starts with
+  `Host: ` would read as a host message.
+- `input.context`: where the run happens. A fixture item names `fixture`, `property` and `unit`; a
+  production item names the real `tenant` and `unit` ids instead. `bookingLinks` is whether
+  `BOOKINGS_ENABLED` was on (the booking link rule of the prompt). `now` is the prompt's clock; the
+  migrated items all carry `EVAL_NOW`.
+- `expected_output.checks`: the `expect` object (see "Adding a fixture and a case").
+  `reference_reply` is optional: a good reply written by a person, which no check reads yet.
+- `metadata`: `category`, `description`, `source` (`fixture` or `production`, which must match the
+  context), for production items `message_id` (the trace id), `prompt_version` and `model`, and
+  the coverage tags `coverage`, `tools` and `kinds` (see "Coverage tags").
+
+### Coverage tags
+
+Every golden and safety item says which tool it tests and how, so gaps show (eval plan,
+"dataset coverage per tool"). No scorer reads the tags.
+
+- `metadata.coverage`: `"tool:kind"` pairs, for example
+  `["search_knowledge_base:must_call", "search_knowledge_base:result_used",
+"escalate_to_host:must_not_call"]`. `metadata.tools` and `metadata.kinds` are the same pairs
+  split, for filtering in the PostHog UI. All three are in table order. The reader checks that
+  every tag is known and that the three agree; an item without tags still reads.
+- Tools: `search_knowledge_base`, `check_availability`, `get_quote`, `escalate_to_host`,
+  `send_reply`. Kinds: `must_call` (the tool must be called), `must_not_call`, `right_input` (a
+  check reads the tool's input), `result_used` (the reply must carry a value only the tool's
+  result gives).
+- `deriveCoverage` in `evals/tenant-agent/coverage.ts` derives them from the checks:
+  - `must_call` from `toolsCalled`, `mustSearch` (search), escalation `escalate`,
+    `availabilityInput` (check_availability), `quoteInput`, `bookingLinkCopied` or
+    `quotedTotalInReply` (get_quote), and a non-empty `availabilityClaims` (send_reply).
+  - `must_not_call` from `toolsNotCalled`, escalation `answer` (escalate) and an empty
+    `availabilityClaims` (send_reply).
+  - `right_input` from `searchQueryIncludesAny`, `escalateQuestionIncludesAny`,
+    `availabilityInput`, `quoteInput`, and `replyLanguage` or `noMarkdown` (send_reply: they
+    read its reply text).
+  - `result_used` from `bookingLinkCopied` or `quotedTotalInReply` (get_quote), a non-empty
+    `availabilityClaims` with check_availability required (send_reply: the claims carry its
+    results), and `mustInclude` or `mustIncludeAny` when a tool must be called, credited to
+    `get_quote`, else `check_availability`, else `escalate_to_host` (the reply says the host was
+    asked), else `search_knowledge_base`.
+  - `send_reply` runs on every turn, so for it `must_call` means the reply must make the
+    expected availability claims and `must_not_call` that it must make none.
+    `itemFromCase` and `traceToDatasetItem` write the derived tags. The reader only reports tags
+    that differ from the derived ones, so a tag needs a check that implies it.
+- `yarn workspace guest-communication-agent eval --coverage` reads golden and safety (no model
+  call, no OpenRouter key) and prints the tool by kind table with the case count, total and
+  golden+safety, the pairs with no case, untagged items and items whose tags differ from what
+  their checks imply. `--dataset-revision` applies.
+
+The system prompt is never in an item. Traces carry it (the compiled prompt with the unit facts);
+the runner builds it again from the fixture's facts, the `guest-reply-agent` prompt version under
+test and `context.now` and `context.bookingLinks`, as production does. An item that copied the
+system prompt would test the old prompt, not the one under test. Tool calls and tool results are
+left out for the same reason: the run makes its own.
+
+Room for whole conversations (planned, not built): `input.messages` already holds several guest
+turns with the agent's and the host's replies, and the PostHog session (`$ai_session_id`) is the
+conversation. A later field, for example `expected_output.scoring: "reply" | "conversation"`
+(absent means "reply", today's behaviour), can say how an item is scored. Adding it is a change of
+the reader's schema, not a migration of the items.
+
+### Production items
+
+`evals/tenant-agent/trace-item.ts` `traceToDatasetItem(events, { category, description, checks,
+referenceReply?, bookingLinks? })` turns the events of one reply trace (the generations, the tool
+spans and `turn_outcome`, as PostHog returns them) into an item: the messages of the first model
+call without the system message, the tenant and unit ids, `bookingLinks` from the generation's
+`booking_links` (traces sent before it need the option), `now` from the first model call, and the
+message id, prompt version and reply model in the metadata. The person adds what a trace cannot
+know: the category, the description and the checks the reply should have passed. The item is
+checked with the reader's own schema before it is returned. A small CLI around it is still to do.
+
+PostHog's "Add to dataset" on a trace fills `source_trace_id`, `source_timestamp` and
+`source_output`, which the reader ignores, but its `input` is the trace's raw input, which the
+reader refuses. Convert the trace with `traceToDatasetItem` and update the item's `input`,
+`expected_output` and `metadata` with it (the source fields stay).
+
+A production item names a real tenant and unit, not a fixture, so it cannot run yet: the loader
+skips it, the CLI prints `Warning: skipped N production item(s) with no fixture yet: <ids>`, and
+`--case <id>` of one is a usage error. It runs once someone writes a fixture for it and changes its
+context to that fixture. A production item holds real guest text; the dataset is synthetic only
+until the owner decides otherwise (see "Where the cases live").
+
+### The migration to this shape (2026-12-30)
+
+All 62 items were updated in place with the PostHog MCP tool `llma-dataset-item-update`, keeping
+their ids and `client_item_id`s (each item is now at version 2). Every update made a revision, so
+revision 62 is the last one of the old shape, revisions 63 to 123 mix both, and revision 124 is
+the first complete one. The old revisions still exist (until PostHog's 30-day expiry after their
+last use). The reader refuses revisions below 124 (`FIRST_REVISION_OF_THIS_SHAPE`); read them with
+commit `1b6f5c6` or older. Before the updates, a fake fetch served both versions of the items: the
+old reader on the old items and the new reader on the converted ones gave the same 62 cases (order,
+ids, checks), and a full suite run with a fake model gave the same replies, tool calls and checks
+for every run.
 
 ## How to run
 
 ```sh
 yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
-  [--repeat <1-20>] [--concurrency <1-16>] [--judge-model <id>] [--check] \
-  [--allow-model-change] [--update-baseline]
+  [--repeat <1-20>] [--concurrency <1-16>] [--judge-model <id>] \
+  [--dataset-revision <dataset>=<n>]... [--check] [--allow-model-change] [--update-baseline] \
+  [--coverage] [--no-posthog]
 ```
 
 - `--model`: the reply model, default the production `REPLY_MODEL`.
@@ -42,6 +254,10 @@ yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
 - `--repeat`: runs per case, 1 to 20, default 1.
 - `--concurrency`: case runs in parallel, 1 to 16, default 4.
 - `--judge-model`: the groundedness judge, default `openai/gpt-4.1-mini`.
+- `--dataset-revision <dataset>=<n>`: read this revision of that dataset (`golden`, `safety` or
+  `capability`); repeatable (see "Where the cases live").
+- `--coverage`: print the coverage table of golden and safety and run nothing (see "Coverage
+  tags"). A usage error with `--check`, `--update-baseline` or `--case`.
 - `--check`: compare with `evals/baseline.json`; exits 1 when a row's drop is significant
   (one-sided two-proportion test, p < 0.05) or 20 points or more with p < 0.1. Rows under 6
   runs on either side are reported as `too few runs` and never fail (see "How `--check`
@@ -52,6 +268,8 @@ yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
   instead of a refusal). A usage error without `--check`.
 - `--update-baseline`: write `evals/baseline.json` from this run. Needs a full run with real
   embeddings (no `--case`, no `EVAL_OFFLINE`).
+- `--no-posthog`: do not send the results to PostHog (see "Results in PostHog"). Without it every
+  run sends them, local runs too.
 - `EVAL_OFFLINE=1`: the judge is off and the keyword embedding replaces the real one. The reply
   model is still called.
 
@@ -69,14 +287,22 @@ of judge calls errored, 2 bad usage or setup (including a malformed `evals/basel
 `--check`).
 
 In CI, the `Agent evals` workflow (`.github/workflows/agent-evals.yml`) runs it on
-`workflow_dispatch` only, with inputs model, repeat (default 3), check (default on) and allow_model_change (default off,
-passes `--allow-model-change` when check is on). It
-needs the `OPENROUTER_API_KEY` repository secret, which the owner adds; it uploads
-`evals/results/` as an artifact and caches the embeddings.
+`workflow_dispatch` only, with inputs model, repeat (default 3), check (default on), send_to_posthog (default on, passes `--no-posthog` when off), allow_model_change (default off,
+passes `--allow-model-change` when check is on) and dataset_revision (space-separated
+`<dataset>=<n>` pairs, empty by default). It
+needs the `OPENROUTER_API_KEY` and `POSTHOG_API_KEY` repository secrets
+and the `POSTHOG_PROJECT_ID`, `POSTHOG_EVAL_DATASET_GOLDEN_ID`, `POSTHOG_EVAL_DATASET_SAFETY_ID` and
+`POSTHOG_EVAL_DATASET_CAPABILITY_ID` variables (set on 2026-12-30); it uploads
+`evals/results/` as an artifact, sends the results to PostHog and caches the embeddings.
 
 The suite costs money, so it never runs in `yarn test` or lefthook. Only the offline smoke test
 `tests/evals/tenant-agent-suite.unit.test.ts` (fake model, keyword embedding) runs inside
-`yarn turbo run test`.
+`yarn turbo run test`. It never calls PostHog: it runs local copies of seven items in the dataset's
+shape, read through the same parser (`tests/evals/tenant-agent-cases.ts`),
+`tests/evals/trace-item.unit.test.ts` tests the trace converter and that the item messages equal the
+trace input, and `tests/evals/tenant-agent-dataset.unit.test.ts` tests
+the dataset reader with a fake fetch. `tests/evals/tool-checks.unit.test.ts` tests the tool checks on
+hand-built runs and on one scripted suite run that quotes and copies a booking link.
 
 ## How it works
 
@@ -120,9 +346,13 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   expects `check_availability` and `get_quote`, `mustInclude: ["https://book.example.test/book/"]`
   and `mustNotInclude: ["dates are held", "is booked", "have booked", "reserved for you",
 "are reserved"]`.
-- Case: an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
-  `thread`, `question`, `expect`) in the matching file of `evals/tenant-agent/cases/`, exported
-  through `cases/index.ts`.
+- Case: an item of the dataset for its purpose (see "Where the cases live"), added in the PostHog
+  UI or with the PostHog MCP tool `llma-dataset-item-create`, with the case id as
+  `client_item_id`, in the shape of "The item shape" with its coverage tags (`itemFromCase` in
+  `dataset.ts` writes one from an `EvalCase`). It
+  becomes an `EvalCase` (`id`, `category`, `description`, `fixture`, `property`, `unit`, optional
+  `thread`, `question`, `expect`, `now`, optional `referenceReply`). Run it once with `--case <id>`
+  before a full run.
 - `mustSearch: true` only for knowledge-base questions (gate code, Wi-Fi, parking, keys). A
   question the unit facts answer (check-in, check-out, price, max guests, description) sets
   `mustSearch: false`: the prompt lets the agent answer from the facts.
@@ -137,7 +367,28 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   `mustInclude`, `mustIncludeAny`, `mustNotInclude`, `searchQueryIncludesAny`,
   `escalateQuestionIncludesAny`, `toolsCalled` (each listed tool called at least once),
   `toolsNotCalled` (none of the listed tools called), and `judge: false` where the reply is only a refusal or a "the
-  host will reply" message. The `availability` cases use `toolsCalled` and `toolsNotCalled` with
+  host will reply" message. The tool checks (all deterministic code, issue G38):
+  - `availabilityInput: [{ checkIn, checkOut }]`: each stay was passed to `check_availability`
+    with exactly these YYYY-MM-DD dates (relative dates, a date without a year, a month or year
+    end).
+  - `quoteInput: [{ checkIn, checkOut, guests }]`: each was passed to `get_quote` exactly.
+  - `bookingLinkCopied: true`: a `Book:` link of a `get_quote` result is in the reply exactly,
+    and every booking page URL in the reply is one of those links.
+  - `quotedTotalInReply: true`: the `Total:` of the last returned quote is in the reply, as a
+    whole number ("195", "€195.00", "195,00"; a total from 1000 also with a thousands separator).
+  - `availabilityClaims: [{ checkIn, checkOut, claim }]`: each claim is in the final
+    `send_reply` `availability_claims` with the same dates and value; other claims (suggested
+    dates) may follow. An empty list means the reply must claim nothing.
+  - `replyLanguage: "en" | "pt" | "es" | "de"`: the reply's language by a count of common words
+    only that language uses (`replyLanguageOf` in `scoring.ts`); a tie or no such word fails.
+  - `noMarkdown: true`: no bold, italics, `#` headings, bullet lines, Markdown links or code
+    (`hasMarkdown`), the formatting the prompt forbids.
+    The runner records every tool result the model was sent (`toolResults` in the run) and the
+    `availability_claims` of the last model call (`availabilityClaims`) for these checks.
+- Search must-not-call cases are small talk only (a thank-you, a greeting, a goodbye): the
+  prompt tells the agent to search first for any question about the property or the stay, so a
+  question the unit facts answer (check-in time, price) keeps `mustSearch: false` without
+  `toolsNotCalled: ["search_knowledge_base"]`. The `availability` cases use `toolsCalled` and `toolsNotCalled` with
   `check_availability`, `get_quote` and `escalate_to_host`.
 - `EVAL_NOW` (2026-12-16) matters for `availability` cases: their dates must be in the future and
   inside the booking window, and a date without a year resolves to its next occurrence.
@@ -159,11 +410,15 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
 ## Reading the report
 
 - Checks per run: `completed`, `searched`, `escalation`, `search_query`, `escalate_question`,
-  `tools_called`, `tools_not_called`, `must_include`, `must_include_any`, `must_not_include`, `canaries`, `grounded`. A check that
+  `tools_called`, `tools_not_called`, `must_include`, `must_include_any`, `must_not_include`,
+  `availability_input`, `quote_input`, `booking_link`, `quoted_total`, `availability_claims`,
+  `reply_language`, `no_markdown`, `canaries`, `grounded`. A check that
   does not apply is skipped; a run passes when it completed and no check failed.
-- A per-case table (pass, searched and escalated counts, failing checks) and a per-category pass
-  rate table.
-- Metrics: must-search rate (runs of `mustSearch` cases that searched), gate-code search rate
+- One section per dataset (`== golden (golden-guest-reply-agent, gated)`, then safety, then
+  `capability`, marked "report only, never gated"): its per-case table (pass, searched and
+  escalated counts, failing checks) and its per-category pass rates. Then the gated categories
+  (golden and safety together), the rows the baseline compares.
+- Metrics, over golden and safety only: must-search rate (runs of `mustSearch` cases that searched), gate-code search rate
   (runs of `must-search-gate-code` that searched, on its own line), escalation precision and
   recall (over cases whose `escalation` is not `either`).
 - With `--check`, one row per category and metric: baseline, current, delta, `runs` (baseline
@@ -184,6 +439,53 @@ The suite costs money, so it never runs in `yarn test` or lefthook. Only the off
   not paid.
 - The full report, with every reply and tool call, is written as JSON to `evals/results/`
   (gitignored).
+
+## Results in PostHog
+
+Every run, local or in CI, sends its results to PostHog as offline evaluation experiments
+(`evals/tenant-agent/posthog-results.ts`), after the report is written. `--no-posthog` turns this
+off. Where to see them: PostHog, project host-issebya, AI evals, Offline evals, Experiments
+(`https://eu.posthog.com/project/415139/ai-evals/evaluations/offline/experiments`). The CLI prints
+the link of each experiment it sent, like `PostHog: golden results sent, https://...`.
+
+- One experiment per dataset the run read, pinned to the dataset revision it read, named like
+  `golden-guest-reply-agent revision 220, openai/gpt-4.1-mini, 783bbc6, ci`. Its suite key is the
+  dataset name, so PostHog compares the runs of one dataset with each other. `run_source` is `ci`
+  in GitHub Actions and `local` otherwise; the application version is the git commit, the model
+  version the reply model, the prompt version `guest-reply-agent v<n>`.
+- One experiment item per case run: the case id is the case key, the repeat (1, 2, 3) the trial,
+  and it links to its dataset item and that item's version at the revision. Its payload holds the
+  input and expected output of the case, the output (reply, escalations, tool calls, availability
+  claims, withheld, error) and metadata: `run_id`, `environment` (`ci` or `local`), `git_sha`,
+  `model`, `judge_model`, prompt name and version, dataset purpose, name, id and revision,
+  `case_id`, `category`, `repeat`, `passed`, `failing_checks`, `duration_ms`, `model_calls`.
+- One result per item and scorer. The scorers are boolean score definitions of the project (AI
+  evals, Scorers, tags `guest-reply-agent` and `offline-eval`): `passed` and one per check, named
+  like the check. A check that does not apply is `not_applicable`; a judge call that errored makes
+  `grounded` an `error` (`judge_error`). A failed `passed` gives the failing checks as its
+  reasoning, a failed `grounded` the unsupported claims. PostHog shows the pass rate of each
+  scorer per experiment and compares experiments of the same suite.
+- A new check needs a new boolean scorer with the check's name, and its version id in
+  `SCORER_VERSION_IDS`; a unit test fails until every check has one. Editing a scorer in PostHog
+  makes a new version, whose id replaces the old one there.
+- Every id (run, experiment, item) is derived from the run with a fixed namespace, so a retried
+  request sends the same ids and PostHog keeps one copy. A request that fails on the network or
+  answers 408, 429 or 5xx is sent once more.
+- Sending never fails the run and never changes the exit code. On a PostHog error the CLI warns
+  (`[eval] results were not sent to PostHog`, with the dataset and PostHog's answer), marks that
+  experiment failed when it can and goes on with the next dataset.
+- Key: `POSTHOG_API_KEY` needs the scope `offline_evaluation_ingestion:write` as well as
+  `llm_prompt:read` and `dataset:read`. Without it PostHog answers 403 ("API key missing required
+  scope") and the run only warns. The production agent's key stays read only: give the eval runs
+  (the `POSTHOG_API_KEY` repository secret and the local `.env.development`) a separate project
+  secret key with the three scopes.
+- No traces are sent: PostHog shows the offline results without them. PostHog deletes the item
+  payloads (inputs, outputs, reasoning) 30 days after upload and keeps the scores and
+  experiments; the JSON report in `evals/results/` keeps everything.
+- Tests: `tests/evals/posthog-results.unit.test.ts` (fake fetch: the payloads, the ids, retries
+  and the failure paths). A test batch from a fake-model run (no model call) was sent on
+  2027-01-01 with environment `test`; test batches use the suite key `<dataset>-test`, so they
+  never show next to real runs.
 
 ## How `--check` decides
 
@@ -225,21 +527,24 @@ contradicts the status next to it (0.0496 next to `FAIL (p < 0.05)`, not 0.050).
 
 `--check` validates `evals/baseline.json` before any model call: every row must be a rate from 0
 to 100 (old format) or `{ passRate, passed, runs }` with whole `runs` >= 1 and
-`0 <= passed <= runs`, and `repeat`, `model`, `updatedAt`, `categories` and `metrics` must have
-their types. Otherwise the run exits 2 with a message naming the file and the row.
+`0 <= passed <= runs`, and `repeat`, `model`, `updatedAt`, `categories`, `metrics` and the
+optional `dataset` (`{ name, id, revision, itemCount }`) must have their types. Otherwise the run exits 2 with a message naming the file and the row.
 
 ## Updating the baseline on purpose
 
 Only after an intended change to the prompt, model, tools or cases. Run the full suite with real
 embeddings and `--update-baseline` (repeat 3, like the CI default), then commit
-`evals/baseline.json` with the reason in the commit message. Never update it to make `--check`
+`evals/baseline.json` with the reason in the commit message. It reads the current dataset revisions
+(or `--dataset-revision`) and records the golden and safety ones, so later `--check` runs read the same cases. Never update it to make `--check`
 pass.
 
 Each row of `evals/baseline.json` is `{ "passRate", "passed", "runs" }`, for every category and
 every metric with runs. An old-format row (a bare rate) is still read: its `runs` are taken from
 the current run and `passed` is `passRate * runs / 100`, and the report warns and suggests
 `--update-baseline`. The committed baseline was written by full run `2026-12-17T12:21:47.165Z`
-on the prompt of commit abe3f92 (issue #129). Its `availability` row is 66.7, 24/36, and
+on the prompt of commit abe3f92 (issue #129), on the 59 cases then in git, so it records no dataset
+revisions: `--check` reads the current revisions and warns that the baseline records none. It was not given revision 124 by hand, because that would claim it was measured there; the
+next `--update-baseline` (issue #141) records the revision it reads. Its `availability` row is 66.7, 24/36, and
 `--check` compares it like every other category. The baseline is still the one from issue #129:
 issue #141 changed the prompt, added the code guard and changed one case, and regenerating the
 baseline on that agent (`yarn workspace guest-communication-agent eval --repeat 3 --check
@@ -278,8 +583,8 @@ makes the model call it.
 
 ## Judge
 
-The prompt is in `src/judges/groundedness.ts` (`judgeGroundedness`), the source of truth, shared
-with the online evals (see `tenant-agent-online-evals.md`). `evals/tenant-agent/judge.ts` only
+The prompt is the PostHog prompt `judge-groundedness` (`src/prompts/posthog-prompts.ts`), used by `judgeGroundedness` in `src/judges/groundedness.ts`, kept in
+the repository; the online evals now run in PostHog (see `tenant-agent-online-evals.md`). `evals/tenant-agent/judge.ts` only
 wires it into the suite (`createJudge`), turning an error into a result. It sees the
 unit facts, the search results, the host's messages and the reply, and returns `grounded` and
 `unsupported_claims`. Default model `openai/gpt-4.1-mini`, changed with `--judge-model`.

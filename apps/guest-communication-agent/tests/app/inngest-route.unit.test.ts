@@ -33,8 +33,6 @@ it("registers exactly the app's Inngest functions", () => {
       "booking-hold-sweeper",
       "booking-refund",
       "booking-transfers",
-      "online-eval-sampler",
-      "online-eval-score",
       "ical-scheduler",
       "ical-feed-sync",
     ].sort(),

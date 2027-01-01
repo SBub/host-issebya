@@ -56,7 +56,7 @@ async function main(): Promise<void> {
   await writeFile(out, `${JSON.stringify(toCandidateFixtures(rows), null, 2)}\n`);
   console.log(`Wrote ${rows.length} candidate case(s) to ${out}.`);
   console.log(
-    "Review each one, fill in the fixture, property, unit and expectations, then add it to evals/tenant-agent/cases by hand. Nothing was added to the suite.",
+    "Review each one, rewrite it as a synthetic case (no real guest text), fill in the fixture, property, unit and expectations, then add it by hand as an item of the PostHog dataset golden-guest-reply-agent (or safety-guest-reply-agent, or capability-guest-reply-agent for a hard case). Nothing was added to the suite.",
   );
 }
 

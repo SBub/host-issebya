@@ -12,6 +12,11 @@ const { rpc, serve } = vi.hoisted(() => ({
 }));
 vi.mock("inngest/next", () => ({ serve }));
 vi.mock("@/lib/supabase", () => ({ createAdminClient: () => ({ rpc }) }));
+// The sampler fetches the judge prompts before its first step: serve stand-ins, never PostHog.
+vi.mock("@/prompts/posthog-prompts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/prompts/posthog-prompts")>()),
+  loadPrompt: async (name: string) => ({ name, version: 1, text: `Test ${name}.`, config: {} }),
+}));
 
 const SCHEDULED = [
   {
@@ -71,14 +76,6 @@ const SCHEDULED = [
     check: "transfers_due",
     firstStep: "claim",
     idle: {},
-  },
-  {
-    id: "online-eval-sampler",
-    cron: "40 * * * *",
-    check: "eval_reply_candidates",
-    lists: true,
-    firstStep: "has-current-scores",
-    idle: { candidates: 0, sent: 0, stoppedTenants: [], usdCapReached: false },
   },
   {
     id: "kb-review-email",
