@@ -134,7 +134,9 @@ Nothing reads or writes these objects any more, but they stay for now (owner dec
 2027-01-01, expand and contract): `public.eval_score` with its rows, `public.eval_reply_candidates`,
 `public.eval_budget_today`, `public.eval_online_report`, `private.eval_sample_bucket` and the
 trigger function `private.eval_score_before_insert`. Their pgTAP tests (`eval_score.test.sql`,
-`eval_reply_candidates.test.sql`) stay too. Dropping them in the same release as the code that
+`eval_reply_candidates.test.sql`) and the `rls_enabled` line for `eval_score` left with the code
+that stopped using them; the check that `llm_call` takes the `eval_judge` purpose moved to
+`llm_call_eval_judge.test.sql`. Dropping them in the same release as the code that
 stopped using them would break the hourly `online-eval-sampler` of the release still running, and
 the CI job `old-code-new-schema`. A follow-up issue ("Drop eval_score and the unused online eval
 SQL (contract step)") drops them once the release that removed the sampler is live on main.
