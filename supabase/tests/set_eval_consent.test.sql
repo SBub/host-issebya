@@ -1,7 +1,6 @@
 -- public.set_eval_consent (issue #106, D10): sets tenant.eval_consent and, when consent is revoked,
 -- deletes only that tenant's eval_candidate rows in the same call; an unknown tenant returns no
--- row; service role only. Also the partial index on the eval_judge cost of llm_call (it served
--- public.eval_budget_today, dropped in 20261230174638_drop_eval_score.sql). Turning consent
+-- row; service role only. Also the partial index serving public.eval_budget_today. Turning consent
 -- off by any path, a plain update included, deletes the tenant's candidates through the
 -- tenant_eval_consent_off trigger (issue #126).
 begin;

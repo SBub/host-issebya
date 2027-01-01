@@ -11,8 +11,8 @@ traces there. This is platform quality monitoring: the host never sees it.
 
 Our own pipeline is gone: the `online-eval-sampler` cron, the `online-eval-score` function, the
 `ONLINE_EVAL_*` settings and `eval:online-report`. There was no side-by-side period. The
-`eval_score` table and the SQL functions of that pipeline were dropped afterwards (see "Dropped
-from the database").
+`eval_score` table and the SQL functions of that pipeline stay in the database, unused, until a
+follow-up release drops them (see "Kept in the database until the follow-up").
 
 Guest messages and assistant replies are sent to PostHog (EU). The privacy page of the web app
 (`apps/web/src/app/privacy/page.tsx`) says so.
@@ -128,23 +128,16 @@ eval:consent --tenant <uuid> --on|--off` sets `tenant.eval_consent` (revoking de
 - The table `eval_candidate`, its answer trigger, `tenant.eval_consent` and
   `public.set_eval_consent`.
 
-## Dropped from the database
+## Kept in the database until the follow-up
 
-`supabase/migrations/20261230174638_drop_eval_score.sql` (owner decision 2026-12-30) drops
-`public.eval_score` (its rows, indexes, policy, grants and triggers), `public.eval_reply_candidates`,
-`public.eval_budget_today`, `public.eval_online_report`, `private.eval_sample_bucket` and
-`private.eval_score_before_insert`. `supabase/tests/eval_score_dropped.test.sql` checks they are
-gone and that the consent flow and the `eval_judge` purpose of `llm_call` stay. Left in place for a
-later cleanup: the indexes `llm_call_eval_judge_started_at_idx` and
-`message_assistant_created_at_idx` and the constraint `llm_call_tenant_id_id_key`.
-
-Release window: v0.3.0 still runs the hourly `online-eval-sampler`, and the release applies the
-migration a few minutes before the new agent build is live. A sampler run in that window, or after
-a rollback to v0.3.0, fails on the missing function and only logs an Inngest error. The CI job
-`old-code-new-schema` fails for this release: two pgTAP files of v0.3.0 abort on the missing
-objects and its online-evals integration test reads `eval_score`. Only the `rls_enabled` line
-`table eval_score exists` is a schema-shape check, listed in
-`supabase/tests/n1-known-schema-checks.txt`.
+Nothing reads or writes these objects any more, but they stay for now (owner decision
+2027-01-01, expand and contract): `public.eval_score` with its rows, `public.eval_reply_candidates`,
+`public.eval_budget_today`, `public.eval_online_report`, `private.eval_sample_bucket` and the
+trigger function `private.eval_score_before_insert`. Their pgTAP tests (`eval_score.test.sql`,
+`eval_reply_candidates.test.sql`) stay too. Dropping them in the same release as the code that
+stopped using them would break the hourly `online-eval-sampler` of the release still running, and
+the CI job `old-code-new-schema`. A follow-up issue ("Drop eval_score and the unused online eval
+SQL (contract step)") drops them once the release that removed the sampler is live on main.
 
 ## Tests
 

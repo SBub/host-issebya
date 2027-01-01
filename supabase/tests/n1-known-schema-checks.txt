@@ -11,4 +11,3 @@
 
 the service role may execute only these twelve private functions (unit_local_today since #165, expire_stale_unit_holds since #205, the conflict helpers since #210, queue_waiting_question_reminders since #264, kb_review_due and queue_kb_review_emails since #279) -- Exact allowlist (booking_expiry, booking_payment): old code never calls a new function. Fails since 20261226154905_scheduled_jobs_due.sql.
 a deleted unit gives a null unit name -- Whole JSON row (host_questions_waiting): old code ignores the added guest_message and conversation_id. Fails since 20261225102233_host_email_message_preview.sql.
-table eval_score exists -- Table inventory of the RLS catalog check (rls_enabled): eval_score is dropped on purpose, the release window is in the migration header. Fails since 20261230174638_drop_eval_score.sql.
