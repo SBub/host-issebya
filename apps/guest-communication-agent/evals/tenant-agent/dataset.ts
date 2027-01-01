@@ -116,6 +116,10 @@ const productionContextSchema = z.strictObject({
 
 const itemSchema = z
   .object({
+    // The item's own id and the id of its version at the revision read: an offline experiment
+    // result links to them (posthog-results.ts). Absent in the unit tests' local items.
+    id: z.string().optional(),
+    version_id: z.string().optional(),
     client_item_id: z.string().min(1),
     input: z.strictObject({
       messages: z.array(messageSchema).min(1),
@@ -184,7 +188,10 @@ const datasetSchema = z.object({
   id: z.string(),
   name: z.string(),
   current_revision: z.number().int().nullable(),
+  current_revision_id: z.string().nullish(),
 });
+
+const revisionSchema = z.object({ id: z.string(), revision: z.number().int() });
 
 type Item = z.infer<typeof itemSchema>;
 
@@ -195,6 +202,16 @@ export interface LoadedDataset {
   skipped: string[];
   // Every item (production ones too) with its checks and stored coverage tags.
   coverage: CoverageItem[];
+  // Where the results of this run go in PostHog (posthog-results.ts): the id of the revision read
+  // (null for an empty dataset or when PostHog gave none) and, per case id, the item's id and
+  // its version at that revision.
+  revisionId: string | null;
+  items: Record<string, DatasetItemIds>;
+}
+
+export interface DatasetItemIds {
+  id: string;
+  versionId: string | null;
 }
 
 type Env = Record<string, string | undefined>;
@@ -373,6 +390,8 @@ export function createDatasetLoader({
         cases: [],
         skipped: [],
         coverage: [],
+        revisionId: null,
+        items: {},
       };
     }
     const selected = revision ?? dataset.current_revision;
@@ -413,6 +432,27 @@ export function createDatasetLoader({
 
     items.sort(byCategoryThenAge);
     const parsed = items.map(toParsed);
+
+    // The revisions list is newest first, so revision n is at offset current - n. The id only
+    // links the results in PostHog to the revision, so a failed lookup leaves it null and the run
+    // goes on.
+    let revisionId =
+      selected === dataset.current_revision ? (dataset.current_revision_id ?? null) : null;
+    if (revisionId === null) {
+      try {
+        const page = pageSchema.parse(
+          await get(
+            `datasets/${datasetId}/revisions/?limit=1&offset=${dataset.current_revision - selected}`,
+          ),
+        );
+        const found = page.results
+          .map((raw) => revisionSchema.safeParse(raw))
+          .find((row) => row.success && row.data.revision === selected);
+        revisionId = found?.success ? found.data.id : null;
+      } catch {
+        revisionId = null;
+      }
+    }
     return {
       ref: {
         purpose,
@@ -429,6 +469,14 @@ export function createDatasetLoader({
         checks: item.expected_output.checks,
         stored: item.metadata.coverage ?? null,
       })),
+      revisionId,
+      items: Object.fromEntries(
+        items.flatMap((item) =>
+          item.id === undefined
+            ? []
+            : [[item.client_item_id, { id: item.id, versionId: item.version_id ?? null }]],
+        ),
+      ),
     };
   };
 }

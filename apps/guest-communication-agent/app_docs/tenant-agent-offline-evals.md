@@ -96,8 +96,9 @@ relevant_entry_ids }` (the knowledge base entries the search should find for tha
 - Only synthetic, hand-written cases go into the dataset. The eval candidates
   (`eval:export-candidates`) are real guest data: a person rewrites one as a synthetic case before
   adding it.
-- Needs `POSTHOG_API_KEY` (a project secret API key with exactly the `llm_prompt:read` and
-  `dataset:read` scopes; a secret), `POSTHOG_EVAL_DATASET_GOLDEN_ID`,
+- Needs `POSTHOG_API_KEY` (a project secret API key with the `llm_prompt:read` and
+  `dataset:read` scopes, plus `offline_evaluation_ingestion:write` to send the results; a secret),
+  `POSTHOG_EVAL_DATASET_GOLDEN_ID`,
   `POSTHOG_EVAL_DATASET_SAFETY_ID`, `POSTHOG_PROJECT_ID` and `POSTHOG_APP_HOST`; optionally
   `POSTHOG_EVAL_DATASET_CAPABILITY_ID`. Without a required one the run exits 2.
 
@@ -245,7 +246,7 @@ for every run.
 yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
   [--repeat <1-20>] [--concurrency <1-16>] [--judge-model <id>] \
   [--dataset-revision <dataset>=<n>]... [--check] [--allow-model-change] [--update-baseline] \
-  [--coverage]
+  [--coverage] [--no-posthog]
 ```
 
 - `--model`: the reply model, default the production `REPLY_MODEL`.
@@ -267,6 +268,8 @@ yarn workspace guest-communication-agent eval [--model <id>] [--case <id>]... \
   instead of a refusal). A usage error without `--check`.
 - `--update-baseline`: write `evals/baseline.json` from this run. Needs a full run with real
   embeddings (no `--case`, no `EVAL_OFFLINE`).
+- `--no-posthog`: do not send the results to PostHog (see "Results in PostHog"). Without it every
+  run sends them, local runs too.
 - `EVAL_OFFLINE=1`: the judge is off and the keyword embedding replaces the real one. The reply
   model is still called.
 
@@ -284,13 +287,13 @@ of judge calls errored, 2 bad usage or setup (including a malformed `evals/basel
 `--check`).
 
 In CI, the `Agent evals` workflow (`.github/workflows/agent-evals.yml`) runs it on
-`workflow_dispatch` only, with inputs model, repeat (default 3), check (default on), allow_model_change (default off,
+`workflow_dispatch` only, with inputs model, repeat (default 3), check (default on), send_to_posthog (default on, passes `--no-posthog` when off), allow_model_change (default off,
 passes `--allow-model-change` when check is on) and dataset_revision (space-separated
 `<dataset>=<n>` pairs, empty by default). It
 needs the `OPENROUTER_API_KEY` and `POSTHOG_API_KEY` repository secrets
 and the `POSTHOG_PROJECT_ID`, `POSTHOG_EVAL_DATASET_GOLDEN_ID`, `POSTHOG_EVAL_DATASET_SAFETY_ID` and
 `POSTHOG_EVAL_DATASET_CAPABILITY_ID` variables (set on 2026-12-30); it uploads
-`evals/results/` as an artifact and caches the embeddings.
+`evals/results/` as an artifact, sends the results to PostHog and caches the embeddings.
 
 The suite costs money, so it never runs in `yarn test` or lefthook. Only the offline smoke test
 `tests/evals/tenant-agent-suite.unit.test.ts` (fake model, keyword embedding) runs inside
@@ -436,6 +439,53 @@ hand-built runs and on one scripted suite run that quotes and copies a booking l
   not paid.
 - The full report, with every reply and tool call, is written as JSON to `evals/results/`
   (gitignored).
+
+## Results in PostHog
+
+Every run, local or in CI, sends its results to PostHog as offline evaluation experiments
+(`evals/tenant-agent/posthog-results.ts`), after the report is written. `--no-posthog` turns this
+off. Where to see them: PostHog, project host-issebya, AI evals, Offline evals, Experiments
+(`https://eu.posthog.com/project/415139/ai-evals/evaluations/offline/experiments`). The CLI prints
+the link of each experiment it sent, like `PostHog: golden results sent, https://...`.
+
+- One experiment per dataset the run read, pinned to the dataset revision it read, named like
+  `golden-guest-reply-agent revision 220, openai/gpt-4.1-mini, 783bbc6, ci`. Its suite key is the
+  dataset name, so PostHog compares the runs of one dataset with each other. `run_source` is `ci`
+  in GitHub Actions and `local` otherwise; the application version is the git commit, the model
+  version the reply model, the prompt version `guest-reply-agent v<n>`.
+- One experiment item per case run: the case id is the case key, the repeat (1, 2, 3) the trial,
+  and it links to its dataset item and that item's version at the revision. Its payload holds the
+  input and expected output of the case, the output (reply, escalations, tool calls, availability
+  claims, withheld, error) and metadata: `run_id`, `environment` (`ci` or `local`), `git_sha`,
+  `model`, `judge_model`, prompt name and version, dataset purpose, name, id and revision,
+  `case_id`, `category`, `repeat`, `passed`, `failing_checks`, `duration_ms`, `model_calls`.
+- One result per item and scorer. The scorers are boolean score definitions of the project (AI
+  evals, Scorers, tags `guest-reply-agent` and `offline-eval`): `passed` and one per check, named
+  like the check. A check that does not apply is `not_applicable`; a judge call that errored makes
+  `grounded` an `error` (`judge_error`). A failed `passed` gives the failing checks as its
+  reasoning, a failed `grounded` the unsupported claims. PostHog shows the pass rate of each
+  scorer per experiment and compares experiments of the same suite.
+- A new check needs a new boolean scorer with the check's name, and its version id in
+  `SCORER_VERSION_IDS`; a unit test fails until every check has one. Editing a scorer in PostHog
+  makes a new version, whose id replaces the old one there.
+- Every id (run, experiment, item) is derived from the run with a fixed namespace, so a retried
+  request sends the same ids and PostHog keeps one copy. A request that fails on the network or
+  answers 408, 429 or 5xx is sent once more.
+- Sending never fails the run and never changes the exit code. On a PostHog error the CLI warns
+  (`[eval] results were not sent to PostHog`, with the dataset and PostHog's answer), marks that
+  experiment failed when it can and goes on with the next dataset.
+- Key: `POSTHOG_API_KEY` needs the scope `offline_evaluation_ingestion:write` as well as
+  `llm_prompt:read` and `dataset:read`. Without it PostHog answers 403 ("API key missing required
+  scope") and the run only warns. The production agent's key stays read only: give the eval runs
+  (the `POSTHOG_API_KEY` repository secret and the local `.env.development`) a separate project
+  secret key with the three scopes.
+- No traces are sent: PostHog shows the offline results without them. PostHog deletes the item
+  payloads (inputs, outputs, reasoning) 30 days after upload and keeps the scores and
+  experiments; the JSON report in `evals/results/` keeps everything.
+- Tests: `tests/evals/posthog-results.unit.test.ts` (fake fetch: the payloads, the ids, retries
+  and the failure paths). A test batch from a fake-model run (no model call) was sent on
+  2027-01-01 with environment `test`; test batches use the suite key `<dataset>-test`, so they
+  never show next to real runs.
 
 ## How `--check` decides
 

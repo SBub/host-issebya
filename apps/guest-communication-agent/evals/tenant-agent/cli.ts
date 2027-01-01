@@ -7,6 +7,7 @@ import { createCachedEmbedText, keywordEmbedText } from "./embedding";
 import { FIXTURES } from "./fixtures";
 import { createJudge } from "./judge";
 import { loadPrompt, PROMPT_NAMES } from "@/prompts/posthog-prompts";
+import { gitSha, runEnvironment, sendResults } from "./posthog-results";
 import {
   BASELINE_PATH,
   baselineFromReport,
@@ -41,8 +42,9 @@ import {
 const USAGE =
   "Usage: eval [--model <id>] [--case <id>]... [--repeat <1-20>] [--concurrency <1-16>] " +
   "[--judge-model <id>] [--dataset-revision <dataset>=<n>]... [--check] [--allow-model-change] " +
-  "[--update-baseline] [--coverage]\n" +
+  "[--update-baseline] [--coverage] [--no-posthog]\n" +
   `<dataset> is ${DATASET_PURPOSES.join(", ")}. --coverage prints the tool by kind coverage of golden and safety and runs nothing\n` +
+  "--no-posthog keeps the results out of PostHog (by default every run sends them as offline experiments)\n" +
   `--check fails a row whose drop is significant (one-sided two-proportion test, p < ${ALPHA}) ` +
   `or ${FLOOR_DROP} points or more with p < ${FLOOR_ALPHA}; rows under ${MIN_RUNS} runs are reported as too few runs`;
 
@@ -179,6 +181,7 @@ function parseOptions() {
         coverage: { type: "boolean", default: false },
         "allow-model-change": { type: "boolean", default: false },
         "update-baseline": { type: "boolean", default: false },
+        "no-posthog": { type: "boolean", default: false },
       },
       allowPositionals: false,
       strict: true,
@@ -344,6 +347,29 @@ async function main(): Promise<void> {
 
   console.log(`\n${formatReport(report, comparison)}`);
   console.log(`Report written to ${await writeReport(report)}`);
+
+  // The results go to PostHog as offline experiments, one per dataset. A PostHog error only warns:
+  // it never changes the exit code.
+  if (options["no-posthog"]) {
+    console.log("PostHog: not sent (--no-posthog)");
+  } else {
+    const { sent, failed } = await sendResults({
+      report,
+      datasets,
+      info: {
+        gitSha: gitSha(),
+        environment: runEnvironment(),
+        prompt: { name: replyPrompt.name, version: replyPrompt.version },
+        judgePrompt: judgePrompt ? { name: judgePrompt.name, version: judgePrompt.version } : null,
+      },
+    });
+    for (const experiment of sent) {
+      console.log(`PostHog: ${experiment.purpose} results sent, ${experiment.url}`);
+    }
+    if (failed.length > 0) {
+      console.warn(`PostHog: ${failed.join(", ")} results not sent (see the warning above)`);
+    }
+  }
 
   const judgeGate = judgeErrorGate(report.usage);
   if (options["update-baseline"]) {

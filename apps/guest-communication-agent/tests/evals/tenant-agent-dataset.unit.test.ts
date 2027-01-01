@@ -15,7 +15,12 @@ const ENV = {
   POSTHOG_EVAL_DATASET_SAFETY_ID: "ds-2",
   POSTHOG_EVAL_DATASET_CAPABILITY_ID: "ds-3",
 };
-const DATASET = { id: "ds-1", name: "golden-guest-reply-agent", current_revision: 130 };
+const DATASET = {
+  id: "ds-1",
+  name: "golden-guest-reply-agent",
+  current_revision: 130,
+  current_revision_id: "rev-130",
+};
 const GOLDEN = { purpose: "golden" } as const;
 
 function answer(body: unknown, status = 200): Response {
@@ -30,6 +35,7 @@ function item(
 ) {
   return {
     id: `uuid-${id}`,
+    version_id: `version-${id}`,
     client_item_id: id,
     input: {
       messages: [{ role: "user", content: `Question of ${id}?` }],
@@ -50,11 +56,21 @@ function item(
   };
 }
 
-// Answers the dataset read and the item pages in order, newest first like the API.
+// Answers the dataset read, the item pages in order (newest first like the API) and the revisions
+// list, whose newest entry is revision 130.
 function fakePostHog(pages: unknown[][], dataset: unknown = DATASET) {
   const count = pages.reduce((sum, page) => sum + page.length, 0);
   return vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
     const text = String(url);
+    if (text.includes("/revisions/")) {
+      const revision = 130 - Number(new URL(text).searchParams.get("offset"));
+      return answer({
+        count: 130,
+        next: null,
+        previous: null,
+        results: [{ id: `rev-${revision}`, revision }],
+      });
+    }
     if (text.includes("/datasets/")) {
       return answer(dataset);
     }
@@ -90,7 +106,7 @@ describe("createDatasetLoader", () => {
       ],
     ]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    const { ref, cases, skipped } = await load(GOLDEN);
+    const { ref, cases, skipped, revisionId, items } = await load(GOLDEN);
 
     expect(ref).toEqual({
       purpose: "golden",
@@ -100,6 +116,19 @@ describe("createDatasetLoader", () => {
       itemCount: 2,
     });
     expect(skipped).toEqual([]);
+    // The current revision's id comes with the dataset: no revisions call.
+    expect(revisionId).toBe("rev-130");
+    expect(items).toEqual({
+      "must-search-gate-code": {
+        id: "uuid-must-search-gate-code",
+        versionId: "version-must-search-gate-code",
+      },
+      "golden-wifi-password": {
+        id: "uuid-golden-wifi-password",
+        versionId: "version-golden-wifi-password",
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(cases.map((evalCase) => evalCase.id)).toEqual([
       "golden-wifi-password",
       "must-search-gate-code",
@@ -144,11 +173,27 @@ describe("createDatasetLoader", () => {
     );
     const fetchImpl = fakePostHog([first, [item("golden-25", "golden", "2026-12-30T10:01:00Z")]]);
     const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
-    const { ref, cases } = await load({ purpose: "golden", revision: 126 });
+    const { ref, cases, revisionId } = await load({ purpose: "golden", revision: 126 });
     expect(ref.revision).toBe(126);
     expect(cases).toHaveLength(26);
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(String(fetchImpl.mock.calls[2]?.[0])).toContain("&revision=126&limit=25&offset=25");
+    // An older revision's id is read from the revisions list, newest first.
+    expect(String(fetchImpl.mock.calls[3]?.[0])).toBe(
+      "https://eu.posthog.com/api/projects/123/datasets/ds-1/revisions/?limit=1&offset=4",
+    );
+    expect(revisionId).toBe("rev-126");
+  });
+
+  it("still loads the cases when the revision id cannot be read", async () => {
+    const pages = fakePostHog([[item("golden-wifi-password", "golden", "2026-12-30T10:00:01Z")]]);
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) =>
+      String(url).includes("/revisions/") ? answer({ detail: "nope" }, 500) : pages(url, init),
+    );
+    const load = createDatasetLoader({ env: ENV, fetchImpl: fetchImpl as typeof fetch });
+    const { cases, revisionId } = await load({ purpose: "golden", revision: 129 });
+    expect(cases).toHaveLength(1);
+    expect(revisionId).toBeNull();
   });
 
   it("refuses a revision above the current one", async () => {
@@ -337,6 +382,8 @@ describe("createDatasetLoader, one dataset per purpose", () => {
       cases: [],
       skipped: [],
       coverage: [],
+      revisionId: null,
+      items: {},
     });
     await expect(load(GOLDEN)).rejects.toThrow("capability-guest-reply-agent has no items yet");
   });
